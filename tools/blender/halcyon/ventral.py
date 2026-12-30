@@ -550,7 +550,7 @@ def build():
     for x,y,z in GEAR:
         gear_well(x,y,z)
     for x,y,z in LIFT:
-        well('Lift well', bay(x,y,.77,1.085,.27), z+.135, carbon, seal, .10)
+        well('Lift well', bay(x,y,.77,1.085,.27), z+.315, carbon, seal, .10)
     gills()
     flank_joints()
     blade(0,1.55)

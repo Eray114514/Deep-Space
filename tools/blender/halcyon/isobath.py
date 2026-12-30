@@ -1023,7 +1023,7 @@ def ramp_point(t, side, outer=False):
 
 
 # The modules use the construction functions above and the active assembly.
-from . import landing_train
+from . import landing_train, lift_nozzle
 
 # The ramp is the pressure door; there is no inner leaf (see ramp_bay.py).
 moving('ramp', (0, 15.15, -0.06))
@@ -1047,9 +1047,7 @@ for side in (-1, 1):
         name = fore + '-' + ('stbd' if side > 0 else 'port')
         z = -1.13 if fore == 'fore' else -1.01
         moving('lift-' + name, (x, y, z))
-        box('Vectoring cassette', (x, y, z), (1.23, 1.65, 0.24), ti, 0.085)
-        for k in range(5):
-            box('Lift throat', (x, y + (k - 2) * 0.28, z - 0.14), (0.95, 0.12, 0.038), hot, 0.024)
+        lift_nozzle.build(x, y, z)
         for sign, label in [(-1, 'left'), (1, 'right')]:
             moving('cover-' + name + '-' + label, (x + sign * 0.37, y, z - 0.19))
             # The leaf runs in behind the trunk skin, .02 m under its face. Its

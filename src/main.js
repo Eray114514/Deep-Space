@@ -1246,6 +1246,20 @@ async function prewarmWalkAndShip() {
   }
 }
 
+// The jets that lift her burn first as she leaves her berth, and nobody waits for them while loading.
+let liftJetsAsked = false;
+function prewarmLiftJets() {
+  if (liftJetsAsked || !loadingCleared || !shipPipelinesWarmed || !nodePipeline.prewarm || !foregroundPass) return;
+  liftJetsAsked = true;
+  void nodePipeline.prepare(() => {
+    const layers = [...foregroundPass.layers];
+    foregroundPass.setLayers([...new Set([...layers, SHIP_FOREGROUND_LAYER])]);
+    try {
+      return landingWash.warm(mesh => nodePipeline.prewarm(mesh, camera, { programsOnly: true }));
+    } finally { foregroundPass.setLayers(layers); }
+  }, { label: 'lift-jets' }).catch(error => console.warn('lift jet prewarm failed', error));
+}
+
 // Drawn on the ship's own layer. Linked while loading, never on the jump.
 function prewarmVoyageWake(isCurrent = () => !startupPrewarmExpired) {
   const wake = ship.wake?.mesh;
@@ -4583,6 +4597,32 @@ const paceLanding = (dt) => landingPace += ((landingHurried ? 2.2 : 1) - landing
 // What the ship's engines are doing in a scripted manoeuvre, for its drive,
 // the sound and the ground under it: { lift, drive, height } or null.
 let engineScript = null;
+// What carries her at this moment, the same way: the manoeuvre, or the jets she
+// hangs on while somebody is out, or too little speed for the wings to do it.
+const heldUp = { lift: 0, drive: 0, height: 0 }, _hullAt = new THREE.Vector3(), _hullUp = new THREE.Vector3();
+function holdingUp() {
+  if (engineScript) return engineScript;
+  let lift = 0, height = 1e3;
+  if (ship.hoverMode && ship.parkedLocal) {
+    lift = 1;
+    if (ship.hoverMode === 'extract') height = 2.4;
+  } else if (shipView.helm) {
+    lift = Math.max(0, autopilot.lift); height = pilotEnv.altitude;
+  } else if (departure) {
+    lift = departure.lift; height = departure.clearance;
+  } else if (state === 'space' && !spaceCtl.voyage && nearestAlt < 2500 && nearest && !nearest.isGasGiant && nearest.type !== 'artificialHabitat') {
+    lift = 0.9 * (1 - smoothstep(12, 45, nav.vel.length())) * (1 - smoothstep(1500, 2500, nearestAlt)) * (1 - terrainFollow.stats.afloat);
+    if (lift > 0.02) {
+      const at = nearest.worldPositionToLocal(_hullUp.copy(nav.pos).add(ship.group.position), _hullAt), up = at.length();
+      height = up - nearest.surfaceRadius(_hullUp.copy(at).multiplyScalar(1 / up)) - landingWash.drop - 0.71;
+      // (what is left of a cloud lies where she came from)
+      if (landingWash.active) height += at.distanceTo(landingWash.padLocal);
+    }
+  }
+  if (!(lift > 0.02)) return null;
+  heldUp.lift = lift; heldUp.height = height;
+  return heldUp;
+}
 // The rest of a touchdown once the player has the ship back: (dt) => goes on.
 let landingAfter = null;
 let landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
@@ -4595,6 +4635,9 @@ function beginLandingWash(planet, pad, fwd, options) {
     previousWash = landingWash;
     landingWash = spare;
     landingWash.stop();
+    // (the nozzles are the same, and as hot as they were)
+    landingWash.thrust = previousWash.thrust; landingWash.metal = previousWash.metal;
+    previousWash.thrust = previousWash.metal = 0;
   }
   landingWash.begin(planet, pad, fwd, options);
 }
@@ -4609,11 +4652,22 @@ function outdoorLight() {
   return washLight;
 }
 function updateLandingWash(dt, inFront) {
-  if (!landingWash.active && !previousWash?.active) return;
-  outdoorLight();
-  const context = { nav, ship, light: washLight, inFront };
-  previousWash?.update(dt, null, context);
-  landingWash.update(dt, ship.hoverMode ? null : engineScript, context);
+  const jets = holdingUp();
+  // The jets are part of the ship and drawn with her, unless the eye is in the pilot's seat.
+  const layer = inFront || ship.foregroundOnly ? SHIP_FOREGROUND_LAYER : 0;
+  const seen = ship.group.visible && (state === 'walk' || state === 'skydive' || !shipView.isCockpit());
+  if (landingWash.active || previousWash?.active) {
+    outdoorLight();
+    const context = { nav, ship, light: washLight, inFront, seen, layer };
+    previousWash?.update(dt, null, context);
+    landingWash.update(dt, jets, context);
+  }
+  // Over a deck or high up there is nothing to stir up, only the jets themselves;
+  // the bay holds its air until the door is open.
+  if (!landingWash.active && (jets || landingWash.lit || landingWash.jets?.visible)) {
+    landingWash.drive(dt, ship, jets?.lift ?? 0, jets?.height ?? 99,
+      departure ? 1 - departure.port.aperture : smoothstep(0.02, 0.3, ship.airDensity ?? 0), layer, seen);
+  }
 }
 let _landingProbe = null;
 let _landingProbeAt = -1;
@@ -4730,6 +4784,7 @@ function enterHover(planet, minClearance = 92, site = null) {
   ship.parkedLocal = seq.hoverLocal;
   ship.parkedLocalQuat = seq.hoverLocalQuat;
   ship.setParked(seq.hoverUniv, seq.hoverWorldQuat);
+  if (site) beginLandingWash(planet, groundPointUnder(planet, seq.hoverLocal, new THREE.Vector3()), new THREE.Vector3(0, 0, -1).applyQuaternion(seq.hoverLocalQuat));
 
   const entrySpd = clamp(nav.vel.length(), 35, 220);
   scriptedFlightSpd = entrySpd;
@@ -5120,7 +5175,7 @@ function recallShip() {
     ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet, hull: { at: target.padLocal, turn: target.parkedLocalQuat } })
     : null;
 
-  if (target.mode === 'landed') beginLandingWash(planet, padGround, recallFwd, { afloat: target.afloat });
+  beginLandingWash(planet, padGround, recallFwd, { afloat: target.afloat });
   audio.cue('recall-flyin');
   const { afloat: onWater, mode: how } = target;
   ui.setHint(() => (onWater
@@ -9530,13 +9585,7 @@ function updateFrame(rafTs) {
       setState('space');
     }
   }
-  // Over a deck there is nothing to stir up, only the jets themselves; the
-  // bay holds its air until the door is open.
-  ship.liftDemand = shipView.helm ? Math.max(0, autopilot.lift) : departure?.lift ?? 0;
-  if (!paused && !landingWash.active && (departure || shipView.helm || landingWash.hover>.01)) {
-    landingWash.drive(dt,ship,ship.liftDemand,shipView.helm ? pilotEnv.altitude : departure?.clearance ?? 99,
-      departure ? 1-departure.port.aperture : 0,ship.foregroundOnly);
-  }
+  ship.liftDemand = holdingUp()?.lift ?? 0;
   // Gameplay/collision tweens use the bounded simulation delta. The title
   // pull-back is explicitly wall-clock driven, so a temporary shader/LOD long
   // frame cannot stretch a 2.8 s shot into a 13 s apparent freeze.
@@ -10469,6 +10518,7 @@ function updateFrame(rafTs) {
   }
   nearest?.liquidMat?.userData?.syncOceanField?.();
   prewarmLoadedShipPipelines();
+  prewarmLiftJets();
   const jumpCloudPass = nodePipeline.cloudPass;
   const exteriorShot = tracking || (photoMode.active && photoMode.shot.mode !== 'free');
   const aboardWeather = !exteriorShot && (shipView.isCockpit() || shipView.shipwalk);
@@ -10547,7 +10597,10 @@ function updateFrame(rafTs) {
     warp: warpIntensity, cockpit: shipView.ownsCamera(),
     jets: shipView.helm && autopilot.lift > .32
       ? { load: autopilot.lift, height: pilotEnv.altitude, distance: 45 }
-      : engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
+      : engineScript ? { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() }
+        // hanging in the air: a steady note, muffled by the hull for whoever is aboard
+        : ship.hoverMode && ship.parkedLocal ? { load: 0.72, height: heldUp.height, distance: state === 'walk' || state === 'skydive' ? ship.group.position.length() : 55 }
+          : motorPool?.jets || null,
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
     underwater: envUnderwater,

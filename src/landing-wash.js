@@ -7,13 +7,12 @@ import { webgpuPort } from './webgpu/registry.js';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
 import { clamp, smoothstep } from './noise.js';
 import { WASH_HEIGHT } from './ship-landing.js';
+import { LIFT_MOUTHS } from './halcyon/ship/lift-shape.js';
 
 export const WASH_REACH = 88;            // metres the sheet is followed outward
 const CELLS = 44, CELL = WASH_REACH / CELLS, STEP = 1 / 60;
 const GRID = 33;                         // heights of the ground across twice the reach
 const BITS = 320;                        // blades, leaves, grit and drops big enough to see one by one
-// Where the lift nozzles are, in hull space (tools/blender/halcyon/isobath.py).
-const NOZZLES = [[4.05, -1.55, -4.75], [-4.05, -1.55, -4.75], [5.95, -1.43, 5.83], [-5.95, -1.43, 5.83]];
 const JET = 60, SPREAD = 9;              // m/s under the hull, and how soon that fans out
 const VISIBLE = 0.002;                   // same column cutoff as puff() in the shader
 const EJECT = 52;                        // radial speed of fine grains in vacuum, m/s
@@ -218,10 +217,11 @@ const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matr
 
 export class LandingWash {
   /** nozzles: where they are on the craft; drop: metres they are below its origin; strength: of its jets against the ship's. */
-  constructor(scene, layer, { nozzles = NOZZLES, drop = 1.55, glow = 1 } = {}) {
+  constructor(scene, layer, { nozzles = LIFT_MOUTHS, drop = 1.55, glow = 1 } = {}) {
     this.nozzles = nozzles; this.drop = drop; this.glow = glow;
-    this.scene = scene; this.shipLayer = layer; this.active = false; this.flow = new WashFlow(); this.time = 0; this.thrust = 0;
-    this.burn = 0; this.day = 1; this.lit = [0.12, 0.13, 0.15]; this.colour = new THREE.Color(); this.padLocal = new THREE.Vector3(); this.frameLocal = new THREE.Quaternion();
+    this.scene = scene; this.shipLayer = layer; this.active = false; this.flow = new WashFlow(); this.time = 0;
+    this.thrust = 0; this.metal = 0;        // of the jets; how hot the nozzles are, 0..1
+    this.burn = 0; this.day = 1; this.colour = new THREE.Color(); this.padLocal = new THREE.Vector3(); this.frameLocal = new THREE.Quaternion();
     // What the jets throw on the ground. Out of the scene while they are off:
     // the WGSL light loop counts at run time and takes only so many.
     this.lamp = new THREE.PointLight(new THREE.Color().setRGB(0.42, 0.64, 1), 0, 19, 2);
@@ -246,6 +246,16 @@ export class LandingWash {
     this.bits.reset(this.kind, Math.floor(this.seed * 9973) + 1, this.floorAt);
     const [a, b] = this.bits.kind.colours || [[this.colour.r, this.colour.g, this.colour.b], [this.colour.r * 0.55, this.colour.g * 0.55, this.colour.b * 0.55]];
     this.uniforms.uTintA.value.set(...a, this.bits.kind.long); this.uniforms.uTintB.value.set(...b, this.bits.kind.round);
+  }
+
+  /** Have the programs made before anything burns. `ask` wants those of one mesh, on the layer it is on. */
+  warm(ask) {
+    if (!webgpuPort('landing-wash')) return null;
+    this.#build();
+    const asked = [ask(this.mesh), ask(this.pieces)], { mask } = this.jets.layers;
+    for (const layer of [0, this.shipLayer]) { this.jets.layers.set(layer); asked.push(ask(this.jets)); }
+    this.jets.layers.mask = mask;
+    return Promise.all(asked);
   }
 
   #build() {
@@ -278,9 +288,12 @@ export class LandingWash {
     const pieces = this.pieces = new THREE.Mesh(quad, chaff);
     const box = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1));
     box.setAttribute('aNozzle', new THREE.InstancedBufferAttribute(new Float32Array(this.nozzles.flatMap((at, i) => [...at, i * 1.7])), 4)); box.instanceCount = this.nozzles.length;
-    const stream = new THREE.ShaderMaterial({ uniforms: { uJet: V(), uGnd: V(), uLit: V(), uNoise: { value: liteCloudNoiseTexture() } }, transparent: true, depthWrite: false });
+    const stream = new THREE.ShaderMaterial({ uniforms: { uJet: V(), uGnd: V() }, transparent: true, premultipliedAlpha: true, depthWrite: false, depthTest: false, side: THREE.BackSide });
     stream.name = 'lift-jets'; webgpuPort('lift-jets')(stream);
     const jets = this.jets = new THREE.Mesh(box, stream);
+    // all of them, with room for the flame at its widest
+    const [x, y, z] = [0, 1, 2].map((i) => this.nozzles.map((at) => at[i]));
+    this.jetRoom = jets.userData.halfResBounds = { minX: Math.min(...x) - 2.6, maxX: Math.max(...x) + 2.6, minZ: Math.min(...z) - 2.8, maxZ: Math.max(...z) + 2.8, minY: Math.min(...y) - 5, maxY: Math.max(...y) + 0.5 };
     jets.name = 'lift-jets'; jets.frustumCulled = false; jets.renderOrder = 28; jets.castShadow = false; jets.visible = false;
     this.scene.add(jets);
     pieces.name = 'landing-bits'; pieces.frustumCulled = false; pieces.renderOrder = 29; pieces.castShadow = false; pieces.visible = false;
@@ -309,11 +322,11 @@ export class LandingWash {
   /**
    * `script`: what the ship is doing, { lift, height } or null when it does nothing.
    * `light`: { sun: Vector3 (world), key: Color, sky: Color, bounce: Color, lamp: 0..1 }.
+   * `seen`, `layer`: whether the jets themselves are in the picture, and in which part of it.
    */
-  update(dt, script, { nav, ship, light, inFront }) {
+  update(dt, script, { nav, ship, light, inFront, seen = inFront, layer = this.shipLayer }) {
     if (!this.active) return;
     const { flow, planet, mesh, uniforms: u } = this;
-    this.lit = ['r', 'g', 'b'].map((c) => light.sky[c] * 0.45 + light.key[c] * 0.2);
     // the mains first, the nose a moment later
     const standing = script?.touched ? (script.noseDown ? 2 : 1) : 0;
     if (standing > this.standing) flow.slap(standing === 1 ? 1 : 0.7);
@@ -326,13 +339,11 @@ export class LandingWash {
       this.time += dt;
     }
     if (this.row < GRID) this.#survey();
-    // the shutters open first; what is left of the thrust dies away with the pumps
-    const thrust = (script?.lift ?? 0) * smoothstep(0.55, 1, ship.liftOpen ?? 1);
-    this.thrust += (thrust - this.thrust) * Math.min(1, dt * 7);
+    this.#throttle(dt, script?.lift ?? 0, ship);
     // nozzles above the pad, from where the hull is: callers measure height in their own ways
     planet.localOffsetToWorld(_v.set(0, 1, 0).applyQuaternion(this.frameLocal), _y);
     planet.localPositionToWorld(this.padLocal, _x).sub(nav.pos);
-    this.#stream(ship, this.thrust, _v.copy(ship.group.position).sub(_x).dot(_y) - this.drop, this.time, flow.airless ? 0 : 1, inFront);
+    this.#stream(ship, _v.copy(ship.group.position).sub(_x).dot(_y) - this.drop, this.time, flow.airless ? 0 : 1, seen, layer);
     mesh.visible = flow.peak > VISIBLE; this.pieces.visible = this.bits.live > 0;
     // The last grains, grass and pump light have separate lifetimes.
     if (dt > 0 && !script && !mesh.visible && !this.pieces.visible && flow.breeze < 0.4 && !this.lamp.visible && !this.jets.visible) { this.stop(); return; }
@@ -373,33 +384,45 @@ export class LandingWash {
     u.uLamp.value.set(1, 0.92, 0.8, light.lamp * 54); u.uGlow.value.set(0.35, 0.62, 1, (34 - 22 * this.day) * this.thrust * this.thrust);
   }
 
-  // The four jets and their light: thrust 0..1.6, `ground` metres below the nozzles.
-  #stream(ship, thrust, ground, time, air, inFront, layer = this.shipLayer) {
-    const on = inFront && thrust > 0.02;
+  // The shutters open first; what is left of the thrust dies away with the pumps.
+  // The metal takes a few seconds to come to heat, and far longer to go dark.
+  #throttle(dt, lift, ship) {
+    this.thrust += (lift * smoothstep(0.55, 1, ship.liftOpen ?? 1) - this.thrust) * Math.min(1, dt * 7);
+    const heat = Math.min(1, this.thrust * 1.05);
+    this.metal += (heat - this.metal) * (1 - Math.exp(-dt * (heat > this.metal ? 0.8 : 0.24)));
+  }
+
+  /** Whether the jets still have to be worked out: burning, or cooling in the open. */
+  get lit() { return this.thrust > 0.02 || this.metal > 0.3; }
+
+  // The jets and their light, `ground` metres above what is under them.
+  #stream(ship, ground, time, air, seen, layer) {
+    const { thrust } = this, on = seen && this.lit && (ship.liftOpen ?? 1) > 0.5;
     this.jets.visible = on;
-    this.burn = on ? thrust : 0;
+    this.burn = on && thrust > 0.02 ? thrust : 0;
     this.day = 1 - clamp(ship.approachLight ?? 0, 0, 1);
     const near = 1 - smoothstep(3, 11, ground);
-    this.lamp.intensity = thrust * near * (16 - 11 * this.day) * this.glow;
+    this.lamp.intensity = thrust * near * (13 - 10 * this.day) * this.glow;
     this.lamp.visible = this.lamp.intensity > 0.05;
-    if (this.lamp.visible) this.lamp.position.set(0, -1.6 - Math.min(1.1, Math.max(0, ground - 0.8)), 0.6)
+    // (well under the hull: it is the ground that is lit, and the belly only by what comes back)
+    if (this.lamp.visible) this.lamp.position.set(0, -this.drop - 0.05 - clamp(ground * 0.7, 0, 3.2), 0.6)
       .applyQuaternion(ship.group.quaternion).add(ship.group.position);
     if (!on) return;
     this.jets.layers.set(layer); this.jets.position.copy(ship.group.position); this.jets.quaternion.copy(ship.group.quaternion); this.jets.updateMatrixWorld(true);
     const u = this.jets.material.uniforms;
-    // a slow flutter, so a steady hover is not a still picture
-    u.uJet.value.set(thrust, 3.4 + 3.8 * thrust, time % 628.3, air);
-    u.uGnd.value.set(Math.max(0.3, ground), this.day, 0, 0);
-    u.uLit.value.set(...this.lit, 0);
+    const long = (1.5 + 2.3 * Math.min(1.3, thrust)) * (air ? 1 : 0.8);
+    u.uJet.value.set(thrust, long, time % 628.3, air);
+    u.uGnd.value.set(Math.max(0.2, ground), this.day, this.metal, 0);
+    this.jetRoom.minY = Math.min(...this.nozzles.map((at) => at[1])) - long - 0.3;
   }
 
-  /** Jets with nothing to stir up, as over a station deck. */
-  drive(dt, ship, lift, height, air, inFront) {
+  /** Jets with nothing to stir up: over a station deck, or high above the ground. */
+  drive(dt, ship, lift, height, air, layer, seen = true) {
     if (!webgpuPort('landing-wash')) return;
     this.#build();
-    this.clock = (this.clock ?? 0) + dt; this.lit = [0.12, 0.13, 0.15];
-    this.hover = (this.hover ?? 0) + (lift * smoothstep(0.55, 1, ship.liftOpen ?? 1) - (this.hover ?? 0)) * Math.min(1, dt * 7);
-    this.#stream(ship, this.hover, height + .71, this.clock, air, true, inFront ? this.shipLayer : 0);
+    this.clock = (this.clock ?? 0) + dt;
+    this.#throttle(dt, lift, ship);
+    this.#stream(ship, height + .71, this.clock, air, seen, layer);
   }
 
   stop() {

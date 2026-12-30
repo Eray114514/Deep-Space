@@ -1373,7 +1373,8 @@ export function createTakeoffSequence({
     }
     planet.localPositionToWorld(camLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
-    return { k, lift: load, drive: now[DRIVE], height: now[Y], airborne: !track || t > track.touchdown, inWorld: Boolean(track) && now[Y] < 3, worldShare: track ? 1 - smootherstep01((now[Y] - 3) / 8) : 0, shipLocal, shipWorld };
+    // (out of a hover she is on her jets already, and flies off them)
+    return { k, lift: wasHover ? 1 : load, drive: now[DRIVE], height: ship.hoverMode === 'high' ? 1e3 : now[Y] + (wasHover ? 2.4 : 0), airborne: !track || t > track.touchdown, inWorld: Boolean(track) && now[Y] < 3, worldShare: track ? 1 - smootherstep01((now[Y] - 3) / 8) : 0, shipLocal, shipWorld };
   }
 
   function finish() {
