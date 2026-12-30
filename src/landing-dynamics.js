@@ -96,12 +96,69 @@ export function stoppingDistance(speed) {
   return speed < 4 ? 0 : speed * REACT + brakingTable(speed, peakFor(speed)).at(-2);
 }
 
+// A landing out of flight brakes harder the faster it comes in, and still only half as hard as
+// the pilot's own brake (flight-drive.js). The push builds up over ONSET seconds.
+const landingPeak = (v) => (0.9 + v / 115) * G0, ONSET = 0.7;
+const easy = (v, peak) => { const soft = 1.6 * v; return peak * soft / Math.pow(peak ** 4 + soft ** 4, 0.25); };
+function brakeRun(speed, peak) {
+  const far = [0], fast = [speed];
+  for (let v = speed, s = 0, i = 1; v > 0.02 && i < 40 / STEP; i++) {
+    v = Math.max(0, v - easy(v, peak) * smoother(i * STEP / ONSET) * STEP); s += v * STEP;
+    far.push(s); fast.push(v);
+  }
+  return { far, fast, peak, length: far.at(-1) };
+}
+/** Metres a ship at `speed` flies on before it stands, braking for a landing; `hard` times as hard. */
+export const landingRun = (speed, hard = 1) => (speed > 0.02 ? brakeRun(speed, landingPeak(speed) * hard).length : 0);
+/** How much harder than usual it may brake for a place that is a little near. */
+export const HARDEST = 1.4;
+// What moves it over to a place beside its way (m/s2).
+const SHIFT = 2.6;
+
+/**
+ * The way over the ground to the pad at the origin, known before it is flown: straight on along
+ * the velocity it has, slowing all the time, so that it stands abreast of the pad, and over to it
+ * meanwhile. It never runs past and comes back. Only for a pad that lies behind where it can stop
+ * it comes to a stand first (`stands`, seconds) and then goes there.
+ * Returns at(t, out) => [x, z, vx, vz, ax, az].
+ */
+function wayTo(x, z, vx, vz) {
+  const speed = Math.hypot(vx, vz), ex = speed > 0.02 ? vx / speed : 0, ez = speed > 0.02 ? vz / speed : 0, ahead = -(x * ex + z * ez);
+  const usual = landingPeak(speed);
+  let run = brakeRun(speed, usual);
+  if (speed > 0.02 && Math.abs(run.length - ahead) > 0.01) {
+    let soft = 0.6, hard = HARDEST;
+    for (let i = 0; i < 14; i++) { const k = (soft + hard) / 2; run = brakeRun(speed, usual * k); if (run.length > ahead) soft = k; else hard = k; }
+  }
+  const { far, fast, length } = run, cx = -x - ex * length, cz = -z - ez * length, over = Math.hypot(cx, cz);
+  const stands = -(cx * ex + cz * ez) > 3 ? fast.findIndex((v) => v < 1.5) * STEP : 0, takes = Math.max(1.6, Math.sqrt(5.77 * over / SHIFT));
+  const at = (t, out) => {
+    const s = clamp(t / STEP, 0, far.length - 1), i = Math.min(far.length - 2, Math.floor(s)), f = s - i;
+    const gone = far.length > 1 ? mix(far[i], far[i + 1], f) : 0, v = far.length > 1 ? mix(fast[i], fast[i + 1], f) : 0, slow = far.length > 1 && s < far.length - 1 ? (fast[i + 1] - fast[i]) / STEP : 0;
+    const k = clamp((t - stands) / takes, 0, 1), p = smoother(k), dp = 30 * (k * (1 - k)) ** 2 / takes, ddp = 60 * k * (1 - k) * (1 - 2 * k) / takes ** 2;
+    out[0] = x + ex * gone + cx * p; out[1] = z + ez * gone + cz * p;
+    out[2] = ex * v + cx * dp; out[3] = ez * v + cz * dp;
+    out[4] = ex * slow + cx * ddp; out[5] = ez * slow + cz * ddp;
+    return out;
+  };
+  return { at, stands, peak: run.peak };
+}
+
 // Slow wander of the attitude: a hull on lift jets is never quite still.
 function wander(t, seed) {
   const a = seed * 6.2831853;
   return [
     0.55 * Math.sin(1.32 * t + a) + 0.30 * Math.sin(2.23 * t + 2.1 * a) + 0.12 * Math.sin(3.61 * t + 3.7 * a),
     0.62 * Math.sin(1.13 * t + 1.7 * a) + 0.34 * Math.sin(1.97 * t + 0.6 * a) + 0.12 * Math.sin(3.17 * t + 4.3 * a),
+  ];
+}
+
+// Where that leaves the hull, metres to starboard and aft: the same swings, twice integrated.
+function sway(t, seed) {
+  const a = seed * 6.2831853, k = -0.7 * TILT * DEG;
+  return [
+    -k * (0.62 / 1.13 ** 2 * Math.sin(1.13 * t + 1.7 * a) + 0.34 / 1.97 ** 2 * Math.sin(1.97 * t + 0.6 * a)),
+    k * (0.55 / 1.32 ** 2 * Math.sin(1.32 * t + a) + 0.30 / 2.23 ** 2 * Math.sin(2.23 * t + 2.1 * a)),
   ];
 }
 
@@ -120,14 +177,16 @@ export function sampleTrack(track, t, out = new Float32Array(STRIDE)) {
 
 /**
  * Play a track faster than it was flown: from its own pace at the start, where
- * it takes over a moving ship, up to `rate`, and gently again at the ground.
+ * it takes over a moving ship, up to `rate`, and gently again at the ground. With `still`
+ * only what is slower than about that many metres per second over the ground is hurried:
+ * a ship told to land must not seem to dash off first.
  * Returns { duration, touchdown, at(wall seconds) => track seconds }.
  */
-export function paceTrack(track, rate = 1, { easeIn = 1.2, last = 1 } = {}) {
+export function paceTrack(track, rate = 1, { easeIn = 1.2, last = 1, still = 0 } = {}) {
   const dt = 1 / 60, n = Math.ceil(track.duration / dt) + 1, clock = new Float32Array(n);
   const td = track.touchdown || track.duration;
   for (let i = 1; i < n; i++) {
-    const t = (i - 0.5) * dt, r = mix(mix(1, rate, easeIn > 0 ? smooth(0, easeIn, t) : 1), last, smooth(td - 2.4, td - 0.6, t));
+    const t = (i - 0.5) * dt, r = mix(mix(1, still ? 1 + (rate - 1) / (1 + (overGround(track, t) / still) ** 2) : rate, easeIn > 0 ? smooth(0, easeIn, t) : 1), last, smooth(td - 2.4, td - 0.6, t));
     clock[i] = clock[i - 1] + dt / r;
   }
   const at = (wall) => {
@@ -140,6 +199,8 @@ export function paceTrack(track, rate = 1, { easeIn = 1.2, last = 1 } = {}) {
   return { duration: wallOf(track.duration), touchdown: wallOf(td), at, wallOf };
 }
 
+const overGround = (track, t) => Math.hypot(trackVelocity(track, t, seenSpeed)[0], seenSpeed[2]), seenSpeed = [0, 0, 0];
+
 /** Velocity of the hull at `t`, metres per second, into `out` as [x, y, z]. */
 export function trackVelocity(track, t, out = [0, 0, 0]) {
   const i = clamp(Math.round(t / STEP), 1, track.count - 2) * STRIDE, d = track.data;
@@ -150,7 +211,9 @@ export function trackVelocity(track, t, out = [0, 0, 0]) {
 /**
  * Braking, hover, descent and touchdown.
  *
- * `start` carries position, velocity and attitude in the pad frame. `slope` is
+ * `start` carries position, velocity and attitude in the pad frame. The attitude is only
+ * levelled: a pilot who hangs there nose down to see the place is not thrown forward by it.
+ * `slope` is
  * the pad's own tilt [pitch, roll]. Afloat, the struts give way to the water
  * the hull displaces; with `hover` it stops in the air at the pad. `over` is
  * what it keeps above on the way, the crowns: a height, or one for each distance
@@ -163,15 +226,9 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   const g = clamp(gravity, 1.3, 24), dt = STEP, samples = [];
   let { x, y, z, vx = 0, vy = 0, vz = 0, yaw = 0, pitch = 0, roll = 0 } = start;
   const v0 = Math.hypot(vx, vz), r0 = Math.hypot(x, z);
-  // The pad may lie nearer than a gentle stop would take. Then brake harder,
-  // up to what the frame is built for; past that the drive has already cut in.
-  let peak = peakFor(v0), far = brakingTable(Math.max(v0 * 1.25, 12), peak);
-  const room = Math.max(r0 - v0 * REACT, r0 * 0.35, 4);
-  for (let i = 0; i < 14 && peak < 4.5 * G0 && far[Math.min(far.length - 1, Math.round(v0 / BIN))] > room; i++) {
-    peak *= 1.14; far = brakingTable(Math.max(v0 * 1.25, 12), peak);
-  }
-  const cap = Math.max(speedFor(far, room) * 1.3, 6);
-  if (v0 > cap) { vx *= cap / v0; vz *= cap / v0; }
+  // Down the curve it is steered all the way. Out of flight the way over the ground is laid down first.
+  const way = curve ? null : wayTo(x, z, vx, vz), spot = [0, 0, 0, 0, 0, 0], peak = way ? way.peak : peakFor(v0);
+  const far = way ? null : brakingTable(Math.max(v0 * 1.25, 12), peak);
   // Nor does it fall faster than the lift can still catch: the legs are springs, and
   // a hull driven into them is thrown back into the sky.
   if (!hover) vy = Math.max(vy, -0.6 - Math.sqrt(2 * 0.6 * G0 * Math.max(0, y - 2.4)));
@@ -183,6 +240,11 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   const shelf = Math.max(clamp(y + 0.5, 4, 8), y * 0.85), overWood = Math.max(8, y * 0.85), tops = typeof over === 'function' ? over : () => over, drop = curve ? (y - 3) / Math.max(r0, 1) : 0;
   // (out of the crowns there is further to go)
   const gently = hover || tops(24) > 10 ? 0.55 : 0.34;
+  // The attitude the hull is taken over with is shown as it is and levels out: what is left of it
+  // neither pushes nor is hidden by the nozzles.
+  const pitch0 = way ? pitch : 0, roll0 = way ? roll : 0, TAKEN = 2.3, levels = clamp(1.4 + Math.max(Math.abs(pitch0), Math.abs(roll0)) / (30 * DEG), 1.8, 3.8), yaw0 = yaw;
+  if (way) pitch = roll = 0;
+  let gone = 0, go = 1;
   let wx = 0, wy = 0, wz = 0, lift = 1, lean = 0, touch = -1, settled = 0, held = 0, gx0 = 0, gz0 = 0, cp = pitch, cr = roll;
   // Springs in units of the hull's own mass. A heavier world stiffens them so
   // that the legs never bottom out standing still.
@@ -195,24 +257,28 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   // under its shoes: it has to come over the pad before it can stand on it.
   let clear = afloat || hover || y > CLEAR;
   // Uphill legs meet the ground first: the hull hangs back towards level.
-  // In flight a player close over the ground may hold the nose down without being driven along by
-  // it. The attitude the hull is taken over with is only levelled: it is shown as it is, and what
-  // is left of it neither pushes nor is hidden by the nozzles.
-  const skims = hover ? 0 : smooth(16, 5, y), pitch0 = pitch, roll0 = roll, TAKEN = 2.3;
   const flare = hover ? 0 : 3.2 * DEG + clamp(-0.25 * slope[0], -2 * DEG, 2 * DEG), hang = clamp(-0.25 * slope[1], -2.2 * DEG, 2.2 * DEG);
 
   for (let n = 0; n < 60 / dt; n++) {
-    const t = n * dt, speed = Math.hypot(vx, vz), down = touch >= 0 && !hover;
+    const t = n * dt, down = touch >= 0 && !hover, x0 = x, z0 = z;
+    if (way && !down) {
+      [x, z, vx, vz] = way.at(gone, spot); vx *= go; vz *= go;
+      const still = (1 - smooth(12, 45, Math.hypot(vx, vz))) * smoother(t / 3), [sx, sz] = sway(t, seed), c = Math.cos(yaw), s = Math.sin(yaw);
+      x += (c * sx + s * sz) * still; z += (c * sz - s * sx) * still;
+    }
+    const speed = Math.hypot(vx, vz);
     // The attitude lags the stick, so the pilot flies the hull as it will be
     // once the tilt now building has done its work.
     const jp0 = TILT * wx, jr0 = -TILT * wz, C = Math.cos(yaw), N = Math.sin(yaw);   // how fast the push itself changes
     const jx = C * jr0 + N * jp0, jz = -N * jr0 + C * jp0;
-    const qx = x + LEAD * (vx + LEAD * (gx0 / 2 + LEAD * jx / 6)), qz = z + LEAD * (vz + LEAD * (gz0 / 2 + LEAD * jz / 6));
+    if (way) way.at(gone + go * LEAD, spot);
+    const qx = way ? spot[0] : x + LEAD * (vx + LEAD * (gx0 / 2 + LEAD * jx / 6)), qz = way ? spot[1] : z + LEAD * (vz + LEAD * (gz0 / 2 + LEAD * jz / 6));
     const ux = vx + LEAD * (gx0 + LEAD * jx / 2), uz = vz + LEAD * (gz0 + LEAD * jz / 2), r = Math.hypot(qx, qz);
     // Close to the ground the nozzles turn and the hull need not: what is seen of
     // a tilt shrinks, what it does stays. On the ground the hull is what it is.
     const low = smooth(8, 2.5, y), trimP = flare * low, trimR = hang * low, taken = smoother(t / TAKEN), swivel = down ? 1 : 1 + 1.8 * smooth(14, 3.5, y) * (hover ? 1 : taken);
-    const nose = trimP + (pitch - trimP) / swivel, bank = trimR + (roll - trimR) / swivel;
+    const held0 = touch >= 0 ? 0 : 1 - smoother(t / levels);
+    const nose = trimP + (pitch - trimP) / swivel + pitch0 * held0, bank = trimR + (roll - trimR) / swivel + roll0 * held0;
     samples.push(x, y, z, yaw, nose, bank, lean, strut[0], strut[1], strut[2], Math.max(0, lift), 0);
     if (touch >= 0 && t - touch >= settle) break;
     if (hover && touch < 0 && t > 1 && Math.abs(y) < 0.25 && Math.abs(vy) < 0.5 && r < 0.6 && speed < 0.6) touch = t;
@@ -220,22 +286,30 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     // Horizontal: the speed that can still be taken off in the distance left.
     // (from below it stays out by the edge of the pad until it is high enough)
     clear ||= y > CLEAR;
-    const away = clear ? r : Math.max(0, r - 14 * (1 - smooth(-2, CLEAR, y)));
-    const want = speedFor(far, away) * (away < 1 ? Math.sqrt(away) : 1), slow = braking(want, peak);
-    const ex = r > 1e-4 ? -qx / r : 0, ez = r > 1e-4 ? -qz / r : 0, closing = ux * ex + uz * ez;
-    const ff = -slow * clamp(closing / Math.max(want, 0.5), 0, 1.2);
-    let ax = 1.25 * (want * ex - ux) + ff * ex, az = 1.25 * (want * ez - uz) + ff * ez;
-    const most = Math.max(firm(speed, peak) * 1.15, 0.3 * G0), a = Math.hypot(ax, az);
-    if (a > most) { ax *= most / a; az *= most / a; }
-
-    // The nose looks where the hull is going until it is slow enough to turn.
-    const along = curve ? smooth(16, 46, speed) * smooth(20, 110, r) : smooth(9, 26, speed) * smooth(14, 60, r);
-    const course = speed > 2 ? Math.atan2(-vx, -vz) : 0;
-    const turn = along > 0 ? wrap(course) * along : 0;
+    const away = clear ? r : Math.max(0, r - 14 * (1 - smooth(-2, CLEAR, way ? y + LEAD * Math.max(0, vy) : y)));
+    let ax, az, slow, turn;
+    if (way) {
+      ax = spot[4] * go * go; az = spot[5] * go * go; slow = Math.hypot(ax, az);
+      const pass = clear || t > 20 ? 1 : smooth(0, 14, away);
+      go += clamp(pass - go, -9 / Math.max(speed, 7.5) * dt, 0.8 * dt); gone += go * dt;
+      // The heading stays the pilot's. What the pad asks for is turned on the way down.
+      turn = t < way.stands ? yaw0 : 0;
+    } else {
+      const want = speedFor(far, away) * (away < 1 ? Math.sqrt(away) : 1);
+      slow = braking(want, peak);
+      const ex = r > 1e-4 ? -qx / r : 0, ez = r > 1e-4 ? -qz / r : 0, closing = ux * ex + uz * ez;
+      const ff = -slow * clamp(closing / Math.max(want, 0.5), 0, 1.2);
+      ax = 1.25 * (want * ex - ux) + ff * ex; az = 1.25 * (want * ez - uz) + ff * ez;
+      const most = Math.max(firm(speed, peak) * 1.15, 0.3 * G0), a = Math.hypot(ax, az);
+      if (a > most) { ax *= most / a; az *= most / a; }
+      // The nose looks where the hull is going until it is slow enough to turn.
+      const along = smooth(16, 46, speed) * smooth(20, 110, r), course = speed > 2 ? Math.atan2(-vx, -vz) : 0;
+      turn = along > 0 ? wrap(course) * along : 0;
+    }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     // World to hull axes, then the tilt that would push that way.
     const bx = c * ax - s * az, bz = s * ax + c * az, w = wander(t, seed);
-    const still = (1 - smooth(12, 45, speed)) * (1.35 - 0.6 * smooth(4.5, 1.5, y)), tilt = Math.max(TILT, firm(speed, peak) * 1.08 / TILT_MAX); // past fourteen degrees reverse thrust does the rest
+    const still = (1 - smooth(12, 45, speed)) * (1.35 - 0.6 * smooth(4.5, 1.5, y)), tilt = Math.max(TILT, (way ? peak : firm(speed, peak)) * 1.08 / TILT_MAX); // past fourteen degrees reverse thrust does the rest
     const fade = down ? Math.exp(-(t - touch) * 3) : 1;
     const wantP = Math.atan(bz / tilt) + trimP + w[0] * DEG * still, wantR = -Math.atan(bx / tilt) + trimR + w[1] * DEG * still;
     // Nobody slams forty metres of ship about: the stick moves at a rate too.
@@ -262,7 +336,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
         my += f; mp -= f * (gz - CG_Z) / PITCH_R2; mr += f * gx / ROLL_R2;
       }
     }
-    if (load > 0 && touch < 0) { touch = t; pitch = nose; roll = bank; wx /= swivel; wz /= swivel; }
+    if (load > 0 && touch < 0) { if (way) { vx = (x - x0) / dt; vz = (z - z0) / dt; } touch = t; pitch = nose; roll = bank; wx /= swivel; wz /= swivel; }
 
     // Lift: hold the sink rate for this height, keep above the glide until over
     // the pad, and let go of the weight once the ground has it.
@@ -305,13 +379,12 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     // The contact point of a skidding shoe holds; until then the tilt drives.
     if (down) {
       const grip = Math.exp(-dt * (afloat ? 1.2 : 9)); vx *= grip; vz *= grip;
-    } else {
-      const own = skims * (1 - taken);
-      const gp = tilt * Math.tan(clamp(pitch - trimP - own * (pitch0 - trimP), -0.6, 0.6)), gr = -tilt * Math.tan(clamp(roll - trimR - own * (roll0 - trimR), -0.6, 0.6));
+    } else if (!way) {
+      const gp = tilt * Math.tan(clamp(pitch - trimP, -0.6, 0.6)), gr = -tilt * Math.tan(clamp(roll - trimR, -0.6, 0.6));
       gx0 = c * gr + s * gp; gz0 = -s * gr + c * gp;
       vx += gx0 * dt; vz += gz0 * dt;
     }
-    x += vx * dt; z += vz * dt;
+    if (down || !way) { x += vx * dt; z += vz * dt; }
 
     // Attitude: a big hull answers slowly and swings a touch past.
     const W = 2.25, D = 0.70, hold = down ? fade * clamp(lift, 0, 1) : 1;
@@ -326,7 +399,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     wy = clamp(wy, -spin, spin); yaw += wy * dt;
     lean = smooth(16, 3.2, y) * smooth(9, 2, r); if (down) lean = 1;
     // Nothing may hold a manoeuvre up for ever.
-    if (!down && t > 42) { x *= 0.98; z *= 0.98; }
+    if (!down && !way && t > 42) { x *= 0.98; z *= 0.98; }
     if (!Number.isFinite(y + x + z + pitch + roll)) break;
     settled = y;
   }

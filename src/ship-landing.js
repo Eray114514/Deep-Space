@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './ship-view.js';
 import {
   X, Y, Z, YAW, PITCH, ROLL, LEAN, STRUT, LIFT, DRIVE, STRIDE, STEP,
-  flyDescent, flyLiftoff, flyAway, clearGround, calmTrack, noseDownAt, stiffenLegs, paceTrack, sampleTrack, stoppingDistance,
+  flyDescent, flyLiftoff, flyAway, clearGround, calmTrack, noseDownAt, stiffenLegs, paceTrack, sampleTrack, stoppingDistance, landingRun, HARDEST,
 } from './landing-dynamics.js';
 import { LandingCamera, canopyOf, chooseObserver, handheld, hiddenShare, isWood } from './landing-camera.js';
 import { galeAt, laidFlat, takes, wayOver } from './landing-clearing.js';
@@ -238,10 +238,17 @@ function wetFeet(planet, { padLocal, parkedLocalQuat }) {
 }
 const FEET = [...GEAR_PADS, [0, 19.6]];
 
+// Metres out from where the ship comes to a stand, and how many places on each ring.
+const RINGS = [[0, 1], [4, 8], [8, 8], [13, 12], [20, 12], [27, 12], [34, 12], [44, 14], [54, 16]];
+// Out to here a place that is better than the first one found is worth the way.
+const NEAR = 8;
+
 /**
- * Search ahead of (and around) the ship for a valid tripod landing pad.
- * When terrain is too steep or rugged (`> 15.5°` or rocky), returns
- * `landable: false` so the flight computer offers Hover + Skydive instead!
+ * A place to stand where the ship comes to a stop by itself: right under it when it hangs in the
+ * air. If that will not do, one a few metres off, then farther on along its way; only if there is
+ * none ahead at all, one it has flown over (`behind`). When terrain is too steep or rugged
+ * (`> 15.5°` or rocky), returns `landable: false` so the flight computer offers Hover + Skydive
+ * instead!
  */
 export function findLandingSite(...asked) {
   const search = searchLandingSite(...asked);
@@ -256,77 +263,91 @@ export function* searchLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   clearPad,
   // Planet-local. A moving ship lands where it can stop, not under itself.
   velocity = null,
+  // (centre, radius) => standing trees: between two places close by it takes the clearer one.
+  trees = null,
   // (dir, fwd) => a float pad on open water (ship-float.js) or null. Tried
   // wherever the tripod finds no ground, so one search covers shore and sea.
   floatPad = null,
 }) {
   const startR = shipStartLocal.length();
   const startDir = shipStartLocal.clone().multiplyScalar(1 / Math.max(startR, 1));
-  const startGround = planet.surfaceRadius(startDir);
-  const startAlt = Math.max(0, startR - startGround);
 
   const forwardH = new THREE.Vector3(0, 0, -1).applyQuaternion(shipStartLocalQuat);
   forwardH.addScaledVector(startDir, -forwardH.dot(startDir));
   if (forwardH.lengthSq() < 1e-4) tangentBasis(startDir, forwardH, _v1);
   else forwardH.normalize();
 
-  let leadMeters = clamp(startAlt * 0.16, 4, 20);
-  const heading = forwardH.clone();
+  const way = forwardH.clone();
+  let speed = 0;
   if (velocity) {
-    const drift = velocity.clone().addScaledVector(startDir, -velocity.dot(startDir)), speed = drift.length();
-    if (speed > 4) {
-      heading.lerp(drift.multiplyScalar(1 / speed), smoothstep(speed, 4, 16)).normalize();
-      leadMeters = Math.max(leadMeters, Math.min(stoppingDistance(speed), 1600));
-    }
+    const drift = velocity.clone().addScaledVector(startDir, -velocity.dot(startDir));
+    speed = drift.length();
+    if (speed > 0.5) way.copy(drift).multiplyScalar(1 / speed); else speed = 0;
   }
-  const aimDir = startDir.clone().addScaledVector(heading, leadMeters / planet.R).normalize();
-  const e1 = new THREE.Vector3();
-  const e2 = new THREE.Vector3();
-  tangentBasis(aimDir, e1, e2);
+  const run = landingRun(speed), least = landingRun(speed, HARDEST);
+  const aimDir = startDir.clone().addScaledVector(way, run / planet.R).normalize();
+  const aside = new THREE.Vector3().crossVectors(way, startDir).normalize();
 
   const cand = new THREE.Vector3();
-  const candFwd = new THREE.Vector3();
+  const candFwd = new THREE.Vector3(), _back = new THREE.Vector3();
   const maxSlopeRad = allowSubmerged ? (24 * Math.PI) / 180 : MAX_LANDING_SLOPE_RAD;
+  // (on = metres past where it stops, along its way)
+  const spot = (on, off) => cand.copy(startDir).addScaledVector(way, (run + on) / planet.R).addScaledVector(aside, off / planet.R).normalize();
+  const wood = trees?.(aimDir.clone().multiplyScalar(planet.surfaceRadius(aimDir)), 60) || [];
+  // Over a river: its banks, if they are not too far off.
+  const bank = allowSubmerged ? 1e3 : toRiver(planet, aimDir), dry = bank < 45;
 
   let best = null;
   let bestScore = Infinity;
-
-  // Over a river: its banks, if they are not too far off.
-  const rings = [0, 12, 22, 32], bank = allowSubmerged ? 1e3 : toRiver(planet, aimDir), dry = bank < 45;
-  if (bank < 0 && bank > -300) rings.push(28 - bank, 46 - bank);
-  for (const rad of rings) {
-    const samples = rad === 0 ? 1 : 12;
-    for (let k = 0; k < samples; k++) {
-      const a = (k / samples) * Math.PI * 2;
-      cand.copy(aimDir)
-        .addScaledVector(e1, (Math.cos(a) * rad) / planet.R)
-        .addScaledVector(e2, (Math.sin(a) * rad) / planet.R)
-        .normalize();
-      if (dry && toRiver(planet, cand) < 7) continue;
-
-      for (const yawOffset of [0, 0.38, -0.38]) {
-        candFwd.copy(forwardH).addScaledVector(cand, -forwardH.dot(cand));
-        if (candFwd.lengthSq() < 1e-4) tangentBasis(cand, candFwd, _v1);
-        else candFwd.normalize();
-        if (yawOffset !== 0) {
-          candFwd.applyQuaternion(_q2.setFromAxisAngle(cand, yawOffset)).normalize();
-        }
-        const evalRes = evaluateTripodPad(planet, cand, candFwd, {
-          horizonQuat,
-          allowSubmerged,
-          maxSlopeRad,
-        }) || (yawOffset === 0 && floatPad ? floatPad(cand, candFwd) : null);
-        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal, evalRes.parkedLocalQuat))) { yield; continue; }
+  /** Tries the place in `cand`, `far` metres out of the way, under the headings `turns`. */
+  function* attempt(far, heading, turns, river) {
+    if (river && toRiver(planet, cand) < 7) return;
+    for (const yawOffset of turns) {
+      candFwd.copy(heading).addScaledVector(cand, -heading.dot(cand));
+      if (candFwd.lengthSq() < 1e-4) tangentBasis(cand, candFwd, _v1);
+      else candFwd.normalize();
+      if (yawOffset !== 0) {
+        candFwd.applyQuaternion(_q2.setFromAxisAngle(cand, yawOffset)).normalize();
+      }
+      const evalRes = evaluateTripodPad(planet, cand, candFwd, {
+        horizonQuat,
+        allowSubmerged,
+        maxSlopeRad,
+      }) || (yawOffset === 0 && floatPad ? floatPad(cand, candFwd) : null);
+      if (evalRes && !(clearPad && !clearPad(evalRes.padLocal, evalRes.parkedLocalQuat))) {
+        const felled = wood.length && !evalRes.afloat ? treesUnder(wood, evalRes.padLocal, evalRes.parkedLocalQuat) : 0;
         const score = evalRes.slopeDeg * 0.14
-          + rad * 0.055
+          + far * 0.055
           + Math.abs(yawOffset) * 0.35
           + evalRes.rampDelta * 0.45
-          + evalRes.bumpLift * 1.8;
-        if (score < bestScore && !(dry && !evalRes.afloat && wetFeet(planet, evalRes))) { bestScore = score; best = evalRes; }
-        yield;
+          + evalRes.bumpLift * 1.8
+          + 1.5 * (1 - Math.exp(-felled / 3));
+        if (score < bestScore && !(river && !evalRes.afloat && wetFeet(planet, evalRes))) { bestScore = score; best = evalRes; best.open = !felled; }
       }
+      yield;
     }
-    if (best && (bestScore < 2.2 || rad > 32)) break;
+  }
+
+  const rings = [...RINGS];
+  if (bank < 0 && bank > -300) rings.push([28 - bank, 12], [46 - bank, 12]);
+  for (const [rad, samples] of rings) {
+    for (let k = 0; k < samples; k++) {
+      const a = (k / samples) * Math.PI * 2, on = Math.cos(a) * rad;
+      // What it could only reach by braking harder still, it would fly over and come back to.
+      if (speed && run + on < least) continue;
+      spot(on, Math.sin(a) * rad);
+      yield* attempt(rad, forwardH, [0, 0.38, -0.38], dry);
+    }
+    if (best && (rad >= NEAR || (bestScore < 2.2 && best.open))) break;
+  }
+  if (!best && speed > 8) {
+    const most = 40 + Math.min(run * 0.7, 260);
+    for (let on = 44; on < most && !best; on += 17) for (const off of [0, 16, -16, 32, -32]) { spot(on, off); yield* attempt(on, forwardH, [0], true); }
+    for (let on = least - run - 12; on > -run - 40 && !best; on -= 17) for (const off of [0, 18, -18]) {
+      spot(on, off);
+      yield* attempt(-on, _back.copy(cand).sub(aimDir).normalize(), [0], true);
+      if (best) best.behind = true;
+    }
   }
 
   if (best) {
@@ -376,6 +397,8 @@ export const WASH_HEIGHT = 34;
 const HANDOVER = 0.8;
 // How long the camera outside stays where it watched the touchdown from.
 const WATCH = 2.2;
+// Over the ground faster than about this (m/s) nothing is hurried for whoever sits in the seat.
+const STILL = 4;
 // How much of the hull's nodding and rolling is left for the seat.
 const SEATED = 0.3;
 // The legs slide this far either way out of their castings.
@@ -541,7 +564,7 @@ export function createLandingSequence({
   if (wasCockpit) calmTrack(track, SEATED);
   if (!allowSubmerged) clearGround(track, frame.about, LOW_POINTS);
   if (!afloat && !allowSubmerged) stiffenLegs(track, frame.floor, HULL_POINTS);
-  const pace = paceTrack(track, wasCockpit ? 2.6 : 1, { last: wasCockpit ? 1.6 : 1 });
+  const pace = paceTrack(track, wasCockpit ? 2.6 : 1, { last: wasCockpit ? 1.6 : 1, still: STILL });
   const noseAt = noseDownAt(track), standing = pace.wallOf(afloat ? track.touchdown + 0.9 : noseAt);
   const duration = Math.min(pace.duration, standing + HANDOVER);
 
@@ -708,9 +731,9 @@ export function createHoverEntrySequence({
   fwdH.addScaledVector(startDir, -fwdH.dot(startDir));
   if (fwdH.lengthSq() < 1e-4) tangentBasis(startDir, fwdH, _v1);
   else fwdH.normalize();
-  if (speed < 6) drift.copy(fwdH); else drift.multiplyScalar(1 / speed);
+  if (speed < 0.5) drift.copy(fwdH); else drift.multiplyScalar(1 / speed);
 
-  const ahead = Math.max(10, Math.min(stoppingDistance(speed), 1600));
+  const ahead = landingRun(speed);
   const hoverDir = startDir.clone().addScaledVector(drift, ahead / startR).normalize();
   const targetR = Math.max(startR, surfaceBelow(planet, hoverDir) + minClearance);
   const hoverLocal = site ? site.padLocal.clone() : hoverDir.clone().multiplyScalar(targetR);
@@ -726,7 +749,7 @@ export function createHoverEntrySequence({
   });
   if (wasCockpit) calmTrack(track, SEATED);
   if (site) clearGround(track, frame.about, LOW_POINTS); else clearGround(track, frame.about, LOW_POINTS.slice(0, 4), 12);
-  const pace = paceTrack(track, wasCockpit ? 2.1 : 1.8, { last: 1.6 });
+  const pace = paceTrack(track, wasCockpit ? 2.1 : 1.8, { last: 1.6, still: STILL });
 
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
   const eyeLocalQ = new THREE.Quaternion();
@@ -812,10 +835,12 @@ export function findDropSite(planet, ship, nav, { horizonQuat, rampTipAt, trees 
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat); fwd.addScaledVector(up, -fwd.dot(up));
   if (fwd.lengthSq() < 1e-4) tangentBasis(up, fwd, _v1); else fwd.normalize();
   vel.addScaledVector(up, -vel.dot(up));
-  const speed = vel.length(), run = Math.max(10, Math.min(stoppingDistance(speed), 1600));
-  const stop = up.clone().addScaledVector(speed < 6 ? fwd : vel.multiplyScalar(1 / speed), run / planet.R).normalize();
+  const speed = vel.length(), run = landingRun(speed), least = landingRun(speed, HARDEST);
+  const stop = up.clone().addScaledVector(speed < 0.5 ? fwd : vel.multiplyScalar(1 / speed), run / planet.R).normalize();
   const at = stop.clone().multiplyScalar(surfaceBelow(planet, stop)), frame = padFrame(planet, at, horizonQuat(stop, fwd, new THREE.Quaternion()));
   const swing = 0.88, tip = rampTipAt(swing), wood = trees?.(at, 110) || [], found = [];
+  // What it cannot stop at any more it would have to come back to.
+  const wx = speed < 0.5 ? 0 : vel.dot(frame.right), wz = speed < 0.5 ? 0 : vel.dot(frame.aft), missed = (x, z) => { const short = least - run - x * wx - z * wz; return speed > 2 && short > 0 ? 3 + 0.06 * short : 0; };
   const over = (points, floor, x, z, s, c) => {
     let y = -Infinity;
     for (const [px, py, pz] of points) y = Math.max(y, floor(x + c * px + s * pz, z - s * px + c * pz) - py);
@@ -829,7 +854,7 @@ export function findDropSite(planet, ship, nav, { horizonQuat, rampTipAt, trees 
       if (drop > DROP_MOST) continue;
       // Nobody jumps onto a wall, and the seat need not be swung right round for a hand's breadth.
       const fall = Math.abs(frame.about(tx + s * 2, tz + c * 2) - frame.about(tx - s * 2, tz - c * 2)) / 4, side = Math.abs(frame.about(tx + c * 2, tz - s * 2) - frame.about(tx - c * 2, tz + s * 2)) / 4;
-      found.push({ x, z, tx, tz, yaw, y, cost: drop * 1.6 + 5 * Math.max(0, Math.hypot(fall, side) - 0.45) + far * 0.035 + (1 - c) * 0.7 });
+      found.push({ x, z, tx, tz, yaw, y, cost: drop * 1.6 + 5 * Math.max(0, Math.hypot(fall, side) - 0.45) + far * 0.035 + (1 - c) * 0.7 + missed(x, z) });
     }
   }
   found.sort((a, b) => a.cost - b.cost);

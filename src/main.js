@@ -4708,6 +4708,8 @@ function evaluateFlightLanding(planet, find = findLandingSite) {
     floatPad: hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
     clearPad: (local, turn) => rockField.clearPad(planet, local) && shipPadFree(planet, local, turn),
+    // (asked in passing it only matters whether there is a place at all)
+    trees: find === findLandingSite ? (centre, radius) => treesNear(planet, centre, radius) : null,
   });
 }
 
