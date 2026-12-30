@@ -321,6 +321,7 @@ fn cascadeTaps(matrix: mat4x4f, params: vec4f, layer: u32, position: vec4f, slop
   let cy = linear * py;
   let det = cx.y * cy.x - cx.x * cy.y;        // of d(uv)/d(screen), v flipped
   let texel = 1.0 / lights.cascadeResolution;
+  let soft = lights.sunSpread > 0.0 && params.y < 0.05 && params.w >= 1.0;
   var plane = vec2f(0.0);                     // d(depth)/d(uv)
   var bias = (min(0.001, params.y * 0.1) + params.y * 0.18) * params.z;
   if (abs(det) > 1e-24) {
@@ -356,19 +357,22 @@ fn cascadeTaps(matrix: mat4x4f, params: vec4f, layer: u32, position: vec4f, slop
       }
       return mix(1.0, clear, params.w);
     }
-    // no steeper than the slope the old bias allowed for, three texels of depth per texel
-    let steepest = 3.0 * params.y * params.z * lights.cascadeResolution;
+    // No steeper than the slope the old bias allowed for, three texels of depth per texel.
+    // Close by, the taps are spread over many texels: with less than its true slope a hillside
+    // the light grazes is hidden from the sun by itself, and shows a stripe to every texel.
+    let one = params.y * params.z * lights.cascadeResolution;
+    let steepest = select(3.0, 16.0, soft) * one;
     let fall = length(plane);
     plane *= min(1.0, steepest / max(fall, 1e-12));
     // where the light all but slides along a face, what that leaves out would stripe it
-    bias += clamp(fall - steepest, 0.0, 5.0 * steepest) * texel * 1.2;
+    bias += clamp(fall - steepest, 0.0, 15.0 * one) * texel * 1.2;
     // a tap's four texels sit up to half a texel from it
     bias += (abs(plane.x) + abs(plane.y)) * texel * 0.75;
   } else {
     bias += params.y * 0.85 * slope * params.z;
   }
   let z = coord.z - bias;
-  if (lights.sunSpread > 0.0 && params.y < 0.05 && params.w >= 1.0) {
+  if (soft) {
     let adrift = any(gShadeDrift != vec3f(0.0));
     let turn = select(PI2 * interleavedGradientNoise(fragCoord + lights.shadowTurn), 0.6, adrift);
     return softShadow(i32(layer), uv, z, plane, params, turn, select(7, 12, adrift));
