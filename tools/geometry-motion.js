@@ -110,7 +110,6 @@ async function install(hours) {
   };
   window.sweepStart = id => {
     NMS.setTime(id === 'bridge' || id === 'shutters' ? 1.51 : id === 'gate' ? 1.55 : hours);
-    if (id === 'arrival') arrival.start();
     if (id === 'lens') port.aperture = 0;
     if (id === 'hull') {
       NMS.teleport(0,.13,{horizon:true,pitch:-.27});
@@ -134,8 +133,7 @@ async function install(hours) {
       const range = id === 'orbit' ? 1.65 - loop : 1;
       from(new Vector3(240000,222000,-239000).multiplyScalar(range),new Vector3(0,-1800,0),-.735);
     } else if (id === 'arrival') {
-      arrival.time = t*5.65;
-      arrival.pose(nav,innerWidth/innerHeight);
+      arrival.pose(nav,innerWidth/innerHeight,t*5.65);
     } else if (id === 'bridge') {
       from(new Vector3(244-100*t,147,69),new Vector3(181-100*t,103,7),-.07,true);
     } else if (id === 'shutters') {

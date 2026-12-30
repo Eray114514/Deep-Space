@@ -112,7 +112,6 @@ function cap(label, wide = false) {
 }
 
 function padContext() {
-  if (pad.context === 'cinematic') return 'cinematic';
   return promptContext;
 }
 
@@ -120,7 +119,6 @@ function padContext() {
 // button does it here.
 function padFor(code) {
   const context = padContext();
-  if (context === 'cinematic') return code === 'Space' || code === 'Enter' ? padGlyph('A') : null;
   if (code === 'Escape') return padGlyph('MENU');
   if (code === 'Enter') return padGlyph('A');
   const bindings = gamePrefs.get().controls.padBindings;

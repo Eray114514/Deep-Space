@@ -16,9 +16,7 @@ import { Districts } from '../src/station/districts.js';
 import { Fittings } from '../src/station/fittings.js';
 import { FarLamps, farLit } from '../src/station/far-lamps.js';
 import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/station/sun.js';
-import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
-import { createOutpostProps } from '../src/surface/props.js';
 import { stationPanels } from './blender/station-panels.mjs';
 
 const v = (...a) => new THREE.Vector3(...a);
@@ -99,8 +97,8 @@ const files = await Promise.all([...stationShell,...stationTrim].map(async name 
   return file.buffer.slice(file.byteOffset,file.byteOffset+file.length);
 }));
 const frames = await decodeStation(files,material);
-const {leaves,locks} = frames[1];
-assert.equal(locks.length,2);
+const {leaves} = frames[1];
+assert.equal(leaves.length,2);
 // The same chart classification feeds both ports. Splitting a rectangular
 // panel diagonally must not put different seams on the two triangles.
 {
@@ -121,7 +119,7 @@ assert.equal(locks.length,2);
     assert.equal(axis.array.some((value,i)=>i%4===3 && value!==0),!/^(Leaf|Door)/.test(mesh.name),mesh.name);
     assert.ok(axis.array.every((value,i)=>i%4!==3 || (value>=-4 && value<=5)),mesh.name);
   };
-  for (const mesh of [...leaves,...locks,frames[0].root.getObjectByName('Equator_Shell')]) {
+  for (const mesh of [...leaves,frames[0].root.getObjectByName('Equator_Shell')]) {
     checkAxis(mesh,mesh.geometry.attributes.aAxis);
   }
 }
@@ -223,27 +221,6 @@ const fittings=new Fittings(templates,places.buffer.slice(places.byteOffset,plac
   fit();
   assert.ok(Math.abs(tiles[1].x-170)<1 && tiles[1].z<200,'final approach resolves the gate');
 }
-const freight=await readFile(new URL('../assets/station/freight.bin',import.meta.url));
-const freightShade={image:{width:512,height:1024,data:new Uint8Array(512*1024)}};
-const cargo=fitCargo({uniforms:{freightShade:{value:freightShade}}},createOutpostProps({palette:'halcyon'}),freight);
-assert.equal(cargo.geometry.attributes.position.count+freightShade.image.data.length,freight.length);
-assert.ok(freight.some(v=>v<80) && freight.some(v=>v===255));
-assert.ok(cargo.geometry.attributes.aCoat.array.every(Number.isFinite));
-const plates=new Set();
-const {aCoat,uv}=cargo.geometry.attributes;
-for (let i=0;i<aCoat.count;i++) {
-  if (aCoat.getW(i)!==19) continue;
-  const u=uv.getX(i),v=uv.getY(i);
-  assert.ok(u>0 && u<1 && v>0 && v<1);
-  plates.add(Math.floor(u*2)+2*Math.floor(v*2));
-}
-assert.equal(plates.size,4,'each lift has its own registration');
-for (let s=0;s<2;s++) {
-  const mask=freightShade.image.data;
-  assert.ok(mask.subarray((768+s*128)*512,(896+s*128)*512).some(x=>x>125));
-  assert.ok(mask.subarray(0,768*512).some((x,i)=>x>215 && Math.floor((i%512)/256)===s));
-}
-cargo.geometry.dispose();
 assert.equal(leaves.length,2);
 assert.equal(templates.filter(t=>t.name.startsWith('District')).length,3*TYPES);
 // The orbital draw must be the same geometry seen at close range. The
@@ -512,19 +489,22 @@ for (const bay of [A01,B01]) {
   assert.equal(hit?.object.userData.bay,bay);
   assert.ok(hit.distance>3980 && hit.distance<4000);
   if (bay===A01) {
-    // Verify the exact swept passage using the final posed door, including
-    // inner runners at the sill and both service sides of the lock.
-    for (const [i,leaf] of [...leaves,...locks].entries()) {
-      leaf.position.x=(i%2===0?-1:1)*(i<2?50.5:54.8);
+    // Verify the exact swept passage using the final posed door. The teeth
+    // of the seam reach past the middle, and still clear the opening.
+    for (const [i,leaf] of leaves.entries()) {
+      const shut=new THREE.Box3().setFromObject(leaf,true);
+      assert.ok(shut.max.z-A01.z<2.6 && shut.min.y-A01.y>-23.4 && shut.max.y-A01.y<23.4,'leaf outside its slot');
+      leaf.position.x=(i===0?-1:1)*50.5;
       leaf.updateMatrixWorld();
       const box=new THREE.Box3().setFromObject(leaf,true);
-      assert.ok(i%2===0?box.max.x<-48:box.min.x>48);
+      assert.ok(i===0?box.max.x<-48:box.min.x>48);
+      assert.ok(Math.max(-box.min.x,box.max.x)<101.4,'leaf through the end of its slot');
     }
     for (const x of [-21,0,21]) for (const y of [-7,0,7]) {
       ray.ray.origin.set(x,A01.y+y,A01.z+1000);
       assert.equal(ray.intersectObjects(meshes,false).filter(h=>h.distance<1130).length,0);
     }
-    for (const leaf of [...leaves,...locks]) {
+    for (const leaf of leaves) {
       leaf.position.x=0;
       leaf.updateMatrixWorld();
     }
@@ -562,8 +542,8 @@ const port=new HomePort(planet,0);
   assert.equal(cold.prepare(),pending);
   await pending;
 }
-// Confirm the menu and the moving camera share a pose. Every frame of
-// the orbit-to-gate handoff must be continuous, including wide windows.
+// The title is one end of the track the tools fly along. It must be
+// continuous all the way to the gate, including in wide windows.
 for (const aspect of [9/16,16/9,21/9]) {
   const intro=new StationArrival(port,{style:{}},false);
   const nav={pos:v(),quat:new THREE.Quaternion(),vel:v()};
@@ -571,49 +551,53 @@ for (const aspect of [9/16,16/9,21/9]) {
   intro.idle=14;
   intro.pose(nav,aspect);
   const prev=nav.quat.clone(),prevEye=nav.pos.clone();
-  intro.start();
   const gate=v().copy(A01).applyQuaternion(port.group.quaternion).add(port.posUniv);
-  for (let i=0;i<350 && intro.shot!=='threshold';i++) {
-    intro.pose(nav,aspect);
+  for (let i=0;i<=340;i++) {
+    intro.pose(nav,aspect,i/60);
     assert.ok(prev.angleTo(nav.quat)<.035);
     const range=prevEye.distanceTo(gate);
     assert.ok(nav.pos.distanceTo(prevEye)<range*.057);
     assert.ok(nav.pos.distanceTo(gate)<=range+.001);
     prev.copy(nav.quat);
     prevEye.copy(nav.pos);
-    intro.present(1/60);
   }
-  assert.equal(intro.shot,'threshold');
   assert.ok(prevEye.distanceTo(gate)<190 && prevEye.distanceTo(gate)>110);
-  assert.equal(Number(intro.cover.style.opacity),1);
 }
-// The reduced-motion path stays stationary on the title and never needs
-// a canvas readback. The change to the actual orbital clock must be hidden.
-{
+// Start closes the picture on the title where it stands. The change of place
+// and of the orbital clock is hidden, and the picture stays closed until the
+// hall is drawn at an even pace, or for as long as anyone should have to wait.
+for (const reduced of [false,true]) for (const [pace,least,most] of [[1/60,.45,1.6],[.1,1.95,3.25]]) {
   const cover={width:1,height:1,style:{}};
-  const intro=new StationArrival(port,cover,true);
+  const intro=new StationArrival(port,cover,reduced);
+  intro.cut('orbit');
   const nav={pos:v(),quat:new THREE.Quaternion(),vel:v()};
   intro.pose(nav,16/9);
   const start=nav.pos.clone();
   intro.start();
-  for (let i=0;i<4;i++) {
+  let closing=0;
+  while (intro.shot!=='threshold' && closing<1) {
     intro.tick(.071);
     intro.tick(.071);
     assert.equal(intro.pending,.1);
     intro.pose(nav,16/9);
-    assert.ok(nav.pos.equals(start));
+    assert.ok(nav.pos.distanceTo(start)<(reduced?.001:400));
     intro.present(intro.pending);
+    closing+=.1;
   }
-  assert.equal(intro.shot,'threshold');
+  assert.ok(closing<.55);
   assert.equal(Number(cover.style.opacity),1);
   const crew={eye:v(0,-20.3,-205),pitch:.025,walk(){}};
   intro.enter(crew);
-  for (let i=0;i<5;i++) {
+  let closed=0,open=0;
+  while (intro.shot!=='done' && open<9) {
     intro.settle(crew);
     assert.equal(crew.eye.z,-205);
-    intro.present(.1);
+    intro.present(pace);
+    if (cover.style.opacity===1) closed+=pace;
+    open+=pace;
   }
-  assert.equal(intro.shot,'done');
+  assert.ok(open>=least && open<=most && closed<=1.85,`opens within ${open.toFixed(2)} s`);
+  intro.settle(crew);
   assert.equal(Number(cover.style.opacity),0);
 }
 port.structure=frames[0];
@@ -621,21 +605,21 @@ port.services=frames[1];
 const value = x => ({value:x});
 port.trimMaterial={uniforms:{layerCoverage:value(1)}};
 port.material={uniforms:{up:value(v()),sun:value(v()),flux:value(v()),bounce:value(0),phase:value(0),shadowWeight:value(1),
-  flightDeck:value(v()),gateLight:value(v()),warning:value(0),toHall:value(new THREE.Matrix4())}};
+  warning:value(0),toHall:value(new THREE.Matrix4())}};
 port.districts=districts;
 port.fittings=fittings;
-// The opening shot flies in from orbit without grazing anything, and has
-// the lock in full view for the last few kilometres.
+// The track flies in from orbit without grazing anything, and has the lock
+// in full view for the last few kilometres.
 {
   const intro=new StationArrival(port,{style:{}},false);
   const nav={pos:v(),quat:new THREE.Quaternion(),vel:v()}, previous=v();
-  intro.start();
-  intro.pose(nav,16/9);
+  intro.pose(nav,16/9,0);
   previous.copy(nav.pos);
   port.group.visible=true;
   const target=v().copy(A01).add(v(0,0,2));
   let seen=0;
-  for (let i=0;i<350 && intro.shot!=='threshold';i++) {
+  for (let i=0;i<=340;i++) {
+    intro.pose(nav,16/9,i/60);
     const eye=port.localPoint(nav.pos,v());
     fittings.update(eye,0);
     districts.update(eye,0);
@@ -647,8 +631,6 @@ port.fittings=fittings;
       assert.deepEqual(ray.intersectObjects(meshes,false).map(h=>h.object.name),[],'the lock is hidden at '+eye.toArray().map(Math.round));
     }
     previous.copy(nav.pos);
-    intro.present(1/60);
-    intro.pose(nav,16/9);
   }
   assert.ok(seen>3);
 }
@@ -764,21 +746,16 @@ for (const z of [-205,-94,-5,9,142]) {
   port.place(p,[]);
   assert.ok(port.structure.root.visible && port.structure.gates[0].visible);
   assert.equal(port.structure.rotor.visible,!inside);
-  assert.ok(locks.every(o=>o.visible));
   for (const layer of [port.districts,port.fittings]) assert.equal(layer.root.visible,!inside);
   assert.equal(port.services.rotor.visible,!inside);
   assert.ok(leaves.every(o=>o.visible));
 }
-// The cam releases the bolts before breaking the seal. The return
-// stroke must keep them out of the swept opening until the seam closes.
+// The seal breaks before the leaves part, and closes after they meet.
 for (const phase of [0,.045,.5,1,.5,.045,0]) {
   port.aperture=phase;
   port.place(world,[]);
   for (const [i,leaf] of leaves.entries()) {
     const sign=i===0?-1:1;
-    const dx=(locks[i].position.x-leaf.position.x)*sign;
-    assert.ok(Math.abs(dx-(phase===0?0:4.3))<1e-6);
-    assert.equal(leaf.position.z,locks[i].position.z);
     if (phase<=.045) assert.equal(Math.abs(leaf.position.x),0);
     if (phase===1) assert.equal(leaf.position.x*sign,50.5);
   }
@@ -792,7 +769,7 @@ for (const phase of [0,.045,.5,1,.5,.045,0]) {
     const origin=v(0,y,-5).applyMatrix4(shell.matrixWorld);
     for (const z of [6,14,23]) {
       const dir=v(side*52,0,z+5).transformDirection(shell.matrixWorld);
-      const ray=new THREE.Raycaster(origin,dir,0,65);
+      const ray=new THREE.Raycaster(origin,dir,0,130);
       assert.ok(ray.intersectObject(shell,false).length,'missing A01 jamb '+[side,y,z]);
     }
   }

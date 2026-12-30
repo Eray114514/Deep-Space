@@ -157,7 +157,6 @@ function resolveContext() {
   const scope = menuScope();
   if (scope) return panelSurface(scope) ? 'panel' : 'menu';
   if (pad.surfaces.photo?.active) return 'photo';
-  if (document.body.classList.contains('cinematic-bars')) return 'cinematic';
   return currentLookContext() === 'walk' ? (pad.riding ?? 'foot') : 'flight';
 }
 function anyModalOverMap() {
@@ -702,12 +701,6 @@ function playFrame(s, dt, now, ctx) {
   }
 }
 
-function cinematicFrame(s) {
-  hold('cine-skip', 'Enter', s.pressed[I.A]);
-  if (s.edge(I.MENU)) tap('Escape');
-  if (s.pressed.some(Boolean)) window.dispatchEvent(new CustomEvent('pad-activity'));
-}
-
 // ---- photo ------------------------------------------------------------------
 function photoFrame(s, dt, now) {
   const photo = pad.surfaces.photo;
@@ -833,7 +826,6 @@ function frame(now) {
     const consumed = map.padFrame?.(s, dt, now) || new Set();
     menuFrame(s, dt, now, { scope: menuScope(), consumed, sticks: false });
   } else if (ctx === 'photo') photoFrame(s, dt, now);
-  else if (ctx === 'cinematic') cinematicFrame(s);
   else playFrame(s, dt, now, ctx);
   prevPressed = s.pressed;
 }

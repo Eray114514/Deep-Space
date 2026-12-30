@@ -37,6 +37,9 @@ async function run() {
   });
   const clockKey=new CelestialClock(getGalaxyConfig().seed,{persist:false}).key;
   if (hero) await page.addInitScript(key => {
+    // This mode locks the pointer. A hand on the real mouse must not steer the walk.
+    window.steady = true;
+    window.addEventListener('mousemove', e => { if (window.steady && document.pointerLockElement) e.stopImmediatePropagation(); }, true);
     // Last session ended over the night side of Rhea.
     localStorage.setItem(key,'6.37');
     const play = HTMLMediaElement.prototype.play;
@@ -129,7 +132,7 @@ async function run() {
     assert.equal(await page.evaluate(key=>localStorage.getItem(key),clockKey),'6.37','leave the old clock untouched');
     console.log('Opening',JSON.stringify(shots));
     assert.deepEqual(shots.filter(s=>!['threshold','done'].includes(s.shot)).map(s=>s.shot),
-      ['orbit','gate','stores','control']);
+      ['orbit','stores','control']);
     assert.equal((await state()).eye[2],berth.spawn.z);
     await wait(()=>window.yardTrack?.currentTime>0 && !window.yardTrack.paused && window.yardTrack.loop);
     await page.evaluate(()=>{ window.yardStart = window.yardTrack.currentTime; });
@@ -163,6 +166,7 @@ async function run() {
   await page.keyboard.down('Shift');
   await page.keyboard.down('w');
   await wait(()=>NMS.state==='shipwalk');
+  await page.evaluate(()=>{ window.steady=false; });
   await page.keyboard.up('Shift');
   await photo('ramp');
   if (powered) {

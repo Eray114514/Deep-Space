@@ -6,7 +6,7 @@
 export const pad = {
   active: false,            // a controller is the current input device
   family: 'xbox',           // glyph family of the controller in use
-  context: 'flight',        // flight | foot | menu | photo | map | cinematic
+  context: 'flight',        // flight | foot | menu | photo | map
   // Left / right stick after the radial dead zone, -1..1, +y = pulled back.
   move: { x: 0, y: 0 },
   look: { x: 0, y: 0 },

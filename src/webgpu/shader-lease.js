@@ -10,14 +10,19 @@ const LINGER = 6000;
 // that the large ones go through one by one (renderer-runtime.js); otherwise all at
 // once, for on a computer with memory to spare that takes no more of it.
 const LARGE = 90000;
-const turns = { all: Infinity, taken: 0, waiting: [] };
+const turns = { all: Infinity, shared: Infinity, taken: 0, waiting: [] };
 export const takeTurns = (count) => { turns.all = count; };
-const over = () => {
-  turns.taken--;
-  while (turns.taken < turns.all && turns.waiting.length) turns.waiting.shift()();
-};
+const room = () => turns.taken < Math.min(turns.all, turns.shared);
+const next = () => { while (room() && turns.waiting.length) turns.waiting.shift()(); };
+const over = () => { turns.taken--; next(); };
+
+// The threads that programs are made on are the ones the browser paints the page with. Given
+// sixty at once they are taken for ten seconds, and the first button or caption that needs a
+// brush of its own holds up the whole picture until one is free. So where a title or a shot is
+// being looked at, only this many are made at a time, large or small.
+export const shareThreads = (count) => { turns.shared = count; next(); };
 const inTurn = (part, make) => {
-  if (!(part?.module?.descriptor?.code.length > LARGE)) return make();
+  if (turns.shared === Infinity && !(part?.module?.descriptor?.code.length > LARGE)) return make();
   return new Promise((resolve) => {
     const go = () => {
       turns.taken++;
@@ -25,7 +30,7 @@ const inTurn = (part, make) => {
       made.then(over, over);
       resolve(made);
     };
-    if (turns.taken < turns.all) go(); else turns.waiting.push(go);
+    if (room()) go(); else turns.waiting.push(go);
   });
 };
 

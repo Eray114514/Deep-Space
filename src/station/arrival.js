@@ -5,10 +5,16 @@ const vertical = new THREE.Vector3(0, 1, 0);
 const forward = new THREE.Vector3(0, 0, 1);
 const pitch = new THREE.Vector3(1, 0, 0);
 
-// A fresh departure starts in the same daylight as the establishing shot.
-// The menu and approach never count towards the time spent on board.
-const orbitTime = 3.35;
+// The game opens on the station from afar. On the start of play the picture closes to black and
+// opens again in the stores, where the player stands.
+// The title is one end of a track that leads round the east rim to the gate. The other end is
+// drawn once under the boot screen; the tools fly along the whole of it.
 const approachTime = 5.65;
+// Seconds for the picture to close. Then it stays closed until the hall is drawn at an even
+// pace: STEADY frames in a row, each within SMOOTH, or for WAIT at the most.
+const CLOSE = .4, STEADY = 4, SMOOTH = .05, WAIT = 1.6, OPEN = .6;
+// A fresh departure starts in the same daylight as the title. The menu
+// never counts towards the time spent on board.
 export const TITLE_HOURS = 1.3;
 
 export class StationArrival {
@@ -36,29 +42,15 @@ export class StationArrival {
     this.axes = new THREE.Quaternion();
   }
 
-  // Hold-to-skip: close the cover quickly, then cut to the airlock.
-  skip() {
-    if (this.started && (this.shot === 'orbit' || this.shot === 'gate') && this.skipping == null) this.skipping = 0;
-  }
-
-  get skippable() {
-    return this.started && this.skipping == null && (this.shot === 'orbit' || this.shot === 'gate');
-  }
-
   start() {
-    this.port.primeApproach?.();
     this.shot = 'orbit';
     this.started = true;
     this.time = this.pending = 0;
   }
 
-  get travelTime() {
-    return this.started ? this.time + (this.shot === 'gate' ? orbitTime : 0) : 0;
-  }
-
   // Match the projected centre of the station to the space between the
   // menu and the dossier. Portrait puts the station above the menu.
-  pose(nav, aspect) {
+  pose(nav, aspect, t = this.shot === 'gate' ? approachTime : 0) {
     const { port, position, target, turn, gate } = this;
     let roll = 0, yaw = 0, tilt = 0;
     const axes = this.axes.copy(port.group.quaternion).multiply(this.bearing);
@@ -66,8 +58,6 @@ export class StationArrival {
     // One continuous track around the east rim. Orbit the *gate* while
     // pulling the look target from the hub to the portal. A logarithmic
     // dolly can span 128 km to 112 m without a metre-scale velocity spike.
-    const t = !this.started ? (this.shot === 'gate' ? approachTime : 0)
-      : this.reduced ? 0 : this.travelTime;
     const sway = this.reduced ? 0 : Math.sin(this.idle * .094);
     const fit = 1 + portrait * .72 + .10 * (1 - smootherstep(aspect, 1.33, 1.6));
     const x = (58600 + sway * 2400) * fit - gate.x;
@@ -108,33 +98,24 @@ export class StationArrival {
 
   present(dt) {
     this.pending = 0;
+    this.idle += dt;
     if (!this.started) {
       if (this.ready && this.shot === 'gate') this.cut('orbit');
-      this.idle += dt;
       return;
     }
     this.time += dt;
-    if (this.skipping != null) {
-      this.skipping += dt;
-      this.cover.style.opacity = Math.max(Number(this.cover.style.opacity) || 0, smootherstep(this.skipping, 0, .3));
-      if (this.skipping >= .32) { this.skipping = null; this.cut('threshold'); }
-      return;
-    }
     if (this.shot === 'orbit') {
-      if (this.reduced) {
-        this.cover.style.opacity = smootherstep(this.time, 0, .35);
-        if (this.time >= .35) this.cut('threshold');
-      } else if (this.time >= orbitTime) {
-        this.shot = 'gate';
-        this.time -= orbitTime;
-      }
-    } else if (this.shot === 'gate') {
-      const remaining = approachTime - orbitTime - this.time;
-      this.cover.style.opacity = 1 - smootherstep(remaining,0,.39);
-      if (remaining <= 0) this.cut('threshold');
+      this.cover.style.opacity = smootherstep(this.time, 0, CLOSE - .02);
+      if (this.time >= CLOSE) this.cut('threshold');
     } else if (this.shot === 'stores') {
-      this.cover.style.opacity = 1 - smootherstep(this.time, .045, this.reduced ? .46 : .74);
-      if (this.time >= (this.reduced ? .48 : 1.38)) this.cut('done');
+      if (this.steady < STEADY && this.closed < WAIT) {
+        this.steady = dt < SMOOTH ? this.steady + 1 : 0;
+        this.closed += dt;
+        this.time = 0;
+        return;
+      }
+      this.cover.style.opacity = 1 - smootherstep(this.time, 0, OPEN);
+      if (this.time >= OPEN) this.cut('done');
     }
   }
 
@@ -146,16 +127,14 @@ export class StationArrival {
   enter(crew) {
     this.eye = crew.eye.clone();
     this.pitch = crew.pitch;
+    this.steady = this.closed = 0;
     this.cut('stores');
   }
 
+  // The player stands still until the picture is open.
   settle(crew) {
-    const t = this.reduced || this.shot === 'done' ? 1 : Math.min(1, this.time / 1.38);
-    const drift = (1 - t) ** 3;
     crew.eye.copy(this.eye);
-    crew.eye.z -= 3.45 * drift;
-    crew.eye.x -= .36 * drift;
-    crew.pitch = this.pitch + .118 * drift;
+    crew.pitch = this.pitch;
     crew.walk(0, {});
   }
 }

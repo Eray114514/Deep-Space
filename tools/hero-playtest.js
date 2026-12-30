@@ -87,12 +87,11 @@ try {
   }));
   const frames = result.frames;
   const stages = [...new Set(frames.map(f => f.shot).filter(s => s && !['threshold','done'].includes(s)))];
-  check(stages.join(',') === 'orbit,gate,stores', 'orbital menu approaches A01 before entering stores');
-  check(frames.some(f => f.elapsed < 850 && f.time > 0), 'camera begins moving on start');
+  check(stages.join(',') === 'orbit,stores', 'the title cuts straight to the stores');
+  check(frames.some(f => f.shot === 'orbit' && f.elapsed < 600 && f.cover > 0), 'the picture starts closing at once');
   const indoor = frames.filter(f => f.state === 'hangar');
   check(indoor[0]?.cover > .94 && indoor.at(-1)?.cover === 0, 'change of reference frame is covered');
-  check(indoor[0]?.z < -207 && indoor.every((f,i) => !i || f.z >= indoor[i-1].z)
-    && Math.abs(indoor.at(-1).z+205)<.001, 'settles into walking position without a jump back');
+  check(indoor.length > 0 && indoor.every(f => f.z === -205), 'the player stands still while the picture opens');
   check(frames.every(f => !f.shot || f.heroActive), 'HUD stays hidden throughout arrival');
   console.log('Arrival ms', Math.round(frames.at(-1).elapsed), 'longest RAF interval',
     Math.round(Math.max(...frames.slice(1).map((f,i) => f.elapsed-frames[i].elapsed))));

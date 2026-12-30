@@ -881,7 +881,6 @@ export default {
     'prompt.hoverDrop': '[L] Hover close',
     'prompt.hoverRugged': '[L] Rough terrain · Hover close to the ground',
     'prompt.autoland': '[L] Auto land',
-    'prompt.holdSkip': '[SPACE] Hold to skip',
     'prompt.openRamp': '[F] Open rear ramp',
     'prompt.rampOpening': 'Opening rear ramp…',
     'prompt.boardHover': 'Hovering for pickup · Run up the ramp · [F] Close ramp',

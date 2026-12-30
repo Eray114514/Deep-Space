@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { startServer } from './server.js';
+import { patience } from './test-renderer.js';
 import { REVISION } from '../vendor/three.core.js';
 import { TITLE_HOURS } from '../src/station/arrival.js';
 
@@ -39,7 +40,7 @@ try {
     const start = performance.now();
     await page.goto(url.href, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt &&
-      NMS.stats().performanceFrames > 5, null, { timeout: 120000 });
+      NMS.stats().performanceFrames > 5, null, { timeout: 120000 * patience });
     const bootMs = Math.round(performance.now() - start);
     const info = await page.evaluate(async hours => {
       const { universe, nav, ship, camera } = NMS._internals;
@@ -56,11 +57,9 @@ try {
       if (!source) throw Error('Missing arrival module');
       const { StationArrival } = await import(source.name);
       const arrival = new StationArrival(port, null, false);
-      arrival.start();
       window.placeArrival = t => {
         NMS.shipVisible(false);
-        arrival.time = t;
-        arrival.pose(nav, innerWidth / innerHeight);
+        arrival.pose(nav, innerWidth / innerHeight, t);
         ship.shipQuat?.copy(nav.quat);
         universe.updateRelative(nav.pos);
       };

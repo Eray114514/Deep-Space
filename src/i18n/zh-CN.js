@@ -881,7 +881,6 @@ export default {
     'prompt.hoverDrop': '[L] 贴地悬停',
     'prompt.hoverRugged': '[L] 地形崎岖 · 贴地悬停',
     'prompt.autoland': '[L] 自动驾驶着陆',
-    'prompt.holdSkip': '[SPACE] 按住跳过',
     'prompt.openRamp': '[F] 打开尾舱门',
     'prompt.rampOpening': '正在开启尾舱门…',
     'prompt.boardHover': '悬停接应就绪 · 沿尾舱门跑入飞船 · [F] 关闭尾舱门',

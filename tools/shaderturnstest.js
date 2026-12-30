@@ -1,7 +1,7 @@
 // After a loss for want of memory the driver is given the large programs in turn, and
-// the small ones at once.
+// the small ones at once. Over the title and the opening shot it is given few of any.
 import assert from 'node:assert/strict';
-import { leaseShaders, programsComing, takeTurns } from '../src/webgpu/shader-lease.js';
+import { leaseShaders, programsComing, shareThreads, takeTurns } from '../src/webgpu/shader-lease.js';
 
 const making = [];
 let modules = 0;
@@ -43,6 +43,22 @@ for (const label of ['e', 'f', 'k']) {
   await settled();
   assert.equal(underway(), 's ' + label);
 }
+for (const each of making.splice(0)) each.resolve();
+await Promise.allSettled(asked);
+await settled();
+assert.equal(programsComing.count, 0);
+
+// While the title is looked at, two at a time whatever their size; then all of them at once.
+takeTurns(Infinity); shareThreads(2);
+asked.push(...['m', 'n', 'o', 'p'].map((label) => ask(label, small)));
+await settled();
+assert.equal(underway(), 'm n', 'small ones leave threads for the page as well');
+making.shift().resolve();
+await settled();
+assert.equal(underway(), 'n o');
+shareThreads(Infinity);
+await settled();
+assert.equal(underway(), 'n o p');
 for (const each of making.splice(0)) each.resolve();
 await Promise.allSettled(asked);
 await settled();

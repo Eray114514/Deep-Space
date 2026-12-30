@@ -1,4 +1,4 @@
-// Step the production camera along the same route at fixed review times.
+// The opening as the player sees it: stills of every step of the cut, or a film with RECORD=1.
 import { clusterQuery } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
@@ -49,23 +49,32 @@ try {
     execFileSync('ffmpeg',['-v','error','-y','-f','concat','-i',dir+'/frames.txt',
       '-vf','fps=30,format=yuv420p','-c:v','libx264','-preset','fast','-crf','16','-movflags','+faststart',out+'/opening.mp4']);
   }
+  // Each step of the cut: the picture closing over the station, shut, opening in the stores, settled.
   async function sample() {
     await page.evaluate(()=>{
-      const a=NMS._internals.arrival;
-      window.advance=a.present.bind(a);
-      a.present=()=>{a.pending=0;};
+      const a=NMS._internals.arrival, present=a.present.bind(a);
+      window.arrivalShots=[];
+      window.arrivalHeld=false;
+      a.present=dt=>{
+        if (window.arrivalHeld) { a.pending=0; return; }
+        present(Math.min(dt,.05));
+        const key=a.shot+Math.floor(a.time/.2);
+        if (a.started && window.arrivalShots.at(-1)!==key) { window.arrivalShots.push(key); window.arrivalHeld=true; }
+      };
     });
     await page.locator('#hero-start-btn').click();
-    await page.waitForTimeout(720);
-    for (const t of [.6,1.3,1.95,2.4,2.85,3.35,3.85,4.35,4.85,5.25]) {
-      const frame=await page.evaluate(t=>{
-        window.advance(t-NMS._internals.arrival.travelTime);
-        return NMS.frame();
-      },t);
-      await page.waitForFunction(f=>NMS.frame()>f+5,frame);
-      await photo('arrival-'+t);
-      console.log(t,await page.evaluate(()=>NMS._internals.arrival.position.toArray().map(Math.round)));
+    for (;;) {
+      await page.waitForFunction(()=>window.arrivalHeld || NMS.state==='hangar'&&!NMS._internals.arrival,null,{timeout:60000});
+      const key=await page.evaluate(()=>window.arrivalHeld ? window.arrivalShots.at(-1) : null);
+      if (!key) break;
+      const frame=await page.evaluate(()=>NMS.frame());
+      await page.waitForFunction(f=>NMS.frame()>f+3,frame);
+      await photo('arrival-'+key);
+      console.log(key);
+      await page.evaluate(()=>{window.arrivalHeld=false;});
     }
+    await page.waitForTimeout(600);
+    await photo('arrival-done');
   }
   if (process.env.RECORD) await record();
   else await sample();

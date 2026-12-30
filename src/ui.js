@@ -467,22 +467,6 @@ export class UI {
     say(button.querySelector('small'), label || (() => t('menu.noSave')));
   }
 
-  // Letterbox for authored camera shots.
-  setCinematic(on) { document.body.classList.toggle('cinematic-bars', !!on); }
-
-  // Hold-to-skip ring; progress null hides it.
-  setSkipProgress(progress, legend = t('prompt.holdSkip')) {
-    const el = document.getElementById('skip-hold');
-    if (!el) return;
-    if (progress == null) { el.classList.add('hidden'); return; }
-    if (el.classList.contains('hidden') || el._legend !== legend) {
-      el._legend = legend;
-      el.querySelector('span').innerHTML = formatPrompt(legend);
-    }
-    el.classList.remove('hidden');
-    el.style.setProperty('--skip', Math.max(0, Math.min(1, progress)).toFixed(3));
-  }
-
   // Arrival title: where the player now stands.
   showLocation({ eyebrow = () => t('arrival.location'), title, sub = '' }) {
     const card = document.getElementById('location-card');

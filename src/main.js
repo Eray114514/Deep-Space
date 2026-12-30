@@ -127,7 +127,7 @@ import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTu
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
 import { showGraphicsNotice } from './graphics-notice.js';
-import { programsComing } from './webgpu/shader-lease.js';
+import { programsComing, shareThreads } from './webgpu/shader-lease.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { airSampleShare } from './atmosphere-quadrature.js';
@@ -874,11 +874,18 @@ async function prewarmGameplayPipelines() {
         const previous = world.unhurried;
         world.unhurried = true;
         try {
+          // The hall comes first: it is lit in full from its first frame.
+          for (const root of [universe.system.homePort?.group, ship.group]) if (root) {
+            nodePipeline.prepare(() => nodePipeline.prewarm(root, camera, { programsOnly: true }))
+              .catch(error => console.warn('hall prewarm failed', error));
+          }
           for (const body of universe.system.planets) {
             if (body.isGasGiant) continue;
             nodePipeline.prepare(() => nodePipeline.prewarm(body.group, camera, { programsOnly: true }))
               .catch(error => console.warn('cockpit world prewarm failed', error));
           }
+          nodePipeline.prepare(() => nodePipeline.prewarm(scene, camera, { programsOnly: true }))
+            .catch(error => console.warn('scene prewarm failed', error));
         } finally { world.unhurried = previous; }
       }
       void prewarmOutdoor(true);
@@ -2854,7 +2861,6 @@ const ui = new UI({
       clearFlightInput();
       spaceCtl.enabled = false;
       arrival.start();
-      ui.setCinematic(true);
       await lockAttempt;
       return;
     }
@@ -5383,7 +5389,7 @@ const NO_KEYS = Object.freeze({});
 const roverScene = { radio, state: '', paused: false, front: false, nav, light: null, night: 0, air: 0, rain: 0, environment: null, intensity: 1, zoom: 1, distance: 0, temperature: 12,
   clock: () => { const h = localSolarTimeAt(motorPool.patch.planet, nav.pos) ?? 12; return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor(h % 1 * 60)).padStart(2, '0')}`; } };
 // Where the hall of the home port keeps them: left of the way to the ramp, nose to whoever comes in.
-const hallPlaces = new Map();
+const hallPlaces = new Map(), hallBlocked = new WeakSet();
 function roverHall() {
   const port = departure?.port, bay = port?.bay;
   if (!port?.group || !port.hall || bay.id !== 'A01') return null;
@@ -5392,7 +5398,7 @@ function roverHall() {
     place = { group: port.group, gate: port.gatePose(bay.id), sill: bay.sill, x: 18.5, z: -149, yaw: 0 };
     hallPlaces.set(port, place);
     const block = (x0, z0, x1, z1) => bay.walk.blocks.push({ min: [place.x + x0, place.z + z0], max: [place.x + x1, place.z + z1] });
-    if (!bay.walk.blocks.length) { block(-2.15, -3.8, 2.15, 3.8); for (const x of [-2.45, 2.45]) for (const z of [-2.37, 3.53]) block(x - .8, z - .8, x + .8, z + .8); }
+    if (!hallBlocked.has(bay)) { hallBlocked.add(bay); block(-2.15, -3.8, 2.15, 3.8); for (const x of [-2.45, 2.45]) for (const z of [-2.37, 3.53]) block(x - .8, z - .8, x + .8, z + .8); }
   }
   return place;
 }
@@ -5412,7 +5418,7 @@ function flySuit(dt, body) {
 }
 function updateMotorPool(dt) {
   if (!motorPool?.ready) {
-    if (motorPool && (state === 'walk' || departure && loadingCleared)) { motorPool.load(); motorPool.update(dt, roverScene); }
+    if (motorPool && (state === 'walk' || loadingCleared && (departure || arrival?.ready))) { motorPool.load(); motorPool.update(dt, roverScene); }
     return;
   }
   const afoot = state === 'walk' ? walkCtl.planet : null, planet = afoot ?? motorPool.patch.planet, c = roverScene;
@@ -7082,7 +7088,7 @@ const wristMap = new WristInGame({
   },
   where() {
     const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : nearest;
-    if (!loadingCleared || paused || departure || timeWarp || !planet || planet.isGasGiant || planet.isBlackHole || !planet.height || !['walk', 'space', 'landed'].includes(state)) return null;
+    if (!loadingCleared || paused || arrival || departure || timeWarp || !planet || planet.isGasGiant || planet.isBlackHole || !planet.height || !['walk', 'space', 'landed'].includes(state)) return null;
     planet.worldPositionToLocal(nav.pos, wristUp).normalize();
     return { planet, up: wristUp, foot, high: foot ? 0 : nearestAlt, flying: state === 'space' && spaceCtl.enabled && !voyageNav.goal && !spaceCtl.voyage };
   },
@@ -7957,43 +7963,13 @@ function startDeparture(port) {
   nodePipeline.prepare(prewarmAboard)?.catch?.((error) => console.warn('aboard prewarm failed', error));
 }
 
-// Hold Space / Enter (or A) to skip the arrival shot. Any key shows the ring.
-const skipHold = { down: false, t: 0, seen: -1e9 };
-window.addEventListener('keydown', (e) => {
-  if (!arrival?.skippable) return;
-  skipHold.seen = performance.now();
-  if (e.code === 'Space' || e.code === 'Enter') { skipHold.down = true; e.preventDefault(); }
-}, true);
-window.addEventListener('keyup', (e) => {
-  if (e.code === 'Space' || e.code === 'Enter') skipHold.down = false;
-}, true);
-window.addEventListener('pointerdown', () => { if (arrival?.skippable) skipHold.seen = performance.now(); }, true);
-function updateSkipHold(dt) {
-  if (!arrival?.skippable) {
-    if (skipHold.t || skipHold.down) { skipHold.t = 0; skipHold.down = false; ui.setSkipProgress(null); }
-    return;
-  }
-  skipHold.t = skipHold.down ? skipHold.t + dt : Math.max(0, skipHold.t - dt * 2.5);
-  const hold = 0.85;
-  if (skipHold.t >= hold) {
-    skipHold.t = 0;
-    arrival.skip();
-    ui.setSkipProgress(null);
-    return;
-  }
-  const visible = skipHold.t > 0 || performance.now() - skipHold.seen < 2600;
-  ui.setSkipProgress(visible ? skipHold.t / hold : null);
-}
-
 function frameArrival() {
   if (arrival.shot === 'threshold') {
-    // Both changes of reference frame are hidden by the closed airlock.
+    // Both changes of reference frame are hidden by the closed picture.
     // The title preview must never write its lighting time to the save.
     referenceBodyFrameValid = false;
     startDeparture(arrival.port);
     arrival.enter(departure);
-    ui.setCinematic(false);
-    ui.setSkipProgress(null);
   }
   if (arrival.shot === 'stores') {
     arrival.settle(departure);
@@ -9304,6 +9280,15 @@ function followFlightFrame(pose, encounter) {
   }
 }
 
+// The title and the first look round the hall are watched, and most of what is still to be
+// compiled is for later. When nothing more of it is owed, programs go through all at once again.
+let openingShares = false;
+function shareOpening() {
+  if (!arrival) return;
+  openingShares = true;
+  shareThreads(2);
+}
+
 function updateFrame(rafTs) {
   const shot = captureDriver?.manual ? captureDriver : null;
   if (scenicVisit) {
@@ -9351,7 +9336,6 @@ function updateFrame(rafTs) {
   // is updated before controls so a walker remains attached to the moving body.
   const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
   if (arrival && !document.hidden) arrival.tick(dt);
-  updateSkipHold(dt);
   if (photoMode.active && photoMode.armed && !scenicVisit) {
     // Only the ephemeris advances while armed. The aircraft stays paused.
     celestialClock.hours += Math.min(0.1,realDt) * celestialClock.scale / 3600;
@@ -9381,7 +9365,7 @@ function updateFrame(rafTs) {
   const { far } = spaceCtl.voyage?.goal || voyageNav.goal || {};
   if (far && far === warpPreparedSystem) far.updateCelestial(celestialClock.hours);
   if (shot) engineScript = shot.place();
-  if (preview && !arrival.reduced) arrival.port.seconds += arrival.idle + arrival.travelTime;
+  if (preview && !arrival.reduced) arrival.port.seconds += arrival.idle;
   if (arrival) frameArrival();
   if (departure) {
     departure.attach();
@@ -11032,7 +11016,13 @@ function updateFrame(rafTs) {
   prevNavPos.copy(nav.pos);
   // startupTerrainReady walks both quadtrees. Never run this opening
   // gate (or snapshot cloud preparation) in a playable flight.
-  if (loadingCleared) return;
+  if (loadingCleared) {
+    if (openingShares && !arrival && !programsComing.count) {
+      openingShares = false;
+      shareThreads(Infinity);
+    }
+    return;
+  }
   const startupAssetsReady = ship.heroLoadSettled
     && (shipPipelinesWarmed || ship.heroLoadFailed);
   const startupTerrainTimedOut = performance.now() - startupWarmStartedAt
@@ -11076,6 +11066,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
+    shareOpening();
     window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
@@ -11096,6 +11087,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
+    shareOpening();
     window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);

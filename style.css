@@ -1583,26 +1583,7 @@ body.input-gamepad kbd.kc-static[data-pad] { font-size: 0 !important; letter-spa
 body.input-gamepad kbd.kc-static[data-pad]::after { content: attr(data-pad); font-size: 10px; letter-spacing: .04em; }
 body.input-gamepad kbd.kc-static:not([data-pad]) { display: none !important; }
 
-/* ---- opening: letterbox, hold-to-skip, location card ------------------------ */
-#cine-bars { position: fixed; inset: 0; z-index: 46; pointer-events: none; }
-#cine-bars::before, #cine-bars::after {
-  content: ''; position: absolute; left: 0; right: 0; height: 10.5vh; background: #000;
-  transform: scaleY(0); transition: transform 1.1s cubic-bezier(.65, 0, .35, 1);
-}
-#cine-bars::before { top: 0; transform-origin: top; }
-#cine-bars::after { bottom: 0; transform-origin: bottom; }
-body.cinematic-bars #cine-bars::before, body.cinematic-bars #cine-bars::after { transform: scaleY(1); }
-#skip-hold {
-  position: fixed; z-index: 49; right: 4.2vw; bottom: calc(10.5vh + 22px);
-  display: flex; align-items: center; gap: 10px; pointer-events: none;
-  color: rgba(236, 232, 212, .9); font: 600 12px/1 var(--font-latin); letter-spacing: .12em;
-  text-shadow: var(--hud-halo); transition: opacity .35s;
-}
-#skip-hold.hidden { display: flex; opacity: 0; }
-#skip-hold svg { width: 22px; height: 22px; transform: rotate(-90deg); fill: none; stroke-width: 2; }
-#skip-hold circle { stroke: rgba(236, 232, 212, .26); }
-#skip-hold .skip-hold-fill { stroke: #ece8d4; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--skip, 0)); }
-#skip-hold .kg { margin-right: .5em; }
+/* ---- opening: location card -------------------------------------------------- */
 #location-card {
   position: fixed; z-index: 15; left: 5.4vw; bottom: 21vh; pointer-events: none;
   display: grid; justify-items: start; gap: 10px; color: #f2efe4;
@@ -1622,5 +1603,5 @@ body.cinematic-bars #cine-bars::before, body.cinematic-bars #cine-bars::after { 
 @keyframes loc-draw { from { transform: scaleX(0); } }
 .hide-hud #location-card, .starmap-open #location-card { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  #location-card.is-shown *, #cine-bars::before, #cine-bars::after { animation: none; transition: none; }
+  #location-card.is-shown * { animation: none; transition: none; }
 }

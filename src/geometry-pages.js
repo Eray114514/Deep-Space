@@ -251,19 +251,6 @@ export class GeometryPages {
     }
   }
 
-  // A scripted journey knows its destination before the eye turns toward it.
-  // Expire the hint even when a journey is interrupted or skips a cut.
-  prime(root, until) {
-    if (!root || !this.pages.size) return;
-    for (const page of this.pages.values()) {
-      for (const {mesh} of page.instances) {
-        for (let p = mesh; p; p = p.parent) {
-          if (p === root) page.primeUntil = Math.max(page.primeUntil ?? 0, until);
-        }
-      }
-    }
-  }
-
   update(camera, height, now = performance.now()) {
     if (!this.pages.size || selection === 'root') return;
     camera.updateWorldMatrix(true, false);
@@ -280,7 +267,7 @@ export class GeometryPages {
     let staged = 0, reserved = 0;
     this.stats.missing = this.stats.demand = 0;
     for (const page of this.pages.values()) {
-      page.score = now < page.primeUntil ? 500 : 0;
+      page.score = 0;
       page.demand = false;
       for (const node of page.instances) {
         const { mesh } = node;
