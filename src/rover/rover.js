@@ -31,6 +31,7 @@ const DRIVES = 420;                             // metres it comes by itself
 const SEEK = 170, LOOKS = 260;                  // metres about the walker a clearing is looked for, and heights read for it in a frame
 const room = (r) => (r > .14 ? 7.6 : 4.6) + r;  // from the middle of a pad to a trunk so thick: the hoist comes down between the crowns
 const PODS = [[3.35, .24, 3.15], [-3.35, .24, 3.15], [3.35, .24, -3.15], [-3.35, .24, -3.15]];
+const BURN = { day: .2, night: 4.6, print: [4, 12] };   // the light of the hoist's engines; no brighter on the picture than `print`, by day and by night, or the snow under them goes white at dusk
 const HEAD = { light: 11, print: 26 };          // the head lamps; and no brighter than keeps the ground before them on the picture, however far that is opened up
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _m = new M(), _m2 = new M();
 
@@ -820,7 +821,7 @@ export class MotorPool {
       u.uGlowA.value.set(.75, .88, 1).multiplyScalar(pose.thrust * lerp(1.2, .13, night)); u.uGlowC.value.set(1, .96, .9).multiplyScalar(lerp(1.5, .5, night));
       hoist.setEnvironment(ctx.environment, ctx.intensity);
       this.#beam(lamps.flood, hoist.root, _a.set(0, .1, -1.2), _b.set(0, -1, .08), .80, night * 34 * (1 - smoothstep(pose.height, 10, 45)), pose.height < 45);
-      this.#fires(hoist.root, night);
+      this.#fires(hoist.root, night, ctx.exposure);
     } else { lamps.flood.visible = false; for (const l of lamps.burn) l.visible = false; }
     this.plumes.update(dt, flight ? hoist.root : null, pose.thrust, planet.atmoDensity || 0, night, pose.height, ctx.front ? this.front : 0);
     this.#place(this.dust.mesh ?? _nobody, patch, _a.set(0, 0, 0), _q.identity(), nav);
@@ -844,12 +845,12 @@ export class MotorPool {
   }
 
   /** The light of the engines, from the middle of their flames: on the country, on what hangs between them and on their own craft. */
-  #fires(root, night) {
-    const push = this.plumes.thrust, near = root.position.length() < 500;
+  #fires(root, night, exposure = 1.2) {
+    const push = this.plumes.thrust, near = root.position.length() < 500, bright = Math.min(lerp(BURN.day, BURN.night, night), lerp(...BURN.print, night ** 3) / Math.max(exposure, 1e-3));
     for (const l of this.lamps.burn) {
       const beat = 1 + .05 * Math.sin(this.time * 29 + l.side * 2) + .035 * Math.sin(this.time * 47 + l.side);
       l.visible = near && push > .04;
-      l.intensity = push ** 1.4 * beat * lerp(.2, 4.6, night);      // (by day it hardly shows, even in the shade of a hill)
+      l.intensity = push ** 1.4 * beat * bright;      // (by day it hardly shows, even in the shade of a hill)
       l.position.set(l.side * 3.6, -1.1 - .9 * push, 0).applyQuaternion(root.quaternion).add(root.position);
       l.updateMatrixWorld(true);
     }
