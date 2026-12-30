@@ -107,15 +107,27 @@ fn iceGround(q: IceIn) -> IceOut {
   // (where the fourth colour is no blue it is clean frost, and lies on top)
   let clean = 1.0 - smoothstep(0.22, 0.42, 1.0 - min(q.second.r, q.second.b) / max(q.second.b, 0.01)); let blue = tone.w * (1.0 - clean); let frost = tone.w * clean;
   // ---- how deep the snow lies: long drifts with the wind, the small upon the great
-  let edge = clamp(0.05 + 0.25 * foot, 0.05, 0.6); var deep = 0.58 - 1.15 * blue - 0.55 * smoothstep(0.35, 0.9, q.steep); var run = vec2f(0.0); var sway = 0.0; var last = 0.0; var swell = 0.5;
+  let edge = clamp(0.05 + 0.25 * foot, 0.05, 0.6); var deep = 0.58 - 1.15 * blue - 0.55 * smoothstep(0.35, 0.9, q.steep); var run = vec2f(0.0); var sway = 0.0; var last = 0.0; var swell = 0.5; var strays = vec3f(0.0); var strays2 = vec3f(0.0); var lies = vec2f(0.0);
   for (var i = 0; i < 7; i++) {
     let k = 10 - 2 * i; let size = texel * exp2(f32(k)) / 5.83; let show = iceShows(size * 1.4, foot); if (show <= 0.0) { continue; }
-    let much = array<f32, 7>(0.36, 0.32, 0.26, 0.20, 0.15, 0.10, 0.06)[i]; let v = iceGrain(iceSpot(g, ICE_WIND, vec2i(k + 2, k), vec2f(0.0, sway * exp2(f32(k)) * 0.6)), here + 1u + u32(i));
-    deep += (v.x - 0.5) * 2.0 * much * show * (1.0 - 0.5 * smoothstep(0.18, 0.55, stain)); let lean = iceTurned(v.yz, ICE_WIND, vec2i(k + 2, k), texel); if (i > 1) { let crest = v.x - 0.5; run += lean * (much * show * min(0.5, 0.35 * size) * (0.35 - 1.5 * clamp(crest * 14.0, -1.0, 1.0))); }   // (a drift has an edge along its back)
+    if (tone.y < 0.001 && (i == 6 || (i == 5 && deep > 0.52))) { break; }   // (only stone asks for the smallest: snow has its threads, and where it lies deep nothing of them shows)
+    let much = array<f32, 7>(0.36, 0.32, 0.26, 0.20, 0.15, 0.10, 0.06)[i] * (1.0 - select(0.0, smoothstep(0.38, 0.52, deep), i == 5)); let v = iceGrain(iceSpot(g, ICE_WIND, vec2i(k + 2, k), vec2f(0.0, sway * exp2(f32(k)) * 0.6)), here + 1u + u32(i));
+    deep += (v.x - 0.5) * 2.0 * much * show * (1.0 - 0.5 * smoothstep(0.18, 0.55, stain)); let lean = iceTurned(v.yz, ICE_WIND, vec2i(k + 2, k), texel); lies += lean * (much * show);
+    // (how far the tongues below stray from the wind: by sizes that go with their own. By the smallest one alone they were cut up into its squares)
+    if (i > 1) {
+      let stray = vec3f(v.x - 0.5, lean) * show; strays += stray * (select(0.0, 1.2, i == 2) + select(0.0, 0.24, i == 4)); strays2 += stray * select(0.0, 1.2, i == 3);
+      let crest = v.x - 0.5; run += lean * (much * show * min(0.5, 0.35 * size) * (0.35 - 1.5 * clamp(crest * 14.0, -1.0, 1.0)));   // (a drift has an edge along its back)
+    }
     sway = v.x - 0.5; last = v.x; if (i == 2) { swell = v.x; }
-    if (i > 1 && tone.y < 0.001 && deep < -max(edge, 0.1) - array<f32, 7>(1.09, 0.77, 0.51, 0.31, 0.16, 0.06, 0.0)[i]) { break; }   // (none of the smaller ones could bring snow here)
+    if (i > 1 && tone.y < 0.001 && deep < -max(edge, 0.08) - array<f32, 7>(1.09, 0.77, 0.51, 0.31, 0.16, 0.06, 0.0)[i]) { break; }   // (none of the smaller ones could bring snow here)
   }
-  var snowy = max(smoothstep(-edge, edge, deep), q.drift);
+  // The wind undercuts the snow where it meets it, and behind it draws it out in threads: so its edge is short on
+  // the one side and long on the other, and thin snow lets through what it lies on.
+  let threads = iceShows(0.043 * texel, foot); let lee = 0.5 - 0.5 * dot(lies, vec2f(0.857493, 0.514496)) / (length(lies) + 0.02); let soft = max(edge, mix(0.05, 0.08, lee * lee * (3.0 - 2.0 * lee)) * threads); var thin = deep;
+  if (threads > 0.0 && abs(deep) < 0.667 * soft + threads * 0.12 * (0.35 + lee)) {   // (further off they could change nothing)
+    let a = iceGrain(iceSpot(g, ICE_WIND, vec2i(2, -2), vec2f(0.0, strays2.x)), here + 9u); thin += (a.x - 0.5) * threads * 0.24 * (0.35 + lee) * (1.0 - smoothstep(0.14, 0.35, abs(deep)));
+  }
+  var snowy = max(saturate(0.5 + 0.75 * thin / soft), q.drift);
   // (where its own rim is too fine to see it is thin all over)
   slope += run * 0.30 * smoothstep(-0.1, 0.25, deep) * (1.0 - smoothstep(0.5, 1.4, deep));
   // ---- rock, and what lies on its ledges
@@ -195,13 +207,17 @@ fn iceGround(q: IceIn) -> IceOut {
     // (under a low sun light that went in comes out on the dark side too: every dimple would else be a black hole)
     // ridges the wind has cut in it, a stride long and a dozen, by the field and not everywhere
     var high = 0.0; var made2 = vec2f(0.0);
+    let much = 0.8 * thick * smoothstep(0.38, 0.72, swell); let gnaws = iceShows(0.045 * texel, foot) * smoothstep(0.12, 0.22, much);   // (and none at all where the wind has left it smooth)
+    if (gnaws > 0.0) {   // (their flanks are eaten into, in threads)
+      let v = iceGrain(iceSpot(g, ICE_WIND, vec2i(2, -1), vec2f(0.0, 2.0 * strays2.x)), here + 8u); let gnawn = vec3f(v.x - 0.5, iceTurned(v.yz, ICE_WIND, vec2i(2, -1), texel)) * gnaws; strays += gnawn * 0.0896; strays2 += gnawn * 0.28;
+    }
     for (var i = 0; i < 2; i++) {
-      let k = select(vec2i(4, 2), vec2i(6, 4), i == 0); let cells = exp2(f32(k.y)) / 5.83 * texel; let show = iceShows(cells * 0.7, foot); if (show <= 0.0) { continue; }
-      let s = iceSpot(g, ICE_WIND, k, vec2f(0.0, 3.0 * sway)); let much = 0.8 * thick * smoothstep(0.38, 0.72, swell); let t = snowTongues(SandCell(s.cell, s.at, 0x7fffffff), 201u + u32(i), much); let tall = cells * 0.16; made2 += iceTurned(vec2f(min(t.x, 0.9), t.y), ICE_WIND, k, texel) * (tall * show * smoothstep(0.0, 0.05, t.z) * smoothstep(0.08, 0.30, much));
+      let k = select(vec2i(4, 2), vec2i(6, 4), i == 0); let cells = exp2(f32(k.y)) / 5.83 * texel; let show = iceShows(cells * 0.7, foot); if (show <= 0.0 || much <= 0.08) { continue; }
+      let off = select(strays2, strays, i == 0); let s = iceSpot(g, ICE_WIND, k, vec2f(0.0, off.x)); let t = snowTongues(SandCell(s.cell, s.at, 0x7fffffff), 201u + u32(i), much); let tall = cells * 0.16; made2 += (iceTurned(vec2f(min(t.x, 0.9), t.y), ICE_WIND, k, texel) + t.y * off.yz) * (tall * show * smoothstep(0.0, 0.05, t.z) * smoothstep(0.08, 0.30, much));
       // (its nose is blunt, or from the air each would be a black dot, and a row of them a track)
       high = max(high, t.z * show);
     }
-    slope += made2 * snowy;
+    slope += made2 * (snowy / sqrt(1.0 + dot(made2, made2) * 4.9383));   // (no steeper than snow stands)
     if (close_ > 0.0) { let s = snowLaid(spotted, SnowSpot(0.0, thick, fell)); made = s.slope * (close_ * mix(0.62, 1.0, smoothstep(0.12, 0.50, sun.z))); white = mix(white, s.colour, close_); snowRough = mix(0.7, s.rough, close_); out.spark = s.spark * snowy * (1.0 - smoothstep(25.0, 60.0, q.away)) * iceShows(0.05, foot); sky *= mix(1.0, s.sky, snowy * close_); lit *= mix(1.0, s.sun, snowy * close_); }
     white *= mix(vec3f(0.93, 0.97, 1.0), vec3f(1.02, 1.01, 1.0), smoothstep(0.0, 0.5, high)); let under = mix(mix(body, milk, 0.34), clear, smoothstep(0.01, 0.2, bare)); white = mix(under * 0.4 + white * 0.6, white, smoothstep(0.0, 0.25, deep));
   }
