@@ -14,7 +14,7 @@ import { Plumes } from '/src/rover/plume.js';
 import { loadKit } from '/src/rover/model.js';
 import { berthUniforms } from '/src/halcyon/ship/exterior-light.js';
 import { SnowBoard, EdgeSpray } from '/src/surface/snow-gear.js';
-import { Rig, Pose } from '/src/surface/explorer/rig.js';
+import { Rig, Pose, mounted } from '/src/surface/explorer/rig.js';
 import { explorerModel } from '/src/surface/explorer/model.js';
 import { explorerSuitMaterial, explorerGloveMaterial } from '/src/surface/explorer/suit-finish.js';
 import { GloveBones, curled } from '/src/surface/explorer/glove.js';
@@ -181,44 +181,62 @@ function beside() {
   const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'beside'; scene.add(mesh);
 }
 
-/** The groove a board leaves: a floor pressed blue and a lip thrown up along it. */
+/** The groove a board leaves: a floor pressed blue and a lip thrown up along it. It ends where the tail is, never under the board. */
 class Track {
   constructor(many = 2600) {
-    this.many = many; this.k = 0; this.on = false; this.across = [-1.55, -1.12, -.92, .92, 1.12, 1.55]; const w = this.w = this.across.length;
+    this.many = many; this.across = [-1.55, -1.12, -.92, .92, 1.12, 1.55]; const w = this.w = this.across.length;
     const g = this.g = new THREE.BufferGeometry();
     for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['uv', 2]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(many * w * size), size).setUsage(THREE.DynamicDrawUsage));
     const idx = [];
     for (let k = 0; k < many - 1; k++) for (let i = 0; i < w - 1; i++) { const a = k * w + i; idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w); }
-    g.setIndex(idx); g.setDrawRange(0, 0); g.boundingSphere = new THREE.Sphere(new V(), 1e6);
-    this.mesh = new THREE.Mesh(g, snow); this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.name = 'track'; scene.add(this.mesh); this.last = new V(1e9, 0, 0);
+    g.setIndex(idx); g.boundingSphere = new THREE.Sphere(new V(), 1e6);
+    this.mesh = new THREE.Mesh(g, snow); this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.name = 'track'; scene.add(this.mesh); this.clear();
   }
-  clear() { this.k = 0; this.on = false; this.g.setDrawRange(0, 0); this.last.set(1e9, 0, 0); }
+  clear() { this.k = 0; this.line = []; this.gone = this.laid = 0; this.g.setDrawRange(0, 0); }
   add(ride) {
-    if (!ride.grounded) { this.on = false; return; }
-    if (ride.pos.distanceTo(this.last) < .16) return;
-    const near = this.last.distanceTo(ride.pos) < 3 && this.on; this.last.copy(ride.pos); this.on = true;
-    // the width of what the snow sees go by: the whole board across, or one edge of it
-    const skid = abs(sin(ride.slip)), edge = abs(ride.edge), half = lerp(lerp(.150, .055, smoothstep(edge, .12, .55)), BOARD.half * .92, smoothstep(skid, .22, .95) * 1), deep = lerp(.016, .042, smoothstep(edge, .1, .7)) * (1 - .45 * skid);
-    const side = _a.crossVectors(ride.travel, ride.normal).normalize(), into = sign(ride.edge * ride.way || 1) * BOARD.wide * smoothstep(edge, .12, .5) * (1 - skid);
-    if (this.k >= this.many - 1) this.k = 0;
-    const row = (fold) => {
-      const { position: P, normal: N, color: C, uv: T } = this.g.attributes, at = this.k++;
-      this.across.forEach((u, i) => {
-        const lip = i === 1 || i === 4 ? 1 : 0, floorOf = i === 2 || i === 3, x = ride.pos.x + side.x * (into + u * half), z = ride.pos.z + side.z * (into + u * half), y = height(x, z) + (lip ? .022 + deep * .8 * (sign(u) * into >= 0 ? .5 : 1.2) : floorOf ? .014 : .004), j = at * this.w + i;
-        const tilt = i === 0 ? -.35 : i === 5 ? .35 : i === 2 ? 1.0 : i === 3 ? -1.0 : 0, b = floorOf ? .70 : lip ? .97 : .90;
-        P.setXYZ(j, x, fold ? -9999 : y, z); _b.copy(ride.normal).addScaledVector(side, tilt * deep * 14).normalize(); N.setXYZ(j, _b.x, _b.y, _b.z); C.setXYZ(j, b * (floorOf ? .93 : 1), b, b * (floorOf ? 1.10 : 1)); T.setXY(j, x / 5.2, z / 5.2);
-      });
-    };
-    if (!near && this.k) { this.k = min(this.k, this.many - 3); this.#hide(this.k); }
-    row(false);
-    for (const a of Object.values(this.g.attributes)) a.needsUpdate = true;
-    this.g.setDrawRange(0, max(0, this.k - 1) * (this.w - 1) * 6);
+    if (!ride.grounded) { if (this.k && this.line.length > 1) { this.#lay(this.gone); this.k = this.end; this.#row(this.#at(this.gone), this.k++, true); this.#show(this.k); } this.line.length = 0; return; }
+    const { line } = this, last = line[line.length - 1];
+    if (!last) { this.gone = this.laid = 0; line.push(this.#mark(ride, 0)); return; }
+    const step = hypot(ride.pos.x - last.x, ride.pos.z - last.z); if (step < .05) return;
+    this.gone += step; line.push(this.#mark(ride, this.gone));
+    const first = line[0].s === 0 && this.laid === 0, to = this.gone - lerp(BOARD.half * abs(cos(ride.slip)) + BOARD.wide * abs(sin(ride.slip)) + .02, .12, smoothstep(abs(ride.edge), .2, .6) * (1 - abs(sin(ride.slip))));
+    if (to <= this.laid) return;
+    if (first) { if (this.k + 10 >= this.many) this.#shift(this.k); this.#row(line[0], this.k++, true); this.#row({ ...line[0], deep: 0, lip: 0 }, this.k++); this.laid = 1e-4; }
+    while (this.laid + .16 < to - .6) { this.laid += .16; this.#row(this.#at(this.laid), this.k++); }
+    this.#lay(to); this.#show(this.end);
+    while (line.length > 2 && line[1].s < this.laid) line.shift();
   }
-  // a break: rows that draw nothing, one on what was and one on what comes
-  #hide(at) {
-    const P = this.g.attributes.position; for (const a of Object.values(this.g.attributes)) for (let i = 0; i < this.w; i++) for (let s = 0; s < a.itemSize; s++) a.array[(at * this.w + i) * a.itemSize + s] = a.array[((at - 1) * this.w + (a === P ? 0 : i)) * a.itemSize + s];
-    this.k++; this.gap = true;
+  // what the snow sees go by there: the whole board across, or one edge of it
+  #mark(ride, s) {
+    const skid = abs(sin(ride.slip)), edge = abs(ride.edge), half = lerp(lerp(.150, .055, smoothstep(edge, .12, .55)), BOARD.half * .92, smoothstep(skid, .22, .95)), deep = lerp(.016, .042, smoothstep(edge, .1, .7)) * (1 - .45 * skid);
+    const side = _a.crossVectors(ride.travel, ride.normal).normalize(), into = sign(ride.edge * ride.way || 1) * BOARD.wide * smoothstep(edge, .12, .5) * (1 - skid), n = ride.normal;
+    return { s, x: ride.pos.x, z: ride.pos.z, sx: side.x, sy: side.y, sz: side.z, nx: n.x, ny: n.y, nz: n.z, half, deep, into };
   }
+  #at(s) {
+    const { line } = this; let i = 1; while (i < line.length - 1 && line[i].s < s) i++;
+    const a = line[i - 1], b = line[i], t = clamp((s - a.s) / max(b.s - a.s, 1e-6), 0, 1), out = {}; for (const k in a) out[k] = lerp(a[k], b[k], t); return out;
+  }
+  // the end of it, just behind the tail: it rises out of nothing there, and is written over until it has gone on
+  #lay(to) {
+    let at = this.k; if (at + 8 >= this.many) at = this.#shift(at);
+    for (let s = min(this.laid + .16, to); ; s = min(s + .16, to)) { const m = this.#at(s), up = smoothstep(to - s, -.05, .55); m.deep *= up; m.lip = .022 * up; m.half *= lerp(.6, 1, up); this.#row(m, at++); if (s >= to) break; }
+    this.end = at;
+  }
+  #row(m, at, point = false) {
+    const { position: P, normal: N, color: C, uv: T } = this.g.attributes;
+    this.across.forEach((u, i) => {
+      if (point) u = 0;
+      const lip = i === 1 || i === 4 ? 1 : 0, floorOf = i === 2 || i === 3, off = m.into + u * m.half, x = m.x + m.sx * off, z = m.z + m.sz * off, y = height(x, z) + (point ? 0 : lip ? (m.lip ?? .022) + m.deep * .8 * (sign(u) * m.into >= 0 ? .5 : 1.2) : floorOf ? min(.014, (m.lip ?? .022) * .64 + .004) : .004), j = at * this.w + i;
+      const tilt = (i === 0 ? -.35 : i === 5 ? .35 : i === 2 ? 1 : i === 3 ? -1 : 0) * m.deep * 14, b = floorOf ? .70 : lip ? .97 : .90;
+      P.setXYZ(j, x, y, z); _b.set(m.nx + m.sx * tilt, m.ny + m.sy * tilt, m.nz + m.sz * tilt).normalize(); N.setXYZ(j, _b.x, _b.y, _b.z); C.setXYZ(j, b * (floorOf ? .93 : 1), b, b * (floorOf ? 1.10 : 1)); T.setXY(j, x / 5.2, z / 5.2);
+    });
+  }
+  // full: the oldest of it is let go
+  #shift(at) {
+    const off = this.many >> 2; for (const a of Object.values(this.g.attributes)) a.array.copyWithin(0, off * this.w * a.itemSize);
+    this.k -= off; return at - off;
+  }
+  #show(rows) { for (const a of Object.values(this.g.attributes)) a.needsUpdate = true; this.g.setDrawRange(0, max(0, rows - 1) * (this.w - 1) * 6); }
 }
 
 // Who rides -----------------------------------------------------------------------
@@ -231,16 +249,27 @@ class Figure {
         const mesh = this.meshes[name] = new THREE.SkinnedMesh(parts[name], this.material);
         mesh.name = `explorer-${name}`; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.castShadow = mesh.receiveShadow = true; mesh.bind(this.rig.skeleton, new THREE.Matrix4()); this.root.add(mesh);
       }
+      // the two mouths under the pack
+      this.jets = parts.jets.filter((jet) => /back/.test(jet.name)).map((jet) => Object.assign(mounted(this.rig.bones.find((b) => b.name === jet.bone), jet), { radius: jet.radius || .082 }));
+      this.fire = this.jets.map((jet, i) => new Plumes(scene, [[0, 0, 0]], { scale: jet.radius * 1.3 / .35, seed: 5 + i, name: 'pack-plume', quick: 24 }));
       const stuff = explorerGloveMaterial(this.material); stuff.envMap = env; stuff.envMapIntensity = 1.4; this.bones = [-1, 1].map((side) => new GloveBones(side));
       this.gloves = this.bones.map((bones, i) => { const mesh = new THREE.SkinnedMesh(parts.gloves.near[i], stuff); mesh.name = `explorer-glove-${i ? 'right' : 'left'}`; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; bones.bind(mesh); this.root.add(mesh); return mesh; });
     });
   }
   update(dt, ride) {
     this.rider.update(dt, ride, this.pose);
-    this.root.position.copy(ride.pos); this.root.quaternion.copy(ride.turn).multiply(ACROSS);
+    this.root.position.copy(ride.at); this.root.quaternion.copy(ride.turn).multiply(ACROSS);
     this.rig.lay(this.pose, _zero, 0);
     this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
     this.root.updateMatrixWorld(true);
+  }
+  /** The flames of the pack. */
+  burn(dt, ride) {
+    this.jets.forEach((jet, i) => {
+      jet.getWorldPosition(_a); jet.getWorldQuaternion(_q).multiply(flame); const f = this.fire[i];
+      f.update(dt, ride.pack > .02 ? { position: _a, quaternion: _q } : null, ride.pack * 1.45, 1, 0, max(.1, _a.y - height(_a.x, _a.z)));
+      if (f.uniforms) f.uniforms.uLook.value.x = max(1, _a.distanceTo(camera.position) * .0013 / (.35 * f.scale));
+    });
   }
   /** What is not to be seen from inside the helmet. */
   within(on) { if (this.meshes.upper) this.meshes.upper.visible = this.meshes.pack.visible = !on; }
@@ -252,7 +281,7 @@ let board = null, fire = null, spray = null;
 const patch = { planet: null, kind: 'snow', turn: new Q(), origin: new V() }, flame = new Q().setFromUnitVectors(new V(0, -1, 0), new V(0, 0, -1));
 
 function gear(dt) {
-  board.root.position.copy(ride.pos); board.root.quaternion.copy(ride.turn);
+  board.root.position.copy(ride.at); board.root.quaternion.copy(ride.turn);
   board.aim(ride.grounded ? .06 : .42, .12 * ride.steer); board.root.updateMatrixWorld(true);
   const { uniforms: u } = board, burn = ride.burn;
   u.uDust.value.set(.90, .93, .97, .22); u.uLampHigh.value.set(1, 1, .7, burn * 12); u.uGlowA.value.set(.75, .88, 1).multiplyScalar(burn); u.uGlowC.value.set(1, .1, .05).multiplyScalar(.6);
@@ -260,7 +289,7 @@ function gear(dt) {
     if (fire[i].uniforms) fire[i].uniforms.uLook.value.x = max(1, at.position.distanceTo(camera.position) * .0013 / (.35 * fire[i].scale)); });
   // Snow leaves the edge that is in it, away from the turn
   const press = ride.grounded ? clamp(max(smoothstep(abs(ride.edge), .14, .80) * smoothstep(ride.speed, 4, 13) * .55 * clamp(ride.squeeze, .4, 1.8), abs(sin(ride.slip)) * 1.05), 0, 1) : 0, s = sign(ride.edge || 1);
-  _a.set(s * BOARD.wide, .01, -.30).applyQuaternion(ride.turn).add(ride.pos); _b.set(s * BOARD.wide, .01, .62).applyQuaternion(ride.turn).add(ride.pos);
+  _a.set(s * BOARD.wide, .01, -.30).applyQuaternion(ride.turn).add(ride.at); _b.set(s * BOARD.wide, .01, .62).applyQuaternion(ride.turn).add(ride.at);
   if (ride.way < 0) { const z = _a.clone(); _a.copy(_b); _b.copy(z); }
   _c.set(-s, 0, 0).applyQuaternion(ride.turn).addScaledVector(ride.normal, 0); const skid = abs(sin(ride.slip));
   // across the way it goes; in a skid, ahead of it
@@ -281,7 +310,7 @@ function follow(dt, now = false) {
   const fast = smoothstep(ride.speed, 6, 30), air = ride.grounded ? 0 : 1;
   eye.drop = damp(eye.drop, air, air ? 2.2 : 3.5, dt); eye.roll = damp(eye.roll, ride.grounded ? ride.lean.x * ride.way * .10 : 0, 3.2, dt);
   // it carries a little of every bump, not all
-  const seat = _b.copy(ride.pos).addScaledVector(ride.normal, 0); if (now) { eye.base.copy(seat); eye.lift.set(0); }
+  const seat = _b.copy(ride.at); if (now) { eye.base.copy(seat); eye.lift.set(0); }
   const y = eye.base.y + ride.vel.y * dt; eye.base.set(seat.x, now ? seat.y : damp(y, seat.y, ride.grounded ? 9 : 14, dt), seat.z);
   const grade = clamp(-ride.travel.y, -.3, .7), yaw = eye.yaw, pitch = clamp(.30 - .20 * grade + eye.pitch + .10 * eye.drop, -.35, 1.35), far = eye.far * (1 + .10 * fast + .16 * eye.drop);
   _c.copy(eye.back).applyAxisAngle(UP, yaw); const out = _a.copy(_c).multiplyScalar(cos(pitch) * far); out.y = sin(pitch) * far - grade * far * cos(pitch) * -.55 * cos(yaw);
@@ -358,7 +387,7 @@ function hear() {
   if (!ear) return;
   const t = ear.on.currentTime, set = (v, gain, hz) => { v.g.setTargetAtTime(gain, t, .05); v.f.setTargetAtTime(hz, t, .08); }, v = ride.speed, on = ride.grounded ? 1 : 0;
   set(ear.wind, .20 * smoothstep(v, 3, 32) ** 1.4, 260 + 22 * v); set(ear.glide, on * .13 * smoothstep(v, .5, 14), 420 + 26 * v);
-  set(ear.edge, on * (.13 * abs(ride.edge) * smoothstep(v, 2, 14) + .30 * abs(sin(ride.slip)) * smoothstep(v, 1, 12)), 1300 + 40 * v); set(ear.jet, .30 * ride.burn, 260 + 340 * ride.burn);
+  set(ear.edge, on * (.13 * abs(ride.edge) * smoothstep(v, 2, 14) + .30 * abs(sin(ride.slip)) * smoothstep(v, 1, 12)), 1300 + 40 * v); set(ear.jet, .30 * ride.burn + .34 * ride.pack, 260 + 340 * max(ride.burn, ride.pack));
 }
 
 // What is asked of it -------------------------------------------------------------------
@@ -413,16 +442,17 @@ let toldFor = 0;
 function tell(e) {
   if (e.kind === 'land') {
     const what = []; if (e.over) what.push((abs(e.over) > 1 ? ['', '', '两周', '三周'][min(3, abs(e.over))] : '') + (e.over > 0 ? '后空翻' : '前空翻')); if (abs(e.turns) >= 180) what.push(`转体 ${abs(e.turns)}`); if (e.grab) what.push(GRABS[e.grab]);
+    if (e.saved) { show('险些摔倒', '背包把你稳住了'); return; }
     if (e.air < .55 && !what.length) return;
     best.long = max(best.long, e.air); show(what.join(' + ') || '腾空', `滞空 ${e.air.toFixed(1)} 秒${e.switch ? '，倒滑落地' : ''}`);
-  } else if (e.kind === 'fall') show('摔倒了', '喷口正在把你扶正');
+  } else if (e.kind === 'fall') show('摔倒了', '背包正在把你扶正');
 }
 function show(a, b) { const [t, s] = $('trick').children; t.textContent = a; s.textContent = b; $('trick').classList.add('on'); toldFor = 2.2; }
 let shownAt = 0;
 function hud(dt, now) {
   if ((toldFor -= dt) < 0) $('trick').classList.remove('on');
   if (now - shownAt < 90) return; shownAt = now;
-  $('speed').firstElementChild.textContent = round(ride.speed * 3.6); $('fuel').firstElementChild.style.transform = `scaleX(${ride.fuel.toFixed(3)})`;
+  $('speed').firstElementChild.textContent = round(ride.speed * 3.6); $('fuel').firstElementChild.style.transform = `scaleX(${ride.charge.toFixed(3)})`;
   $('run').textContent = `已滑 ${max(0, round(-ride.pos.z))} / ${COURSE.long} 米${best.long ? `　最长滞空 ${best.long.toFixed(1)} 秒` : ''}`;
 }
 
@@ -437,7 +467,7 @@ function tick(dt) {
   if (demo) steerItself(dt); else if (!script) ask();
   ride.update(dt, input); clock += dt; track.add(ride);
   for (const e of ride.events) { tell(e); log.push({ t: +clock.toFixed(2), ...e }); } ride.events.length = 0;
-  figure.update(dt, ride); gear(dt); hud(dt, performance.now());
+  figure.update(dt, ride); figure.burn(dt, ride); gear(dt); hud(dt, performance.now());
   if (ride.pos.z < -COURSE.long - 60 && !script) begin();
 }
 let script = null; const log = [];
@@ -488,7 +518,7 @@ window.lab = {
     renderer.setSize(w, h, false); fit(w, h, 2); figure.within(false);
     if (view) {
       const { side = 0, distance = 3.4, up = .8, rise = .3, fov = 34 } = view, back = _a.set(1, 0, 0).applyQuaternion(ride.turn); if (view.travel) _a.copy(ride.travel); const a = atan2(back.x, back.z) + side;
-      spot.copy(ride.pos).addScaledVector(UP, up); camera.position.set(spot.x + sin(a) * distance, spot.y + rise, spot.z + cos(a) * distance); camera.position.y = max(camera.position.y, height(camera.position.x, camera.position.z) + .15); camera.up.copy(UP); camera.lookAt(spot); camera.fov = fov;
+      spot.copy(ride.at).addScaledVector(UP, up); camera.position.set(spot.x + sin(a) * distance, spot.y + rise, spot.z + cos(a) * distance); camera.position.y = max(camera.position.y, height(camera.position.x, camera.position.z) + .15); camera.up.copy(UP); camera.lookAt(spot); camera.fov = fov;
     } else follow(0);
     render();
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', .92).split(',')[1];

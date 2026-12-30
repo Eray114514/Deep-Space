@@ -11,6 +11,11 @@ export const BOARD = { half: .74, wide: .146, stand: .78 };   // half length, ha
 const STEP = 1 / 120;
 const GRIP = { glide: .035, air: .0052, tucked: .0030, scrub: 1.05, hold: .72 };
 const TOP_LEAN = .80, BITE = 1.32;       // how far over the body goes; an edge turns harder than that alone would
+// Round and over in the air, rad/s at the most. A turn begins quick and is let out toward its end
+const ROUND = 8.6, OVER = 8.4, EASE = 1.6;
+// The pack: how long a charge lasts in the air and on the snow, how soon it is full again, the fall it slows one to,
+// what of it is kept back to come down on, and how hard it can brake for that
+const PACK = { aloft: 1.6, along: 4.4, fills: 3.2, sinks: 3.6, keeps: .15, brakes: 34 };
 
 /** Something that follows with weight: it is late, and goes a little past. */
 export class Follow {
@@ -26,7 +31,7 @@ export class Follow {
   set(x) { this.x = x; this.v = 0; return this; }
 }
 
-const _a = new V(), _b = new V(), _c = new V(), _n = new V(), _q = new Q(), _r = new Q(), _m = new THREE.Matrix4(), UP = new V(0, 1, 0);
+const _a = new V(), _b = new V(), _c = new V(), _n = new V(), _q = new Q(), _r = new Q(), _m = new THREE.Matrix4(), UP = new V(0, 1, 0), ACROSS = new V(1, 0, 0);
 
 export class Ride {
   /** height(x, z): the snow. */
@@ -34,6 +39,8 @@ export class Ride {
     this.height = height; this.gravity = gravity;
     this.pos = new V(); this.vel = new V(); this.nose = new V(0, 0, -1); this.normal = new V(0, 1, 0);
     this.turn = new Q();              // of the board
+    this.at = new V();                // where it is seen: held up on the edge it stands on
+    this.base = new Q();              // in the air: how it would lie with its nose ahead, neither turned nor tipped
     this.up = new V(0, 1, 0);         // the way the body is held over it
     this.travel = new V(0, 0, -1);    // where it is going, along the snow
     this.lean = new Follow(1.55, .86);
@@ -47,7 +54,7 @@ export class Ride {
     this.travel.copy(this.nose); this.up.copy(this.normal); this.lean.set(0);
     this.way = 1;                     // -1: riding tail first
     this.slip = 0; this.speed = 0; this.edge = 0; this.press = 0; this.grounded = true; this.air = 0;
-    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0;
+    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0;
     this.stand = BOARD.stand; this.wound = 0; this.back = 0; this.rate = 0;
     this.down = 0; this.hit = 0; this.brakeSide = -1; this.brake = 0; this.steer = 0; this.tuck = 0; this.left = 9; this.squeeze = 1; this.skid = 0; this.events.length = 0;
     this.#stand();
@@ -70,13 +77,25 @@ export class Ride {
   #step(dt, input) {
     const { pos, vel } = this;
     this.steer = damp(this.steer, this.down > 0 ? 0 : clamp(input.steer || 0, -1, 1), 11, dt);
-    const jet = input.jet && this.fuel > 0 && !this.down;
-    this.burn = damp(this.burn, jet ? 1 : 0, jet ? 9 : 6, dt);
-    this.fuel = clamp(this.fuel + dt * (jet ? -1 / 3.6 : this.grounded ? 1 / 5 : 0), 0, 1); if (this.fuel === 0 && jet) this.spent = true;
-    this.hit *= exp(-dt * 6);
+    if (!input.jet) this.spent = false;
+    // the pack bears one up and the board's own engines push; what is wanted to come down well it gives unasked
+    const jet = this.jet = !!input.jet && this.fuel > PACK.keeps && !this.spent && !this.down, aloft = !this.grounded, help = aloft && this.fuel > 0 ? this.help : 0;
+    this.burn = damp(this.burn, jet ? (aloft ? .55 : 1) : 0, jet ? 9 : 6, dt);
+    const want = jet ? (aloft ? 1 : .6) : help; this.pack = damp(this.pack, want, want > this.pack ? 16 : 7, dt);
+    this.rest = jet || aloft ? 0 : this.rest + dt;
+    this.fuel = clamp(this.fuel + dt * (jet ? -1 / (aloft ? PACK.aloft : PACK.along) : help ? -help / PACK.aloft : this.rest > .4 ? 1 / PACK.fills : 0), 0, 1); if (this.fuel <= PACK.keeps) this.spent = true;
+    this.hit *= exp(-dt * 6); this.wobble = max(0, this.wobble - dt / .9);
     if (this.grounded) this.#ride(dt, input); else this.#fly(dt, input);
     this.speed = vel.length();
+    this.rise = damp(this.rise, this.grounded ? this.#over() : 0, this.grounded ? 22 : 9, dt);
+    this.at.copy(pos).addScaledVector(this.grounded ? this.normal : UP, this.rise);
     if (!Number.isFinite(pos.x + pos.y + pos.z)) this.reset(0, 0, 0);
+  }
+
+  /** How high the middle of it is held: by its length over a hollow, and on its edge by half its width, with that edge in the snow. */
+  #over() {
+    const { pos, nose } = this, h = (d) => this.height(pos.x + nose.x * d, pos.z + nose.z * d), on = abs(sin(this.edge));
+    return max(0, (h(.56) + h(-.56)) / 2 - h(0)) + BOARD.wide * on - .006 - .024 * smoothstep(on, .15, .7);
   }
 
   #ride(dt, input) {
@@ -94,9 +113,14 @@ export class Ride {
     if (this.down > 0) {
       this.down = max(0, this.down - dt);
       const slow = min(speed, (speed > 3 ? 7.5 : 4) * dt); vel.addScaledVector(travel, -slow);
-      if (this.down < .75) this.burn = max(this.burn, .8 * smoothstep(this.down, 0, .15));
-      this.slip = damp(this.slip, 1.2, 4, dt);
+      // the pack stands one up again, and the board comes round under it, its nose to the front
+      if (this.down < .8) this.pack = max(this.pack, .9 * smoothstep(this.down, 0, .2));
+      this.slip = damp(this.slip, this.down > .75 ? 1.2 * sign(this.slip || 1) : 0, this.down > .75 ? 4 : 4.6, dt);
     }
+    // Tail first for a while, or with the engines lit: it is swung round, so that they blow behind
+    this.tail = this.way < 0 && !this.down ? this.tail + dt : 0;
+    if (this.way < 0 && !this.down && speed > .3 && (this.jet || (this.tail > 1.3 && !input.crouch))) { this.way = 1; this.slip += PI * ((this.slip || -this.steer || 1) > 0 ? 1 : -1); this.swing = 1; }
+    this.swing = max(0, (this.swing || 0) - dt * 1.6);
     const free = this.down > 0 ? 0 : 1, brake = this.brake = damp(this.brake, free * (input.brake || 0), 9, dt);
     this.tuck = damp(this.tuck, free * (input.tuck || 0) * (1 - brake), 5, dt);
     if (brake < .05) this.brakeSide = abs(this.steer) > .15 ? sign(this.steer) : this.brakeSide;
@@ -121,7 +145,7 @@ export class Ride {
     if (idle > 0 && brake < .3) { nose.applyAxisAngle(n, -this.steer * 1.9 * idle * dt); vel.lerp(_b.copy(nose).multiplyScalar(this.way * speed), idle * .5); }
     this.#flat(nose);
 
-    const side = abs(sin(this.slip)), glide = GRIP.glide * N + lerp(GRIP.air, GRIP.tucked, this.tuck) * speed * speed + side * side * GRIP.scrub * N + .018 * abs(rate) * speed;
+    const side = abs(sin(this.slip)), glide = GRIP.glide * N + lerp(GRIP.air, GRIP.tucked, this.tuck) * speed * speed + side * side * GRIP.scrub * N * (1 - .75 * this.swing) + .018 * abs(rate) * speed;
     const stop = brake > .5 && speed < 1.2 ? 1 : 0;
     vel.addScaledVector(travel, (stop ? 0 : along) * dt);
     speed = vel.length();
@@ -129,7 +153,7 @@ export class Ride {
     if (stop) vel.multiplyScalar(exp(-dt * 9));
     // on the flat a push is wanted: the engines in the tail, or a little of them to get away
     const nudge = input.tuck && speed < 3.2 && !this.down ? 2.6 * (1 - speed / 3.2) : 0;
-    vel.addScaledVector(speed > .4 ? travel : _b.copy(nose).multiplyScalar(this.way), (this.burn * (this.down ? 0 : 5.6) + nudge) * dt);
+    vel.addScaledVector(speed > .4 ? travel : _b.copy(nose).multiplyScalar(this.way), ((this.burn * 5.6 + this.pack * 2.4) * (this.down ? 0 : 1) + nudge) * dt);
 
     // crouched, and let go
     const held = !!input.crouch && !this.down;
@@ -168,79 +192,122 @@ export class Ride {
   }
 
   #leave(pop, wound) {
-    this.grounded = false; this.air = 0; this.spun = this.flipped = 0; this.grabbed = 0;
-    this.spin = this.steer * (pop ? lerp(1.6, 3.6, wound) : .7); this.flip = 0;
-    this.wound = 0; this.load = 0; this.press = this.skid = 0; this.squeeze = 0; this.back = 0;
+    const { travel, turn } = this;
+    this.grounded = false; this.air = 0; this.spun = this.flipped = 0; this.grabbed = 0; this.help = this.catch = 0;
+    this.goals = [null, null];
+    this.spin = this.steer * (pop ? lerp(1.6, 3.8, wound) : .7); this.flip = 0;
+    this.wound = 0; this.load = 0; this.press = this.skid = 0; this.squeeze = 0; this.back = 0; this.swing = 0;
+    // it is told from here on as how it would lie with its nose ahead, how far it is tipped over from that, and turned
+    const top = _b.set(0, 1, 0).applyQuaternion(turn), fore = _c.set(0, 0, -1).applyQuaternion(turn);
+    this.round = -atan2(_a.crossVectors(travel, fore).dot(top), travel.dot(fore)); this.tipped = 0;
+    this.base.copy(turn).multiply(_q.setFromAxisAngle(UP, this.round));
     // the weight goes on as it was, and the board turns about it
     this.mass = (this.mass || new V()).copy(this.pos).addScaledVector(this.up, this.stand);
-    this.under = (this.under || new Q()).setFromUnitVectors(_a.set(0, 1, 0).applyQuaternion(this.turn), this.up);
+    this.under = (this.under || new Q()).setFromUnitVectors(top, this.up);
     this.events.push({ kind: 'leave', pop, speed: this.vel.length() });
+  }
+
+  /** What the pack gives, burning all it can, to one who climbs at v: a climb goes on longer, a fall is slowed to a glide. */
+  #bears(v) { const G = this.gravity; return clamp(G - (PACK.sinks + v) * 2.2 * Math.sqrt(G / 9.8), .45 * G, 1.3 * G); }
+
+  /** 0..1: what is left to ask for. */
+  get charge() { return max(0, (this.fuel - PACK.keeps) / (1 - PACK.keeps)); }
+
+  /**
+   * The pace of a turn in the air, so that it is whole when the snow comes: quick at first, and
+   * let out toward the end. at, pace: how far it has gone, how fast. ask -1..1: what is asked for.
+   * goal: where it was bound last time, which it keeps to once nothing more is asked, however long the air lasts.
+   */
+  #pace(axis, at, pace, ask, whole, top, left, dt, spare = 0, tip = 0) {
+    const T = max(left, .07), s = sign(ask), goals = this.goals; let to = null;
+    if (abs(ask) > .1) { const far = top * (T + spare) / EASE * min(1, abs(ask) * 1.25); to = s * Math.floor((at * s + far) / whole + 1e-3) * whole; if ((to - at) * s < .05) to = null; else goals[axis] = to; }
+    if (to === null) {
+      to = goals[axis] ?? Math.round((at + pace * min(T, .7) / EASE) / whole) * whole;
+      // (asked for no longer: what is hardly begun is not gone on with)
+      const s1 = sign(to - at); if (abs(ask) <= .1) while (abs(to - at) > whole * .75 && (to - at) * s1 > max(pace * s1, 0) * min(T, .7) / EASE + whole * .5) to -= s1 * whole;
+      goals[axis] = to; to += tip * ask * smoothstep(left, .2, .5);
+    }
+    let want = (to - at) * EASE / min(T, abs(ask) > .1 ? T : .75);
+    if (abs(ask) > .1) want = lerp(want, s * top * .8 * min(1, abs(ask) * 1.25), smoothstep(T, .55, 1.0));      // with time enough it simply goes round
+    this.short = max(this.short, abs((to - at) * EASE / T) / top - 1);
+    // (with the charge gone there is only the body to do it with)
+    const able = this.fuel > .02 ? 1 : .55; return pace + (clamp(want, -1.3 * top * able, 1.3 * top * able) - pace) * (1 - exp(-dt * max(9, 3 / T) * able));
   }
 
   #fly(dt, input) {
     const { pos, vel, turn, mass, gravity: G } = this;
     this.air += dt;
-    vel.y -= G * dt;
+    vel.y += (this.#bears(vel.y) * min(1, this.pack) - G) * dt;
+    if (this.catch) { vel.addScaledVector(this.meets, this.catch * dt); this.pack = max(this.pack, .7 + .6 * this.catch / PACK.brakes); this.fuel = max(0, this.fuel - dt * .3 * this.catch / PACK.brakes); }
     vel.multiplyScalar(1 - .0016 * vel.length() * dt);
-    // the jets hold it up and push it on
-    if (this.burn > .01) { vel.y += G * .74 * this.burn * dt; _a.set(vel.x, 0, vel.z).normalize(); vel.addScaledVector(_a, 2.4 * this.burn * dt); }
+    if (this.burn > .01) { _a.set(vel.x, 0, vel.z).normalize(); vel.addScaledVector(_a, 3.4 * this.burn * dt); }
     mass.addScaledVector(vel, dt);
 
-    this.left = this.#until();
-    const soon = 1 - smoothstep(this.left, .10, .50);          // the snow is coming
-    const flip = clamp(input.flip || 0, -1, 1), far = 1 - soon * .85;
-    this.grab = input.grab && this.left > .16 ? input.grab : 0; if (this.grab) this.grabbed = this.grab;
-    const small = this.grab ? 1.28 : 1;                         // drawn together it goes round faster
-    this.spin = damp(this.spin, this.steer * 6.0 * small * far, abs(this.steer) > .1 ? 3.6 : 1.5 + 3.5 * soon, dt);
-    this.flip = damp(this.flip, flip * 5.4 * small * far, abs(flip) > .1 ? 3.4 : 1.4 + 3.5 * soon, dt);
-    turn.premultiply(_q.setFromAxisAngle(_a.set(0, 1, 0).applyQuaternion(turn), -this.spin * dt));
-    turn.premultiply(_q.setFromAxisAngle(_a.set(1, 0, 0).applyQuaternion(turn), this.flip * this.way * dt));
-    turn.normalize();
-    this.spun += this.spin * dt; this.flipped += this.flip * dt;
+    const left = this.left = this.#until();
+    const flip = clamp(input.flip || 0, -1, 1);
+    this.grab = input.grab && left > .16 ? input.grab : 0; if (this.grab) this.grabbed = this.grab;
+    const small = this.grab ? 1.15 : 1;                         // drawn together it goes round faster
+    this.short = 0;
+    this.spin = this.#pace(0, this.round, this.spin, this.steer, PI, ROUND * small, left, dt);
+    // (the pack can add a little time to a turn head over heels that would not quite come round)
+    this.flip = this.#pace(1, this.tipped, this.flip, flip, 2 * PI, OVER * small, left, dt, .42 * min(1, this.fuel / .3), .30);
+    this.round += this.spin * dt; this.tipped += this.flip * dt; this.spun += this.spin * dt; this.flipped = this.tipped;
 
-    // and it is brought round to meet it, the nearer end first
-    _a.copy(mass).addScaledVector(vel, min(this.left, 1.2)); this.level(_a.x, _a.z, _n, .7);
-    const top = _b.set(0, 1, 0).applyQuaternion(turn), idle = (1 - min(1, abs(flip) + abs(this.steer) * .4)) * .9;
-    const ahead = _c.set(vel.x, 0, vel.z).normalize(), fore = _a.set(0, 0, -1).applyQuaternion(turn), end = fore.dot(ahead) < 0 ? -1 : 1;
-    if (top.dot(_n) > -.15) {
-      const f = ahead.addScaledVector(_n, -ahead.dot(_n)).normalize().multiplyScalar(end), x = _a.crossVectors(f, _n).normalize();
-      _r.setFromRotationMatrix(_m.makeBasis(x, _n, f.negate()));
-      turn.slerp(_r, 1 - exp(-dt * (idle * 1.3 + soon * lerp(4.5, 9, idle))));
-    }
+    // under it all it is brought round to lie as the snow will
+    _a.copy(mass).addScaledVector(vel, min(left, 1.2)); this.level(_a.x, _a.z, _n, .7);
+    const ahead = _c.set(vel.x, 0, vel.z); if (ahead.lengthSq() < .04) ahead.set(0, 0, -1).applyQuaternion(this.base).setY(0);
+    ahead.addScaledVector(_n, -ahead.dot(_n)).normalize();
+    _r.setFromRotationMatrix(_m.makeBasis(_a.crossVectors(ahead, _n).normalize(), _n, _b.copy(ahead).negate()));
+    this.base.slerp(_r, 1 - exp(-dt * (1 + .9 / max(left, .12))));
+    turn.copy(this.base).multiply(_q.setFromAxisAngle(ACROSS, this.tipped)).multiply(_q.setFromAxisAngle(UP, -this.round)).normalize();
+    // a little short of time, or falling hard: it is helped
+    const hard = left < .45 ? max(0, -(vel.dot(_n) - G * left * _n.y)) : 0, need = this.fuel > .02 ? max(this.short > .04 && left < 1.4 ? clamp(this.short * 3, .35, 1) : 0, clamp((hard - 6.5) / 5, 0, 1)) : 0;
+    // and falling too hard, braked at the last
+    const much = hard - (this.catch ? 6 : 8.5); this.catch = much > 0 && this.fuel > 0 ? min(PACK.brakes, much / max(left, .06)) : 0; (this.meets ||= new V()).copy(_n);
+    this.help = need > this.help ? need : damp(this.help, need, 5, dt); if (this.help < .03) this.help = 0;
+
     this.under.slerp(_q.identity(), 1 - exp(-dt * 5));
     this.up.set(0, 1, 0).applyQuaternion(turn).applyQuaternion(this.under);
     pos.copy(mass).addScaledVector(this.up, -this.stand);
     this.nose.set(0, 0, -1).applyQuaternion(turn);
-    if (hypot(vel.x, vel.z) > .5) this.travel.set(vel.x, vel.y, vel.z).normalize();
+    if (hypot(vel.x, vel.z) > .5) this.travel.copy(vel).normalize();
 
     const ground = this.height(pos.x, pos.z);
     if (pos.y <= ground && vel.dot(this.level(pos.x, pos.z, _n)) < 0) this.#land(ground);
-    else if (mass.y < this.height(mass.x, mass.z) + .25) this.#land(ground);        // on its head
+    else if (mass.y < this.height(mass.x, mass.z) + .25) this.#land(ground, true);        // on its head
   }
 
-  /** Seconds till the snow, as it is falling now. */
+  /** Seconds till the snow, as things are now. */
   #until() {
-    const { pos, vel, gravity: G } = this, g = G * (1 - .74 * this.burn);
-    for (let t = .05; t < 2.6; t += t < .6 ? .05 : .15) if (pos.y + vel.y * t - g * t * t / 2 < this.height(pos.x + vel.x * t, pos.z + vel.z * t)) return t;
+    const { mass, vel, gravity: G } = this, h = .06; let y = mass.y - this.stand, v = vel.y, fuel = this.jet ? this.fuel - PACK.keeps : 0, gap = y - this.height(mass.x, mass.z);
+    for (let t = h; t < 3; t += h) {
+      v += ((fuel > 0 ? this.#bears(v) : 0) - G) * h; fuel -= h / PACK.aloft; y += v * h;
+      const now = y - this.height(mass.x + vel.x * t, mass.z + vel.z * t);
+      if (now < 0) return max(.02, t + h * now / max(gap - now, 1e-4)); gap = now;
+    }
     return 3;
   }
 
-  #land(ground) {
+  #land(ground, head = false) {
     const { pos, vel, normal: n, nose, travel } = this, top = _b.set(0, 1, 0).applyQuaternion(this.turn);
     this.level(pos.x, pos.z, n); pos.y = ground;
     const impact = max(0, -vel.dot(n)); vel.addScaledVector(n, impact);
     const speed = vel.length(), off = Math.acos(clamp(top.dot(n), -1, 1));
     this.#flat(travel.copy(vel).addScaledVector(this.nose, .001)); this.#flat(nose);
-    let a = atan2(_a.crossVectors(travel, nose).dot(n), travel.dot(nose)); this.way = abs(a) > PI / 2 ? -1 : 1; if (this.way < 0) a -= sign(a) * PI;
+    const round = atan2(_a.crossVectors(travel, nose).dot(n), travel.dot(nose)); let a = round; this.way = abs(a) > PI / 2 ? -1 : 1; if (this.way < 0) a -= sign(a) * PI;
     this.slip = clamp(-a, -1.45, 1.45);
-    const bad = off > 1.0 || (abs(a) > 1.02 && speed > 8) || impact > 15;
+    // how far from well it is come down; the pack can save what is not too far
+    const wrong = head ? 9 : max(off, speed > 8 ? abs(a) / 1.02 : 0, impact / 15), saved = wrong > 1 && wrong < 1.75 && this.fuel >= PACK.keeps * .5, bad = wrong > 1 && !saved;
     const turns = Math.round(this.spun / PI) * 180, over = Math.round(this.flipped / (2 * PI));
-    this.events.push({ kind: bad ? 'fall' : 'land', impact, air: this.air, turns, over, grab: this.grabbed, speed, switch: this.way < 0 });
+    this.events.push({ kind: bad ? 'fall' : 'land', saved, impact, air: this.air, turns, over, grab: this.grabbed, speed, switch: this.way < 0 });
     vel.multiplyScalar(1 - .30 * sin(a) ** 2);
-    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0;
+    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0; this.help = 0; this.tail = 0; this.grab = 0;
+    this.wobble = saved ? 1 : bad ? 0 : clamp((wrong - .6) * 1.5, 0, .6);
+    this.catch = 0; if (saved) { this.fuel = max(0, this.fuel - PACK.keeps); this.pack = 1.3; }
     // it comes down with the lean it had
     this.lean.set(clamp(atan2(_a.crossVectors(travel, n).dot(this.up), this.up.dot(n)), -.7, .7));
-    if (bad) this.down = 1.7;
+    // (whichever end was ahead, it is stood up again with the nose there)
+    if (bad) { this.down = 1.7; this.way = 1; this.slip = -round; }
     this.#stand(this.lean.x);
   }
 }

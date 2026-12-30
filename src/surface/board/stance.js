@@ -22,20 +22,21 @@ const SOLE = .021, SET_BACK = .035;            // the ankles sit a little behind
 
 const _a = new V(), _b = new V(), _c = new V(), _q = new Q(), _r = new Q(), _level = new Q(), _chest = new Q(), _m = new THREE.Matrix4(), _inv = new Q();
 const _up = new V(), _grav = new V(), _go = new V(), _trunk = new V(), _neck = new V();
+const round = (a) => Math.atan2(sin(a), cos(a));
 
 export class Rider {
   constructor() {
     this.hip = new Follow(2.15, .62); this.fold = new Follow(2.0, .72); this.sway = new Follow(1.7, .7);
-    this.open = new Follow(1.35, .85); this.look = new Follow(1.8, .95); this.nod = new Follow(1.6, .95);
+    this.open = new Follow(1.35, .85); this.look = new Follow(2.0, .95); this.nod = new Follow(1.9, .95); this.lead = new Follow(1.7, .8);
     this.lift = [new Follow(1.55, .52), new Follow(1.25, .48)]; this.wide = [new Follow(1.3, .6), new Follow(1.15, .55)];
     this.reach = [0, 0]; this.time = 0; this.still = 0; this.fell = 0; this.fly = 0; this.wound = 0;
     this.reset();
   }
 
   reset() {
-    this.hip.set(.90); this.fold.set(.12); this.sway.set(0); this.open.set(.5); this.look.set(0); this.nod.set(0);
+    this.hip.set(.90); this.fold.set(.12); this.sway.set(0); this.open.set(.5); this.look.set(.9); this.nod.set(-.2); this.lead.set(0);
     for (const f of [...this.lift, ...this.wide]) f.set(0);
-    this.reach[0] = this.reach[1] = this.still = this.fell = this.fly = this.wound = this.toes = this.eased = 0; this.wayward = 1;
+    this.reach[0] = this.reach[1] = this.still = this.fell = this.fly = this.wound = this.toes = this.eased = this.shaken = this.adrift = 0; this.aloft = false; this.wayward = 1;
   }
 
   /** Give `pose` the body over the board that `ride` moves; call once a frame. */
@@ -47,6 +48,10 @@ export class Rider {
     this.fell = damp(this.fell, ride.down > .55 ? 1 : 0, ride.down > .55 ? 9 : 4.2, dt);
     this.still = damp(this.still, ride.grounded && speed < .7 && !ride.down ? 1 : 0, 2.2, dt);
     this.wound = damp(this.wound, ride.load, 12, dt);
+    this.shaken = damp(this.shaken, max(ride.wobble, .5 * ride.help), 8, dt);
+    // the legs push off at full length before they are drawn up
+    if (air && !this.aloft) this.hip.v += .5 + .28 * min(5, max(0, ride.vel.dot(ride.normal)));
+    this.aloft = !!air;
     const { fly, fell, still, wound } = this, tuck = ride.tuck * (1 - fly), brake = ride.brake * (1 - fly) * (1 - still);
 
     // the world, as the body has it
@@ -58,14 +63,17 @@ export class Rider {
     const toe = max(0, this.toes), heel = max(0, -this.toes);
 
     // How high the hips are carried: the snow shoves at them through the legs
-    const press = ride.press * (1 - fly), grab = ride.grab ? 1 : 0, soon = air ? 1 - smoothstep(ride.left, .06, .42) : 0;
+    const press = ride.press * (1 - fly), grab = ride.grab ? 1 : 0, soon = air ? 1 - smoothstep(ride.left, .08, .55) : 0;
+    const round_ = air ? clamp(max(abs(ride.spin) / 6, abs(ride.flip) / 5), 0, 1) * (1 - soon) : 0, pack = min(1, ride.pack);
+    // borne up and with time to spare: loose under the pack, never quite still
+    this.adrift = damp(this.adrift, fly * (1 - round_) * (1 - soon) * smoothstep(ride.air, .25, .7), 5, dt); const { adrift } = this;
     let high = lerp(.845, .765, smoothstep(speed, 2, 18));
     high += .10 * still - .235 * wound - .16 * tuck - .045 * press + .055 * toe - .015 * heel - .04 * brake;
-    high = lerp(high, lerp(lerp(.70, .52, grab), .86, soon), fly);
+    high = lerp(high, lerp(lerp(.74 - .10 * round_ + .05 * pack + .05 * adrift + .018 * adrift * sin(t * 2.9), .52, grab), .87, soon), fly);
     high = lerp(high, .47, fell);
     const shove = ride.grounded ? clamp(1 - ride.squeeze, -2.6, 1) * G * 1.7 : 0;
     this.#to(this.hip, clamp(high, .46, .95), dt, shove);
-    if (ride.hit > this.eased + .5) this.hip.v -= min(ride.hit, 9) * .30;
+    if (ride.hit > this.eased + .5) this.hip.v -= min(ride.hit, 9) * .44;
     this.eased = ride.hit;
     const hip = this.hip.x = clamp(this.hip.x, .44, .97), low = smoothstep(.90 - hip, 0, .42);
 
@@ -73,12 +81,17 @@ export class Rider {
     const fold = .16 + .34 * low + .36 * tuck + .22 * heel - .10 * toe + .16 * brake + .30 * grab * fly - .10 * still + .5 * fell * 0;
     const f = this.fold.to(fold, dt);
     _trunk.copy(_up).lerp(_grav, .42 * (1 - fly * .7) * (1 - fell)).normalize();
+    const shaken = this.shaken * (1 - fell);
+    if (adrift > .01) { _trunk.x += adrift * (.045 * sin(t * 2.1) + .02 * sin(t * 4.7)); _trunk.z += adrift * .035 * sin(t * 1.7 + 2); _trunk.normalize(); }
+    if (shaken > .01) { _trunk.x += .16 * shaken * sin(t * 8.3); _trunk.z += .13 * shaken * sin(t * 6.7 + 1); _trunk.normalize(); }
     this.sway.to(clamp(ride.back, -.4, .8) * ride.way, dt);
 
     // Shoulders open to the way it goes, and lead into what comes next
     const w = this.wayward, steer = ride.steer;
-    let open = lerp(.62, .78, tuck) * w - .30 * steer * (1 - fly) - .34 * sign(steer) * wound * abs(steer) * -1 * (1 - fly);
-    open = lerp(open, .30 * w - clamp(ride.spin, -6, 6) * .085, fly);
+    // (wound up the other way before a turn in the air, thrown through it, and unwound as it is let out)
+    let open = lerp(.62, .78, tuck) * w + steer * lerp(-.30, .58, wound) * (1 - fly);
+    const led = this.lead.to(air ? -clamp(ride.spin / 6, -1.1, 1.1) * .62 : 0, dt);
+    open = lerp(open, (.34 * (1 - .7 * round_) + .30 * adrift + .06 * adrift * sin(t * 1.9 + 1)) * w, fly) + led;
     open = lerp(open, .35, still * .6);
     const o = this.open.to(open - brake * side * .35 * w, dt);
 
@@ -97,19 +110,30 @@ export class Rider {
     }
     chestTurn(pose, _chest);
 
-    // Eyes on where it goes, and further round when it turns
+    // Eyes on where it goes, and further round when it turns. In a turn in the air they are
+    // ahead of the shoulders, and find the snow again before the board does
     _go.copy(ride.travel);
-    const ahead = this.look.to(ride.grounded ? steer * .55 * smoothstep(speed, 1, 6) : clamp(ride.spin * .12, -.7, .7), dt);
-    _go.applyQuaternion(_q.setFromAxisAngle(_a.copy(ride.up).lerp(Y, .6).normalize(), -ahead));
+    if (ride.grounded) _go.applyQuaternion(_q.setFromAxisAngle(_a.copy(ride.up).lerp(Y, .6).normalize(), -steer * .55 * smoothstep(speed, 1, 6)));
     if (still > .01) _go.lerp(_b.set(0, 0, -1).applyQuaternion(ride.turn).multiplyScalar(ride.way).applyAxisAngle(Y, .5 * sin(t * .31) + .25 * sin(t * .83)), still * .8);
-    _go.applyQuaternion(_inv).addScaledVector(_grav, -.10 - .16 * soon - .05 * low).normalize();
+    _go.applyQuaternion(_inv).addScaledVector(_grav, -.10 - .22 * soon - .05 * low).normalize();
+    _b.set(0, 0, -1).applyQuaternion(_chest); const facing = Math.atan2(-_b.x, -_b.z);
+    let yaw = round(Math.atan2(-_go.x, -_go.z) - facing), dip = Math.asin(clamp(_go.y, -1, 1));
+    if (air) {
+      const round1 = smoothstep(abs(ride.spin), 1.5, 4.5), over = smoothstep(abs(ride.flip), 1.2, 3.5) * (1 - .8 * soon);
+      // (looked for over the shoulder that leads, never the long way about)
+      if (abs(yaw) > 1.7 && sign(yaw) === sign(ride.spin)) yaw = -sign(ride.spin) * 1.2;
+      yaw = lerp(yaw, -sign(ride.spin) * .95, round1 * (1 - .75 * soon));
+      yaw = lerp(yaw, .35 * w, over); dip = lerp(dip, ride.flip > 0 ? .45 : -.75, over);
+    }
+    const face = facing + this.look.to(clamp(yaw, -1.25, 1.25), dt), nod = this.nod.to(clamp(dip, -.85, .5), dt);
+    _go.set(-sin(face) * cos(nod), sin(nod), -cos(face) * cos(nod));
     // the crown leans half as far as the body does
-    _a.copy(_grav).lerp(_up, .30 + .5 * fly).normalize();
+    _a.copy(_grav).lerp(_up, .30 + .7 * fly).normalize(); if (_a.dot(Y) < .5) _a.lerp(Y, .8).normalize();
     _c.copy(_go).negate(); _b.crossVectors(_a, _c).normalize(); _a.crossVectors(_c, _b);
     pose.headQ.setFromRotationMatrix(_m.makeBasis(_b, _a, _c));
 
     this.#legs(pose, low);
-    this.#arms(dt, ride, pose, { air, fly, tuck, toe, heel, low, still, brake, press, wound, soon, w });
+    this.#arms(dt, ride, pose, { air, fly, tuck, toe, heel, low, still, brake, press, wound, soon, w, spun: round_, shaken, pack, adrift });
     return pose;
   }
 
@@ -129,20 +153,22 @@ export class Rider {
   }
 
   #arms(dt, ride, pose, k) {
-    const { fly, tuck, toe, heel, low, still, press, wound, soon } = k, t = this.time;
+    const { fly, tuck, toe, heel, low, still, press, wound, soon, spun, shaken, pack, adrift } = k, t = this.time;
     // they float up when the weight comes off, and are drawn down when it is on
     const light = ride.grounded ? clamp(1 - ride.squeeze, -1.2, 1) : .75, turn = ride.steer * (1 - fly), going = smoothstep(ride.speed, 1.5, 12);
     _level.copy(_chest);
     for (let i = 0; i < 2; i++) {
       const front = (i === 0) === (this.wayward > 0), s = i ? 1 : -1;
-      const up = this.lift[i].to(.30 * light - .55 * wound + (front ? .12 : 0) + .20 * press * (front ? 1 : .4) + fly * (.30 + .3 * soon), dt);
-      const out = this.wide[i].to((front ? .62 : .70) * going + .22 * (1 - going) + .22 * press + (i ? .16 : -.12) * turn * -1 + fly * .42 - .40 * tuck - .30 * min(1, abs(ride.spin) / 5) * fly + .30 * soon, dt);
+      const up = this.lift[i].to(.30 * light - .55 * wound + (front ? .12 : 0) + .20 * press * (front ? 1 : .4) + fly * (.30 + .42 * soon - .22 * spun) + .45 * shaken * (.6 + .7 * sin(t * 8.9 + i * 2.4)), dt);
+      const out = this.wide[i].to((front ? .62 : .70) * going + .22 * (1 - going) + .22 * press + (i ? .16 : -.12) * turn * -1 + fly * .42 - .40 * tuck - .42 * spun * fly + .34 * soon + .30 * shaken + .10 * pack * fly + adrift * (.26 + .12 * sin(t * 2.6 + i * 1.9)), dt);
+      // one arm is thrown round ahead of a turn, the other follows close
+      const ahead = fly * clamp(ride.spin / 6, -1, 1) * (i ? -1 : 1);
       const wave = still * (.02 * sin(t * 1.5 + i)) + going * .03 * sin(t * 2.3 + i * 2.1) * (1 - fly);
       hangArm(pose, i, {
-        raise: clamp((front ? .34 : -.05) + up * .55 + .30 * tuck * (front ? 1 : -1.3) + .22 * heel - .10 * toe + .25 * low + wave, -1.2, 2.2),
+        raise: clamp((front ? .34 : -.05) + up * .55 + .30 * tuck * (front ? 1 : -1.3) + .22 * heel - .10 * toe + .25 * low + wave + .30 * wound * ride.steer * (i ? 1 : -1) - .34 * ahead - .22 * spun * fly + adrift * ((front ? .06 : -.42) + .10 * sin(t * 2.2 + i * 2.6)), -1.2, 2.2),
         out: clamp(out + up * .55, .10, 1.75),
-        bend: clamp((front ? .62 : .78) + .30 * low - .22 * fly + .45 * tuck - .20 * (1 - going), .12, 1.7),
-        inward: .10 + .35 * tuck, roll: .45, curl: lerp(.42, .22, fly),
+        bend: clamp((front ? .62 : .78) + .30 * low - .22 * fly + .42 * spun * fly + .45 * tuck - .20 * (1 - going), .12, 1.7),
+        inward: .10 + .35 * tuck + .25 * spun * fly, roll: .45, curl: lerp(.42, .22, fly),
       }, _level, _chest);
     }
     this.#grab(dt, ride, pose);
