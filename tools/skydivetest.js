@@ -158,7 +158,9 @@ try {
   await page.waitForFunction('NMS.shipViewState().viewMode === "chase" && NMS.shipViewState().parkedCamBlend >= 0.99', null, { timeout: 25000 * patience });
   await page.waitForTimeout(450);
   const forms = await page.evaluate('[...__groundForms]');
-  check(forms.length <= 1, `the ground's shader is built in one form (${forms.join(' | ') || 'none'})`);
+  // (from orbit and far off it has short programs of its own, by other names)
+  const names = forms.map((form) => form.split(' ')[0]);
+  check(new Set(names).size === names.length, `each of the ground's programs is built in one form (${forms.join(' | ') || 'none'})`);
 
   const slopedLand = await page.evaluate(() => {
     const THREE = NMS._THREE;
@@ -195,9 +197,10 @@ try {
   }, sites.steep.dir);
   await page.waitForTimeout(400);
 
-  check(await offered('悬停跳伞'), 'steep mountainside switches L prompt to hover-skydive');
+  check(await offered('贴地悬停'), 'steep mountainside switches L prompt to the hover over the slope');
 
-  await page.keyboard.press('KeyL');
+  // With Shift she stops where she is, high enough to jump.
+  await page.keyboard.press('Shift+KeyL');
   await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 * patience });
   const hoverState = await page.evaluate(() => NMS.shipLandingState());
   check(hoverState.hoverMode === 'high' && hoverState.gearT < 0.08,
