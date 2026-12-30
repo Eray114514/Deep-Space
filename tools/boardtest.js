@@ -89,4 +89,24 @@ for (const k of KICKERS) {
   }
   assert(lands > 50 && falls / lands < .03, `${falls} falls in ${lands}`);
 }
+// Whatever hold is asked for, the hand is on the edge of the board, not near it, and off it again before the snow. One
+// touch is enough, straight jumps do not repeat a hold, and a turn chooses the hold that goes with it
+{
+  const { Pose, Rig } = await import('../src/surface/explorer/rig.js'), { Rider } = await import('../src/surface/board/stance.js'), rig = new Rig(), none = new THREE.Vector3(), palm = new THREE.Vector3();
+  const jump = (ride, grab, { hold = 9, steer = 0 } = {}) => {
+    const k = KICKERS[6], rider = new Rider(), pose = new Pose(), out = { off: 9, down: null, let: 9, kind: 0 };
+    ride.pos.set(k.x, height(k.x, k.z + k.long + 6), k.z + k.long + 6); ride.vel.copy(ride.nose).multiplyScalar(18); ride.speed = 18; let from = 0;
+    for (let t = 0; t < 7; t += DT) {
+      const air = ride.grounded ? 0 : ride.air; ride.update(DT, asks({ tuck: 1, steer: air ? steer : 0, grab: air > .3 && air < .3 + hold ? grab : 0 })); rider.update(DT, ride, pose);
+      if (ride.grab) { from += DT; out.kind = ride.grab; out.let = 0; if (from > .45) { rig.lay(pose, none, 0); const i = rider.way.hand; palm.set(0, -.02, -.095).applyQuaternion(rig.turn.hand[i]).add(rig.at.wrist[i]); out.off = Math.min(out.off, palm.distanceTo(rider.way.at)); } } else if (from && !ride.grounded) out.let += DT;
+      out.down = told(ride).find((e) => e.kind !== 'leave' && e.air > .3); if (out.down) return out;
+    }
+    return out;
+  };
+  for (const kind of [1, 2, 3, 4]) { const ride = new Ride({ height }); ride.reset(KICKERS[6].x, KICKERS[6].z + 21); const j = jump(ride, kind); assert(j.off < .02, `hold ${kind} misses the board by ${(j.off * 100).toFixed(1)} cm`); assert(j.down?.kind === 'land' && j.down.grab === kind && j.let > .2, `hold ${kind} is not let go in time`); }
+  const ride = new Ride({ height }), kinds = []; for (let n = 0; n < 4; n++) { const last = ride.last; ride.reset(KICKERS[6].x, KICKERS[6].z + 21); ride.last = last; const j = jump(ride, true, { hold: .08 }); assert(j.off < .02 && j.down.grab === j.kind); kinds.push(j.kind); }
+  assert(new Set(kinds).size === 4, `straight on it only knows ${kinds}`);
+  for (const steer of [-1, 1]) { ride.reset(KICKERS[6].x, KICKERS[6].z + 21); const j = jump(ride, true, { steer }); assert(j.kind === (steer > 0 ? 2 : 1) && j.down.kind === 'land', 'the wrong hold in a turn'); }
+}
+
 console.log(`board: rides clear of the snow (${BOARD.half * 2} m of it), turns whole, comes down on its pack`);

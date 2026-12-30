@@ -17,7 +17,7 @@ import { SnowBoard, EdgeSpray } from '/src/surface/snow-gear.js';
 import { Rig, Pose, mounted } from '/src/surface/explorer/rig.js';
 import { explorerModel } from '/src/surface/explorer/model.js';
 import { explorerSuitMaterial, explorerGloveMaterial } from '/src/surface/explorer/suit-finish.js';
-import { GloveBones, curled } from '/src/surface/explorer/glove.js';
+import { GloveBones, curled, POSES, blend } from '/src/surface/explorer/glove.js';
 import { Ride, BOARD, Follow } from '/src/surface/board/ride.js';
 import { Rider, ACROSS } from '/src/surface/board/stance.js';
 import { height, middle, KICKERS, COURSE, hash, bumps } from './board/course.js';
@@ -260,7 +260,7 @@ class Figure {
     this.rider.update(dt, ride, this.pose);
     this.root.position.copy(ride.at); this.root.quaternion.copy(ride.turn).multiply(ACROSS);
     this.rig.lay(this.pose, _zero, 0);
-    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
+    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); if (this.rider.grip[i] > .01) blend(b.pose, b.pose, POSES.edge, this.rider.grip[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
     this.root.updateMatrixWorld(true);
   }
   /** The flames of the pack. */
@@ -300,7 +300,7 @@ function gear(dt) {
 }
 
 // The eye behind, or in the helmet ---------------------------------------------------
-const eye = { yaw: 0, pitch: 0, rest: 9, far: 4.5, back: new V(0, 0, 1), base: new V(), roll: 0, fov: 56, inside: 0, first: false, lift: new Follow(1.6, 1), drop: 0, shake: 0 };
+const eye = { yaw: 0, pitch: 0, rest: 9, far: 4.5, back: new V(0, 0, 1), base: new V(), roll: 0, fov: 56, inside: 0, first: false, lift: new Follow(1.6, 1), drop: 0, shake: 0, near: 0, side: 1 };
 function follow(dt, now = false) {
   const flat = _a.copy(ride.speed > 1 ? ride.travel : ride.nose).multiplyScalar(ride.speed > 1 ? 1 : ride.way); flat.y = 0; flat.normalize();
   if (ride.down > 0) flat.copy(eye.back).negate();
@@ -312,7 +312,9 @@ function follow(dt, now = false) {
   // it carries a little of every bump, not all
   const seat = _b.copy(ride.at); if (now) { eye.base.copy(seat); eye.lift.set(0); }
   const y = eye.base.y + ride.vel.y * dt; eye.base.set(seat.x, now ? seat.y : damp(y, seat.y, ride.grounded ? 9 : 14, dt), seat.z);
-  const grade = clamp(-ride.travel.y, -.3, .7), yaw = eye.yaw, pitch = clamp(.30 - .20 * grade + eye.pitch + .10 * eye.drop, -.35, 1.35), far = eye.far * (1 + .10 * fast + .16 * eye.drop);
+  // nearer, and round to the side of the hand, when the board is held
+  eye.near = now ? 0 : damp(eye.near, ride.grab ? 1 : 0, ride.grab ? 3.2 : 2.4, dt); if (ride.grab) eye.side = ride.grab === 3 ? -1 : 1;
+  const grade = clamp(-ride.travel.y, -.3, .7), yaw = eye.yaw + .34 * eye.near * eye.side, pitch = clamp(.30 - .20 * grade + eye.pitch + .10 * eye.drop, -.35, 1.35), far = eye.far * (1 + .10 * fast + .16 * eye.drop) * (1 - .30 * eye.near);
   _c.copy(eye.back).applyAxisAngle(UP, yaw); const out = _a.copy(_c).multiplyScalar(cos(pitch) * far); out.y = sin(pitch) * far - grade * far * cos(pitch) * -.55 * cos(yaw);
   spot.copy(eye.base).addScaledVector(UP, 1.02);
   camera.position.copy(spot).add(out); camera.position.y = max(camera.position.y, height(camera.position.x, camera.position.z) + .55);
@@ -395,18 +397,22 @@ const keys = {}, input = { steer: 0, brake: 0, tuck: 0, crouch: false, jet: fals
 let pad = null, rate = 1;
 // What was held on the snow means nothing in the air till it is let go and pressed again: a turn or
 // a flip is asked for there. Only one who is crouched for it takes the turn along
-const stale = { steer: 0, pitch: 0, crouched: false };
+const stale = { steer: 0, pitch: 0, crouched: false, space: false, spent: false };
 const fresh = (name, v, air) => { if (!air) { stale[name] = v; return v; } if (!stale[name]) return v; if (sign(v) !== sign(stale[name]) || abs(v) < .15) stale[name] = 0; return stale[name] ? 0 : v; };
 function ask() {
   const k = (...n) => n.some((c) => keys[c]) ? 1 : 0, air = !ride.grounded;
   const ahead = k('KeyW', 'ArrowUp'), back = k('KeyS', 'ArrowDown'), p = pad; let steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), pitch = back - ahead;
   if (p && abs(p.x) > .02) steer = p.x; if (p && abs(p.y) > .1) pitch = p.y;
+  // One key: on the snow it winds up a jump, in the air it takes hold of the board. Held on from the snow it does the
+  // one and then the other; and what held the board down to the snow is no jump till it is pressed again
+  const space = !!(k('Space') || p?.a); if (!space) stale.space = stale.spent = false; else if (!air) stale.space = true; if (ride.grab) stale.spent = true;
+  input.crouch = space && !stale.spent; input.grab = air && space && (!stale.space || ride.air > .3);
   if (!air) stale.crouched = input.crouch;
   steer = fresh('steer', steer, air); if (air && stale.crouched && stale.steer) steer = stale.steer * (k('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft') || (p && abs(p.x) > .15) ? 1 : 0);
   pitch = fresh('pitch', pitch, air); input.steer = steer; input.flip = air ? pitch : 0;
-  input.tuck = air ? 0 : max(ahead, -(p?.y || 0), 0); input.brake = air ? 0 : max(back, p?.lt || 0); input.crouch = !!k('Space'); input.jet = !!k('ShiftLeft', 'ShiftRight'); input.grab = k('KeyQ') ? 1 : k('KeyE') ? 2 : k('KeyC') ? 3 : 0;
+  input.tuck = air ? 0 : max(ahead, -(p?.y || 0), 0); input.brake = air ? 0 : max(back, p?.lt || 0); input.jet = !!k('ShiftLeft', 'ShiftRight');
   if (!p) return;
-  input.crouch ||= p.a; input.jet ||= p.rt > .15; input.grab ||= p.x3 ? 1 : p.b ? 2 : p.y3 ? 3 : 0;
+  input.jet ||= p.rt > .15;
 }
 function readPad(dt) {
   const p = [...(navigator.getGamepads?.() || [])].find((q) => q?.connected && q.axes.length >= 4); if (!p) { pad = null; return; }
@@ -417,7 +423,7 @@ function readPad(dt) {
 }
 
 // It rides by itself, for watching ---------------------------------------------------------
-const TRICKS = [{ spin: 1 }, { grab: 1 }, { spin: -1, grab: 2 }, { flip: 1 }, { grab: 3, spin: .5 }, { spin: 2, grab: 1 }, { flip: -1, grab: 1 }, { spin: 1, flip: 1 }];
+const TRICKS = [{ spin: 1 }, { grab: true }, { spin: -1, grab: true }, { flip: 1 }, { grab: true }, { spin: 2, grab: true }, { flip: -1, grab: true }, { spin: 1, flip: 1 }];
 let demo = null;
 function steerItself(dt) {
   const p = ride.pos, next = KICKERS.filter((k) => k.z < p.z - 1).sort((a, b) => b.z - a.z).find((k) => p.z - k.z < 95 && (abs(k.x - p.x) < 9 + (p.z - k.z) * .20)), far = next ? p.z - next.z : 1e9, v = max(ride.speed, 3), sooner = 7 + v * .75, za = p.z - sooner;
@@ -444,7 +450,7 @@ function steerItself(dt) {
 }
 
 // Told on the screen ----------------------------------------------------------------------
-const best = { long: 0 }, GRABS = ['', '抓前侧', '抓后侧', '抓板尾'];
+const best = { long: 0 }, GRABS = ['', '后手抓板', '前手抓板', '背后抓板', '抓板头'];
 let toldFor = 0;
 function tell(e) {
   if (e.kind === 'land') {

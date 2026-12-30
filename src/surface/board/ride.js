@@ -33,6 +33,12 @@ export class Follow {
 
 const _a = new V(), _b = new V(), _c = new V(), _n = new V(), _q = new Q(), _r = new Q(), _m = new THREE.Matrix4(), UP = new V(0, 1, 0), ACROSS = new V(1, 0, 0);
 
+// The ways of holding the board in the air, and how it is tilted under the one who does: its toe side up, its nose up,
+// and turned aside from the way it goes, nose to the right.
+// The rear hand on the toe side; the front hand there; the front hand on the heel side, the board drawn up behind; the front hand by the nose
+export const HOLDS = [null, { toes: .42, nose: 0, aside: .62 }, { toes: .36, nose: .10, aside: .52 }, { toes: -.56, nose: .10, aside: -.58 }, { toes: .22, nose: .42, aside: .45 }];
+const LONG = new V(0, 0, 1), _flat = { toes: 0, nose: 0, aside: 0 };
+
 export class Ride {
   /** height(x, z): the snow. */
   constructor({ height, gravity = 9.8 }) {
@@ -54,7 +60,7 @@ export class Ride {
     this.travel.copy(this.nose); this.up.copy(this.normal); this.lean.set(0);
     this.way = 1;                     // -1: riding tail first
     this.slip = 0; this.speed = 0; this.edge = 0; this.press = 0; this.grounded = true; this.air = 0;
-    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0;
+    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0; this.kept = 0; this.last = 0; this.tilt = [0, 0, 0];
     this.stand = BOARD.stand; this.wound = 0; this.back = 0; this.rate = 0;
     this.down = 0; this.hit = 0; this.brakeSide = -1; this.brake = 0; this.steer = 0; this.tuck = 0; this.left = 9; this.squeeze = 1; this.skid = 0; this.events.length = 0;
     this.#stand();
@@ -68,7 +74,7 @@ export class Ride {
   #flat(v) { return v.addScaledVector(this.normal, -v.dot(this.normal)).normalize(); }
 
   /**
-   * input: { steer -1..1 (right), brake 0..1, tuck 0..1, crouch, jet, flip -1..1 (back), grab 0..3 }
+   * input: { steer -1..1 (right), brake 0..1, tuck 0..1, crouch, jet, flip -1..1 (back), grab: true, or which of HOLDS }
    */
   update(dt, input) {
     for (let left = min(dt, .1); left > 1e-6; left -= STEP) this.#step(min(left, STEP), input);
@@ -254,7 +260,11 @@ export class Ride {
 
     const left = this.left = this.#until();
     const flip = clamp(input.flip || 0, -1, 1);
-    this.grab = input.grab && left > .16 ? input.grab : 0; if (this.grab) this.grabbed = this.grab;
+    // held as long as it is asked for, and long enough to be seen; let go in time to stand on it
+    if (this.grab) { this.kept += dt; if (this.kept > .28) this.grabbed = this.grab; if (left < .34 || !input.grab && this.kept > .55) this.grab = 0; }
+    else if (input.grab && left > .62 && this.air > .06) { this.grab = input.grab === true ? this.#hold(flip) : input.grab; this.kept = 0; this.last = this.grab; }
+    const { toes, nose, aside } = HOLDS[this.grab] || _flat, quick = this.grab ? 7 : 11; this.tilt[0] = damp(this.tilt[0], toes, quick, dt); this.tilt[1] = damp(this.tilt[1], nose, quick, dt);
+    this.tilt[2] = damp(this.tilt[2], aside * (1 - smoothstep(max(abs(this.spin), abs(this.flip)), .8, 3)), quick * .7, dt);
     const small = this.grab ? 1.15 : 1;                         // drawn together it goes round faster
     this.short = 0;
     this.spin = this.#pace(0, this.round, this.spin, this.steer, PI, ROUND * small, left, dt);
@@ -279,11 +289,21 @@ export class Ride {
     this.up.set(0, 1, 0).applyQuaternion(turn).applyQuaternion(this.under);
     pos.copy(mass).addScaledVector(this.up, -this.stand);
     this.nose.set(0, 0, -1).applyQuaternion(turn);
+    // it is brought to the hand, and the body stays as it was
+    turn.multiply(_q.setFromAxisAngle(UP, -this.tilt[2])).multiply(_q.setFromAxisAngle(LONG, this.tilt[0])).multiply(_q.setFromAxisAngle(ACROSS, this.tilt[1]));
     if (hypot(vel.x, vel.z) > .5) this.travel.copy(vel).normalize();
 
     const ground = this.height(pos.x, pos.z);
     if (pos.y <= ground && vel.dot(this.level(pos.x, pos.z, _n)) < 0) this.#land(ground);
     else if (mass.y < this.height(mass.x, mass.z) + .25) this.#land(ground, true);        // on its head
+  }
+
+  /** The hold that goes with what it does: one for each way round, and straight on each in its turn. */
+  #hold(flip) {
+    const turning = this.spin + this.steer * 3;
+    if (abs(turning) > 1.6) return turning > 0 ? 2 : 1;
+    if (abs(flip) > .2 || abs(this.flip) > 1) return this.last === 1 ? 2 : 1;
+    return this.left < .95 ? (this.last === 1 ? 2 : 1) : [3, 3, 4, 2, 1][this.last];
   }
 
   /** Seconds till the snow, as things are now. */
@@ -310,7 +330,7 @@ export class Ride {
     const turns = Math.round(this.spun / PI) * 180, over = Math.round(this.flipped / (2 * PI));
     this.events.push({ kind: bad ? 'fall' : 'land', saved, impact, air: this.air, turns, over, grab: this.grabbed, speed, switch: this.way < 0 });
     vel.multiplyScalar(1 - .30 * sin(a) ** 2);
-    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0; this.help = 0; this.tail = 0; this.grab = 0;
+    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0; this.help = 0; this.tail = 0; this.grab = 0; this.tilt.fill(0);
     this.wobble = saved ? 1 : bad ? 0 : clamp((wrong - .6) * 1.5, 0, .6);
     this.catch = 0; if (saved) { this.fuel = max(0, this.fuel - PACK.keeps); this.pack = 1.3; }
     // it comes down with the lean it had
