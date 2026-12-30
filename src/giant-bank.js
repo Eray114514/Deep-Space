@@ -25,11 +25,11 @@ function occupancy(field, air, x, y, z, offset, sx, sy, sz) {
   const cells = sampleField3(field, i, j, k, 0) / 255;
   const base = sampleField3(field, i, j, k, 2) / 255;
   const heads = sampleField3(field, i, j, k, 3) / 255;
-  const swell = (blue - .49) * 1.6 + (alpha - .47) * .8;
+  const swell = ((blue - .49) * 1.6 + (alpha - .47) * .8) * (.45 + .55 * air.stirred);
   const mass = swell * .72 + (heads - .48) * 1.13 + (cells - .5) * .76;
   const cap = 4.3 + 3.8 * red + 2.4 * (base - .5) + 1.65 * swell;
   const anvil = smoothstep(0, .88, rise) * (1 - smoothstep(cap, cap + 4.6, altitude));
-  const core = mass + .34 * air.wall - 1.1 * air.eye + anvil * (.042 + .31 * (red - .40));
+  const core = mass - .2 * (1 - air.stirred) + .34 * air.wall - 1.1 * air.eye + anvil * (.042 + .31 * (red - .40));
   const top = offset + .58 + 2.5 * swell + cap * smoothstep(.085, .86, core) + 1.29 * air.wall;
   const floor = -1.7 + 2.9 * (base - .5) - 2.6 * air.wall + .21 * offset - 3.4 * swell;
   const tower = Math.min(top - h, h - floor, 9.4 * (core - .058));

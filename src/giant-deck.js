@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { ringShadowUniforms } from './rings.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { HUES, JET_CELLS, TONES } from './giant-climate.js';
+import { GIANT_VORTICES } from './giant-weather.js';
 
 // A single 128 KiB periodic lattice for every giant, including their near
 // volumes. Local billows still use the more expensive lite cloud noise.
@@ -20,6 +22,20 @@ export function weatherTexture() {
   return lattice;
 }
 
+// The bands of this one world and the colours of its clouds, as the shaders read them.
+const half = (data, width, height, name) => {
+  const texture = new THREE.DataTexture(Uint16Array.from(data, THREE.DataUtils.toHalfFloat), width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.name = name; texture.minFilter = texture.magFilter = THREE.LinearFilter; texture.needsUpdate = true;
+  return texture;
+};
+export function bandTexture({ table, hue }) {
+  const data = new Float32Array(JET_CELLS * 8); data.set(table);
+  hue.forEach((h, i) => { data[(JET_CELLS + i) * 4] = h; });
+  return half(data, JET_CELLS, 2, 'giant.bands');
+}
+
+export const paletteTexture = ({ palette }) => half(palette, TONES, HUES, 'giant.palette');
+
 export function makeGiantDeck(giant, fadeIn) {
   const env = giant.environment;
   const uniforms = {
@@ -32,7 +48,15 @@ export function makeGiantDeck(giant, fadeIn) {
     uProfile: { value: env.weather.profile }, uDrift: { value: env.weather.drift },
     uOcculter: { value: new THREE.Vector4(0, 0, 0, 0) }, uStarSize: { value: new THREE.Vector2(.005, .005) },
   };
+  const { climate } = env, looks = new Float32Array(GIANT_VORTICES * 4);
+  Object.assign(uniforms, {
+    uMap: { value: null }, uGale: { value: null }, uKnown: { value: 0 }, uDrawn: { value: climate.deform },
+    uBands: { value: bandTexture(climate) }, uPalette: { value: paletteTexture(climate) },
+    uVeil: { value: new THREE.Vector4(...climate.veilTint, climate.veil) }, uEmber: { value: new THREE.Vector4(...climate.ember, 0) },
+    uContrast: { value: climate.contrast }, uSprays: { value: climate.sprays }, uLooks: { value: looks },
+  });
   env.weather.storms.forEach((v, i) => {
+    looks.set(v.look, i * 4);
     uniforms['uCenter' + i] = { value: v.center };
     uniforms['uShape' + i] = { value: v.shape };
   });

@@ -1,8 +1,9 @@
-import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
+import { weatherFunctions, deckLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
 import { giantPreview } from './giant-preview.js';
+import { atlasTextures, atlasWGSL } from './giant-deck-wgsl.js';
 
-const layout = [...weatherLayout, ...ringShadowUniformLayout];
+const layout = [...deckLayout, ...ringShadowUniformLayout];
 const pendingCode = giantPreview(layout, false);
 
 export const gasGiantWGSL = /* wgsl */`
@@ -12,8 +13,8 @@ ${weatherMembersWGSL(layout)}
 @group(2) @binding(0) var<uniform> U: GasGiantUniforms;
 @group(2) @binding(1) var uPattern: texture_3d<f32>;
 @group(2) @binding(2) var uPatternSampler: sampler;
-${ringShadowWGSL}
-${weatherFunctions(true)}
+${atlasWGSL(3)}${ringShadowWGSL}
+${weatherFunctions()}
 
 struct Out {
   @builtin(position) position: vec4f,
@@ -43,7 +44,7 @@ struct Out {
 export function portGasGiantMaterial(material) {
   material.userData.wgslWorld = {
     code: gasGiantWGSL, pendingCode, layout, uniforms: material.uniforms, attributes: [['position']],
-    textures: [{ binding: 1, uniform: 'uPattern', kind: '3d', sampler: { binding: 2 } }],
+    textures: [{ binding: 1, uniform: 'uPattern', kind: '3d', sampler: { binding: 2 } }, ...atlasTextures(3)],
     phase: material.transparent ? 'transparent' : 'opaque',
     state: { depthTest: true, depthWrite: true, cullMode: 'back', blend: material.transparent ? 'alpha' : 'none' },
   };

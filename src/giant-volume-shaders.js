@@ -11,7 +11,8 @@ export function giantFunctions(gpu) {
     return 'fn ' + name + '(' + params + ') -> ' + result + ' {' + body + '}\n';
   }
   const sample = gpu ? 'textureSampleLevel(uCloud, uCloudSampler, q, 0.0)' : 'textureLod(uCloud, q, 0.0)';
-  const code = fn('vec4', 'field', 'vec3 q', ' return ' + sample + '; ')
+  const code = 'var<private> stirred: f32;\n' + fn('float', 'stirring', 'float unrest, float wall', ' return max(smoothstep(0.22, 0.85, unrest), min(1.0, 1.3 * wall)); ')
+    + fn('vec4', 'field', 'vec3 q', ' return ' + sample + '; ')
     + fn('float', 'localScale', '', ` return max(1.0, uRadius / ${WEATHER_LENGTH}.0); `)
     + fn('vec3', 'discharge', 'vec3 p, float grain', `
   // Irradiance falls away from a wandering channel inside the cloud.
@@ -90,9 +91,23 @@ export function giantFunctions(gpu) {
   float metric = localScale();
   float span = mix(0.089, 0.064, dense) / metric;
   vec3 drift = vec3(cos(uFlow), sin(uFlow), cos(uFlow + 1.8));
-  vec3 cold = mix(vec3(0.027, 0.053, 0.112), vec3(0.024, 0.103, 0.146), uIce);
-  vec3 ember = mix(vec3(1.15, 0.106, 0.009), vec3(0.023, 0.43, 0.76), uIce);
-  vec3 incandescent = mix(vec3(1.65, 0.794, 0.23), vec3(0.85, 0.93, 1.28), uIce);
+  vec3 cold = mix(mix(vec3(0.027, 0.053, 0.112), vec3(0.024, 0.103, 0.146), uIce), uVeil.rgb * vec3(0.10, 0.11, 0.14), 0.35);
+  vec3 ember = uEmber.rgb * mix(1.1, 0.8, uIce);
+  vec3 incandescent = mix(vec3(1.62, 0.86, 0.34), vec3(0.86, 0.95, 1.24), uIce) * mix(vec3(1.0), uEmber.rgb / max(0.2, dot(uEmber.rgb, vec3(0.333))), 0.22);
+  // There is no ground at the bottom of a giant. Its heavy heart is dissolved in what lies
+  // over it: a glow without an edge that fills the way ahead, that a ship can cross. What
+  // reaches the eye of it is the column of a soft ball along this ray, from here on out.
+  vec3 aside = cross(eye, ray);
+  float ahead = -dot(eye, ray) / 0.20;
+  float beside = dot(aside, aside);
+  float ball = (0.80 * exp(-pow(beside / 0.050, 1.6)) + 0.20 * exp(-beside / 0.20))
+    * (0.5 + 0.5 * ahead / sqrt(1.0 + ahead * ahead));
+  float heart = ball * smoothstep(0.30, 0.72, depth);
+  // Down here nothing else gives light: what stands before the heart is black against it
+  float still = smoothstep(0.50, 0.76, depth);
+  float lit = mix(1.0, 0.10 + 0.85 * heart, still);
+  // In it the gas is a metal that runs like water: long smooth sheets instead of billows
+  float fluid = smoothstep(0.60, 0.88, depth);
   vec3 scattered = vec3(0.0);
   float remaining = 1.0;
   float arcPower = arc.y;
@@ -140,6 +155,17 @@ export function giantFunctions(gpu) {
       bank = mix(bank, 0.25 * folds + 0.49 * pocket + 0.81 * mottle
         + 0.26 * (crust.a + crust.r - 1.0), close);
     }
+    float sheet = 0.0;
+    if (fluid > 0.0) {
+      vec3 run = q * vec3(17.0, 6.0, 17.0) + 0.75 * flow + shift - drift * 0.22;
+      vec4 slow = field(run);
+      vec4 quick = field(run.zxy * 2.9 + 0.60 * slow.rab + 0.2 * drift);
+      vec4 fret = field(run.yzx * vec3(9.7, 7.9, 9.7) + 0.80 * quick.bra + 0.3 * drift);
+      float crease = abs(slow.r + 0.45 * quick.b + 0.14 * fret.r - 0.80);
+      float second = abs(slow.b + 0.50 * quick.r + 0.18 * fret.b - 0.85);
+      sheet = fluid * (exp(-crease * crease * 1500.0) + 0.6 * exp(-second * second * 2600.0));
+      bank = mix(bank, 1.10 * (slow.a - 0.5) + 0.80 * (quick.a - 0.5) + 0.42 * (fret.a - 0.5) + 0.25 * flow.x, 0.90 * fluid);
+    }
     float vapor = smoothstep(0.002, 0.17, bank);
     float shell = 1.0 - smoothstep(0.0, 0.157, abs(bank - 0.04));
     float exposure = smoothstep(0.06, 0.58, cell.g + grain + lobe.r - 0.56);
@@ -163,9 +189,12 @@ export function giantFunctions(gpu) {
     source *= vec3(0.56, 0.80, 1.0) + haze * vec3(0.88, 0.43, 0.26);
     source += glow * (hot * (0.44 + 0.45 * core) + heat * (0.012 + 0.008 * core) * (0.54 + exposureEdge));
     source += discharge(p, grain) * (0.37 + 1.83 * rim + 0.31 * exposure);
-    float optical = (0.29 + 22.8 * vapor + 3.8 * shell) * segment * smoothstep(0.0, 0.26, t);
+    source *= lit;
+    source += mix(ember, incandescent, 0.35 + 0.65 * heart) * sheet * (0.10 + 2.6 * heart * heart);
+    scattered += remaining * mix(ember, incandescent, 0.25 + 0.5 * heart) * sheet * segment * (0.5 + 5.0 * heart * heart) * smoothstep(0.02, 0.2, t);
+    float optical = (0.29 + 22.8 * vapor + 3.8 * shell) * (1.0 - 0.45 * fluid) * segment * smoothstep(0.0, 0.26, t);
     scattered += remaining * glow * (0.014 + 0.039 * core) * heat * (0.05 + 2.8 * plume)
-      * (0.37 + 0.51 * light + 0.51 * rim + 0.41 * mottle) * segment;
+      * (0.37 + 0.51 * light + 0.51 * rim + 0.41 * mottle) * segment * lit;
     float absorb = 1.0 - exp(-optical);
     scattered += remaining * absorb * source;
     ${gpu ? 'cloudDistance += remaining * absorb * t * span;' : ''}
@@ -176,6 +205,7 @@ export function giantFunctions(gpu) {
     remaining *= 1.0 - absorb;
     if (remaining < 0.006) { break; }
   }
+  float gap = remaining;
   // A hole still looks into the next bank, not a constant environment.
   // Widen the footprint past the last resolved lobe as visibility falls.
   float distanceOut = span;
@@ -196,11 +226,18 @@ export function giantFunctions(gpu) {
     vec3 light = cold * (0.26 + 2.1 * ledge) + wideHeat * mix(ember, incandescent, ledge)
       * (0.14 + 0.75 * core + 0.31 * ledge);
     float opacity = 1.0 - exp(-pitch * metric * (13.0 + 212.0 * high + 1.74 * i * i));
-    scattered += remaining * opacity * light * (0.26 + 0.92 * ledge) * (1.0 - 0.66 * high);
+    scattered += remaining * opacity * light * (0.26 + 0.92 * ledge) * (1.0 - 0.66 * high) * lit;
     ${gpu ? 'cloudDistance += remaining * opacity * t;' : ''}
     remaining *= 1.0 - opacity;
     distanceOut += pitch;
   }
+  // The heart shows through the gaps, and faintly through everything. Slow masses turn over in it.
+  vec4 mass = field(eye * (metric * 1.7) + ray * 0.17 + shift + 0.06 * drift);
+  vec4 part = field(ray.zxy * 0.43 + eye.yzx * (metric * 2.6) + 0.22 * mass.rgb + shift.zxy);
+  heart *= mix(1.0, 0.16 + 1.9 * smoothstep(0.36, 0.68, 0.55 * mass.r + 0.45 * part.b), 0.25 + 0.75 * fluid);
+  vec3 seen = mix(ember * 0.60, incandescent * 1.25, smoothstep(0.10, 0.85, heart)) * mix(1.0, 0.42, fluid);
+  scattered *= 1.0 - 0.45 * fluid;
+  scattered += seen * heart * (0.07 + 0.86 * smoothstep(0.0, 0.55, gap));
   return scattered;
 `)
     + fn('vec4', 'front', 'vec3 d, vec4 center, vec4 shape', `
@@ -224,11 +261,10 @@ export function giantFunctions(gpu) {
   if (abs(d.y) > 0.96) {
     a += polarPressure(polarCell(d));
   }
-  float jet = d.y * uProfile.x + 1.18 * sin(9.0 * d.y + uProfile.y) + uProfile.y;
-  float curl = 0.6 * sin(jet) + 0.4 * cos(2.17 * jet + uProfile.y);
+  vec4 own = bandAt(d.y);
   float wave = sin((d.x * uDrift.x + d.z * uDrift.y) * 13.0 + d.y * 18.0 + uProfile.y);
-  a.x += 1.7 * curl - 2.0 * smoothstep(0.82, 0.995, abs(d.y)) + 0.7 * wave;
-  return vec4(a.x, min(1.0, a.y), min(1.0, a.z), 0.83 * cos(jet) + 0.5 * a.w);
+  a.x += 1.7 * own.y - 2.0 * smoothstep(0.82, 0.995, abs(d.y)) + 0.7 * wave;
+  return vec4(a.x, min(1.0, a.y), min(1.0, a.z), 0.83 * own.x + 0.5 * a.w);
 `)
     // Height and distances in thousandths of body radius. Horizontal
     // structure is attached to the sphere. The upper head leans with the
@@ -245,11 +281,11 @@ export function giantFunctions(gpu) {
   vec3 plume = advect + d * (0.00055 * altitude)
     + rise * (0.0065 * (bank.arb - vec3(0.5)) + east * (0.011 * (bank.r - 0.5)));
   vec4 cells = field(plume.zxy * 26.0 + 0.21 * bank.bra + shift.yzx);
-  float swell = (bank.b - 0.49) * 1.6 + (bank.a - 0.47) * 0.8;
+  float swell = ((bank.b - 0.49) * 1.6 + (bank.a - 0.47) * 0.8) * (0.45 + 0.55 * stirred);
   float mass = swell * 0.72 + (cells.a - 0.48) * 1.13 + (cells.r - 0.5) * 0.76;
   float cap = 4.3 + 3.8 * bank.r + 2.4 * (cells.b - 0.5) + 1.65 * swell;
   float anvil = smoothstep(0.0, 0.88, rise) * (1.0 - smoothstep(cap, cap + 4.6, altitude));
-  float core = mass + 0.34 * air.z - 1.1 * air.y + anvil * (0.042 + 0.31 * (bank.r - 0.40));
+  float core = mass - 0.20 * (1.0 - stirred) + 0.34 * air.z - 1.1 * air.y + anvil * (0.042 + 0.31 * (bank.r - 0.40));
   float top = air.x + 0.58 + 2.5 * swell + cap * smoothstep(0.085, 0.86, core) + 1.29 * air.z;
   float floorH = -1.7 + 2.9 * (cells.b - 0.5) - 2.6 * air.z + 0.21 * air.x - 3.4 * swell;
   float tower = min(min(top - h, h - floorH), 9.4 * (core - 0.058));
@@ -371,7 +407,9 @@ export function giantFunctions(gpu) {
   float chart = coverage * smoothstep(0.023, 0.085, coverage);
   vec3 pigmentMap = vec3(0.0);
   if (chart > 0.0) {
-    Deck deck = weatherDeck(pole, max(0.00008, focusT * 0.00145));
+    // Seen aslant, a spot of the map covers a long strip of cloud
+    float slant = max(0.10, -dot(pole, ray));
+    Deck deck = weatherDeck(pole, max(0.00008, focusT * 0.00145 / sqrt(slant)));
     pigmentMap = deck.color;
   }
   // At grazing angles a point on the mean sphere can be hundreds of km
@@ -391,6 +429,11 @@ export function giantFunctions(gpu) {
   vec3 sunlightA = key * (1.11 + 0.39 * pow(forward, 4.0) + 1.22 * pow(forward, 25.0));
   vec3 sunlightB = fill * (1.11 + 0.39 * pow(conjugate, 4.0) + 1.22 * pow(conjugate, 25.0));
   vec3 hazeColor = mix(vec3(0.197, 0.384, 0.78), vec3(0.083, 0.34, 0.68), uIce);
+  hazeColor = mix(hazeColor, uVeil.rgb * 0.62, 0.40);
+  // The gas the ship is in, broadly: its own cloud, and the pale heads that rise out of it
+  vec4 around = cloudAt(litPole, 0.006).dye;
+  stirred = stirring(bandAt(litPole.y).w, a0.z);
+  vec3 brow = mix(dyed(1.0, around.z), vec3(1.0, 0.98, 0.94), 0.45) * 1.12;
   // High aerosol has a soft forward lobe, narrow around each star. It
   // disappears with the path length in space and behind the first cloud.
   vec3 scattering = hazeColor * (vec3(0.009) + flux * (0.65 + 0.16 * forward));
@@ -409,7 +452,7 @@ export function giantFunctions(gpu) {
   // The regional colour is reflected by the same banks, not a second disk
   // added behind them. Broad indirect light keeps the storm lanes visible.
   vec3 reflected = (flux + vec3(0.008)) * pigmentMap;
-  vec3 base = mix(vec3(0.57, 0.32, 0.15), vec3(0.052, 0.23, 0.51), uIce);
+  vec3 base = dyed(around.x, around.z);
   float arcPower = arc.y;
   // Integrate the clear air above the first possible bank in one
   // interval. The softened secant keeps the starting distance continuous
@@ -558,9 +601,9 @@ export function giantFunctions(gpu) {
           if (dot(fill, fill) > 0.002) {
             direct += sunlightB * directBeam(p, uSunB, air, shift, grain, lightingWidth);
           }
-          vec3 head = mix(vec3(1.16, 1.0, 0.76), vec3(0.83, 0.95, 1.14), uIce);
+          vec3 head = brow;
           float regional = confidence * t / (t + 0.028);
-          vec3 eyeTint = mix(vec3(0.51, 0.135, 0.058), vec3(0.029, 0.08, 0.20), uIce);
+          vec3 eyeTint = base * 0.8;
           vec3 pigment = mix(mix(base, eyeTint, air.y), pigmentMap,
             mix(0.40 + 0.29 * bank.w, 1.0, regional) * confidence);
           vec3 dye = mix(pigment, head, (0.13 + 0.72 * brim) * (1.0 - lower) * (1.0 - 0.57 * regional));

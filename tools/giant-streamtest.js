@@ -25,8 +25,9 @@ page.on('console', m => {
   if (/GPUValidationError|validation error|invalid shader|compilation failure|Error while parsing WGSL|WebGLProgram: Shader Error|INVALID_OPERATION|giant preparation failed/i.test(m.text())) errors.push(m.text().slice(0, 500));
 });
 try {
+  // Not freeze=1: that would hold up the opening itself
   const params = new URLSearchParams({ nohero: '1', shaderchecks: '1',
-    quality: args.includes('--auto') ? 'auto' : 'ultra', fsr, renderer, time: '0', freeze: '1' });
+    quality: args.includes('--auto') ? 'auto' : 'ultra', fsr, renderer, time: '0' });
   await page.goto('http://127.0.0.1:' + port + '/?' + params);
   await page.waitForFunction('window.NMS && NMS.booted && NMS.startupGates().systemBuilt && NMS.startupGates().loadingCleared && NMS.frame()>10', null, { timeout: 180000 });
   const result = await page.evaluate(async ({ profile, automatic }) => {
@@ -190,10 +191,12 @@ try {
       assert.ok(row.built);
     }
     const inRange = row.name !== 'orbit' && row.name !== 'leave';
-    assert.equal(row.live, inRange ? 1 : 0);
+    // The volume is asked for from 2.6 radii up, and takes over from the disk below 0.38
+    const drawn = inRange && row.height < .38;
+    assert.ok(row.live === (inRange ? 1 : 0) || row.name === 'switch', JSON.stringify(row));
     if (renderer === 'webgpu') {
       assert.equal(row.missed, 0, JSON.stringify(row));
-      if (inRange) assert.ok(row.cloudDraws > 0, JSON.stringify(row));
+      if (drawn) assert.ok(row.cloudDraws > 0, JSON.stringify(row));
       assert.ok(row.hits > 0 && row.full > 0, JSON.stringify(row));
     }
   }

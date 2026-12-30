@@ -1,10 +1,11 @@
-import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
+import { weatherFunctions, deckLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
 import { BOLT_ROWS } from '../../../giant-lightning.js';
 import { giantFunctions } from '../../../giant-volume-shaders.js';
 import { giantPreview } from './giant-preview.js';
+import { atlasTextures, atlasWGSL } from './giant-deck-wgsl.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
 
-const layout = [...weatherLayout, ['uBlend', 'f32'], ['uFlow', 'f32'], ['uFlash', 'vec4f'],
+const layout = [...deckLayout, ['uBlend', 'f32'], ['uFlow', 'f32'], ['uFlash', 'vec4f'],
   ['uBolt', `array<vec4f, ${BOLT_ROWS}>`], ...ringShadowUniformLayout];
 
 const pendingCode = giantPreview(layout, true);
@@ -17,8 +18,8 @@ ${weatherMembersWGSL(layout)}
 @group(2) @binding(2) var uCloudSampler: sampler;
 @group(2) @binding(3) var uPattern: texture_3d<f32>;
 @group(2) @binding(4) var uPatternSampler: sampler;
-${ringShadowWGSL}
-${weatherFunctions(true)}
+${atlasWGSL(5)}${ringShadowWGSL}
+${weatherFunctions()}
 var<private> cloudDistance: f32;
 ${giantFunctions(true)}
 struct VOut {
@@ -82,6 +83,7 @@ export function portGiantVolume(material) {
     textures: [
       { binding: 1, uniform: 'uCloud', kind: '3d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uPattern', kind: '3d', sampler: { binding: 4 } },
+      ...atlasTextures(5),
     ],
     phase: 'transparent', castShadow: false,
     state: { depthTest: true, depthWrite: false, cullMode: 'front', blend: 'alpha' },

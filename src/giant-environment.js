@@ -16,6 +16,7 @@ export class GiantEnvironment {
     this.ice = type === 'iceGiant';
     this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
     this.weather = new GiantWeather(seed, this.ice, temperature);
+    this.climate = this.weather.climate;
     this.interior = new GiantInterior(seed, radius);
     this.exitPoint = new THREE.Vector3();
     this.exitWeather = {};
@@ -46,8 +47,11 @@ export class GiantEnvironment {
     const heat = air.heat;
     const fill = this.fill ??= new THREE.Color();
     const core = smoothstep(.68, .99, -air.height / this.radius);
-    if (this.ice) fill.setRGB(.016 + (.08 + .23 * core) * heat, .06 + .44 * heat, .108 + .61 * heat);
-    else fill.setRGB(.022 + (.43 + .51 * core) * heat, .041 + (.09 + .24 * core) * heat, .094 + .03 * heat);
+    // Embers of this world's own colour, and at the heart of it white heat
+    const { ember, veilTint: veil } = this.climate, warm = heat * (.40 - .12 * core), white = .5 * heat * core;
+    fill.setRGB(.014 + .025 * veil[0] + warm * ember[0] + white * (this.ice ? .55 : 1),
+      .028 + .035 * veil[1] + warm * ember[1] + white * (this.ice ? .64 : .56),
+      .062 + .05 * veil[2] + warm * ember[2] + white * (this.ice ? .9 : .22));
     fill.r += .32 * air.flash;
     fill.g += .54 * air.flash;
     fill.b += .95 * air.flash;

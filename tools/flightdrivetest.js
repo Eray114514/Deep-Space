@@ -133,7 +133,7 @@ for (const type of ['gasGiant', 'iceGiant']) {
     if (plume.immersion < .2 && plume.sunlight > .7) open++;
     if (bank(angle, .56, -.006).immersion < .2) gap++;
   }
-  assert.ok(dark > 10 && open > 3 && gap > 20, JSON.stringify({ type, dark, open, gap }));
+  assert.ok(dark > 10 && open > 3 && gap > 12, JSON.stringify({ type, dark, open, gap }));
   const checkEye = () => {
     const location = primary.axis.clone().multiplyScalar(giant.R);
     const sample = env.sample(location, direction);

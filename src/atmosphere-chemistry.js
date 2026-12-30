@@ -9,6 +9,7 @@ import {
   createAtmosphereProfile, mieCoefficients, OZONE_ABSORPTION, rayleighCoefficients,
 } from './atmosphere-physics.js';
 import { surfaceGravity } from './universe-scale.js';
+import { GIANT_FAMILIES, giantFamily } from './giant-climate.js';
 
 // Earth's air: 8 km scale height at 286 K, 28.97 g/mol and 1 g.
 const AIR = { scaleHeight: 8000, temperatureK: 286, molarMass: 28.97, radius: 6371000 };
@@ -159,8 +160,13 @@ function isGiant(planet) {
 
 function pickAir(planet) {
   const type = planet?.type || 'lush';
-  const airs = AIRS[type] || GIANTS[type] || AIRS.lush;
   const seed = planet?.seed;
+  if (GIANTS[type]) {
+    // The gas of the nearer of the two, the colours of its own clouds
+    const family = giantFamily(seed ?? type, type === 'iceGiant', planet.equilibriumK), kind = GIANT_FAMILIES[family];
+    return { ...GIANTS[type][kind.veil > .2 ? 1 : 0], name: family, skyHex: parseInt(kind.sky, 16), atmoHex: parseInt(kind.rim, 16) };
+  }
+  const airs = AIRS[type] || AIRS.lush;
   // The home world and bodies without a seed stand for Earth.
   const home = planet?.bodyId === 'planet-0' && String(seed || '').includes(':0,0,0:0');
   if (!seed || (type === 'lush' && home)) return airs[0];

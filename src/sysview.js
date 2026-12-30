@@ -6,7 +6,8 @@ import { UnrealBloomPass } from '../vendor/jsm/postprocessing/UnrealBloomPass.js
 import { OutputPass } from '../vendor/jsm/postprocessing/OutputPass.js';
 import { makeRng, strHash32 } from './rng.js';
 import { orbitalPosition, orientationAt } from './astronomy.js';
-import { chartMaterial, photosphere, corona, previewPrograms } from './sysview-materials.js';
+import { chartMaterial, giantClouds, photosphere, corona, previewPrograms } from './sysview-materials.js';
+import { giantAtlas } from './webgpu/world/giant-atlas.js';
 import { weatherTexture } from './giant-deck.js';
 import { computeBlackHoleBasis, makeBlackHoleVolumeMaterial } from './black-hole.js';
 import { resolveRingSpec, RING_PROFILE_GLSL } from './rings.js';
@@ -1219,6 +1220,7 @@ export class SystemView {
   // The land of every world of the system, that of the one looked at first and in full.
   _drawMaps(dt) {
     if (!this.charts || !this.preview) return;
+    this._drawClouds(dt);
     const star = this.preview.star.id, { selected } = this;
     for (const record of [...(selected ? [selected] : []), ...this.bodies, ...this.moons]) {
       if (!record.globe || record === selected && record.drawnAt === this._elapsed) continue;
@@ -1237,6 +1239,23 @@ export class SystemView {
       record.globe.frame(chart, record.mesh, { near, read: chosen ? 0.62 : 0, clouds: (record.mesh.material.userData.clouds ?? 0) * (1 - THREE.MathUtils.smoothstep(share, 0.34, 0.75)) * (chosen ? 0.8 : 1),
         camera: this.camera, pixel: 2 * Math.tan(CHART_FOV * Math.PI / 360) / (this.viewport.y * this.renderer.getPixelRatio()) }, dt);
     }
+  }
+
+  // The clouds of its giants, one after another and that of the one looked at first.
+  _drawClouds(dt) {
+    const giants = this.bodies.filter(({ mesh }) => mesh?.material?.uniforms?.uKnown), device = this.charts.card?.device();
+    for (const { mesh } of giants) {
+      const u = mesh.material.uniforms;
+      u.uSun.value.copy(u.uLight.value[0]).applyQuaternion(mesh.getWorldQuaternion(_turned).invert());
+      if (u.uMap.value && u.uKnown.value < 1) u.uKnown.value = Math.min(1, u.uKnown.value + dt / 0.9);
+    }
+    if (!device || this.clouding) return;
+    const record = giants.find((r) => r === this.selected && !r.clouded) ?? giants.find((r) => !r.clouded); if (!record) return;
+    record.clouded = this.clouding = true;
+    giantAtlas(device).chart(record.body).then((made) => {
+      this.clouding = false;
+      if (made && this.bodies.includes(record)) record.mesh.material.uniforms.uMap.value = giantClouds(made);
+    });
   }
 
   relabel() {

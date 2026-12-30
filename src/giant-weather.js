@@ -1,6 +1,7 @@
 import { Vector3, Vector4 } from 'three';
 import { makeRng } from './rng.js';
 import { smoothstep } from './noise.js';
+import { giantClimate } from './giant-climate.js';
 
 // One body-fixed catalogue for navigation, local weather and both renderers.
 // XYZW of centre = unit direction, semi-major axis / radius.
@@ -11,27 +12,44 @@ const TAU = Math.PI * 2;
 
 export function stormAxisAt(v, hours, out = new Vector3(), east = null) {
   const lon = v.longitude + (hours * v.drift) % TAU;
-  const lat = v.latitude + .007 * Math.sin(v.phase + hours * .008);
+  const lat = v.latitude;
   const c = Math.cos(lon), s = Math.sin(lon), r = Math.cos(lat);
   east?.set(-s, 0, c);
   return out.set(c * r, Math.sin(lat), s * r);
 }
 
-function vortex(rng, index, hemisphere, ice, origin) {
-  const polar = index >= 6;
-  const sign = index % 2 ? -hemisphere : hemisphere;
-  const latitude = sign * ([.28, .34, .57, .63, .085, .82, 1.24, 1.31][index]
-    + (rng() - .5) * (polar ? .14 : .11));
-  const size = [.174, .124, .099, .079, .062, .05, .098, .086][index]
-    * (.81 + .37 * rng()) * (ice ? .86 : 1);
+// Where a storm can last: in the slack water between two jets that both turn it its own way.
+function berth(climate, rng, i, hemisphere, taken) {
+  const inner = climate.bands.filter((b) => b.lo * b.hi > 0 && Math.abs(b.lo + b.hi) < 2.1 && b.lo > -1.2 && b.hi < 1.2);
+  const side = i % 2 ? -hemisphere : hemisphere, same = inner.filter((b) => b.lo * side > 0);
+  // The two great ones take the broadest zones, some lesser ones ride in the dark belts.
+  const wide = (b) => (b.hi - b.lo) * (b.zone ? 1 : .2) * (.8 + .4 * rng());
+  const score = i < 2 ? (b) => wide(b) : (b) => rng() * (b.zone === i > 3 ? 1 : .45) * (.05 + b.hi - b.lo);
+  const band = [...(same.length ? same : inner)].map((b) => [score(b) - (taken.includes(b) ? .06 : 0), b]).sort((a, b) => b[0] - a[0])[0][1];
+  taken.push(band);
+  let lo = band.lo + .15 * (band.hi - band.lo), hi = band.hi - .15 * (band.hi - band.lo);
+  const rising = climate.wind(hi) > climate.wind(lo);
+  for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (climate.wind(mid) > 0 === rising) hi = mid; else lo = mid; }
+  return { band, latitude: (lo + hi) / 2, spin: rising ? -1 : 1 };
+}
+
+function vortex(rng, index, hemisphere, climate, origin, taken) {
+  const polar = index >= 6, great = index < 2, { ice, kind } = climate;
+  const place = polar ? { latitude: (index % 2 ? -hemisphere : hemisphere) * (1.2 + .12 * rng()) } : berth(climate, rng, index, hemisphere, taken);
+  const { latitude, band } = place, width = band ? band.hi - band.lo : .2;
+  const aspect = polar ? .93 : great ? .5 + .2 * rng() : .56 + .3 * rng();
+  // Not every world keeps a great spot.
+  const wanted = polar ? .06 + .03 * rng() : great ? [.17, .1][index] * (.45 + .8 * rng() ** .8) : .026 + .05 * rng() ** 1.6;
+  const size = Math.max(polar ? .05 : .024, Math.min(wanted, (great ? .78 : .5) * width / aspect));
   const longitude = origin + index * 2.4 + (rng() - .5) * .85;
-  const phase = TAU * rng();
-  const drift = (index % 3 === 1 ? -1 : 1) * (.0008 + rng() * .0021) * (ice ? 1.6 : 1);
-  const aspect = polar ? .93 : .49 + rng() * .28;
+  const spin = polar ? -Math.sign(latitude) : place.spin, dark = !polar && !(band.zone);
+  const stained = (great ? .25 + rng() : .7 * rng()) * kind.reds > .5;
+  // tone, hue, white, relief: a red spot or a dark one, a white oval, a brown barge
+  const look = ice ? [stained ? .22 : .5, stained ? 1 : .3, .05, .25] : dark ? [.1 + .1 * rng(), .5, 0, .3]
+    : stained ? [.42 + .16 * rng(), 1, 0, .6] : [.9, .33 + .3 * rng(), .35, .75];
   return {
-    id: 'vortex-' + index, latitude, longitude, drift, phase, size, aspect,
-    spin: sign * (index === 2 || index === 3 ? -1 : 1),
-    period: (index < 2 ? 80 : 16) * (1 + rng()),
+    id: 'vortex-' + index, latitude, longitude, drift: 0, phase: TAU * rng(), size, aspect, spin, look,
+    power: great ? 1 : .55 + .4 * rng(),
     axis: new Vector3(), east: new Vector3(), north: new Vector3(),
     center: new Vector4(), shape: new Vector4(),
   };
@@ -60,10 +78,12 @@ export class GiantWeather {
     const hemisphere = rng() < .5 ? 1 : -1;
     const origin = rng() * TAU;
     this.ice = ice;
-    this.storms = Array.from({ length: GIANT_VORTICES }, (_, i) => vortex(rng, i, hemisphere, ice, origin));
+    this.climate = giantClimate(seed, ice, temperature);
+    const taken = [];
+    this.storms = Array.from({ length: GIANT_VORTICES }, (_, i) => vortex(rng, i, hemisphere, this.climate, origin, taken));
     const temp = Math.max(0, Math.min(1, ((temperature || 160) - 60) / 400));
     this.profile = new Vector4((ice ? 22 : 25) + rng() * 15, rng() * TAU,
-      .57 * rng() + .43 * temp, rng() < .32 ? 1 : 0);
+      .57 * rng() + .43 * temp, this.climate.hexagon);
     this.drift = new Vector4();
     this.polarCell = new Vector4();
     this.setTime(0);
@@ -78,11 +98,8 @@ export class GiantWeather {
     for (const v of this.storms) {
       stormAxisAt(v, hours, v.axis, v.east);
       v.north.crossVectors(v.east, v.axis);
-      // The large anticyclones persist. Smaller eddies wax and wane.
-      const k = .5 + .5 * Math.cos(v.phase + hours * TAU / v.period);
-      const strength = v === this.storms[0] || v === this.storms[1] ? .89 + .11 * k : .12 + .85 * k;
-      v.center.set(v.axis.x, v.axis.y, v.axis.z, v.size * (.89 + .11 * strength));
-      v.shape.set(v.aspect, v.spin, v.phase + (hours * v.spin * .055) % TAU, strength);
+      v.center.set(v.axis.x, v.axis.y, v.axis.z, v.size);
+      v.shape.set(v.aspect, v.spin, v.phase + (hours * v.spin * .055) % TAU, v.power);
     }
   }
 
@@ -90,15 +107,13 @@ export class GiantWeather {
   // Local tangent coordinates remain well conditioned at the longitude seam.
   sample(x, y, z, out) {
     const p = this.profile;
-    const jets = y * p.x + 1.18 * Math.sin(9 * y + p.y) + p.y;
-    const curl = .6 * Math.sin(jets) + .4 * Math.cos(2.17 * jets + p.y);
+    const [zonal, curl, , unrest] = this.climate.read(y, this.band ??= []);
     const polar = smoothstep(.82, .995, Math.abs(y));
-    const zonal = Math.cos(jets) * (1 - polar) + polar * 1.7;
     const wind = out.wind ??= new Vector3();
     wind.set(-z * zonal, 0, x * zonal);
     const wave = Math.sin((x * this.drift.x + z * this.drift.y) * 13 + y * 18 + p.y);
     let offset = curl * .0017 - .002 * polar + .0007 * wave;
-    let peak = 0, total = 0, eyes = 0, walls = 0, shear = .83 * Math.cos(jets);
+    let peak = 0, total = 0, eyes = 0, walls = 0, shear = .83 * zonal;
     out.storm = null;
     out.eye = 0;
     for (const v of this.storms) {
@@ -144,11 +159,14 @@ export class GiantWeather {
     out.eye = Math.min(1, eyes);
     out.wall = Math.min(1, walls);
     out.shear = shear;
+    out.stirred = Math.max(smoothstep(.22, .85, unrest), Math.min(1, 1.3 * out.wall));   // how far the cloud heaps up (stirring() in the shader)
     out.vorticity = Math.min(1, total);
-    out.coverage = Math.min(1, .74 + .14 * curl + .21 * out.vorticity - .53 * out.eye);
+    // A storm brings its own air: the band it lies in counts for little there.
+    const lent = curl * (1 - .85 * out.vorticity);
+    out.coverage = Math.min(1, .74 + .14 * lent + .21 * out.vorticity - .53 * out.eye);
     // Mean column before the renderer adds high plumes and small eddies.
     out.density = .52 + .64 * out.coverage - .36 * out.eye;
-    out.condensate = Math.max(0, Math.min(1, .5 + .32 * curl + .24 * out.vorticity - .49 * out.eye));
+    out.condensate = Math.max(0, Math.min(1, .5 + .32 * lent + .24 * out.vorticity - .49 * out.eye));
     return offset;
   }
 }

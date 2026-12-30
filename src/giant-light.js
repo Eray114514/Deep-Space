@@ -112,6 +112,7 @@ vec3 remoteCloud(vec3 d, vec3 ray, vec3 cloud) {
   float mu = max(0.0, -dot(ray, d));
   float path = 0.079 / sqrt(0.038 + mu * mu);
   vec3 air = mix(vec3(0.255, 0.38, 0.62), vec3(0.094, 0.32, 0.51), uIce);
+  air = mix(air, uVeil.rgb * vec3(0.62), 0.62);
   vec3 base = mix(cloud, air, path);
   if (uIce > 0.5) {
     float cosine = min(0.0, dot(d, ray));

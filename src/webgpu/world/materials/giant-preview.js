@@ -1,6 +1,7 @@
 // Used only for a cold, unprepared view. Both projections use the same
 // body-space jets, tracked storm centres and weather lattice as the full pass.
 import { weatherMembersWGSL } from '../../../giant-cloud-belts.js';
+import { atlasWGSL } from './giant-deck-wgsl.js';
 
 export function giantPreview(layout, volume) {
   const pattern = volume ? 3 : 1;
@@ -11,7 +12,7 @@ ${weatherMembersWGSL(layout)}
 @group(2) @binding(0) var<uniform> U: Weather;
 @group(2) @binding(${pattern}) var patternTex: texture_3d<f32>;
 @group(2) @binding(${pattern + 1}) var patternSampler: sampler;
-struct Preview {
+${atlasWGSL(pattern + 2)}struct Preview {
   @builtin(position) position: vec4f,
   @location(0) direction: vec3f,
 }
@@ -34,7 +35,7 @@ struct Preview {
     let q = eye * 1.7 + vec3f(U.uSeed);
     let a = textureSampleLevel(patternTex, patternSampler, q + d * 0.07, 0.0);
     let b = textureSampleLevel(patternTex, patternSampler, q + d * 0.21, 0.0);
-    let hot = mix(vec3f(1.05, 0.29, 0.067), vec3f(0.08, 0.41, 0.87), U.uIce);
+    let hot = U.uEmber.rgb;
     let light = vec3f(0.018, 0.041, 0.069) + hot * (1.0 - smoothstep(0.25, 0.80, radius));
     return vec4f(light * (0.25 + 0.48 * a.r + 0.55 * b.b), 1.0);
   }
@@ -42,32 +43,21 @@ struct Preview {
   let disc = b * b + 1.0 - radius * radius;
   if (disc <= 0.0 || b >= 0.0) { return vec4f(0.0); }
   d = normalize(eye - d * (b + sqrt(disc)));` : ''}
-  // Sample the rolled fronts and the same eyes on a cold frame. Keep
-  // this short: it can run while the full pipeline is still compiling.
+  // The bands of this world, ruffled, and its great spots; the clouds themselves if they are
+  // worked out. Keep this short: it can run while the full pipeline is still compiling.
   let k = vec3f(U.uSeed * 4.7, U.uProfile.y * 2.3, U.uSeed);
-  let warp = textureSampleLevel(patternTex, patternSampler, (d * 16.0 + k + U.uDrift.zwx * 0.25 + 0.5) / 32.0, 0.0);
-  let flow = (warp.xyz - 0.5) * 0.028;
-  let n = textureSampleLevel(patternTex, patternSampler, (d + flow) * vec3f(0.32, 0.87, 0.32) + k / 32.0, 0.0);
-  let fine = textureSampleLevel(patternTex, patternSampler, (d + flow * 0.63) * 3.8 + n.yzx * 0.056, 0.0);
-  let y = d.y + flow.y + 0.035 * (n.g - 0.5);
-  let jet = y * U.uProfile.x + 1.18 * sin(9.0 * y + U.uProfile.y) + U.uProfile.y;
-  let band = 0.87 * sin(jet) + 0.53 * cos(jet * 2.17 + U.uProfile.y) + 1.6 * (n.x - 0.5) + 0.45 * (fine.g - 0.5);
-  let high = smoothstep(-1.36, 1.13, band);
-  let warm = mix(vec3f(0.19, 0.10, 0.069), vec3f(0.84, 0.74, 0.62), high);
-  let frost = mix(vec3f(0.067, 0.22, 0.39), vec3f(0.112, 0.365, 0.56), high);
-  var color = mix(warm, frost, U.uIce);
-  for (var i = 0u; i < 4u; i += 2u) {
-    let center = U.uCatalog[i];
-    let shape = U.uCatalog[i + 1u];
-    let east = normalize(vec3f(-center.z, 0.0, center.x));
-    let dy = dot(d, cross(east, center.xyz)) / shape.x;
-    let r = length(vec2f(dot(d, east), dy)) / center.w;
-    let eye = (1.0 - smoothstep(0.13, 0.64, r)) * max(0.0, dot(d, center.xyz));
-    color = mix(color, mix(vec3f(0.51, 0.15, 0.062), vec3f(0.02, 0.065, 0.18), U.uIce), eye * shape.w);
+  let n = textureSampleLevel(patternTex, patternSampler, (d * vec3f(5.0, 11.0, 5.0) + k) / 32.0, 0.0) - 0.5;
+  let fine = textureSampleLevel(patternTex, patternSampler, ((d + 0.05 * n.xyz) * vec3f(15.0, 34.0, 15.0) + k.yzx) / 32.0, 0.0) - 0.5;
+  let y = d.y + (0.012 + 0.030 * bandAt(d.y).w) * (0.9 * n.x + 0.62 * fine.x);
+  var dye = vec4f(bandAt(y).z + 0.10 * n.y + 0.07 * fine.y, 0.5 + 0.45 * fine.z, clamp(bandHue(y) + 0.2 * n.z, 0.0, 0.7), 0.0);
+  for (var i = 0u; i < 6u; i++) {
+    let s = U.uCatalog[i * 2u]; let shape = U.uCatalog[i * 2u + 1u]; let east = normalize(vec3f(-s.z, 0.0, s.x));
+    let r = length(vec2f(dot(d, east), dot(d, cross(east, s.xyz)) / shape.x)) / s.w + 0.12 * fine.x;
+    dye = mix(dye, vec4f(U.uLooks[i].x, U.uLooks[i].w, U.uLooks[i].y, 0.0), (1.0 - smoothstep(0.7, 1.0, r)) * shape.w * step(0.8, dot(d, s.xyz)));
   }
-  let poles = smoothstep(0.82, 0.995, abs(d.y));
-  color = mix(color, vec3f(0.19, 0.26, 0.28), 0.59 * poles);
-  color *= 0.53 + 0.29 * n.r + 0.24 * fine.b + 0.13 * fine.g;
+  dye = mix(dye, textureSampleLevel(uMap, uMapSampler, d + 0.004 * fine.xyz, 0.0), U.uKnown);
+  var color = dyed(dye.x, dye.z) * (0.80 + 0.38 * dye.y);
+  color = mix(color, U.uVeil.rgb * (0.62 + 0.38 * dye.x), U.uVeil.w);
   let sun = U.uFluxA * max(0.0, dot(d, U.uSunA)) + U.uFluxB * max(0.0, dot(d, U.uSunB));
   return vec4f(color * (sun + vec3f(0.008)), ${volume ? 'U.uBlend' : 'U.uAppear'});
 }

@@ -131,6 +131,7 @@ import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { airSampleShare } from './atmosphere-quadrature.js';
 import { materialBudget } from './webgpu/world/material-budget.js';
 import { groundView } from './webgpu/world/ground-pages.js';
+import { giantAtlas, SMALL } from './webgpu/world/giant-atlas.js';
 import { QUALITY_PROFILES, classifyGpuTier, adaptationPlan, presetRenderScale, usesSpatialScaling, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, readGraphicsSettings, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
@@ -7919,6 +7920,20 @@ function stageApproachResources(ports, world, planet, alt) {
   }
 }
 
+// The clouds of a giant are worked out once, about a second of the card's time spread over
+// the frames before it is near. Until then its bands stand in for them.
+function tendGiants(seconds) {
+  const device = renderer.backend?.device;
+  if (!device || !nodePipeline.world) return;
+  const goal = spaceCtl.voyage?.goal, bound = goal?.body ?? goal?.far?.bodyById.get(goal.bodyId) ?? (state === 'warp' ? warpRevealBody : null);
+  const giants = universe.planets().filter((body) => body.isGasGiant);
+  if (bound?.isGasGiant && !giants.includes(bound)) giants.push(bound);
+  if (!giants.length) return;
+  const covered = !loadingCleared || paused || state === 'warp';
+  const steps = covered ? 10 : seconds > .024 ? 1 : nearest?.isGasGiant && !nearest.atlas && nearestAlt < 6 * nearest.R ? 4 : 2;
+  giantAtlas(device).tend(giants, nav.pos, bound, steps, QUALITY_PROFILE.id === 'performance' ? SMALL : undefined);
+}
+
 // The opening ends in the hall, at a cut. What the first picture of it needs goes over to
 // the card on the way there, a little in every frame.
 // Going out: the outside of the port is on the card before the doors show it.
@@ -9791,6 +9806,7 @@ function updateFrame(rafTs) {
     if (state === 'warp' && p === warpRevealBody) p.waterLod?.setVisible(warpRevealActive);
   }
   prewarmWorlds();
+  tendGiants(realDt);
   if (nearest && !nearest.isGasGiant) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);

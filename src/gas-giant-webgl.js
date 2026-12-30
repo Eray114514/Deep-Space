@@ -182,6 +182,13 @@ export class GasGiant {
     if (this.air.sunlight > 0 && this.air.height < .06 * this.R) this.air.sunlight *= giantRingLight(this, _camLocal);
     return this.air.immersion;
   }
+  /** The clouds of giant-atlas.js, once they are worked out: { map, wind }. Null gives them up. */
+  setAtlas(atlas, atOnce = true) {
+    this.atlas?.map.texture.destroy(); this.atlas?.wind.texture.destroy();
+    this.atlas = atlas;
+    const u = this.terrainMaterial.uniforms;
+    u.uMap.value = atlas?.map ?? null; u.uGale.value = atlas?.wind ?? null; u.uKnown.value = !atlas ? 0 : atOnce ? 1 : .001;
+  }
   applyAppear() {
     this.terrainMaterial.uniforms.uAppear.value = this.appear;
     this.hazeMaterial.uniforms.density.value = this.appear;
@@ -200,6 +207,8 @@ export class GasGiant {
     } else {
       this.ring?.update(null, animDt);
     }
+    const known = this.terrainMaterial.uniforms.uKnown;
+    if (known.value > 0 && known.value < 1) known.value = Math.min(1, known.value + dt / 1.6);
     if (this.appear < 1) { this.appear = Math.min(1, this.appear + dt / 1.2); this.applyAppear(); }
     if (focused || this.environment.interior.age < 1.25) {
       this.environment.interior.advance(animDt, focused && camWorld ? _camLocal : null, this.dimLightning);
@@ -208,6 +217,9 @@ export class GasGiant {
     updateGiantVolume(this, camWorld ? _camLocal : null);
   }
   dispose() {
+    this.disposed = true;
+    for (const name of ['uBands', 'uPalette']) this.terrainMaterial.uniforms[name].value.dispose();
+    this.setAtlas(null);
     this.terrainMaterial.dispose();
     this.hazeMaterial.dispose();
     releaseGiantVolume(this);

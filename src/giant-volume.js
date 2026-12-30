@@ -53,10 +53,12 @@ export function releaseGiantVolume(giant) {
 
 // At handoff the entire disk is still in view. From here to the core the
 // ray traces the same banks, even for an oblique approach across the limb.
-const startAltitude = 3.2;
-const fullAltitude = 1.5;
+const startAltitude = .38;
+const fullAltitude = .13;
+// Its pipeline takes some seconds to compile: asked for long before it is seen.
+const readyAltitude = 2.6;
 export function giantApproachRange(radius, closingSpeed) {
-  return startAltitude * radius + THREE.MathUtils.clamp(5 * closingSpeed, .09 * radius, .54 * radius);
+  return readyAltitude * radius + THREE.MathUtils.clamp(5 * closingSpeed, .09 * radius, .54 * radius);
 }
 
 export function updateGiantVolume(giant, eye) {
@@ -72,7 +74,7 @@ export function updateGiantVolume(giant, eye) {
   if (!blend) {
     if (giant.volume) {
       giant.volume.visible = false;
-      if (altitude > startAltitude + .66) releaseGiantVolume(giant);
+      if (altitude > readyAltitude + .66) releaseGiantVolume(giant);
     }
     return;
   }

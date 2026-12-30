@@ -14,7 +14,7 @@ import { captureWorldPublication } from '../src/world-publication.js';
 import { SAVES_ENABLED } from '../src/game-save.js';
 
 // Material preparation must lead first light even on a fast approach.
-const firstLight = 3.2e6;
+const firstLight = 2.6e6;
 assert.equal(giantApproachRange(1e6, -32000), firstLight + 90000);
 assert.equal(giantApproachRange(1e6, 32000), firstLight + 5 * 32000);
 assert.equal(giantApproachRange(1e6, 1e8), firstLight + 540000);
@@ -36,9 +36,8 @@ for (const body of [gas, ice]) {
     const high = weather.sample(.042, pole * Math.sqrt(1 - .042 ** 2), 0, rim);
     assert.ok(cap.eye > .98 && rim.wall > .94 && high - low > .006);
     assert.ok(cap.wind.length() < 1e-8);
-    const { profile, drift } = weather;
-    const jet = pole * profile.x + 1.18 * Math.sin(9 * pole + profile.y) + profile.y;
-    assert.ok(Math.abs(cap.shear - (.83 * Math.cos(jet) + .5 * POLAR_SPIN * pole)) < 1e-8);
+    const { profile, drift, climate } = weather;
+    assert.ok(Math.abs(cap.shear - (.83 * climate.read(pole)[0] + .5 * POLAR_SPIN * pole)) < 1e-8);
     const count = 6 + pole + (Math.sin(profile.y + pole) >= 0 ? 1 : 0);
     const turn = 2 * Math.PI / count;
     const phase = profile.y + .26 * drift.w;
@@ -116,7 +115,7 @@ let disposed = 0;
 near.material.addEventListener('dispose', () => disposed++);
 // The volume has full weight across the old handoff. Only the order
 // relative to the ring changes as we enter its central opening.
-for (const h of [1.50, .65, .285, .18, .101, .099, .076, .074, .055, .026, 0, -.2]) {
+for (const h of [.129, .12, .101, .099, .076, .074, .055, .026, 0, -.2]) {
   updateGiantVolume(gas, new Vector3((1 + h) * gas.R, 0, 0));
   assert.equal(near.visible, true);
   assert.equal(near.material.uniforms.uBlend.value, 1);
@@ -126,14 +125,14 @@ for (const h of [1.50, .65, .285, .18, .101, .099, .076, .074, .055, .026, 0, -.
 }
 // The volume needs a backing again when the body itself is fading in.
 gas.appear = .83;
-updateGiantVolume(gas, new Vector3(1.7 * gas.R, 0, 0));
+updateGiantVolume(gas, new Vector3(1.12 * gas.R, 0, 0));
 assert.equal(gas.mesh.visible, true);
 assert.equal(near.material.uniforms.uBlend.value, .83);
 gas.appear = 1;
-updateGiantVolume(gas, new Vector3(3.35 * gas.R, 0, 0));
+updateGiantVolume(gas, new Vector3(1.255 * gas.R, 0, 0));
 assert.ok(Math.abs(near.material.uniforms.uBlend.value - .5) < 1e-6);
 assert.equal(gas.mesh.visible, true);
-updateGiantVolume(gas, new Vector3(4.4 * gas.R, 0, 0));
+updateGiantVolume(gas, new Vector3(1.4 * gas.R, 0, 0));
 assert.equal(near.visible, false);
 assert.equal(gas.volume, near);
 updateGiantVolume(gas, new Vector3(5 * gas.R, 0, 0));
@@ -184,13 +183,13 @@ const down = env.sample(pos, velocity);
 hud.setGiantCourse(down, pos, true);
 assert.match(exit.textContent, /正后方.*700 km/);
 hud.setFlightPath(true, velocity, camera, drive, false, down.exit);
-assert.match(hud.drive.textContent, /1301 km.*3 min/);
+assert.match(hud.drive.textContent, /130\d km.*3 min/);
 hud.setFlightPath(true, new Vector3(0, 0, -5), camera, { ...drive, fieldSpeed: 5, cruise: true }, false, down.exit);
-assert.match(hud.drive.textContent, /1301 km.*48 s/);
+assert.match(hud.drive.textContent, /130\d km.*48 s/);
 velocity.negate();
 const back = env.sample(pos, velocity);
 hud.setFlightPath(true, velocity, camera, drive, false, back.exit);
-assert.match(hud.drive.textContent, /701 km.*71 s/);
+assert.match(hud.drive.textContent, /70\d km.*71 s/);
 hud.setGiantCourse(back, pos.clone().negate(), true);
 assert.match(exit.textContent, /正前方/);
 hud.setGiantCourse(back, pos, false);

@@ -1,11 +1,10 @@
-// The chart uses the flight weather lattice and giant cloud deck. Worlds with
+// Giants wear the clouds they have in flight (webgpu/world/giant-atlas.js). Worlds with
 // ground to stand on show their real land (atlas/chart-globe.js).
 import * as THREE from 'three';
-import { makeRng, strHash32 } from './rng.js';
+import { strHash32 } from './rng.js';
 import { atmosphereAppearance } from './atmosphere-chemistry.js';
-import { weatherTexture } from './giant-deck.js';
-import { GiantWeather, GIANT_VORTICES } from './giant-weather.js';
-import { weatherFunctions, weatherUniformsGLSL } from './giant-cloud-belts.js';
+import { bandTexture, paletteTexture, weatherTexture } from './giant-deck.js';
+import { GiantWeather } from './giant-weather.js';
 import { RING_SHADOW_GLSL, ringShadowUniforms } from './rings.js';
 import { globeProgram } from './atlas/chart-globe.js';
 
@@ -38,26 +37,53 @@ vec3 layers(vec3 p) {
   return f + field(p * 2.08) * 0.15;
 }`;
 
+const SPOTS = 6;
 const bodyFragment = /* glsl */`
 varying vec3 vLocal, vNormalW, vWorld;
 uniform vec3 uLight[2], uFlux[2], uAir;
-uniform float uHaze;
-uniform int uSamples;
+uniform float uHaze, uSeed;
+uniform vec3 uSun;
 ${RING_SHADOW_GLSL}
-${weatherUniformsGLSL}
-uniform int uStormCount;
-uniform vec4 uCenters[${GIANT_VORTICES}], uShapes[${GIANT_VORTICES}];
-${weatherFunctions(false, { compact: true })}
+${noise}
+uniform samplerCube uMap;
+uniform sampler2D uBands, uPalette;
+uniform float uKnown;
+uniform vec4 uVeil, uCenters[${SPOTS}], uShapes[${SPOTS}], uLooks[${SPOTS}];
+vec4 bandAt(float y, float row) { return textureLod(uBands, vec2(asin(clamp(y,-1.0,1.0))/3.14159265 + 0.5, row), 0.0); }
+vec3 dyed(float tone, float hue) {
+  return textureLod(uPalette, vec2((clamp(tone,0.0,1.0)*31.0 + 0.5)/32.0, (clamp(hue,0.0,1.0)*3.0 + 0.5)/4.0), 0.0).rgb;
+}
+// Its bands and great spots, before the clouds are there
+vec4 sketch(vec3 d) {
+  vec3 a = field(d*vec3(5.0,11.0,5.0) + uSeed), b = field((d + a*0.05)*vec3(15.0,34.0,15.0) + uSeed*1.7), e = field((d + b*0.02)*vec3(47.0,121.0,47.0) - uSeed);
+  float y = d.y + (0.012 + 0.030*bandAt(d.y,0.25).w)*(a.x*0.9 + b.x*0.62 + e.x*0.2);
+  vec4 c = vec4(bandAt(y,0.25).z + 0.10*a.y + 0.07*b.y, 0.5 + 0.45*b.z + 0.4*e.y, clamp(bandAt(y,0.75).x + 0.2*a.z,0.0,0.7), 0.0);
+  for (int i=0; i<${SPOTS}; ++i) {
+    vec4 s = uCenters[i], shape = uShapes[i];
+    if (dot(d,s.xyz) < 0.8) continue;
+    vec3 east = normalize(vec3(-s.z,0.0,s.x));
+    float r = length(vec2(dot(d,east), dot(d,cross(east,s.xyz))/shape.x))/s.w + 0.12*b.x;
+    c = mix(c, vec4(uLooks[i].x, uLooks[i].w, uLooks[i].y, 0.0), (1.0 - smoothstep(0.7,1.0,r))*shape.w);
+  }
+  return c;
+}
 void main() {
   vec3 d = normalize(vLocal);
   vec3 N = normalize(vNormalW), V = normalize(cameraPosition - vWorld);
   float mu = clamp(dot(N,V),0.0,1.0);
-  vec3 color = vec3(0.0), du = dFdx(d), dv = dFdy(d);
-  float pixel = max(length(du), length(dv));
-  for (int j=0; j<uSamples; ++j) {
-    vec3 offset = (j < 2 ? -0.25 : 0.25)*du + ((j%2) == 0 ? -0.25 : 0.25)*dv;
-    color += weatherDeck(normalize(d+offset), pixel).color * 0.25;
+  vec4 dye = uKnown < 1.0 ? sketch(d) : vec4(0.0);
+  float shape = 1.0;
+  if (uKnown > 0.0) {
+    dye = mix(dye, textureCube(uMap, d), uKnown);
+    // The tops that stand toward the light, in the body's own axes
+    vec3 side = normalize(uSun - d*dot(uSun,d) + vec3(0.00001));
+    vec4 next = textureCube(uMap, normalize(d + side*0.0045));
+    shape += uKnown*clamp(1.5*(dye.y - next.y) + 0.35*(dye.x - next.x) + 0.3*(dye.w - next.w), -0.45, 0.5);
   }
+  float young = smoothstep(0.06, 0.80, dye.w);
+  vec3 color = mix(dyed(dye.x, dye.z), mix(dyed(1.0, dye.z), vec3(0.95,0.95,0.93), 0.6), 0.85*young);
+  color *= (0.80 + 0.38*dye.y)*shape;
+  color = mix(color, uVeil.rgb*(0.62 + 0.38*dye.x), uVeil.a)*0.94;
   float edge = pow(1.0-mu, 2.7);
   vec3 rgb = color * vec3(0.017,0.024,0.041) + vec3(0.003,0.005,0.009);
   for (int i=0; i<2; ++i) {
@@ -80,16 +106,23 @@ void main() {
 }`;
 
 function giantUniforms(body, hours) {
-  const ice = body.type === 'iceGiant';
-  const weather = new GiantWeather(body.seed, ice, body.equilibriumK);
+  const weather = new GiantWeather(body.seed, body.type === 'iceGiant', body.equilibriumK), { climate } = weather;
   weather.setTime(hours);
+  const spots = weather.storms.slice(0, SPOTS);
   return {
-    uSamples: { value: 4 }, uIce: { value: ice ? 1 : 0 }, uSeed: { value: makeRng(body.seed + ':giant-weather')() * Math.PI * 2 },
-    uProfile: { value: weather.profile }, uDrift: { value: weather.drift },
-    uStormCount: { value: weather.storms.length },
-    uCenters: { value: weather.storms.map(v => v.center) },
-    uShapes: { value: weather.storms.map(v => v.shape) },
+    uMap: { value: null }, uKnown: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) },
+    uBands: { value: bandTexture(climate) }, uPalette: { value: paletteTexture(climate) },
+    uVeil: { value: new THREE.Vector4(...climate.veilTint, climate.veil) },
+    uCenters: { value: spots.map((v) => v.center) }, uShapes: { value: spots.map((v) => v.shape) }, uLooks: { value: spots.map((v) => new THREE.Vector4(...v.look)) },
   };
+}
+
+/** The clouds giant-atlas.js worked out ({ size, faces }), as this canvas can show them. */
+export function giantClouds({ size, faces }) {
+  const cube = new THREE.CubeTexture(faces.map((data) => { const t = new THREE.DataTexture(data, size, size); t.needsUpdate = true; return t; }));
+  cube.minFilter = THREE.LinearMipmapLinearFilter; cube.magFilter = THREE.LinearFilter;
+  cube.generateMipmaps = true; cube.flipY = false; cube.needsUpdate = true;
+  return cube;
 }
 
 // What a world is before its map is there, and how much of it lies under cloud.
