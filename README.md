@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="版本" height="20" src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.109.0-536a7c"></a>
+  <a href="package.json"><img alt="版本" height="20" src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.110.0-536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
   <a href="LICENSE"><img alt="许可：MIT 加署名要求" height="20" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT%20%2B%20%E7%BD%B2%E5%90%8D-536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/badge/GitHub-%E2%98%85%20Star-c08532?logo=github"></a>
