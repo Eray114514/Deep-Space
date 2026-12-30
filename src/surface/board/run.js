@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { keys } from '../../controls.js';
 import { pad } from '../../pad-state.js';
 import { groundUnder } from '../../tread-ground.js';
-import { runFrom } from '../../atlas/slopes.js';
+import { compassAt, runFrom, snowy, step, worth } from '../../atlas/slopes.js';
 import { loadKit } from '../../rover/model.js';
 import { Plumes } from '../../rover/plume.js';
 import { GroundPatch } from '../../rover/patch.js';
@@ -28,9 +28,9 @@ const V = THREE.Vector3, Q = THREE.Quaternion, UP = new V(0, 1, 0), ACROSS_BACK 
 const REACH = 2.4;                              // metres from it at which it can be stepped on
 const ON = 2.6, OFF = 2.05, BESIDE = .40;       // seconds to step on and off; metres behind it where one stands
 const LET = 1.6;                                // so slow, or slower, one may step off
-const LONG = 150, DEEP = 18, ROUND = 1500;      // the least of a hill that it is brought to; how far off a known one may begin
 const TOO = 46, WAITS = 90;                     // metres one goes from it, or seconds one leaves it, before it is fetched
-const HIGHER = 40, FARTHEST = 6500, NEAR_TOP = 60;
+const HIGHER = 40, FARTHEST = 12000, NEAR_TOP = 60;
+const AGAIN = 160;                              // metres from where one stepped off it, within which it is the same run still
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'Space'];
 const FLAME = new Q().setFromUnitVectors(new V(0, -1, 0), new V(0, 0, -1));
 
@@ -92,18 +92,19 @@ export class BoardRun {
     if (this.where !== 'orbit') return { can: this.where === 'snow' && !this.work, out: true, why: this.where === 'slung' ? 'board.coming' : null };
     if (!planet || planet.isGasGiant || planet.landable === false) return { can: false, why: 'board.no.snow' };
     if (walk.swimming || walk.swimBlend > .3) return { can: false, why: 'board.no.snow' };
+    // Where there is snow it comes: whether a hill is worth it is for whoever stands on it to say.
     // (it is looked at again when one has gone some way)
     const { seen } = this;
-    if (!(seen?.planet === planet && seen.at.distanceToSquared(walk.posLocal) < 144 && this.time - seen.when < 40)) this.seen = { planet, at: walk.posLocal.clone(), when: this.time, ...this.#hill(planet, _a.copy(walk.posLocal).normalize()) };
+    if (!(seen?.planet === planet && seen.at.distanceToSquared(walk.posLocal) < 36 && this.time - seen.when < 40)) { const can = this.#snowAbout(planet, _a.copy(walk.posLocal).normalize()); this.seen = { planet, at: walk.posLocal.clone(), when: this.time, can, why: can ? null : 'board.no.snow' }; }
     return this.seen;
   }
 
-  #hill(planet, dir) {
-    if (groundUnder(planet, dir).ground !== 'snow') return { can: false, why: 'board.no.snow' };
-    const run = runFrom(planet, { x: dir.x, y: dir.y, z: dir.z }, { most: 560 });
-    if (run && run.long >= LONG && run.drop >= DEEP) return { can: true, why: null, run };
-    for (const s of this.slopes(planet)) if (dir.angleTo(_b.set(s.x, s.y, s.z).normalize()) * planet.R < ROUND) return { can: true, why: null };
-    return { can: false, why: 'board.no.hill' };
+  /** Snow underfoot, or some paces off. */
+  #snowAbout(planet, dir) {
+    if (groundUnder(planet, dir).ground === 'snow') return true;
+    const e = {}, n = {}; compassAt(dir, e, n);
+    for (const far of [9, 18, 30]) for (let k = 0; k < 8; k++) if (groundUnder(planet, _b.copy(step(dir, e, n, far * cos(k * PI / 4), far * sin(k * PI / 4), planet.R))).ground === 'snow') return true;
+    return false;
   }
 
   /** Asked for on the wrist: brought, or taken away. */
@@ -122,7 +123,7 @@ export class BoardRun {
   #site() {
     const { walk, scout } = this, { planet } = walk, up = _a.copy(walk.posLocal).normalize().clone(), east = new V(), north = new V(), ship = this.parkedShip(), car = this.pool.where === 'ground' && this.pool.patch.planet === planet ? this.pool.stand.local : null;
     walk.frame(up, east, north);
-    for (const far of [8.5, 11, 14, 18, 24]) for (const turn of [0, .45, -.45, .9, -.9, 1.5, -1.5, 2.2, -2.2, 3]) {
+    for (const far of [8.5, 11, 14, 18, 24, 31, 40]) for (const turn of [0, .45, -.45, .9, -.9, 1.5, -1.5, 2.2, -2.2, 3]) {
       const a = walk.yaw + turn, way = new V().copy(north).multiplyScalar(cos(a)).addScaledVector(east, sin(a)), dir = new V().copy(walk.posLocal).addScaledVector(way, far).normalize();
       if (groundUnder(planet, dir).ground !== 'snow') continue;
       const at = dir.clone().multiplyScalar(planet.surfaceRadius(dir));
@@ -192,30 +193,46 @@ export class BoardRun {
     this.fold = kind === 'bring' ? 1 - smoothstep(t, when.free, when.free + .6) : smoothstep(t, when.hooked, when.taut);
   }
 
-  /** Up the hill again, to where the run began or a better place still. */
+  /** Up the hill again, to where the run began, or to a height near by: whenever one likes. */
   haul() {
     if (this.stage !== 'ride' || this.due === 'haul') return false;
-    const to = this.#summit(); if (!to) return this.#no('board.atTop');
+    const to = this.#summit(); if (!to) return this.#no('board.atTop'); this.goes = to;
     this.due = 'haul'; this.say(this.pool.free ? 'board.hoist' : 'board.busy', null, 7); this.audio.cue('recall'); return true;
   }
 
+  /** How far under the top of this run they are, in metres. */
+  get below() { return this.stage === 'ride' && this.top?.planet === this.ground.planet ? max(0, this.top.high - this.ground.toLocal(this.ride.pos, _d).length()) : 0; }
+
   #summit() {
-    const { planet } = this.ground, here = this.ground.toLocal(this.ride.pos, _d).clone(), high = here.length(), dir = here.clone().normalize(); let best = null, most = high + 12;
-    const look = (d, more) => { const far = dir.angleTo(d) * planet.R, r = planet.surfaceRadius(d); if (far > NEAR_TOP && far < FARTHEST && r > most + more) { best = d.clone(); most = r; } };
-    if (this.top?.planet === planet) look(this.top.dir, 0);
-    for (const s of this.slopes(planet)) { _e.set(s.x, s.y, s.z).normalize(); if (!best || best.angleTo(_e) * planet.R < 2500) look(_e, best ? HIGHER : 0); }
-    return best;
+    const { planet } = this.ground, here = this.ground.toLocal(this.ride.pos, _d).clone(), high = here.length(), dir = here.clone().normalize();
+    const over = (d, least) => { const far = dir.angleTo(d) * planet.R; return far > NEAR_TOP && far < FARTHEST && planet.surfaceRadius(d) > high + least; };
+    if (this.top?.planet === planet && over(this.top.dir, 25)) return this.top.dir.clone();
+    // a run that is known, begun lower than this or never: the nearest of them
+    let best = null, least = 4500; for (const s of this.slopes(planet)) { _e.set(s.x, s.y, s.z).normalize(); const far = dir.angleTo(_e) * planet.R; if (far < least && over(_e, HIGHER)) { best = _e.clone(); least = far; } }
+    return best ?? this.#crest(planet, dir);
+  }
+
+  /** The best to ride down of the heights round about; or the highest that lies in snow. */
+  #crest(planet, dir) {
+    const e = {}, n = {}, see = planet.R / 30, found = []; compassAt(dir, e, n); const low = planet.height(dir, see);
+    for (const far of [260, 420, 650, 950, 1350, 1900, 2600, 3500]) for (let k = 0; k < 12; k++) {
+      const a = (k + far % 7 / 7) * PI / 6, d = step(dir, e, n, far * cos(a), far * sin(a), planet.R), h = planet.height(d, see), more = h - low;
+      if (more > HIGHER && snowy(planet, d, h)) found.push({ d, more, far, likely: more - .05 * far });
+    }
+    found.sort((a, b) => b.likely - a.likely); let best = null, most = 0;
+    for (const f of found.slice(0, 14)) { const run = runFrom(planet, f.d, { most: 2000 }), good = (worth(run) || (run ? .3 * run.long : 0)) - .12 * f.far; if (run && (!best || good > most)) { best = f.d; most = good; } }
+    best ??= found[0]?.d; return best ? new V(best.x, best.y, best.z) : null;
   }
 
   #rise() {
-    const { ground, ride } = this, { planet } = ground, dir = this.#summit(); if (!dir) { this.due = null; return; }
+    const { ground, ride } = this, { planet } = ground, dir = this.goes ?? this.#summit(); if (!dir) { this.due = null; return; }
     // it waits stood still
     if (ride.speed > .5 || !ride.grounded || ride.down) { this.halting = true; return; }
     this.#lay(ride.pos); this.#aside(dir);
     const top = dir.clone().multiplyScalar(planet.surfaceRadius(dir)), to = ground.toPatch(top, new V());
     const haul = new Haul({ to, ground: (x, z) => this.#hillAt(x, z), g: this.g }); this.halting = false;
     if (!this.#begin('haul', haul)) return;
-    this.stage = 'haul'; this.t = 0; this.haulTo = { dir, top, to }; this.yawed = atan2(-ride.nose.x, -ride.nose.z); this.words = null; this.stale = {}; this.told = null;
+    this.stage = 'haul'; this.t = 0; this.goes = null; this.haulTo = { dir, top, to }; this.yawed = atan2(-ride.nose.x, -ride.nose.z); this.words = null; this.stale = {}; this.told = null;
   }
   /** Not onto the ship, nor onto the car, nor over them at the height of their roofs: some way beside, and as high as it may be. */
   #aside(dir) {
@@ -281,12 +298,14 @@ export class BoardRun {
     this.fromEye = { at: ground.toPatch(walk.posLocal, new V()), quat: ground.back.clone().multiply(walk.quat) };
     eye.fresh = true; eye.ease = 3.0; eye.first = true; eye.yaw = eye.pitch = 0; walk.hSpeed.set(0, 0, 0); this.#tell();
     this.beganAt = this.time;
-    const dir = ground.toLocal(ride.pos, new V()).normalize(); if (!(this.top?.planet === ground.planet && ground.planet.surfaceRadius(this.top.dir) > ground.planet.surfaceRadius(dir) && this.top.dir.angleTo(dir) * ground.planet.R < FARTHEST)) this.top = { planet: ground.planet, dir };
+    // the run begins here; unless they only stood beside it for a while
+    const here = ground.toLocal(ride.pos, new V()), dir = here.clone().normalize(), { top, rested } = this;
+    if (!(top?.planet === ground.planet && rested?.angleTo(dir) * ground.planet.R < AGAIN && top.high > here.length())) this.top = { planet: ground.planet, dir, high: here.length() };
     this.fold = 0;
   }
 
   #leave() {
-    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.halting = false; this.stood = new V(0, 0, BESIDE); this.chase = !eye.first; eye.first = true; eye.ease = 3.6; eye.yaw = eye.pitch = 0; ride.vel.set(0, 0, 0); this.trail.end();
+    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.goes = null; this.rested = this.ground.toLocal(ride.pos, new V()).normalize(); this.halting = false; this.stood = new V(0, 0, BESIDE); this.chase = !eye.first; eye.first = true; eye.ease = 3.6; eye.yaw = eye.pitch = 0; ride.vel.set(0, 0, 0); this.trail.end();
     this.fromEye = null;
   }
 
@@ -444,7 +463,7 @@ export class BoardRun {
     _c.copy(ride.at); _r.copy(ride.turn); ride.hung = 0; ride.parked = false; ride.reset(0, 0, atan2(-ride.nose.x, -ride.nose.z)); ride.update(1e-3, STILL); ride.fuel = 1;
     if (there) { this.offset.subVectors(_c, ride.at); this.twist.copy(_r).multiply(_q.copy(ride.turn).invert()); this.pool.stirs(this.pool.pad(ground)); }
     this.stage = 'ride'; this.t = 0; this.stand = null; this.landed = false; this.falls = undefined; this.haulTo = null; this.mayJump = false; this.jump = this.jumped = 0; this.hangsNow = 0; this.stale = { space: true };
-    this.trail.end(); this.top = { planet, dir: ground.toLocal(ride.pos, new V()).normalize() }; this.beganAt = this.time - 6;
+    this.trail.end(); const at = ground.toLocal(ride.pos, new V()); this.top = { planet, high: at.length(), dir: at.normalize() }; this.beganAt = this.time - 6;
   }
 
   /** A hand goes to the line over the shoulder. */
@@ -547,7 +566,7 @@ export class BoardRun {
     const burn = this.aboard ? ride.burn : 0, dim = lerp(1, .17, night), u = board.uniforms; this.heat = damp(this.heat, burn, burn > this.heat ? 8 : 1.2, dt);
     board.aim(ride.grounded ? .06 : .42, .12 * ride.steer); board.root.updateMatrixWorld(true);
     u.uDust.value.set(.90, .93, .97, .22); u.uWet.value = max(ctx.rain, .1); u.uUp.value.copy(board.root.position).add(nav.pos).sub(ground.planet.posUniv).normalize();
-    const lit = this.aboard ? 1 : .35; u.uLampHigh.value.set(dim * lit, dim * lit, .7 * dim, this.heat * lerp(12, 5, night)); u.uGlowA.value.set(.75, .88, 1).multiplyScalar(this.heat * dim); u.uGlowC.value.set(1, .1, .05).multiplyScalar(.6 * dim * lit);
+    const lit = this.lit = damp(this.lit ?? .35, this.aboard ? 1 : .35, 2.5, dt); u.uLampHigh.value.set(dim * lit, dim * lit, .7 * dim, this.heat * lerp(12, 5, night)); u.uGlowA.value.set(.75, .88, 1).multiplyScalar(this.heat * dim); u.uGlowC.value.set(1, .1, .05).multiplyScalar(.6 * dim * lit);
     board.nozzles.forEach((n, i) => { const { jet } = n.userData; jet.getWorldPosition(_a); jet.getWorldQuaternion(_q).multiply(FLAME); fire[i].update(dt, burn > .02 ? { position: _a, quaternion: _q } : null, burn * 1.25, ctx.air, night, 30, ctx.front ? this.front : 0); });
     this.#sprays(dt, ride, ctx);
   }
@@ -589,6 +608,12 @@ export class BoardRun {
     return { pose, grip: rider.grip, line: this.stage === 'haul' ? this.holds || 0 : 0, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
   }
 
+  /** Where the lamp on the brow is, in the picture. */
+  lampAt(nav, out) {
+    const { ground, eye } = this; _e.copy(eye.head).addScaledVector(eye.back, -.12 * (1 - eye.inside)).y += .1 * (1 - eye.inside);
+    return ground.planet.localPositionToWorld(ground.toLocal(_e, _d), out).sub(nav.pos);
+  }
+
   view() { if (this.stage !== 'ride' && this.stage !== 'haul') return false; this.chase = !this.eye.toggle(); return true; }
   stretch(delta) { this.eye.stretch(delta); }
   get zoom() { return this.eye.zoomTo; }
@@ -606,18 +631,22 @@ export class BoardRun {
 
   prompt(t) {
     if (this.stage === 'haul') return this.mayJump ? t('board.promptJump') : '';
-    if (this.stage === 'ride') return this.stuck > .7 ? t('board.promptOff') : this.ride.speed < .5 && this.time - this.beganAt > 14 && this.ride.grounded && !this.due ? t(this.#mayRise() ? 'board.promptStill' : 'board.promptOff') : '';
+    if (this.stage === 'ride') return this.stuck > .7 ? t('board.promptOff') : this.ride.speed < LET && (this.time - this.beganAt > 14 || this.below > 25) && this.ride.grounded && !this.due ? t('board.promptStill') : '';
     if (this.stage) return '';
     return this.near() ? t('board.promptOn') : '';
   }
-  #mayRise() { if (!(this.time - (this.rose?.when ?? -9) < 3)) this.rose = { when: this.time, may: !!this.#summit() }; return this.rose.may; }
+  /** The key that calls the hoist, for the corner of the picture; it is there for as long as they ride. */
+  lift(t) {
+    if (this.stage !== 'ride') return null;
+    return this.due === 'haul' || this.work?.kind === 'haul' ? { say: t('board.liftComes'), coming: true } : { key: 'R', say: t('board.lift'), far: this.below };
+  }
 
   /** null: nothing to say. */
   hint(t) {
     if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
     if (this.stage === 'ride') {
       const { trick } = this; if (trick && this.time < trick.until) return trickWords(t, trick);
-      if (this.time - this.beganAt < 15) return t(this.time - this.beganAt < 8 ? 'board.hintGo' : 'board.hintAir');
+      const since = this.time - this.beganAt; if (since < 22) return t(since < 8 ? 'board.hintGo' : since < 15 ? 'board.hintAir' : 'board.hintLift');
       return '';
     }
     return this.aboard ? '' : null;

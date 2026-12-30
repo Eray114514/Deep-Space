@@ -139,7 +139,8 @@ const GUNS = ['PAC-9', 'KR-7', 'VANTAGE', 'VESPER 9', 'M12', 'STRIX 9'];
 const WRIST = { key: 'Tab', say: said('手环地图', 'Wrist map') };
 const CALL = { rover: { key: 'Y', say: said('呼叫全地形车', 'Call the rover') }, bring: { key: 'Y', say: said('叫全地形车过来', 'Bring the rover here') },
   roverComing: { say: said('全地形车正在过来', 'Rover on its way'), coming: true }, ship: { key: 'T', say: said('呼叫飞船', 'Call the ship') },
-  shipComing: { say: said('飞船正在飞来', 'Ship on its way'), coming: true }, gun: { key: 'G', say: said('取出武器', 'Draw weapon') } };
+  shipComing: { say: said('飞船正在飞来', 'Ship on its way'), coming: true }, gun: { key: 'G', say: said('取出武器', 'Draw weapon') },
+  lift: { key: 'R', say: said('吊上坡顶', 'Lift up the hill') }, lifted: { say: said('吊运艇正来接你', 'The hoist is coming for you'), coming: true } };
 const mark = (x, y, distance, act = '') => ({ eye: { x, y, z: -1 }, distance, act });
 const PISTOL = { index: 0, names: GUNS, ammo: 24, size: 30, load: null, frags: 3, maxFrags: 3, key: 'Q' };
 const country = (hours, weather = AIR, biome = 'grass') => groundPlace(world('瑞亚星', 'lush', { biomeAt: () => biome }), here(hours, weather));
@@ -151,6 +152,9 @@ const WALKS = {
   bound: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: mark(.5, -.02, 953), goal: mark(-.02, .03, 48300, said('瀑布', 'Waterfall')) } },
   behind: { used: true, after: 30, calls: { rover: CALL.bring, ship: CALL.ship }, marks: { ship: { ...mark(1, 0, 1240), eye: { x: 1, y: 0, z: 1 } }, rover: { ...mark(1, 0, 210), eye: { x: 1, y: 0, z: .2 } } } },
   coming: { used: true, after: 30, calls: { rover: CALL.roverComing, ship: CALL.shipComing } },
+  board: { used: true, calls: { wrist: null, lift: { ...CALL.lift, far: 90 }, ship: { ...CALL.ship, far: 900 } } },
+  ridden: { used: true, after: 30, calls: { wrist: null, lift: CALL.lift, ship: { ...CALL.ship, far: 900 } } },
+  lifted: { used: true, after: 2, calls: { wrist: null, lift: CALL.lifted, ship: CALL.ship } },
   dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
   gun: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: PISTOL, sights: {} },
   low: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, frags: 1, key: '' }, sights: {} },

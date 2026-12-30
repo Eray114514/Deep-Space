@@ -419,6 +419,7 @@ scene.add(riftPortalAmbient);
 // Subtle personal suit work-light at night: illuminates immediate ground at
 // the player's boots without floodlighting HALCYON VII or washing out moonlight.
 const headlamp = new THREE.PointLight(0xffe6c4, 0, 26, 1.8);
+let lampShare = 0, lampReach = 0;
 scene.add(ambient, hemi, headlamp);
 
 // near a surface the (shadowless) point sun crossfades into this
@@ -7056,6 +7057,7 @@ function updateWalkHud(dt) {
       : shipFar > BOARD_DISTANCE ? callShip : shipLeft && !aboard && !riding ? { say: t('walk.boardRamp') } : null,
     rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
       : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
+    lift: boardRun?.lift(t) ?? null,
     gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
       ? { key: 'G', say: t('walk.drawWeapon') } : null,
   };
@@ -8444,8 +8446,14 @@ function ambience(dt = 1 / 60) {
     ? clamp(envSunset + (1 - environmentState.directTransmittance) * 0.18, 0, 1) : 0);
   // Subtle short-range personal work-light on foot at night: softly fills
   // boots/ground right at the player without washing out HALCYON VII or moonlight
-  headlamp.intensity = devHeadlampEnabled && state === 'walk' && !outings.aboard && day < 0.4
-    ? (0.4 - day) * 6.5 : 0;
+  // It is worn on the head: it goes where that is while a board is ridden and seen from
+  // behind, throws farther the faster that runs, and is let down gently in a cab.
+  const onBoard = boardRun?.aboard ? boardRun : null;
+  lampShare = state !== 'walk' ? 0 : THREE.MathUtils.damp(lampShare, outings.aboard && !onBoard ? 0 : 1, 3, dt);
+  lampReach = THREE.MathUtils.damp(lampReach, onBoard ? smoothstep(3, 16, onBoard.ride.speed) : 0, 1.2, dt);
+  if (onBoard) onBoard.lampAt(nav, headlamp.position); else headlamp.position.set(0, 0, 0);
+  headlamp.distance = 26 + 50 * lampReach;
+  headlamp.intensity = devHeadlampEnabled && day < 0.4 ? (0.4 - day) * 6.5 * lampShare * (1 + 2.5 * lampReach) : 0;
   const atmosphereRoot = Math.sqrt(Math.max(0, inAtmo));
   // Keep isotropic ambient minimal; directional hemi + IBL + GTAO provide sculptural fill
   const nightStarFloor = lightingFrame.night * smoothstep(0.35, 0.88, lightingFrame.proximity) * 0.016;

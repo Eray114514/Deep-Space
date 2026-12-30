@@ -82,10 +82,10 @@ export class PlaceTeller {
 
 // ---- how loudly the two calls are shown ------------------------------------------
 
-const WORDS = 9, AFAR = 300;
+const WORDS = 9, AFAR = 300, DEEP = 70;
 
 /**
- * The line of calls: `states` is { wrist, rover, ship, gun }, each null or { say, key,
+ * The line of calls: `states` is { wrist, rover, lift, ship, gun }, each null or { say, key,
  * far }. A key and a shape are always there; the words beside them come when
  * the call first becomes useful, again each time the ship has been left twice as
  * far behind, and stay until it has been used once.
@@ -98,6 +98,7 @@ export class CallTeller {
     this.until = {};
     this.last = {};
     this.afar = AFAR;
+    this.deep = DEEP;
   }
 
   begin() { this.last = {}; this.until = {}; this.afar = AFAR; }
@@ -115,6 +116,10 @@ export class CallTeller {
       this.afar = far * 2;
       for (const id of ['ship', 'rover']) if (states[id]) this.until[id] = now + WORDS;
     }
+    // The way up again is worth a word once there is a hill to go up.
+    const deep = states.lift?.far ?? 0;
+    if (!states.lift || deep < DEEP / 2) this.deep = DEEP;
+    else if (deep > this.deep) { this.deep = deep * 2; this.until.lift = now + WORDS; }
     for (const [id, state] of Object.entries(states)) {
       if (state?.say !== this.last[id]) {
         this.last[id] = state?.say;
@@ -156,8 +161,10 @@ const FRAG = `<svg width="17" height="23" viewBox="0 0 17 23"><g fill="none" str
 
 // A silhouette, as its neighbours are: a band for the wrist, and the mark of a map on it.
 const WRIST = '<svg class="wh-wrist" width="28" height="34" viewBox="0 0 30 36"><g fill="currentColor"><path d="M9.4 1h11.2l1.3 5.8H8.1zM8.1 29.2h13.8L20.6 35H9.4z"/><path fill-rule="evenodd" d="M6.2 8.4h17.6l3.2 3.2v12.8l-3.2 3.2H6.2L3 24.4V11.6zM15 11a5 5 0 0 0-5 5c0 3.3 3 5.6 5 9 2-3.4 5-5.7 5-9a5 5 0 0 0-5-5z"/><circle cx="15" cy="16" r="1.9"/></g></svg>';
+// The hoist, and somebody on a board at the end of its line.
+const LIFT = '<svg class="wh-wrist" width="40" height="34" viewBox="0 0 44 37"><g fill="currentColor"><path d="M1.6 5.4L3.4 2.4h8.2l2 1.7h16.8l2-1.7h8.2l1.8 3-1 3.4-1.6 1.4h-9.2L29.8 8.300H14.200L13.400 10.200H4.200L2.600 8.800z"/><path d="M21.400 8h1.200v7.400h-1.200z"/><circle cx="22" cy="17.300" r="2.300"/><path d="M19.300 20.300h5.400l1.500 5.600-1.900 6.300h-2l.2-5.200h-1l.2 5.200h-2l-1.900-6.300z"/><path d="M10.300 32.100l1.300.9h20.800l1.300-.9 1.300.9-1.900 2.500H10.900L9 33z"/></g></svg>';
 const GOAL = '<svg class="wm-goal" width="15" height="15" viewBox="0 0 15 15"><path d="M7.5 1.4l6.1 6.1-6.1 6.1-6.1-6.1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1.7" fill="currentColor"/></svg>';
-const CALL = { wrist: WRIST, rover: shape('rover', SIZE.rover, 42), ship: shape('ship', SIZE.ship, 74), gun: shape('gun-1', SIZE.guns[0], 66) };
+const CALL = { wrist: WRIST, rover: shape('rover', SIZE.rover, 42), lift: LIFT, ship: shape('ship', SIZE.ship, 74), gun: shape('gun-1', SIZE.guns[0], 66) };
 const PICK_TIME = 1.7;
 const USED = 'deepspace.called.v1';
 
@@ -189,7 +196,7 @@ export class WalkHud {
     this.field = host.querySelector('.wh-marks');
     this.falls = { l: host.querySelector('.wh-fall-l'), r: host.querySelector('.wh-fall-r') };
     this.items = {};
-    for (const [id, side] of [['wrist', 'l'], ['rover', 'l'], ['ship', 'l'], ['gun', 'r']]) {
+    for (const [id, side] of [['wrist', 'l'], ['rover', 'l'], ['lift', 'l'], ['ship', 'l'], ['gun', 'r']]) {
       const node = html(`<div class="wh-call is-off" data-call="${id}"><span class="wh-key"></span>${CALL[id]}<span class="wh-word"><span></span></span></div>`);
       host.querySelector('.wh-' + side).append(node);
       this.items[id] = { node, key: node.querySelector('.wh-key'), word: node.querySelector('.wh-word > span') };
@@ -220,7 +227,7 @@ export class WalkHud {
    *   place   groundPlace of the ground underfoot
    *   light   0..1, how bright it is behind the corners
    *   hold    nothing about the country now
-   *   calls   { wrist, rover, ship, gun }, see CallTeller
+   *   calls   { wrist, rover, lift, ship, gun }, see CallTeller
    *   marks   { ship, rover, goal }: null or { eye: camera space, distance, act }
    *   lens    the two scales of the projection
    *   gun     null or { index, names, ammo, size, load, frags, maxFrags, key }
@@ -268,7 +275,7 @@ export class WalkHud {
       if (put(word, 'html', call.say)) word.textContent = call.say;
     }
     // Under a caption the corner is dark already.
-    this.falls.l.classList.toggle('is-on', !!(calls.wrist || calls.rover || calls.ship) && !this.captions.sides.l);
+    this.falls.l.classList.toggle('is-on', !!(calls.wrist || calls.rover || calls.lift || calls.ship) && !this.captions.sides.l);
     this.falls.r.classList.toggle('is-on', !!calls.gun);
   }
 
