@@ -106,13 +106,27 @@ fn cragMet(spot: CragSpot) -> CragFace {
   var out: CragFace; let n = spot.normal; let tile = spot.tile; let q = 1.0 / CRAG_TILE; let seen = spot.seen; let w = cragWeights(n); let stands = smoothstep(0.12, 0.45, 1.0 - n.z);
   let level = max(1.4, log2(max(seen, 1e-4) * (1024.0 / (2.0 * CRAG_TILE))));   // (finer than that the picture of its heights is only noise)
   // ---- where the eye comes to the rock: s metres below the face of the hill, from a little over it
-  let lean = max(dot(spot.eye, n), 0.02); let way = (n - spot.eye / max(lean, 0.13)) * q; let near = (1.0 - smoothstep(0.028, 0.075, seen)) * (1.0 - spot.filled); var deep = 0.0; var over = vec2f(0.0);
+  let lean = max(dot(spot.eye, n), 0.02); let way = (n - spot.eye / max(lean, 0.13)) * q; let near = (1.0 - smoothstep(0.028, 0.075, seen)) * (1.0 - spot.filled); var deep = 0.0;
+  var lit = 1.0;
   if (near > 0.0) {
-    let steps = i32(mix(18.0, 7.0, smoothstep(0.1, 0.6, lean))); var before = -CRAG_OVER; var gap = 0.2; var s = before; let stride = (CRAG_OVER + CRAG_UNDER) / f32(steps); var after = 0.0;
-    for (var i = 0; i < steps; i++) { s = before + stride; after = s + cragOver(spot.at + way * (s * near), tile, w, seen, level, stands).x; if (after >= 0.0) { break; } before = s; gap = -after; }
-    var a = before; var b = s; var ga = gap; var gb = max(after, 0.0);
-    for (var i = 0; i < 3; i++) { let m = mix(a, b, clamp(ga / max(ga + gb, 1e-5), 0.12, 0.88)); let g = m + cragOver(spot.at + way * (m * near), tile, w, seen, level, stands).x; if (g >= 0.0) { b = m; gb = g; } else { a = m; ga = -g; } }
-    deep = mix(a, b, clamp(ga / max(ga + gb, 1e-5), 0.0, 1.0)) * near;
+    // First down to the rock in even steps, then closer in on it, and from there up toward the sun. All in one loop: the height of
+    // the rock is long, and every place in the program that asks for it adds seconds to the time the program takes to make.
+    let steps = i32(mix(18.0, 7.0, smoothstep(0.1, 0.6, lean))); let stride = (CRAG_OVER + CRAG_UNDER) / f32(steps); let up = dot(spot.sun, n); let go = (spot.sun / max(up, 0.10) - n) * q;
+    var a = -CRAG_OVER; var b = a; var ga = 0.2; var gb = 0.0; var stage = 0; var turn = 0;
+    for (var i = 0; i < 26; i++) {
+      var s = a + stride; var asked = vec3f(0.0); var r = 0.0;
+      if (stage == 1) { s = mix(a, b, clamp(ga / max(ga + gb, 1e-5), 0.12, 0.88)); }
+      if (stage < 2) { asked = spot.at + way * (s * near); } else { r = CRAG_OVER * f32(turn * turn) / 25.0; asked = spot.at + way * deep + go * r; }
+      let h = cragOver(asked, tile, w, seen, level, stands).x; turn++;
+      if (stage == 0) {
+        b = s; if (s + h >= 0.0) { gb = s + h; stage = 1; turn = 0; } else { a = s; ga = -(s + h); if (turn == steps) { stage = 1; turn = 0; } }
+      } else if (stage == 1) {
+        if (s + h >= 0.0) { b = s; gb = s + h; } else { a = s; ga = -(s + h); }
+        if (turn == 3) { deep = mix(a, b, clamp(ga / max(ga + gb, 1e-5), 0.0, 1.0)) * near; stage = 2; turn = 1; if (up <= 0.02) { break; } }
+      } else {
+        lit = min(lit, 1.0 - near * smoothstep(0.004 + 0.3 * seen, 0.030 + 0.5 * seen + 0.05 * r, h + deep - r)); if (turn > 5) { break; }
+      }
+    }
   }
   let p = spot.at + way * deep; out.p = p; out.sink = way * deep * CRAG_TILE; out.deep = deep; out.steep = 1.0 - n.z; out.stands = stands;
   // ---- how it lies there, and what colour it is
@@ -133,9 +147,7 @@ fn cragMet(spot: CragSpot) -> CragFace {
   }
   out.tilt -= n * dot(out.tilt, n); out.tilt *= min(1.0, 2.0 / max(length(out.tilt), 1e-3)); out.solid = p + n * (high * q); out.tint = tint;
   // ---- how much sun and sky come to it
-  out.sky = saturate(sky) * (1.0 - 0.30 * smoothstep(0.0, 0.16, -high)); out.sun = 1.0; let up = dot(spot.sun, n);
-  if (up > 0.02 && near > 0.0) { let go = (spot.sun / max(up, 0.10) - n) * q; let start = -deep;
-    for (var i = 1; i <= 5; i++) { let r = CRAG_OVER * f32(i * i) / 25.0; let h = cragOver(p + go * r, tile, w, seen, level, stands).x; out.sun = min(out.sun, 1.0 - near * smoothstep(0.004 + 0.3 * seen, 0.030 + 0.5 * seen + 0.05 * r, h - start - r)); } }
+  out.sky = saturate(sky) * (1.0 - 0.30 * smoothstep(0.0, 0.16, -high)); out.sun = lit;
   return out;
 }
 // What has settled in an open joint: metres of it here, running out thin at either end, and in most of them none
