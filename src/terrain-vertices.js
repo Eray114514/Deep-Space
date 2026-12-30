@@ -125,7 +125,16 @@ function* ridgeDiagonals(p, node, n, parent, heights, frequency, relief, middles
   return diagonals;
 }
 
-export function* buildVertices(p, node, N, parent, grid, boundaries) {
+// The heights along the four sides of a tile, one row of n + 1 after another, that
+// it shares with those beside it: a height that one of them has already stands.
+export function settleRim(rims, i, j, n, h) {
+  const at = [j === 0 ? i : -1, j === n ? n + 1 + i : -1, i === 0 ? 2 * (n + 1) + j : -1, i === n ? 3 * (n + 1) + j : -1];
+  for (const k of at) if (k >= 0 && !Number.isNaN(rims[k])) { h = rims[k]; break; }
+  for (const k of at) if (k >= 0) rims[k] = h;
+  return h;
+}
+
+export function* buildVertices(p, node, N, parent, grid, boundaries, rims = null) {
   const parentN = parent?.cells ?? 0;
   const parentWidth = parent?.width ?? parentN + 1;
   const parentStart = (parent?.y ?? 0)*parentWidth + (parent?.x ?? 0);
@@ -237,8 +246,9 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
         : i === 0 ? borders[2] : i === N ? borders[3] : null);
       const slot = (row ? i : j) * EDGE_STRIDE;
       const shared = border && !Number.isNaN(border[slot]);
-      const h = samples && !aDepth ? samples[idx]
+      let h = samples && !aDepth ? samples[idx]
         : shared ? border[slot] : p.height(_dirV, maxFreq, material);
+      if (rims && (row || i === 0 || i === N)) h = settleRim(rims, i, j, N, h);
       if (aMat) {
         // The global lowlandTint cannot reconstruct a projected survey
         // or its blend apron. Reuse the exact sample that gave this height.

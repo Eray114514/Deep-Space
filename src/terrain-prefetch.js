@@ -85,9 +85,10 @@ const sampling = ({ level, lod: { planet } }) => [planet.gridCellsAtLevel(level)
 // It has no room for the bed of a sea as finely as the coarser levels ask of it
 const takes = (card, node) =>
   (node.lod.cardTakes ??= [])[node.level] ??= card.takes(node.level, ...sampling(node));
-// Rows of heights along the four sides of the tiles it told of last. Squares come
-// out a centimetre or two apart where they meet: the later takes over the row.
-const joined = 1600;
+// Rows of heights along the four sides of the tiles that came last. The card's squares
+// come out a centimetre or two apart where they meet, and as far from what the workers
+// and the frame sample: whichever is later takes over the row, or the sky shows between.
+const joined = 3200;
 
 // Match the foreground builder's critical path. A tile that used to block a
 // split can be quite far behind the ship a few frames later.
@@ -139,6 +140,8 @@ export class TerrainPrefetch {
     const entry = cache.get(gridKey(node));
     if (!entry) return;
     this.evict(entry);
+    const { planet } = node.lod;
+    if (cardOf(planet) && !planet.depthField) this.join(node, entry.values.heights, planet.gridCellsAtLevel(node.level));
     this.jobs.set(node, { values: entry.values, reused: true });
   }
 
@@ -259,27 +262,68 @@ export class TerrainPrefetch {
       // The card has gone. The workers take over.
       if (!tiles) { if (wanted) this.jobs.delete(node); return; }
       const values = tiles[q];
+      // (told too late: the ground there has been sampled by the frame meanwhile, and stands)
+      if (node.mesh) { if (wanted) this.jobs.delete(node); return; }
       this.join(node, values.heights, square.cells);
       if (wanted) {
         this.jobs.set(node, { node, values, told, reused: true });
         node.lod.lastGridDelivery = told;
-      } else if (!node.mesh) this.remember(node, values);
+      } else this.remember(node, values);
     });
     if (this.queue) this.pump(this.queue, this.current);
   }
 
-  join({ lod, face, level, u0, v0, u1, v1 }, heights, n) {
-    const rows = lod.toldRows ??= new Map(), key = (u, v) => [face, level, n, u, v].join('/');
-    const at = (side, k) => side === 0 ? k : side === 1 ? n * (n + 1) + k : k * (n + 1) + (side === 2 ? 0 : n);
-    const beside = [key(u0, v0 - (v1 - v0)), key(u0, v1), key(u0 - (u1 - u0), v0), key(u1, v0)];
-    for (let side = 0; side < 4; side++) {
-      const theirs = rows.get(beside[side]);
-      if (theirs) for (let k = 0; k <= n; k++) heights[at(side, k)] = theirs[(side ^ 1) * (n + 1) + k];
-    }
-    const own = new Float64Array(4 * (n + 1));
-    for (let side = 0; side < 4; side++) for (let k = 0; k <= n; k++) own[side * (n + 1) + k] = heights[at(side, k)];
-    rows.delete(key(u0, v0)); rows.set(key(u0, v0), own);
+  // What is kept of the sides of a tile, and which places in what is kept of those
+  // around it are the same corners of the ground
+  beside({ lod, face, level, u0, v0, u1, v1 }, n) {
+    const rows = lod.toldRows ??= new Map(), w = u1 - u0, h = v1 - v0, m = n + 1;
+    const key = (x, y) => [face, level, n, u0 + x * w, v0 + y * h].join('/'), of = (x, y) => rows.get(key(x, y));
+    const sides = [of(0, -1), of(0, 1), of(-1, 0), of(1, 0)], corners = [of(-1, -1), of(1, -1), of(-1, 1), of(1, 1)];
+    return { rows, key: key(0, 0), own: of(0, 0), each: (side, k, tell) => {
+      if (sides[side]) tell(sides[side], (side ^ 1) * m + k);
+      if (k !== 0 && k !== n) return;
+      const x = side < 2 ? Number(k === n) : side - 2, y = side < 2 ? side : Number(k === n), round = sides[side < 2 ? 2 + x : y], far = corners[2 * y + x];
+      if (round) tell(round, side < 2 ? (3 - x) * m + (y ? n : 0) : (1 - y) * m + (x ? n : 0));
+      if (far) tell(far, (1 - y) * m + (x ? 0 : n));
+    } };
+  }
+
+  keep(rows, key, own) {
+    rows.delete(key); rows.set(key, own);
     if (rows.size > joined) rows.delete(rows.keys().next().value);
+  }
+
+  // Heights that are to become a tile take over what stands along its sides. Says
+  // whether that was anywhere else than they had it themselves.
+  join(node, heights, n) {
+    const { rows, key, own: before, each } = this.beside(node, n), own = new Float64Array(4 * (n + 1));
+    const at = (side, k) => side === 0 ? k : side === 1 ? n * (n + 1) + k : k * (n + 1) + (side === 2 ? 0 : n);
+    // (the frame may be sampling this very tile too, and either may be done first)
+    const under = before?.sampling ? before : null; let other = false;
+    for (let side = 0; side < 4; side++) for (let k = 0; k <= n; k++) {
+      let h = under ? under[side * (n + 1) + k] : NaN;
+      each(side, k, (theirs, i) => { if (Number.isNaN(h)) h = theirs[i]; });
+      if (Number.isNaN(h)) continue;
+      // (a tenth of a millimetre is only the rounding of the same place come to from two sides)
+      if (Math.abs(h - heights[at(side, k)]) > 1e-4) other = true;
+      heights[at(side, k)] = h;
+    }
+    for (let side = 0; side < 4; side++) for (let k = 0; k <= n; k++) {
+      const h = own[side * (n + 1) + k] = heights[at(side, k)];
+      if (under) under[side * (n + 1) + k] = h;
+      each(side, k, (theirs, i) => { if (Number.isNaN(theirs[i])) theirs[i] = h; });
+    }
+    if (under) this.keep(rows, key, under); else this.keep(rows, key, own);
+    return other;
+  }
+
+  // The same for a tile that the frame samples itself, a corner at a time over some
+  // frames: what stands already, with the rest left open for it to fill in
+  rims(node, n) {
+    if (!cardOf(node.lod.planet) || node.lod.planet.depthField) return null;
+    const { rows, key, each } = this.beside(node, n), own = new Float64Array(4 * (n + 1)).fill(NaN);
+    for (let side = 0; side < 4; side++) for (let k = 0; k <= n; k++) each(side, k, (theirs, i) => { if (Number.isNaN(own[side * (n + 1) + k])) own[side * (n + 1) + k] = theirs[i]; });
+    own.sampling = true; this.keep(rows, key, own); return own;
   }
 
   take(node) {
@@ -477,6 +521,11 @@ export class TerrainPrefetch {
           || (job.lowland && (!(values.lowland instanceof Float32Array) || values.lowland.length !== job.length))
           || (job.extra && (!(values.extra instanceof Float32Array) || values.extra.length !== job.length * 4))) {
           return this.stop(true);
+        }
+        // A mesh is made again if what it was made of has to give way along a side
+        if (!job.reused && !job.node.lod.planet.depthField && cardOf(job.node.lod.planet)
+          && this.join(job.node, values.heights, job.node.lod.planet.gridCellsAtLevel(job.node.level))) {
+          values.vertices = null; job.reused = true; job.started = null;
         }
         job.values = values;
         job.node.lod.lastGridDelivery = now;

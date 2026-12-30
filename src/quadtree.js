@@ -1554,7 +1554,7 @@ export class ChunkedLOD {
     };
     const grid = prefetch.take(node);
     if (!grid && node.level > 0 && node.lod) this.sampleMisses++;
-    const payload = grid?.vertices ?? (yield* buildVertices(p, node, N, parent, grid, this.boundaries));
+    const payload = grid?.vertices ?? (yield* buildVertices(p, node, N, parent, grid, this.boundaries, grid ? null : prefetch.rims(node, N)));
     const { relativePositions, normals, edges, skirtEdgeIds, maxMorphHeightDelta, maxMorphDelta,
       minHeight, maxHeight, maxBakedDepth } = payload;
     const total = relativePositions.length / 3;
