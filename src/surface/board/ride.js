@@ -98,12 +98,21 @@ export class Ride {
     return max(0, (h(.56) + h(-.56)) / 2 - h(0)) + BOARD.wide * on - .006 - .024 * smoothstep(on, .15, .7);
   }
 
+  /** Whether the snow falls away under it by more than legs can follow, were it left to itself. */
+  #clears() {
+    const { pos, vel, gravity: G } = this, over = (t) => pos.y + vel.y * t - G * t * t / 2 - this.height(pos.x + vel.x * t, pos.z + vel.z * t);
+    return over(.12) > .03 && over(.34) > .20;
+  }
+
   #ride(dt, input) {
     const { pos, vel, normal: n, nose, travel, gravity: G } = this;
     this.air = 0;
     // what is under it
     this.level(pos.x, pos.z, n);
-    vel.addScaledVector(n, -vel.dot(n));
+    // over a lip it goes on the way it was going. Legs that are drawn up give it all they have there, let go or not
+    const rising = vel.dot(n);
+    if (rising > .04 && !this.down && this.#clears()) { const wound = this.held ? max(this.wound, .3) : 0, pop = this.held ? 2.1 + 2.7 * wound : .5; vel.addScaledVector(n, pop); pos.addScaledVector(vel, dt); this.held = false; this.#leave(this.wound ? pop : 0, wound); return; }
+    vel.addScaledVector(n, -rising);
     let speed = vel.length();
     if (speed > .25) travel.copy(vel).divideScalar(speed); else travel.copy(nose).multiplyScalar(this.way);
     this.#flat(travel);
@@ -177,7 +186,7 @@ export class Ride {
     // pressed into it, by as much as it turns the way: 1 is lying still
     const on = gap <= 0;
     this.squeeze = damp(this.squeeze, on ? clamp(-away / dt / G, 0, 4) : 0, 14, dt);
-    if (on) { pos.y = ground; vel.addScaledVector(_n, -away); }
+    if (on) { pos.y = ground; if (away < 0) vel.addScaledVector(_n, -away); }
   }
 
   /** The board over the snow at a lean, and the body over the board. */
@@ -195,7 +204,7 @@ export class Ride {
     const { travel, turn } = this;
     this.grounded = false; this.air = 0; this.spun = this.flipped = 0; this.grabbed = 0; this.help = this.catch = 0;
     this.goals = [null, null];
-    this.spin = this.steer * (pop ? lerp(1.6, 3.8, wound) : .7); this.flip = 0;
+    this.spin = this.steer * (pop ? lerp(1.6, 3.8, wound) : .5); this.flip = 0; if (!pop) this.steer = 0;
     this.wound = 0; this.load = 0; this.press = this.skid = 0; this.squeeze = 0; this.back = 0; this.swing = 0;
     // it is told from here on as how it would lie with its nose ahead, how far it is tipped over from that, and turned
     const top = _b.set(0, 1, 0).applyQuaternion(turn), fore = _c.set(0, 0, -1).applyQuaternion(turn);

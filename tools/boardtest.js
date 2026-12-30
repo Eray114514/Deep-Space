@@ -29,6 +29,16 @@ function jump(air) {
   assert(deepest < .06, `the board lies ${deepest.toFixed(3)} m deep in the snow`);
 }
 
+// Whoever only goes straight on flies off every lip there is, and springs off it when crouched
+for (const k of KICKERS) {
+  const over = (crouch) => {
+    const ride = new Ride({ height }); ride.reset(k.x, k.z + k.long + 6); ride.vel.copy(ride.nose).multiplyScalar(14); ride.speed = 14;
+    for (let t = 0; t < 7; t += DT) { ride.update(DT, asks({ tuck: 1, crouch })); const down = told(ride).find((e) => e.kind !== 'leave' && e.air > .3); if (down) return down; }
+    return { air: 0 };
+  };
+  const plain = over(false), sprung = over(true); assert(plain.air > .7 && plain.kind === 'land', `it stays on the snow over the lip at ${-k.z}: ${plain.air.toFixed(2)} s`); assert(sprung.air > plain.air + .15);
+}
+
 // A turn asked for goes round whole, without a jerk, and is not gone on with by the pack
 {
   const ride = start(); let up = 0, last = 0, jerk = 0, turns = null;

@@ -393,12 +393,19 @@ function hear() {
 // What is asked of it -------------------------------------------------------------------
 const keys = {}, input = { steer: 0, brake: 0, tuck: 0, crouch: false, jet: false, flip: 0, grab: 0 };
 let pad = null, rate = 1;
+// What was held on the snow means nothing in the air till it is let go and pressed again: a turn or
+// a flip is asked for there. Only one who is crouched for it takes the turn along
+const stale = { steer: 0, pitch: 0, crouched: false };
+const fresh = (name, v, air) => { if (!air) { stale[name] = v; return v; } if (!stale[name]) return v; if (sign(v) !== sign(stale[name]) || abs(v) < .15) stale[name] = 0; return stale[name] ? 0 : v; };
 function ask() {
   const k = (...n) => n.some((c) => keys[c]) ? 1 : 0, air = !ride.grounded;
-  input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'); const ahead = k('KeyW', 'ArrowUp'), back = k('KeyS', 'ArrowDown');
-  input.tuck = air ? 0 : ahead; input.brake = air ? 0 : back; input.flip = air ? back - ahead : 0; input.crouch = !!k('Space'); input.jet = !!k('ShiftLeft', 'ShiftRight'); input.grab = k('KeyQ') ? 1 : k('KeyE') ? 2 : k('KeyC') ? 3 : 0;
-  const p = pad; if (!p) return;
-  if (abs(p.x) > .02) input.steer = p.x; if (air) { if (abs(p.y) > .1) input.flip = p.y; } else { input.tuck = max(input.tuck, -p.y, 0); input.brake = max(input.brake, p.lt, 0); }
+  const ahead = k('KeyW', 'ArrowUp'), back = k('KeyS', 'ArrowDown'), p = pad; let steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), pitch = back - ahead;
+  if (p && abs(p.x) > .02) steer = p.x; if (p && abs(p.y) > .1) pitch = p.y;
+  if (!air) stale.crouched = input.crouch;
+  steer = fresh('steer', steer, air); if (air && stale.crouched && stale.steer) steer = stale.steer * (k('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft') || (p && abs(p.x) > .15) ? 1 : 0);
+  pitch = fresh('pitch', pitch, air); input.steer = steer; input.flip = air ? pitch : 0;
+  input.tuck = air ? 0 : max(ahead, -(p?.y || 0), 0); input.brake = air ? 0 : max(back, p?.lt || 0); input.crouch = !!k('Space'); input.jet = !!k('ShiftLeft', 'ShiftRight'); input.grab = k('KeyQ') ? 1 : k('KeyE') ? 2 : k('KeyC') ? 3 : 0;
+  if (!p) return;
   input.crouch ||= p.a; input.jet ||= p.rt > .15; input.grab ||= p.x3 ? 1 : p.b ? 2 : p.y3 ? 3 : 0;
 }
 function readPad(dt) {
