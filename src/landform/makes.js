@@ -7,8 +7,8 @@ const TYPES = {
   craters: [
     // as it was left: a few seas of lava on the side where the crust is thin
     { share: 1.0 },
-    // hardly any lava, struck until every crater lies in another
-    { share: 1.0, mare: [0, 0.05], density: [0.95, 1], old: [0.93, 0.97], basins: [1.3, 2.1], heroes: [1, 4] },
+    // struck until every crater lies in another, with no lava but in the floors of the great basins
+    { share: 0.8, mare: [0.03, 0.09], density: [0.95, 1], old: [0.93, 0.97], basins: [2.0, 3.2], heroes: [5, 9], dark: [0.34, 0.44] },
     // drowned: old rims stand out of the lava like atolls
     { share: 0.9, mare: [0.44, 0.62], mareAge: [0.45, 0.65], old: [0.86, 0.92], basins: [1.0, 1.7], swell: [0.6, 0.9], heroes: [3, 8] },
     // struck again of late, and streaked with rays from pole to pole
@@ -54,7 +54,7 @@ const TYPES = {
   grooves: [
     { share: 1.0, renewed: [0.5, 0.68] },
     { share: 0.9, renewed: [0.78, 0.92], order: [0.3, 0.6], stain: [0.5, 0.9], frost: [0, 0.4] },                                // hardly a block of the old country left
-    { share: 0.9, renewed: [0.22, 0.38], frost: [0.6, 1], craters: [0.8, 1], sided: [0, 0.4] },                                 // little but the old country
+    { share: 0.9, renewed: [0.22, 0.38], frost: [0.6, 1], craters: [0.8, 1], sided: [0, 0.4], rayed: [5, 8] },                                 // little but the old country
     { share: 0.7, renewed: [0.45, 0.65], sided: [0.7, 0.95], rifts: [2, 4], frost: [0, 0.3], dirt: [0.4, 0.55] },
   ],
   chaos: [
