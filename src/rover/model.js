@@ -260,9 +260,23 @@ export class Argali extends Machine {
 const FORE = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0);
 const _tilt = new THREE.Quaternion(), _turn = new THREE.Quaternion(), _axis = new THREE.Vector3(), _pin = new THREE.Vector3();
 
+/** So much of a rope that its strands are seen: wound of six, each round and with a groove to the next. Down from its origin. */
+function laidRope(wide) {
+  const round = STRANDS * 6, rows = Math.round(LAID / LAY * 14), p = [], n = [], index = [];
+  const at = (a, y) => { const k = (a - y / LAY * 2 * Math.PI) * STRANDS / (2 * Math.PI), u = 2 * (k - Math.floor(k)) - 1; return wide * (.60 + .42 * Math.sqrt(1 - .93 * u * u)); };
+  for (let j = 0; j <= rows; j++) for (let i = 0; i < round; i++) {
+    const a = i / round * 2 * Math.PI, y = -j / rows * LAID, r = at(a, y), da = (at(a + .02, y) - at(a - .02, y)) / (.04 * r), dy = (at(a, y + 5e-4) - at(a, y - 5e-4)) / 1e-3, l = Math.hypot(1, da, dy);
+    p.push(Math.cos(a) * r, y, Math.sin(a) * r); n.push((Math.cos(a) + da * Math.sin(a)) / l, -dy / l, (Math.sin(a) - da * Math.cos(a)) / l);
+    if (j) { const b = (i + 1) % round, q = j * round, o = q - round; index.push(o + i, o + b, q + i, o + b, q + b, q + i); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setIndex(index); return g;
+}
+
 // ---- the hoist ---------------------------------------------------------------
 export { DOCK };
-const CABLE = .017, LINE_WIDE = .011, STRAP_WIDE = .008;
+const CABLE = .017, LINE_WIDE = .0062, STRAP_WIDE = .008;
+const CLIP = .72, ENDS = .386;                               // the hook of the middle line beside those of a car's; how far over its eye that goes into the line
+const LAID = 2.6, LAY = .052, STRANDS = 6;                   // metres of that line which are seen from near: each strand of it, once round in so far
 const LIFTS = [[.845, 2.565, -1.02], [.885, 2.322, 2.18]];  // eyes on the rover's roof
 const EYES = [[.845, .13, -1.60], [.885, .13, 1.60]];       // where the lines leave the hoist
 const POD = [3.35, .95, 3.15], LEG = [2.45, .60, 2.95], BRACE = [1.72, .545, 2.70], ANKLE = 3.365, STROKE = .92, GRIP = -1.02;
@@ -297,8 +311,14 @@ export class Stork extends Machine {
       return mesh;
     });
     // one line down the middle, for what is lighter than a car, and the two straps of a board under it
-    this.eye = this.part('hook', { whole: true });
+    this.eye = this.part('hook', { whole: true }); this.eye.scale.setScalar(CLIP);
     this.thin = [LINE_WIDE, STRAP_WIDE, STRAP_WIDE].map((wide) => { const mesh = new THREE.Mesh(line, this.materials.body); mesh.castShadow = true; mesh.userData.wide = wide / CABLE; this.root.add(mesh); return mesh; });
+    // and what somebody who goes up on it sees of it: the rope itself, and the ring at the belt that the hook is in
+    const near = (geometry, finish) => {
+      const count = geometry.attributes.position.count, k = kit.finishes.indexOf(finish); geometry.setAttribute('_paint', new THREE.BufferAttribute(new Uint8Array(count * 4).map((_, i) => [128, k, 255, 0][i % 4]), 4, true)); geometry.setAttribute('_glow', new THREE.BufferAttribute(new Uint8Array(count * 4), 4, true));
+      const mesh = new THREE.Mesh(geometry, this.materials.body); mesh.castShadow = mesh.receiveShadow = true; mesh.visible = false; mesh.frustumCulled = false; this.root.add(mesh); return mesh;
+    };
+    this.rope = near(laidRope(LINE_WIDE * 1.04), 'steel'); this.ring = near(new THREE.TorusGeometry(.026, .0042, 12, 36).rotateY(Math.PI / 2), 'steel');
     this.setLegs(0);
     this.reel(null);
     this.sling(null);
@@ -309,11 +329,18 @@ export class Stork extends Machine {
     mesh.position.copy(from); mesh.scale.set(wide, Math.max(.01, length - less), wide); mesh.quaternion.setFromUnitVectors(DOWN, _pin.divideScalar(Math.max(length, 1e-6)));
   }
 
-  /** The line in the middle: its hook hangs at `at`, in the hoist's own axes, and what hangs on that by two straps at `ends`. Null: it is stowed. */
-  sling(at, ends = null) {
+  /**
+   * The line in the middle: its hook hangs at `at`, in the hoist's own axes, and what hangs on that by two straps at `ends`.
+   * Null: it is stowed. belt: where the belt is that it is hooked to, when there is somebody on it, or null.
+   */
+  sling(at, ends = null, belt = null) {
     this.eye.visible = !!at; this.thin.forEach((mesh, k) => { mesh.visible = !!at && (k === 0 || !!ends); });
+    const close = !!at && (this.far || 0) < 26 && _axis.set(0, .10, 0).distanceTo(at) > LAID + 1; this.rope.visible = close; this.ring.visible = !!at && !!belt;
     if (!at) return;
-    this.eye.position.copy(at); this.#draw(this.thin[0], _axis.set(0, .10, 0), at, .24, this.thin[0].userData.wide); this.eye.quaternion.copy(this.thin[0].quaternion);
+    const ends_ = (ENDS - .03) * CLIP;
+    this.eye.position.copy(at); this.#draw(this.thin[0], _axis.set(0, .10, 0), at, close ? ends_ + LAID : ends_, this.thin[0].userData.wide); this.eye.quaternion.copy(this.thin[0].quaternion);
+    if (close) { this.rope.quaternion.copy(this.thin[0].quaternion); this.rope.position.set(0, ends_ + LAID, 0).applyQuaternion(this.rope.quaternion).add(at); }
+    if (belt) { this.ring.position.copy(at).lerp(belt, .5); this.ring.quaternion.copy(this.eye.quaternion); }
     if (ends) ends.forEach((end, k) => this.#draw(this.thin[k + 1], at, end, 0, this.thin[k + 1].userData.wide));
   }
 

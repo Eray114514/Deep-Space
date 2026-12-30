@@ -21,7 +21,7 @@ export class BoardEye {
   constructor() {
     this.position = new V(); this.quaternion = new Q(); this.fov = 0;
     this.back = new V(0, 0, 1); this.base = new V(); this.flow = new V(); this.head = new V(); this.headQ = new Q();
-    this.yaw = this.pitch = 0; this.rest = 9; this.drop = this.roll = this.near = this.grade = this.hang = this.lift = this.over = 0; this.share = 1; this.side = 1; this.chest = 0;
+    this.yaw = this.pitch = 0; this.rest = 9; this.drop = this.roll = this.near = this.grade = this.lift = this.over = 0; this.share = 1; this.side = 1; this.chest = 0; this.held = false;      // held: it stays where it was turned
     this.first = false; this.inside = this.goes = 0; this.ease = 3.6;     // from out of the helmet to behind, and back: how far, how fast it goes, how quick it is
     this.zoom = this.zoomTo = 1; this.fresh = true;
     this.half = 41 * Math.PI / 180;     // half the height of the picture out of the helmet, and a little
@@ -60,23 +60,22 @@ export class BoardEye {
   }
 
   /**
-   * floor(x, z): how high the ground is; down: the way the hill falls, while hardly anything moves;
-   * long: of a line one hangs on, seen from farther off.
+   * floor(x, z): how high the ground is; down: the way the hill falls, while hardly anything moves.
    */
-  update(dt, ride, pose, { floor, down = null, hangs: hung = 0 }) {
-    const now = this.fresh; this.fresh = false; const hangs = this.hang = now ? hung : damp(this.hang, hung, 2.4, dt);
+  update(dt, ride, pose, { floor, down = null }) {
+    const now = this.fresh; this.fresh = false;
     const slow = 1 - smoothstep(ride.speed, .8, 3), flat = _a.copy(ride.travel).setY(0).normalize();
     if (down && slow > 0) flat.lerp(_b.copy(down).setY(0).normalize(), slow * .999); if (flat.lengthSq() < .01) flat.copy(this.back).negate(); flat.setY(0).normalize();
     if (ride.down > 0) flat.copy(this.back).negate();
-    const swing = hung ? .9 : ride.grounded ? lerp(3.4, 1.3, slow) : 1.6;
+    const swing = ride.grounded ? lerp(3.4, 1.3, slow) : 1.6;
     if (now) this.back.copy(flat).negate(); else {
       const from = atan2(this.back.x, this.back.z), to = atan2(-flat.x, -flat.z), at = from + atan2(sin(to - from), cos(to - from)) * (1 - exp(-swing * dt)); this.back.set(sin(at), 0, cos(at));
     }
-    this.rest += dt; if (this.rest > (slow > .5 ? 5 : 1.6)) { this.yaw = damp(this.yaw, 0, 1.8, dt); this.pitch = damp(this.pitch, 0, 1.8, dt); }
+    this.rest += dt; if (!this.held && this.rest > (slow > .5 ? 5 : 1.6)) { this.yaw = damp(this.yaw, 0, 1.8, dt); this.pitch = damp(this.pitch, 0, 1.8, dt); }
     if (this.first) { const over = this.yaw - clamp(this.yaw, this.chest - TURNS, this.chest + TURNS); if (over) this.yaw -= over * (1 - exp(-14 * dt)); }
     this.zoom = now ? this.zoomTo : damp(this.zoom, this.zoomTo, 14, dt);
     const fast = smoothstep(ride.speed, 6, 30), air = ride.grounded ? 0 : 1;
-    this.drop = damp(this.drop, air * (1 - .5 * hangs), air ? 2.2 : 3.5, dt); this.roll = damp(this.roll, ride.grounded ? ride.lean.x * ride.way * .10 : 0, 3.2, dt);
+    this.drop = damp(this.drop, air, air ? 2.2 : 3.5, dt); this.roll = damp(this.roll, ride.grounded ? ride.lean.x * ride.way * .10 : 0, 3.2, dt);
     // it goes with them on a stiff spring: a landing or a tree stops them at once, and the eye a moment later
     if (now) { this.base.copy(ride.at); this.flow.copy(ride.vel); }
     else for (let left = dt; left > 1e-6; left -= .01) {
@@ -85,10 +84,10 @@ export class BoardEye {
     }
     // nearer, and round to the side of the hand, when the board is held
     this.near = now ? 0 : damp(this.near, ride.grab ? 1 : 0, ride.grab ? 3.2 : 2.4, dt); if (ride.grab) this.side = ride.grab === 3 ? -1 : 1;
-    const hill = down ? smoothstep(-_b.copy(down).normalize().y, 0, .6) * .6 : 0, falls = clamp(lerp(-ride.travel.y, hill, down ? slow : 0), -.3, .7) * (1 - hangs), grade = this.grade = now ? falls : damp(this.grade, falls, 5, dt);
-    const yaw = this.yaw + .34 * this.near * this.side, pitch = clamp(.30 - .20 * grade + this.pitch + .10 * this.drop + .05 * hangs, -.6, 1.4), far = REACH * this.zoom * (1 + .10 * fast + .16 * this.drop + .75 * hangs) * (1 - .30 * this.near);
+    const hill = down ? smoothstep(-_b.copy(down).normalize().y, 0, .6) * .6 : 0, falls = clamp(lerp(-ride.travel.y, hill, down ? slow : 0), -.3, .7), grade = this.grade = now ? falls : damp(this.grade, falls, 5, dt);
+    const yaw = this.yaw + .34 * this.near * this.side, pitch = clamp(.30 - .20 * grade + this.pitch + .10 * this.drop, -.6, 1.4), far = REACH * this.zoom * (1 + .10 * fast + .16 * this.drop) * (1 - .30 * this.near);
     _c.copy(this.back).applyAxisAngle(UP, yaw); const out = _a.copy(_c).multiplyScalar(cos(pitch) * far); out.y = sin(pitch) * far + .55 * grade * far * cos(pitch) * cos(yaw);
-    _spot.copy(this.base).addScaledVector(UP, 1.02 + .5 * hangs);
+    _spot.copy(this.base).addScaledVector(UP, 1.02);
     // never through the hill: where that stands behind, as it does on a steep one, the eye goes up over it and looks
     // down the slope, and only what is left brings it nearer
     const level = Math.hypot(out.x, out.z), span = out.length(); let need = 0;

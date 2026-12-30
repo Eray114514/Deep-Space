@@ -11,7 +11,7 @@ import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { portRoverSurface } from '/src/webgpu/world/materials/rover-wgsl.js';
 import { portRoverPlume, portRoverDust } from '/src/webgpu/world/materials/rover-fx-wgsl.js';
 import { Plumes } from '/src/rover/plume.js';
-import { loadKit } from '/src/rover/model.js';
+import { loadKit, Stork } from '/src/rover/model.js';
 import { berthUniforms } from '/src/halcyon/ship/exterior-light.js';
 import { SnowBoard, EdgeSpray } from '/src/surface/snow-gear.js';
 import { Rig, Pose, mounted } from '/src/surface/explorer/rig.js';
@@ -20,6 +20,7 @@ import { explorerSuitMaterial, explorerGloveMaterial } from '/src/surface/explor
 import { GloveBones, curled, POSES, blend } from '/src/surface/explorer/glove.js';
 import { Ride, BOARD, Follow } from '/src/surface/board/ride.js';
 import { Rider, ACROSS } from '/src/surface/board/stance.js';
+import { Sling, ringOf } from '/src/surface/board/sling.js';
 import { height, middle, KICKERS, COURSE, hash, bumps } from './board/course.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, { clamp, lerp, smoothstep, damp } = THREE.MathUtils;
@@ -257,10 +258,12 @@ class Figure {
     });
   }
   update(dt, ride) {
-    this.rider.update(dt, ride, this.pose);
+    this.rider.update(dt, ride, this.pose); this.lay(ride);
+  }
+  lay(ride) {
     this.root.position.copy(ride.at); this.root.quaternion.copy(ride.turn).multiply(ACROSS);
     this.rig.lay(this.pose, _zero, 0);
-    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); if (this.rider.grip[i] > .01) blend(b.pose, b.pose, POSES.edge, this.rider.grip[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
+    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); if (this.rider.grip[i] > .01) blend(b.pose, b.pose, this.line ? POSES.line : POSES.edge, this.rider.grip[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
     this.root.updateMatrixWorld(true);
   }
   /** The flames of the pack. */
@@ -516,6 +519,12 @@ board.seats.forEach(({ node }, i) => { node.quaternion.setFromAxisAngle(UP, (i ?
 board.seat(0); board.seat(1); board.root.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
 fire = board.nozzles.map((n, i) => new Plumes(scene, [[0, 0, 0]], { scale: .0165 / .35, seed: 11 + i, name: 'gear-plume', quick: 30 })); spray = new EdgeSpray(scene); for (const d of [spray.sheet, spray.powder, spray.grain]) d.colour.multiplyScalar(SPRAY);
 
+// on their feet with the hook in the belt, their look nodded so far
+function stood(sling, hook, nod) {
+  const { pose, turn, at } = sling; turn.identity(); sling.upright(pose, turn, 1, 0, 1); pose.headQ.setFromAxisAngle(UP, .3).multiply(_q.setFromAxisAngle(new V(1, 0, 0), nod));
+  at.copy(hook).sub(ringOf(pose, _a));
+}
+
 window.lab = {
   ride, figure, eye, camera, bad, THREE, KICKERS, middle, height, log, begin, board, hold: new URLSearchParams(location.search).has('hold'), get fine() { return fine; },
   /** script: [seconds, { steer, … }] rows, or 'demo' */
@@ -525,6 +534,20 @@ window.lab = {
       if (!demo) { let t = 0, k = 0; while (k < rows.length - 1 && clock >= t + rows[k][0] - 1e-6) t += rows[k++][0]; Object.assign(input, { steer: 0, brake: 0, tuck: 0, crouch: false, jet: false, flip: 0, grab: 0 }, rows[k][1]); if ('first' in rows[k][1]) eye.first = rows[k][1].first; if (rows[k][1].fall && !ride.down) ride.down = rows[k][1].fall; }
       tick(dt); follow(dt);
     }
+  },
+  /** On the hoist's line for `until` seconds: carried ahead at `speed`, the line leaning by { x, z }, looking round by { yaw, pitch }. */
+  async hang({ until = 1, speed = 0, lean = [0, 0], yaw = 0, pitch = 0, first = true, much = [1, 1], high = 16, stand = 0, from }, dt = 1 / 60) {
+    if (!this.stork) { this.stork = new Stork(await loadKit('stork')); scene.add(this.stork.root); this.stork.setEnvironment(env, 1, false); this.sling = new Sling(); this.hung = 0; }
+    const { sling, stork } = this, hook = new V(0, height(0, -300) + high, -300), up = new V(), at = new V();
+    while (this.hung < until - 1e-6) {
+      this.hung += dt; up.set(lean[0], 1, lean[1]).normalize();
+      sling.update(dt, { hook, up, yaw: 0, gaze: 0, speed, air: 1 }); if (stand) stood(sling, hook, stand); sling.hands(sling.pose, sling.at, sling.turn, { hook, up, much, ...(from ? { from } : {}) });
+      figure.rider.grip[0] = much[0]; figure.rider.grip[1] = much[1]; figure.line = true;
+      ride.at.copy(sling.at); ride.pos.copy(ride.at); ride.turn.copy(sling.turn).multiply(_q.copy(ACROSS).invert()); ride.vel.set(0, 0, -speed);
+      figure.pose.copy(sling.pose); figure.lay(ride); gear(dt);
+    }
+    stork.root.position.copy(hook).addScaledVector(up, 11); stork.root.updateMatrixWorld(true); stork.setDetail(11); stork.sling(stork.root.worldToLocal(at.copy(hook)), null, stork.root.worldToLocal(new V().copy(hook))); stork.root.updateMatrixWorld(true);
+    eye.first = first; eye.inside = first ? 1 : 0; eye.yaw = yaw; eye.pitch = pitch; follow(0); return true;
   },
   // the camera as played, or { side, distance, rise, up, fov } round who rides: side 0 looks at the toes
   async shoot(w, h, view = null) {

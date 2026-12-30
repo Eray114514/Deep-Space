@@ -8,6 +8,7 @@ const { canonicalHomeBody } = await import('./canonical-planet-fixture.js');
 const { WalkControls, keys } = await import('../src/controls.js');
 const { BoardRun, trickWords } = await import('../src/surface/board/run.js');
 const { ACROSS } = await import('../src/surface/board/stance.js');
+const { HANG, Haul, LINE } = await import('../src/surface/board/lift.js');
 const { Outings } = await import('../src/surface/outings.js');
 const { runFrom } = await import('../src/atlas/slopes.js');
 
@@ -89,22 +90,44 @@ assert.ok(most > 12, 'it goes'); assert.ok(edge > .3, 'snow flies'); assert.ok(s
 assert.ok(laid.length > 40, 'it leaves its mark'); { const newest = laid.at(-1).from; assert.ok(newest.distanceTo(board.ground.toLocal(board.ride.pos, new V())) < 40, 'and where it went'); assert.ok(new Set(laid.map((r) => r.wide)).size > 1, 'thin and broad'); }
 assert.equal(trickWords((k, v) => (v ? `${k}:${v.what ?? v.n ?? ''}` : k), { over: 1, turns: 360, grab: 2, air: 1.4 }), 'board.trick:board.backflip:1 · 360 · board.grab');
 
+// ---- the ways over the hill: whoever hangs there is never near the ground, however steep it is -------------
+{
+  const see = planet.R / 30, high = (d) => planet.surfaceRadius(d, see), E = new V(-BEST.z, 0, BEST.x).normalize(), N = new V().crossVectors(BEST, E), step = (d, a, far) => d.clone().addScaledVector(E, Math.cos(a) * far / planet.R).addScaledVector(N, Math.sin(a) * far / planet.R).normalize();
+  let worst = Infinity, ways = 0; const at = new V();
+  for (let k = 0; k < 24; k++) {
+    const from = step(BEST, k * 2.4, 30 + k * 137 % 900), r0 = high(from), x = new V(-from.z, 0, from.x).normalize(), z = new V().crossVectors(x, from); let goal = null;
+    for (let j = 0; j < 40 && !goal; j++) { const d = step(from, j * 1.7 + k, 90 + (j * 211 + k * 97) % 1400); if (high(d) > r0 + 25) goal = d; } if (!goal) continue;
+    const ground = (px, pz) => { const r = high(from.clone().multiplyScalar(r0).addScaledVector(x, px).addScaledVector(z, pz).normalize()); return Math.sqrt(r * r - px * px - pz * pz) - r0; };
+    const p = goal.multiplyScalar(high(goal)), to = { x: p.dot(x), z: p.dot(z) }; to.y = ground(to.x, to.z); const way = new Haul({ to, ground, g: 9.81 }); ways++;
+    for (let t = 0; t < way.time; t += .2) { way.at(t, at); if (Math.min(Math.hypot(at.x, at.z), Math.hypot(at.x - to.x, at.z - to.z)) > 4) worst = Math.min(worst, at.y - LINE - HANG - ground(at.x, at.z)); }
+  }
+  say('ways over the hill', ways, 'the nearest', worst.toFixed(1), 'm'); assert.ok(ways > 18 && worst > 3.5, `clear of the hill: ${worst.toFixed(1)} m`);
+}
+
 // ---- lifted to the top ---------------------------------------------------------------------------
 hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 14, 'stopped'); hold(); const bottom = walk.posLocal.length();
 assert.ok(board.haul()); seen.step = seen.turn = 0; until(() => board.stage === 'haul', 8, 'it comes'); assert.equal(outings.use(), true, 'no stepping off in the air');
 let least = Infinity, held = 0, fast = 0, sway = 0;
 const up = until(() => board.stage === 'ride', 110, 'lifted', () => {
-  const { ride, ground, work } = board; held = Math.max(held, board.holds ?? 0); fast = Math.max(fast, ride.speed);
+  const { ride, ground, work } = board; held = Math.max(held, Math.min(...board.holds ?? [0])); fast = Math.max(fast, ride.speed);
   if (work && work.t > work.when.taut + 1 && work.t < work.when.there) { const at = ground.toLocal(ride.at, new V()), d = at.clone().normalize(); least = Math.min(least, at.length() - planet.surfaceRadius(d)); sway = Math.max(sway, board.swing.up.angleTo(new V(0, 1, 0))); }
 });
+assert.equal(board.lift((k) => k).key, 'R', 'set down, it no longer comes for them');
 say('lifted: over the ground', least.toFixed(1), 'fastest', fast.toFixed(0), 'sway', (sway * 57.3).toFixed(0), 'hand', held.toFixed(2));
-assert.ok(least > .8, `over the ground: ${least.toFixed(2)} m`); assert.ok(held > .95, 'a hand on the line'); assert.ok(sway < .8); assert.ok(up.turn < .14, `the eye turned by ${(up.turn * 57.3).toFixed(1)} deg, ${up.turned}`); assert.ok(up.step < 9, `the eye jumped by ${up.step.toFixed(1)} m/s, ${up.when}`);
+assert.ok(least > .8, `over the ground: ${least.toFixed(2)} m`); assert.ok(held > .95, 'both hands on the line'); assert.ok(sway < .8); assert.ok(up.turn < .14, `the eye turned by ${(up.turn * 57.3).toFixed(1)} deg, ${up.turned}`); assert.ok(up.step < 9, `the eye jumped by ${up.step.toFixed(1)} m/s, ${up.when}`);
 assert.ok(walk.posLocal.length() > bottom + 60 && walk.posLocal.clone().normalize().angleTo(BEST) * planet.R < 90, 'at the top'); for (let i = 0; i < 120; i++) frame(); assert.ok(board.ride.speed < 1, 'and it waits there'); assert.ok(board.ride.grounded);
 until(() => !pool.flight, 20, 'the hoist goes'); assert.equal(board.stage, 'ride'); say('at the top', (walk.posLocal.clone().normalize().angleTo(BEST) * planet.R).toFixed(1), 'm from the best,', (planet.surfaceRadius(BEST) - board.ground.toLocal(board.ride.pos, new V()).length()).toFixed(1), 'm under it'); assert.ok(board.haul()); if (board.goes) assert.ok(planet.surfaceRadius(board.goes) > walk.posLocal.length() + 30, 'from the top only to somewhere higher'); board.due = board.goes = null;
 
 // ---- and back up, in the blink of an eye
 hold('KeyW'); for (let i = 0; i < 1100; i++) { frame(); } hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 14, 'down again'); hold();
-assert.ok(board.haul()); until(() => board.stage === 'haul', 8, 'it comes'); until(() => board.mayJump, 20, 'may be skipped'); hold('Space'); let dark = 0; const quick = until(() => board.stage === 'ride', 14, 'skipped', () => { hold(); dark = Math.max(dark, board.black); }); assert.ok(heard.includes('cut') && dark > .98 && quick.took < 12); for (let i = 0; i < 90; i++) frame(); assert.equal(board.black, 0, 'light again');
+assert.ok(board.haul()); until(() => board.stage === 'haul', 8, 'it comes'); assert.ok(board.chase); assert.ok(!board.view() && board.eye.first, 'out of their own eyes, and not otherwise');
+until(() => board.mayJump, 30, 'may be skipped');
+{ // all the way round, whatever a neck can do
+  const way = () => { const f = new V(0, 0, -1).applyQuaternion(board.eye.quaternion); return Math.atan2(-f.x, -f.z); }; let round = 0, was = way(), most = 0;
+  for (let i = 0; i < 150; i++) { if (i < 126) walk.yaw += .05; frame(); const now = way(), d = Math.atan2(Math.sin(now - was), Math.cos(now - was)); round += d; most = Math.max(most, Math.abs(d)); was = now; }
+  say('looked round', (round * 57.3).toFixed(0), 'deg, the most in a frame', (most * 57.3).toFixed(1)); assert.ok(Math.abs(round) > 5.6 && most < .12);
+}
+hold('Space'); let dark = 0; const quick = until(() => board.stage === 'ride', 14, 'skipped', () => { hold(); dark = Math.max(dark, board.black); }); assert.ok(heard.includes('cut') && dark > .98 && quick.took < 12); for (let i = 0; i < 90; i++) frame(); assert.equal(board.black, 0, 'light again'); assert.ok(!board.eye.first && board.eye.inside < .05, 'and seen as they were before');
 
 // ---- sent back: left lying, it is fetched -----------------------------------------------------
 until(() => !pool.flight, 20, 'the hoist goes'); assert.ok(outings.use()); until(() => !board.stage, 4, 'off'); stand(board.ground.toLocal(new V(0, 0, 70), new V())); first = true;

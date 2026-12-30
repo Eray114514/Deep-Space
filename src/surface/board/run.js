@@ -16,8 +16,9 @@ import { spine } from '../explorer/posture.js';
 import { Pose, REST } from '../explorer/rig.js';
 import { BoardEye } from './eye.js';
 import { SnowGround } from './ground.js';
-import { HANG, Haul, STRAPS, Swing, hangs, moments, workPose } from './lift.js';
+import { Haul, STRAPS, Swing, hangs, moments, workPose } from './lift.js';
 import { BOARD, Ride } from './ride.js';
+import { HOLDS, Sling, TAKES, ringOf } from './sling.js';
 import { BoardSound } from './sound.js';
 import { ACROSS, Rider, SEATS } from './stance.js';
 import { Trail } from './trail.js';
@@ -51,7 +52,7 @@ export class BoardRun {
     this.ground = new SnowGround(about); this.scout = new GroundPatch(about);
     this.ride = new Ride({ height: (x, z) => (this.ground.planet ? this.ground.height(x, z) : 0), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) : 0) });
     this.ride.parked = true;
-    this.rider = new Rider(); this.pose = new Pose(); this.eye = new BoardEye(); this.swing = new Swing();
+    this.rider = new Rider(); this.pose = new Pose(); this.eye = new BoardEye(); this.swing = new Swing(); this.sling = new Sling(); this.belt = new V();
     this.trail = new Trail(tracks); this.sound = new BoardSound(audio);
     this.input = {}; this.stale = {}; this.time = 0; this.t = 0; this.open = [1, 1]; this.fold = 0;
     this.chase = true;                          // as it was looked at last
@@ -170,11 +171,15 @@ export class BoardRun {
     work.flight.t = t; workPose(t, work, pose); pose.held = false; pose.slack = 0;
     this.winds = pose.winds;
     if (kind === 'haul' && t >= when.taut && t < when.free) {
-      if (at(when.taut) || !work.swings) { hangs(t, work, pose, work.hook); this.swing.begin(work.hook, pose.hoist.position); work.swings = true; }
-      this.swing.update(dt, pose.hoist.position, pose.paid, work.g, this.air ?? 1, t > when.there - 5 ? 2.2 : 1.1); work.hook.copy(this.swing.at);
+      if (at(when.taut) || !work.swings) { if (!at(when.taut)) hangs(t, work, pose, work.hook); this.swing.begin(work.hook, pose.hoist.position); work.swings = true; work.more = max(0, work.hook.distanceTo(pose.hoist.position) - pose.paid) + .004; work.since = t; }
+      this.swing.update(dt, pose.hoist.position, pose.paid + work.more * (1 - smootherstep(t, work.since, work.since + 1.6)), work.g, this.air ?? 1, t > when.there - 5 ? 2.2 : 1.1); work.hook.copy(this.swing.at);
     } else hangs(t, work, pose, work.hook);
     pose.hook = work.hook;
-    if (kind === 'haul') { pose.ends = null; if (at(when.hooked) || at(when.free)) this.sound.hook(); return; }
+    if (kind === 'haul') {
+      pose.ends = null; pose.belt = null; if (at(when.hooked) || at(when.free)) this.sound.hook();
+      if (t >= when.free) { work.slip ??= work.held.clone().sub(work.hook); work.hook.addScaledVector(work.slip, 1 - smootherstep(t, when.free, when.free + 1.1)); }
+      return;
+    }
     // the board, on two straps from the hook to its seats
     const free = kind === 'bring' ? t >= when.free : t < when.taut; pose.ends = free ? null : work.ends;
     if (at(kind === 'bring' ? when.free : when.taut)) this.sound.hook();
@@ -232,7 +237,8 @@ export class BoardRun {
     const top = dir.clone().multiplyScalar(planet.surfaceRadius(dir)), to = ground.toPatch(top, new V());
     const haul = new Haul({ to, ground: (x, z) => this.#hillAt(x, z), g: this.g }); this.halting = false;
     if (!this.#begin('haul', haul)) return;
-    this.stage = 'haul'; this.t = 0; this.goes = null; this.haulTo = { dir, top, to }; this.yawed = atan2(-ride.nose.x, -ride.nose.z); this.words = null; this.stale = {}; this.told = null;
+    this.stage = 'haul'; this.t = 0; this.goes = null; this.haulTo = { dir, top, to }; this.yawed = this.#facing(); this.words = null; this.stale = {}; this.told = null;
+    this.stand = { at: ride.at.clone(), turn: ride.turn.clone() }; this.last = null; this.landed = this.looked = false; this.nod = 0; this.holds = [0, 0]; this.sling.reset(this.yawed); this.eye.first = true; this.eye.ease = 3.2; this.eye.rest = 9;
   }
   /** Not onto the ship, nor onto the car, nor over them at the height of their roofs: some way beside, and as high as it may be. */
   #aside(dir) {
@@ -353,6 +359,9 @@ export class BoardRun {
     else if (this.stage === 'on' || this.stage === 'off') { ride.parked = this.stage === 'on' ? this.t < 1.1 : this.t > .90; ride.update(dt, STILL); }
     if (!this.stage) return true;
     rider.update(dt, ride, pose);
+    // (set down off a line they bend to the board again, and look on where they looked and only then about them)
+    if (this.rises > 0 && this.stage === 'ride') { this.rises = max(0, this.rises - dt / 1.1); this.sling.upright(pose, _r.copy(ride.turn).multiply(ACROSS), smootherstep(this.rises, 0, 1), this.yawed); }
+    if (this.looks) { const k = smootherstep(this.time - this.looks.since, 0, 1.4); if (k < 1 && this.stage === 'ride') pose.headQ.slerpQuaternions(_q.copy(ride.turn).multiply(ACROSS).invert().multiply(this.looks.quat), _r.copy(pose.headQ), k); else this.looks = null; }
     if (this.stage === 'on') {
       const { t } = this, k = [smoothstep(t, .12, .80), smoothstep(t, .95, 1.62)];
       this.#step(pose, k, 1 - smoothstep(t, 1.56, 2.30), smoothstep(t, .70, 1.05)); this.#lines(pose, this.fromEye.at, 1 - smootherstep(t, .1, .85)); this.#clasps(1 - smoothstep(t, .74, .92), 1 - smoothstep(t, 1.56, 1.74));
@@ -425,52 +434,84 @@ export class BoardRun {
     this.trick = { ...e, until: this.time + 2.6 };
   }
 
-  // On the line: the hook comes to the pack, takes up who stands there, and sets them down
+  // On the line: they take the hook out of the air and clip it on, are taken up, look about them, and are set down.
+  // Out of their own eyes, all of it: there is no other way to see it
   #hangs(dt) {
-    const { work, ride, ground, haulTo } = this; if (!work) { this.#arrive(); return; }
+    const { work, ride, haulTo, eye } = this; if (!work) { this.#arrive(); return; }
     // (there in the blink of an eye, if they would rather)
     const { when } = work, may = work.t > when.taut + 2.6 && work.t < when.there - 4; this.mayJump = may;
     if (may && this.keys.Space && !this.stale.space) this.jump = .001; this.stale.space = !!this.keys.Space;
-    if (this.jump) { this.jump += dt; if (this.jump > .42 && !this.jumped) { this.jumped = true; work.t = when.there - .9; work.swings = false; this.eye.fresh = true; this.cut(); } if (this.jump > 1.7) this.jump = this.jumped = 0; }
+    if (this.jump) { this.jump += dt; if (this.jump > .42 && !this.jumped) { this.jumped = true; work.t = when.there - .9; work.swings = false; this.sling.reset(this.yawed); this.eye.fresh = true; this.cut(); } if (this.jump > 1.7) this.jump = this.jumped = 0; }
     this.black = this.jump ? smoothstep(this.jump, 0, .4) * (1 - smoothstep(this.jump, 1.1, 1.7)) : 0;
-    this.#fly(dt); this.flown = true;
-    const { t } = work, on = smoothstep(t, when.taut - .1, when.taut + .7), off = smoothstep(t, when.down - .25, when.free); this.hangsNow = on * (1 - off);
-    if (t >= when.free && !this.landed) { this.landed = true; this.#arrive(); return; }
-    // who hangs has the hill at the back and all of the valley before them, and at the end looks down the hill
-    const go = work.haul, way = t < when.there - 5 ? atan2(go.x, go.z) : this.#fallsAt(haulTo), start = this.yawed;
-    if (t > when.taut + .6) this.yawed += wrap(way - start) * (1 - Math.exp(-dt * .9));
-    const swing = this.swing, { up } = swing, body = _q.setFromAxisAngle(UP, this.yawed + 0), straight = _s.copy(body);
-    // (hung by the pack, behind the middle of them, one leans forward)
-    if (t >= when.taut) { _r.setFromUnitVectors(UP, _a.copy(up).lerp(UP, .12).normalize()); straight.premultiply(_r).multiply(_r.setFromAxisAngle(_a.set(1, 0, 0), -.13)); }
-    const ring = _a.set(0, HANG, RINGS).applyQuaternion(straight), hook = ground.toPatch(work.pad.toLocal(work.hook, _b), _c), at = _d.copy(hook).sub(ring), k = this.hangsNow;
-    if (t < when.taut) { ride.parked = false; ride.update(dt, STILL); this.yawed = this.#facing(); return; }
-    this.stand ??= { at: ride.at.clone(), turn: ride.turn.clone() };
-    const hang = _f.copy(at), turn = _r.copy(straight).multiply(ACROSS_BACK), a = off > 0 ? 1 : on;
-    ride.vel.subVectors(hang, ride.at).divideScalar(max(dt, 1e-3)); if (hang.distanceToSquared(ride.at) > 25) ride.vel.set(0, 0, 0); ride.speed = min(80, ride.vel.length()); if (ride.speed > 1) ride.travel.copy(ride.vel).normalize();
-    ride.at.lerpVectors(this.stand.at, hang, a); ride.pos.copy(ride.at); ride.turn.slerpQuaternions(this.stand.turn, turn, a);
-    ride.nose.set(0, 0, -1).applyQuaternion(ride.turn); ride.up.set(0, 1, 0).applyQuaternion(straight); ride.normal.copy(UP); ride.grounded = k < .4; ride.air = k < .4 ? 0 : ride.air + dt; ride.left = 9; ride.hung = k; ride.spin = ride.flip = 0; ride.grab = 0; ride.lean.set(0);
+    const was = work.t; this.#fly(dt); this.flown = true;
+    const { t } = work, at = (s) => was < s && t >= s;
+    if (at(when.taut)) this.sling.jolt(1);
+    if (t >= when.down && !this.landed) { this.landed = true; this.sling.jolt(-.8); this.#lands(); }
+    if (t >= when.done) { this.#arrive(); return; }
+    // Stood still until the line is taut, and again when the snow is under them
+    if (t < when.taut - TIPS) { ride.parked = false; ride.update(dt, STILL); this.stand.at.copy(ride.at); this.stand.turn.copy(ride.turn); if (t < when.near) this.sling.reset(this.yawed = this.#facing()); }
+    else { ride.at.copy(this.stand.at); ride.turn.copy(this.stand.turn); ride.grounded = true; ride.speed = 0; ride.steer = ride.spin = ride.flip = ride.grab = ride.pack = 0; ride.up.set(0, 1, 0).applyQuaternion(ride.turn); ride.travel.set(0, 0, -1).applyQuaternion(ride.turn); }
+    // They face where it takes them, the line a little to the right of that; at the end, down the hill. Whoever looks
+    // round further than a neck goes is followed by the shoulders, and stays turned that way
+    const go = work.haul, ends = t > when.there - 5, way = (ends ? this.#fallsAt(haulTo) : atan2(-go.x, -go.z)) - ASIDE, aloft = smoothstep(t, when.taut + .5, when.taut + 1.5);
+    if (aloft && abs(eye.yaw) > .4) this.looked = true;
+    if (ends || !this.looked) this.yawed += wrap(way - this.yawed) * aloft * (1 - Math.exp(-dt * (ends ? .85 : .6)));
+    else { const far = eye.yaw + ASIDE, d = (far - clamp(far, -.85, .85)) * aloft * (1 - Math.exp(-dt * 2.2)); this.yawed += d; eye.yaw -= d; }
   }
 
   #facing() { _a.set(0, 0, -1).applyQuaternion(_q.copy(this.ride.turn).multiply(ACROSS)); return atan2(-_a.x, -_a.z); }
   /** Which way the hill falls at the top, as a yaw in the axes of the ground. */
   #fallsAt({ to }) { if (this.falls === undefined) { const e = 6, h = (x, z) => this.#hillAt(to.x + x, to.z + z), x = h(-e, 0) - h(e, 0), z = h(0, -e) - h(0, e); this.falls = hypot(x, z) > .2 ? atan2(-x, -z) : this.yawed; } return this.falls; }
 
-  /** Down on the snow at the top. */
+  /** The snow at the top is under them: that is the ground from here on, and they stand up on it. */
+  #lands() {
+    const { ride, sling } = this; ride.at.copy(sling.at); ride.nose.set(0, 0, -1).applyQuaternion(_q.copy(sling.turn).multiply(ACROSS_BACK)); this.#lay(ride.at);
+    ride.parked = false; ride.reset(0, 0, atan2(-ride.nose.x, -ride.nose.z)); ride.update(1e-3, STILL); this.stand.at.copy(ride.at); this.stand.turn.copy(ride.turn); this.pool.stirs(this.pool.pad(this.ground));
+  }
+
+  /** And they are their own masters again. */
   #arrive() {
-    const { ride, ground, haulTo, eye } = this, { planet } = ground, there = !!this.work;
-    if (there) this.#lay(ride.at); else { ground.lay(planet, haulTo.top); ground.gather(0, 0, 0, null, 0); ride.nose.set(0, 0, -1); eye.fresh = true; this.black = 0; }
-    // (what is left between where they hung and where they stand is gone in a moment)
-    _c.copy(ride.at); _r.copy(ride.turn); ride.hung = 0; ride.parked = false; ride.reset(0, 0, atan2(-ride.nose.x, -ride.nose.z)); ride.update(1e-3, STILL); ride.fuel = 1;
-    if (there) { this.offset.subVectors(_c, ride.at); this.twist.copy(_r).multiply(_q.copy(ride.turn).invert()); this.pool.stirs(this.pool.pad(ground)); }
-    this.stage = 'ride'; this.t = 0; this.stand = null; this.landed = false; this.falls = undefined; this.haulTo = null; this.mayJump = false; this.jump = this.jumped = 0; this.hangsNow = 0; this.stale = { space: true };
+    const { ride, ground, haulTo, eye } = this, { planet } = ground, there = this.landed; ride.hung = 0;
+    if (!there) { ground.lay(planet, haulTo.top); ground.gather(0, 0, 0, null, 0); ride.nose.set(0, 0, -1); eye.fresh = true; this.black = 0; ride.parked = false; ride.reset(0, 0, 0); ride.update(1e-3, STILL); }
+    else { ride.at.copy(this.stand.at); ride.turn.copy(this.stand.turn); ride.speed = 0; ride.vel.set(0, 0, 0); ride.grounded = true; }
+    ride.fuel = 1; this.looks = there ? { quat: ride.turn.clone().multiply(ACROSS).multiply(this.pose.headQ), since: this.time } : null; eye.first = !this.chase; eye.ease = 3.2; eye.rest = 9; eye.held = false;
+    this.stage = 'ride'; this.t = 0; this.stand = null; this.landed = false; this.falls = undefined; this.haulTo = null; this.mayJump = false; this.jump = this.jumped = 0; this.holds = null; this.stale = { space: true };
     this.trail.end(); const at = ground.toLocal(ride.pos, new V()); this.top = { planet, high: at.length(), dir: at.normalize() }; this.beganAt = this.time - 6;
   }
 
-  /** A hand goes to the line over the shoulder. */
+  /** The body on the line, and the hands: over how it stands on the snow, before that and after. */
   #held(dt) {
-    const { work, rider, pose } = this; if (!work) return; const { t, when } = work;
-    this.holds = damp(this.holds || 0, t > when.hooked - .5 && t < when.free ? 1 : 0, 5, dt);
-    if (this.holds > .01) { rider.hang(pose, this.holds, UP); }
+    const { work, rider, pose, ride, sling, ground, stand } = this; if (!work) return; const { t, when } = work, { pad } = work;
+    const hung = smootherstep(t, when.taut - TIPS, when.taut + 1.1) * (1 - smootherstep(t, when.down, when.down + 1.0)), body = _r.copy(stand.turn).multiply(ACROSS), hook = ground.toPatch(pad.toLocal(work.hook, _a), _e);
+    const head = _s.copy(body).multiply(pose.headQ), waits = smootherstep(this.t, 0, 1.2); this.rises = smootherstep(this.t, .2, 1.5);
+    const sits = smootherstep(t, when.hooked - .75, when.hooked + .45) * (1 - smootherstep(t, when.free - .25, when.free + .5)); this.sling.upright(pose, body, this.rises, this.yawed, sits);
+    // the hook comes down an arm's length before them and is drawn in to the belt; where they stand again the line is slack
+    const clip = smootherstep(t, when.near + .55, when.hooked - .05), belt = ringOf(pose, _f).applyQuaternion(body).add(stand.at);
+    if (t < when.taut) hook.addScaledVector(_b.set(-sin(this.yawed), 0, -cos(this.yawed)), REACHED * (1 - clip)).lerp(belt, clip);
+    const up = t >= when.taut && t < when.free ? _c.copy(this.swing.up) : ground.toPatch(pad.toLocal(this.pool.pose.hoist.position, _a), _c).sub(hook).normalize();
+    const flown = _d.copy(ride.vel).setY(0).length();
+    sling.update(dt, { hook, up, yaw: this.yawed, gaze: this.yawed + ASIDE, speed: hung > .5 ? flown : 0, air: this.air ?? 1 });
+    if (hung > 0) { pose.mix(sling.pose, hung); body.slerp(sling.turn, hung); }
+    const at = _g.lerpVectors(stand.at, sling.at, hung);
+    // (the eyes are their own from the first: level, and the way they face)
+    head.slerp(_q.copy(sling.turn).multiply(sling.pose.headQ), t < when.down ? waits : 1);
+    // Their own look goes with what is done: up to the hoist, down with the hook, to the snow they come to; unless they look about
+    { const eye = _h.copy(pose.pelvis).applyQuaternion(body).add(at); eye.y += .66; const to = t < when.taut ? hook : null, high = to ? atan2(to.y + .24 - eye.y, max(.18, hypot(to.x - eye.x, to.z - eye.z))) : 0;
+      const follows = smoothstep(t, when.hover - 2.2, when.hover - 1) * (1 - smoothstep(t, when.taut - .2, when.taut + .5)), lands = smoothstep(t, when.there + .6, when.down - .4) * (1 - smoothstep(t, when.down + .2, when.down + .9));
+      const own = 1 - smoothstep(abs(this.eye.yaw) + abs(this.eye.pitch), .06, .35); this.nod = damp(this.nod, own * (follows * clamp(high, lerp(-.34, -.20, sits), .62) - .20 * lands), 3.4, dt); head.multiply(_q.setFromAxisAngle(_h.set(1, 0, 0), this.nod)); }
+    pose.headQ.copy(_q.copy(body).invert()).multiply(head);
+    if (t >= when.hooked - .05 && t < when.free) hook.copy(ringOf(pose, _f)).applyQuaternion(body).add(at);
+    // First the right hand, to the hook; then the left, above it. The left lets go first
+    const right = smoothstep(t, when.near - .15, when.near + .5) * (1 - smoothstep(t, when.free + .02, when.done - .05)), left = smoothstep(t, when.hooked, when.hooked + .6) * (1 - smoothstep(t, when.down + .55, when.down + 1.05));
+    const slides = smootherstep(t, when.taut - .1, when.taut + 1.0) * (1 - smootherstep(t, when.down - .3, when.down + .7));
+    const holds = this.holds ??= [0, 0]; holds[0] = left; holds[1] = right; for (let i = 0; i < 2; i++) _from[i] = lerp(TAKES[i], HOLDS[i], slides);
+    sling.hands(pose, at, body, { hook, up, much: holds, from: _from });
+    // so much of the way as the hook has gone since they let go
+    ground.toLocal(hook, _a); pad.toPatch(_a, work.hook); work.held = (work.held ?? new V()).copy(work.hook); this.pool.pose.belt = t >= when.hooked - .25 && t < when.free ? pad.toPatch(ground.toLocal(_b.set(0, 0, .034).applyQuaternion(pose.pelvisQ).applyQuaternion(body).add(hook), _a), this.belt) : null;
+    this.eye.held = this.t > 1.5 && t < when.down; if (t < when.taut - TIPS) return;
+    ride.vel.subVectors(at, this.last ?? at).divideScalar(max(dt, 1e-3)); if (!this.last || at.distanceToSquared(this.last) > 25) ride.vel.set(0, 0, 0); (this.last ??= new V()).copy(at);
+    ride.at.copy(at); ride.pos.copy(at); ride.turn.copy(body).multiply(ACROSS_BACK); ride.speed = min(80, ride.vel.length()); ride.nose.set(0, 0, -1).applyQuaternion(ride.turn); ride.up.set(0, 1, 0).applyQuaternion(ride.turn); ride.normal.copy(UP);
+    ride.hung = hung > .02 ? 1 : 0; ride.grounded = !ride.hung; ride.left = 9; ride.lean.set(0); 
   }
 
   #see(dt) {
@@ -484,7 +525,7 @@ export class BoardRun {
     const down = slow && this.stage !== 'haul' ? hypot(_a.x, _a.z) > .06 ? _b.set(_a.x, -hypot(_a.x, _a.z), _a.z) : _b.set(0, 0, -1).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS)) : null;
     if (this.stage === 'haul') { ride.travel.set(-sin(this.yawed), 0, -cos(this.yawed)); }
     const flying = this.stage === 'haul' && hypot(ride.pos.x, ride.pos.z) > 40;
-    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => ground.height(x, z), down: down?.clone(), hangs: this.stage === 'haul' ? this.hangsNow || 0 : 0 });
+    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => ground.height(x, z), down: down?.clone() });
     if (this.stage === 'on' && this.fromEye) { const k = smootherstep(this.t, 0, .7); if (k < 1) eye.quaternion.slerpQuaternions(this.fromEye.quat, _q.copy(eye.quaternion), k); }
     // (and by the time they have stepped off it is held level, as a walker's is)
     if (this.stage === 'off' && this.t > 1.1) {
@@ -519,6 +560,7 @@ export class BoardRun {
     const back = ground.back, place = (p) => ground.toPatch(p.applyQuaternion(turn).add(origin), p), way = (v) => v.applyQuaternion(turn).applyQuaternion(back), over = back.clone().multiply(turn);
     ride.carry(place, way, over); eye.carry(place, way); way(this.offset); this.twist.premultiply(over).multiply(_q.copy(over).invert());
     if (this.haulTo?.to) place(this.haulTo.to);
+    if (this.stage === 'haul') { const by = _a.set(0, 0, -1).applyQuaternion(over), d = atan2(-by.x, -by.z); this.yawed += d; this.sling.turned(d); place(this.stand.at); this.stand.turn.premultiply(over); if (this.last) place(this.last); }
     for (const d of spray ? [spray.sheet, spray.powder, spray.grain] : []) d.relay({ place, way });
   }
 
@@ -605,7 +647,7 @@ export class BoardRun {
     const { ride, ground, pose, rider } = this, { planet } = ground;
     planet.localPositionToWorld(ground.toLocal(ride.at, _d), _at).sub(nav.pos); _turn.copy(planet.frameOrientation).multiply(ground.turn).multiply(ride.turn).multiply(ACROSS);
     const { position } = this.eye, over = max(.3, position.y - ground.height(position.x, position.z));
-    return { pose, grip: rider.grip, line: this.stage === 'haul' ? this.holds || 0 : 0, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
+    return { pose, grip: rider.grip, line: this.stage === 'haul' ? this.holds : null, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
   }
 
   /** Where the lamp on the brow is, in the picture. */
@@ -614,7 +656,7 @@ export class BoardRun {
     return ground.planet.localPositionToWorld(ground.toLocal(_e, _d), out).sub(nav.pos);
   }
 
-  view() { if (this.stage !== 'ride' && this.stage !== 'haul') return false; this.chase = !this.eye.toggle(); return true; }
+  view() { if (this.stage !== 'ride') return false; this.chase = !this.eye.toggle(); return true; }
   stretch(delta) { this.eye.stretch(delta); }
   get zoom() { return this.eye.zoomTo; }
   usual() { this.eye.zoomTo = 1; }
@@ -638,7 +680,7 @@ export class BoardRun {
   /** The key that calls the hoist, for the corner of the picture; it is there for as long as they ride. */
   lift(t) {
     if (this.stage !== 'ride') return null;
-    return this.due === 'haul' || this.work?.kind === 'haul' ? { say: t('board.liftComes'), coming: true } : { key: 'R', say: t('board.lift'), far: this.below };
+    return this.due === 'haul' || this.work?.kind === 'haul' && this.work.t < this.work.when.done ? { say: t('board.liftComes'), coming: true } : { key: 'R', say: t('board.lift'), far: this.below };
   }
 
   /** null: nothing to say. */
@@ -652,7 +694,7 @@ export class BoardRun {
     return this.aboard ? '' : null;
   }
 }
-const RAYS = 16, LEVEL = new Q(), NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), RINGS = .235, _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
+const RAYS = 16, LEVEL = new Q(), NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), REACHED = .40, TIPS = .3, ASIDE = .30, _g = new V(), _h = new V(), _from = [0, 0], _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
 
 
 /** What was done in the air, in a line. */

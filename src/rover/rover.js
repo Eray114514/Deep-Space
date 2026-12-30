@@ -123,12 +123,12 @@ export class MotorPool {
     if (!this.free) return null;
     const { pad, g, seen = null } = job;
     this.flight = { kind: 'job', t: 0, pad, g, way: this.#way(pad, seen), job };
-    this.pose.hook = this.pose.ends = null;
+    this.pose.hook = this.pose.ends = this.pose.belt = null;
     this.#stir(pad);
     return this.flight;
   }
   /** And called off in the middle of that. */
-  drops() { const { flight } = this; if (flight?.kind !== 'job') return; this.flight = null; this.pose.hook = this.pose.ends = null; this.wash.stop(); flight.then?.(); }
+  drops() { const { flight } = this; if (flight?.kind !== 'job') return; this.flight = null; this.pose.hook = this.pose.ends = this.pose.belt = null; this.wash.stop(); flight.then?.(); }
   /** What was lent comes down over another place than it began at. */
   stirs(pad) { if (this.flight?.kind === 'job') this.#stir(pad); }
   /** Metres from a planet-local place to the machine. */
@@ -436,7 +436,7 @@ export class MotorPool {
     const { kind, pad } = flight, before = flight.t;
     if (kind === 'job') {
       flight.job.fly(dt, flight, pose);
-      if (pose.over) { this.flight = null; pose.hook = pose.ends = null; flight.job.done?.(); flight.then?.(); }
+      if (pose.over) { this.flight = null; pose.hook = pose.ends = pose.belt = null; flight.job.done?.(); flight.then?.(); }
       return;
     }
     // nobody has four tonnes let down on them
@@ -812,7 +812,7 @@ export class MotorPool {
       hoist.setLegs(0);
       _m.copy(hoist.root.matrixWorld).invert();
       const job = flight.kind === 'job';
-      hoist.sling(job && pose.hook ? this.#within(pose.hook, _hook) : null, job && pose.ends ? pose.ends.map((p, i) => this.#within(p, _ends[i])) : null);
+      hoist.sling(job && pose.hook ? this.#within(pose.hook, _hook) : null, job && pose.ends ? pose.ends.map((p, i) => this.#within(p, _ends[i])) : null, job && pose.belt ? this.#within(pose.belt, _belt) : null);
       hoist.reel(!job && pose.held && this.where === (flight.kind === 'down' ? 'slung' : this.where) ? _m2.multiplyMatrices(_m, car.root.matrixWorld) : null, job ? 0 : pose.slack);
       const u = hoist.uniforms, blink = (this.time * 1.1) % 1 < .12 ? 1 : 0;
       u.uDust.value.set(.35, .32, .28, .22); u.uWet.value = ctx.rain;
@@ -934,5 +934,5 @@ export class MotorPool {
     return this.aboard || this.door() ? '' : null;
   }
 }
-const _hp = new V(), _hook = new V(), _ends = [new V(), new V()], _nobody = new THREE.Object3D();
+const _hp = new V(), _hook = new V(), _belt = new V(), _ends = [new V(), new V()], _nobody = new THREE.Object3D();
 export { AXLES, RADIUS, TRACK };

@@ -34,9 +34,6 @@ const ARM = REST.upper + REST.fore - .022;     // an arm that holds on, all but 
 const _a = new V(), _b = new V(), _c = new V(), _q = new Q(), _r = new Q(), _level = new Q(), _chest = new Q(), _m = new THREE.Matrix4(), _inv = new Q();
 const _up = new V(), _grav = new V(), _go = new V(), _trunk = new V(), _neck = new V();
 const round = (a) => Math.atan2(sin(a), cos(a));
-/** On top of the pack, in the body's space, of one who hangs: where the hook goes in. */
-export const RING = new V(0, 1.47, .235);
-const _grip = new V(), _hangs = { fingers: new V(-.92, .10, .30), back: new V(.10, .25, .96) };
 
 export class Rider {
   constructor() {
@@ -87,8 +84,6 @@ export class Rider {
     high += .10 * still - .235 * wound - .16 * tuck - .045 * press + .055 * toe - .015 * heel - .04 * brake;
     high = lerp(high, lerp(lerp(.74 - .10 * round_ + .05 * pack + .05 * adrift + .018 * adrift * sin(t * 2.9), way.hip, grab), .87, soon * (1 - grab)), fly);
     high = lerp(high, .47, fell);
-    // off a line hang long legs, with a board on them
-    const hung = ride.hung || 0; high = lerp(high, .90 + .012 * sin(t * 1.1), hung);
     const shove = ride.grounded ? clamp(1 - ride.squeeze, -2.6, 1) * G * 1.7 : 0;
     this.#to(this.hip, clamp(high, .46, .95), dt, shove);
     if (ride.hit > this.eased + .5) this.hip.v -= min(ride.hit, 9) * .44;
@@ -97,8 +92,8 @@ export class Rider {
 
     // The trunk: over the hips, partly to the weight and partly to the plumb line
     const fold = .16 + .34 * low + .36 * tuck + .22 * heel - .10 * toe + .16 * brake - .10 * still;
-    const f = this.fold.to(lerp(lerp(fold, way.fold, grab), .10, hung), dt);
-    _trunk.copy(_up).lerp(_grav, .42 * (1 - fly * .7) * (1 - fell)).lerp(Y, hung).normalize();
+    const f = this.fold.to(lerp(fold, way.fold, grab), dt);
+    _trunk.copy(_up).lerp(_grav, .42 * (1 - fly * .7) * (1 - fell)).normalize();
     const shaken = this.shaken * (1 - fell);
     if (adrift > .01) { _trunk.x += adrift * (.045 * sin(t * 2.1) + .02 * sin(t * 4.7)); _trunk.z += adrift * .035 * sin(t * 1.7 + 2); _trunk.normalize(); }
     if (shaken > .01) { _trunk.x += .16 * shaken * sin(t * 8.3); _trunk.z += .13 * shaken * sin(t * 6.7 + 1); _trunk.normalize(); }
@@ -220,25 +215,22 @@ export class Rider {
     this.#hand(pose, 1, _a.set(.42, .02, .62), much, { fingers: _b.set(.45, -.25, .85), back: _c.set(0, 1, .2), curl: .08 });
   }
 
-  /** Hanging from the pack: a hand on the line over the shoulder, and the legs let down with the board on them. */
-  hang(pose, much, up) {
-    const i = 1, at = _grip.copy(up).multiplyScalar(.40).add(RING);
-    this.#hand(pose, i, at, much, { fingers: _hangs.fingers, back: _hangs.back, curl: 1.15 });
-  }
+  #hand(pose, i, at, much, hold, only) { handTo(pose, i, at, much, hold, only); }
+}
 
-  /** Put a hand at a place told in the body's space. */
-  #hand(pose, i, at, much, { fingers, back, curl }, only = false) {
-    chestTurn(pose, _chest);
-    spine(pose, _neck).add(pose.pelvis);
-    // from the ball of the neck back to the shoulder at rest
-    _go.set(i ? REST.shoulder.x : -REST.shoulder.x, REST.shoulder.y - REST.head.y, REST.shoulder.z - REST.head.z);
-    _q.copy(_chest).invert();
-    const palm = handTurn(_r, fingers, back).premultiply(_q);
-    _trunk.copy(at).sub(_neck).applyQuaternion(_q).sub(_go);
-    // the wrist is short of the fingers by a hand
-    _trunk.addScaledVector(_up.set(0, 0, 1).applyQuaternion(palm), .085);
-    if (only) return;
-    pose.wrist[i].lerp(_trunk, much); pose.palm[i].slerp(palm, much); pose.curl[i] = lerp(pose.curl[i], curl, much);
-    pose.elbow[i].lerp(_up.set(i ? .8 : -.8, 0, .7), much);
-  }
+/** Put a hand at a place told in the body's space, `much` of the way. `only`: just look how far that is. */
+export function handTo(pose, i, at, much, { fingers, back, curl, elbow = null }, only = false) {
+  chestTurn(pose, _chest);
+  spine(pose, _neck).add(pose.pelvis);
+  // from the ball of the neck back to the shoulder at rest
+  _go.set(i ? REST.shoulder.x : -REST.shoulder.x, REST.shoulder.y - REST.head.y, REST.shoulder.z - REST.head.z);
+  _q.copy(_chest).invert();
+  const palm = handTurn(_r, fingers, back).premultiply(_q);
+  _trunk.copy(at).sub(_neck).applyQuaternion(_q).sub(_go);
+  // the wrist is short of the fingers by a hand
+  _trunk.addScaledVector(_up.set(0, 0, 1).applyQuaternion(palm), .085);
+  if (only) return;
+  pose.wrist[i].lerp(_trunk, much); pose.palm[i].slerp(palm, much); pose.curl[i] = lerp(pose.curl[i], curl, much);
+  if (elbow) _up.copy(elbow); else _up.set(i ? .8 : -.8, 0, .7);
+  pose.elbow[i].lerp(_up, much);
 }

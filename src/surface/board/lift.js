@@ -11,10 +11,11 @@ const STILL = .5, GONE = 8;                            // it steadies itself; an
 export const HOVER = 13;                               // of its belly over what it works on: the flames end well over a head
 export const TUCKED = 1.15;                            // of line that is out while it flies
 export const STRAPS = 1.05;                            // the hook over a board that hangs in its straps
-export const HANG = 1.62;                              // and over the soles of who hangs there
+export const HANG = 1.04;                              // and over the soles of who hangs there by the belt
 export const LINE = 11;                                // of line a rider hangs on
 const LOWERS = 3.2, FREES = .45, REELS = 1.7;          // of the board, and of the empty hook
 const REACHES = 2.3, TAKES = .55, RAISES = 2.8;
+const HANDS = 1.5, CLIPS = 1.05, STANDS = 1.2, LETS = .55;        // a rider takes the hook, clips it on and holds; and at the top finds their feet, and lets go of it
 
 const _a = new Vector3(), _x = new Vector3(), _q = new Quaternion(), LEVEL = new Quaternion();
 
@@ -32,10 +33,10 @@ const goes = (t, way, out) => {
 export function moments(kind, haul = null) {
   const hover = COME + STILL;
   if (kind === 'bring') { const down = hover + LOWERS; return { hover, down, free: down + FREES, leaves: down + FREES + .5, over: down + FREES + .5 + GONE }; }
-  const hooked = hover + REACHES, taut = hooked + TAKES;
+  const hooked = hover + REACHES + (haul ? HANDS : 0), taut = hooked + (haul ? CLIPS : TAKES);
   if (kind === 'fetch') return { hover, hooked, taut, leaves: taut + RAISES, over: taut + RAISES + GONE };
-  const there = taut + haul.time, down = there + LOWERS * .8;
-  return { hover, hooked, taut, there, down, free: down + FREES, leaves: down + FREES + .4, over: down + FREES + .4 + GONE };
+  const there = taut + haul.time, down = there + LOWERS * .8, free = down + STANDS;
+  return { hover, near: hooked - HANDS, hooked, taut, there, down, free, over: free + LETS + GONE, done: free + LETS, leaves: free + LETS };
 }
 
 /**
@@ -58,7 +59,8 @@ export function workPose(t, work, out) {
   else {
     // the line it takes one up by is no longer than it must be; at the end the rest of it is let out
     const lift = smootherstep(t, when.taut, when.taut + RAISES), low = smootherstep(t, when.there - .2, when.down);
-    out.paid = lerp(.45, HOVER - HANG, smootherstep(t, when.hover - .3, when.hooked)) - (HOVER - HANG - LINE + 1.5) * lift + (HOVER - HANG - LINE + 1.5) * low - (HOVER - HANG - .45) * smootherstep(t, when.free, when.free + REELS);
+    // (it stops before their chest, and the last of it they pull down to the belt)
+    out.paid = lerp(.45, HOVER - HANG - .34, smootherstep(t, when.hover - .3, when.near)) + .34 * smoothstep(t, when.near, when.hooked) - (HOVER - HANG - LINE + 1.5) * lift + (HOVER - HANG - LINE + 1.5) * low - (HOVER - HANG - .45) * smootherstep(t, when.free, when.free + REELS * 1.4);
   }
   out.carries = kind === 'bring' ? t < when.free : kind === 'fetch' ? t >= when.taut : t >= when.taut && t < when.free;
   out.winds = Math.abs(out.paid - (work.was ?? out.paid)) > 1e-4 ? 1 : 0; work.was = out.paid;
@@ -91,49 +93,67 @@ export class Swing {
 }
 const _s = new Vector3(), _q3 = new Vector3(), _c = new Vector3();
 
-const EVERY = 24, OVER = 9;                            // metres from one look at the ground to the next, and of air under who hangs there
+const EVERY = 24, OVER = 9, CLOSE = 5, CLIMB = .62;    // metres from one look at the ground to the next, at most; of air under who hangs there, on the way and by either end; and how steeply it goes up a hill
 
 /**
  * The way over the hill: from the pad to `to` (in its axes, on the ground), as straight as a
- * line drawn tight over whatever stands between. ground(x, z): how high that is.
+ * line drawn tight over whatever stands between; from the foot of a steep one, and down to it, plumb first.
+ * ground(x, z): how high that is.
  */
 export class Haul {
   constructor({ to, ground, g = 9.81 }) {
     this.to = { ...to };
-    const far = this.far = Math.max(Math.hypot(to.x, to.z), 1), n = Math.max(4, Math.ceil(far / EVERY)), need = LINE + HANG + OVER, ys = [];
-    this.x = to.x / far; this.z = to.z / far; this.n = n;
-    for (let i = 0; i <= n; i++) ys.push(i === 0 ? HOVER : i === n ? to.y + HOVER : ground(to.x * i / n, to.z * i / n) + need * Math.min(1, .62 + .38 * Math.min(i, n - i) * far / n / 70));
-    // the line pulled tight over them
+    const far = this.far = Math.max(Math.hypot(to.x, to.z), 1), n = Math.max(4, Math.ceil(far / clamp(far / 160, 5, EVERY))), end = to.y + HOVER, hill = [], span = far / n;
+    this.x = to.x / far; this.z = to.z / far;
+    for (let i = 0; i <= n; i++) hill.push(ground(to.x * i / n, to.z * i / n));
+    const under = (s) => { const u = clamp(s / span, 0, n), i = Math.min(Math.floor(u), n - 1); return lerp(hill[i], hill[i + 1], u - i); };
+    // drawn, and looked at: where a corner that was rounded off comes too near the ground, once more and higher there
+    const more = new Array(n + 1).fill(0);
+    for (let round = 0; round < 6; round++) {
+      this.#draw(n, span, far, end, (i) => { const s = i * span; return hill[i] + LINE + HANG + lerp(CLOSE, OVER, smoothstep(Math.min(s, far - s), 6, 90)) + more[i]; });
+      let low = 0;
+      for (const { s, y } of this.marks) { const e = Math.min(s, far - s); if (e < 2) continue; const short = CLOSE * .8 * smoothstep(e, 1, 9) - (y - LINE - HANG - under(s)); if (short > 0) { low = Math.max(low, short); const i = Math.round(s / span); for (let k = Math.max(1, i - 1); k <= Math.min(n - 1, i + 1); k++) more[k] = Math.max(more[k], more[k] + short + .5); } }
+      if (!low) break;
+    }
+    const long = this.long, a = clamp(.42 * g, 1.6, 4.6), v = this.fast = Math.min(58, Math.sqrt(long * a / 1.875)); this.gains = 1.875 * v / a;
+    this.goes = 2 * this.gains + (long - v * this.gains) / v; this.time = this.goes + RISE + SETTLE;
+  }
+
+  /** The line pulled tight over what is needed at each mark, its corners rounded; into marks, so many metres apart. */
+  #draw(n, span, far, end, need) {
+    // so far straight up first that the rest is not steeper than it climbs, and the same at the other end
+    let first = 0, last = 0; const ys = [];
+    for (let i = 1; i < n; i++) { ys[i] = need(i); first = Math.max(first, ys[i] - HOVER - CLIMB * i * span); last = Math.max(last, ys[i] - end - CLIMB * (far - i * span)); }
+    ys[0] = HOVER + first; ys[n] = end + last;
     const hull = [];
     ys.forEach((y, i) => {
       while (hull.length > 1) { const [i0, y0] = hull[hull.length - 2], [i1, y1] = hull[hull.length - 1]; if ((y1 - y0) * (i - i0) <= (y - y0) * (i1 - i0)) hull.pop(); else break; }
       hull.push([i, y]);
     });
-    let k = 0; const tight = ys.map((_, i) => { while (hull[k + 1][0] < i) k++; const [i0, y0] = hull[k], [i1, y1] = hull[k + 1]; return lerp(y0, y1, (i - i0) / (i1 - i0)); });
-    // and no corner in it: both ends are left and reached straight up and down
-    const wide = Math.max(1, Math.round(70 * n / far));
-    this.high = tight.map((_, i) => { let sum = 0, all = 0; for (let j = -wide; j <= wide; j++) { const w = 1 - Math.abs(j) / (wide + 1); sum += w * tight[clamp(i + j, 0, n)]; all += w; } return sum / all; });
-    const a = clamp(.42 * g, 1.6, 4.6), v = this.fast = Math.min(58, Math.sqrt(far * a / 1.875)); this.gains = 1.875 * v / a;
-    this.goes = 2 * this.gains + (far - v * this.gains) / v; this.time = this.goes + RISE + SETTLE;
+    const line = [{ s: 0, y: HOVER }, ...hull.map(([i, y]) => ({ s: i * span, y })), { s: far, y: end }], runs = [0];
+    for (let i = 1; i < line.length; i++) runs.push(runs[i - 1] + Math.hypot(line[i].s - line[i - 1].s, line[i].y - line[i - 1].y));
+    const long = this.long = runs.at(-1), m = this.n = Math.max(8, Math.ceil(long / 4)), step = long / m; let k = 0;
+    const raw = Array.from({ length: m + 1 }, (_, i) => { const d = i * step; while (k < line.length - 2 && runs[k + 1] < d) k++; const f = clamp((d - runs[k]) / Math.max(runs[k + 1] - runs[k], 1e-6), 0, 1); return { s: lerp(line[k].s, line[k + 1].s, f), y: lerp(line[k].y, line[k + 1].y, f) }; });
+    // (and both ends are left as they are)
+    const wide = Math.max(1, Math.round(clamp(long * .12, 10, 60) / step));
+    this.marks = raw.map((_, i) => { const w = Math.min(wide, i, m - i); let s = 0, y = 0, all = 0; for (let j = -w; j <= w; j++) { const much = 1 - Math.abs(j) / (w + 1); s += much * raw[i + j].s; y += much * raw[i + j].y; all += much; } return { s: s / all, y: y / all }; });
   }
 
   /** Metres along it, t seconds after it sets off. */
   along(t) {
-    const { gains: T, fast: v, goes, far } = this, run = (u) => u ** 6 - 3 * u ** 5 + 2.5 * u ** 4;
-    if (t <= 0) return 0; if (t >= goes) return far;
+    const { gains: T, fast: v, goes, long } = this, run = (u) => u ** 6 - 3 * u ** 5 + 2.5 * u ** 4;
+    if (t <= 0) return 0; if (t >= goes) return long;
     if (t < T) return v * T * run(t / T);
-    if (t > goes - T) return far - v * T * run((goes - t) / T);
+    if (t > goes - T) return long - v * T * run((goes - t) / T);
     return v * T / 2 + v * (t - T);
   }
 
   at(t, out) {
-    const s = this.along(t - RISE), u = s / this.far * this.n, i = Math.min(Math.floor(u), this.n - 1), f = u - i, h = (k) => this.high[clamp(k, 0, this.n)];
+    const u = this.along(t - RISE) / this.long * this.n, i = Math.min(Math.floor(u), this.n - 1), f = u - i, h = (k) => this.marks[clamp(k, 0, this.n)];
     // (through the marks without a corner at any of them)
-    const a = h(i - 1), b = h(i), c = h(i + 1), d = h(i + 2), y = b + .5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
-    const up = smootherstep(t, 0, RISE + 2) * 4 * (1 - smootherstep(t, this.time - SETTLE - 5, this.time));
-    // it begins and ends where it hovers
-    const ends = lerp(HOVER, y, smootherstep(s, 0, 60)), end = lerp(this.to.y + HOVER, ends, smootherstep(this.far - s, 0, 60));
-    return out.set(this.x * s, end + up, this.z * s);
+    const a = h(i - 1), b = h(i), c = h(i + 1), d = h(i + 2), through = (a, b, c, d) => b + .5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+    const s = through(a.s, b.s, c.s, d.s), up = smootherstep(t, 0, RISE + 2) * 4 * (1 - smootherstep(t, this.time - SETTLE - 5, this.time));
+    return out.set(this.x * s, through(a.y, b.y, c.y, d.y) + up, this.z * s);
   }
 }
 const RISE = 1.6, SETTLE = 1.2;
