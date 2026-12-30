@@ -18,6 +18,7 @@ import { makeRng } from '../rng.js';
 
 // What a ridge or a raft of broken shell adds to a strip's record.
 const CUTS = OWN, HIGH = OWN + 1, STAIN = OWN + 2, REACHED = OWN + 3, CELL = OWN + 4, SWAY = OWN + 5, CUSP = OWN + 6, STRIDE = OWN + 7;
+const SHORE = 420;  // metres above and below level ice within which its shore is worked out
 const BRIGHT = 1.35;                              // of ice thrown out by a young crater, against what lies round it
 const _at = {};
 const R0 = (R, metres) => R / metres;
@@ -77,7 +78,7 @@ export class Ice {
     for (let i = 0; i < o.chains * 7; i++) rng();   // (the valleys below stay where they were)
     this.rifts = new Float64Array(o.rifts * STRIDE); for (let w = 0; w < this.rifts.length; w += STRIDE) this.rift(this.rifts, w, place3(rng, 0.7), rng); this.chasms = o.rifts > 0 ? new Chasms({ seed, R, rifts: this.rifts, per: STRIDE, deepAt: HIGH }) : null;
     this.torn = new Float64Array(o.stripes * STRIDE); for (let w = 0, i = 0; w < this.torn.length; w += STRIDE, i++) this.stripe(this.torn, w, i, rng);
-    this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.veil = 1; this.pale = 0; this.debris = 0; this.hue = 0;
+    this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.veil = 1; this.pale = 0; this.debris = 0; this.hue = 0; this.tilted = 0;
     this.edge = this.quantile((x, y, z) => this.renewal(x, y, z), 1 - o.renewed);
     this.scars = o.craters > 0 ?
       createCraters({ seed: seed + ':ice', R, gravity, keen: o.keen ?? 1, density: Math.min(1, o.craters), basins: o.craters > 0.6 ? 0.5 : 0, mare: 0, depth: 0.55, swell: 0, hills: 0,
@@ -113,16 +114,20 @@ export class Ice {
       this.ranges = new Ranges({ seed, R, chains, small: Math.round((14 + 34 * own() ** 1.5) / wide), high: o.peaks * (1.0 + 0.35 * own()), most: 0.45 + 0.5 * own(), wide: ring ? 0.8 * wide : wide, bent: 0.5 + 1.3 * own(), ring });
       this.massif = new Massif({ ranges: this.ranges, nA: this.nA, nB: this.nB, R, salt, lead: this.lead, first: clamp(0.021 * R, 9000, 21000) });
     }
-    this.level = -1e9; if (o.plains > 0) this.level = this.quantile((x, y, z) => this.swellAt(x, y, z), o.plains);
+    this.level = -1e9; this.deep = 1; if (o.plains > 0) { const low = this.ranked((x, y, z) => this.swellAt(x, y, z)), at = (share) => low[Math.floor(share * low.length)]; this.level = at(o.plains); this.deep = Math.max(150, this.level - at(0.2 * o.plains)); }
     this.tint = new Float64Array(PILE); this.glass = new Float64Array(PILE);
     this.at = {}; this.mark = {}; this.ring = new Float64Array(27);
   }
 
   quantile(f, share) {
     if (share <= 0) return -1e9; if (share >= 1) return 1e9;
+    const v = this.ranked(f); return v[Math.floor(share * v.length)];
+  }
+
+  ranked(f) {
     const n = 4000, turn = Math.PI * (3 - Math.sqrt(5)), v = new Float64Array(n);
     for (let i = 0; i < n; i++) { const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y); v[i] = f(r * Math.cos(turn * i), y, r * Math.sin(turn * i)); }
-    return v.sort()[Math.floor(share * n)];
+    return v.sort();
   }
 
   swellAt(x, y, z) {
@@ -447,22 +452,49 @@ export class Ice {
   put(rank, when, cut, high, tint, glass) { const m = this.pile.put(rank, when, cut, high); this.tint[m] = tint; this.glass[m] = glass; }
 
   // Level ice that turns over slowly in cells some tens of kilometres wide.
-  slab(x, y, z, see) {
-    const f = this.R / 33000, lod = admit(f * 6, see); this.seam = 0; if (!lod) return 0;
-    const bx = x * f + 0.12 * this.nA.noise(x * f * 1.7, y * f * 1.7, z * f * 1.7), by = y * f, bz = z * f, i0 = Math.floor(bx), j0 = Math.floor(by), k0 = Math.floor(bz),
-      ring = this.ring;
-    let first = 1e9, own = 0, m = 0, near = 0;
-    for (let k = k0 - 1; k <= k0 + 1; k++) for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
-      const n = hash3(i, j, k), a = bx - i - 0.15 - 0.7 * unit(n), b = by - j - 0.15 - 0.7 * unit(n, 10), c = bz - k - 0.15 - 0.7 * unit(n, 20),
-        d = Math.sqrt(a * a + b * b + c * c);
-      if (d < first) { first = d; own = m; } ring[m++] = d;
+  // How much lower than the swell the country near a shore lies: valleys the ice
+  // has run up into, and hills it has run round.
+  inlets(x, y, z, see, over) {
+    const { nA, nB } = this, bent = 0.05 * nA.noise(x * 9, y * 9 + 2, z * 9), near = admit(37, see);
+    let cut = 120 * (1 - smooth(0, 0.42, Math.abs(nB.noise((x + bent) * 11, (y - bent) * 11, (z + bent) * 11 + 6)))) - 70;
+    if (near > 0) { const n = nA.noise((x - bent) * 31, y * 31, (z + bent) * 31); cut += near * (110 * (0.5 - smooth(-0.55, 0.55, n)) - 70 * smooth(0.30, 0.70, n)); }
+    cut *= smooth(SHORE, 0.45 * SHORE, Math.abs(over));
+    // (what frets the edge is worked out at the edge)
+    const edge = smooth(150, 70, Math.abs(over + cut)); if (edge > 0) for (let f = 97, a = 42 * edge, k = 0; k < 3 && see > f; k++, f *= 2.7, a *= 0.5) cut += a * admit(f, see) * (k & 1 ? nA : nB).noise(x * f, y * f, z * f + 3);
+    return cut;
+  }
+
+  // How clear level ice is, 0 to 1: frosted along its shores and over what lies
+  // shallow under it, streaked where it has turned; a great deep basin of it is
+  // clean almost all over.
+  clearAt(x, y, z, see, over) {
+    const { nA, nB } = this, bent = 0.10 * nA.noise(x * 5, y * 5 + 8, z * 5), X = x + bent, Y = y - bent, Z = z + 0.6 * bent, great = smooth(500, 2000, over);
+    let streak = 0.36 * nB.noise(X * 6, Y * 6, Z * 6 + 2);
+    if (see > 16) streak += 0.26 * admit(16, see) * nA.noise(X * 16, Y * 16 + 3, Z * 16);
+    if (see > 47) streak += 0.20 * admit(47, see) * nB.noise(X * 47, Y * 47, Z * 47);
+    if (see > 150) streak += 0.14 * admit(150, see) * nA.noise(X * 150, Y * 150, Z * 150);
+    return clamp(0.24 + 0.52 * smooth(0, 0.9 * Math.min(this.deep, 1200), over) + 0.12 * great + (1 - 0.55 * great) * streak + this.tilted, 0, 1) * smooth(-10, 130, over);
+  }
+
+  slab(x, y, z, see, over) {
+    const f = this.R / 33000, lod = admit(f * 6, see); this.seam = this.tilted = 0; if (!lod) return 0;
+    const bx = x * f + 0.12 * this.nA.noise(x * f * 1.7, y * f * 1.7, z * f * 1.7), by = y * f, bz = z * f;
+    // only where it is deep enough to turn over does it part into cells, and not everywhere
+    const turns = over > 60 ? smooth(60, 420, over) * smooth(-0.30, 0.22, this.nB.noise(x * 13, y * 13 + 9, z * 13) + 0.3 * smooth(500, 2000, over)) : 0; let gap = 1, mine = 0;
+    if (turns > 0) {
+      const i0 = Math.floor(bx), j0 = Math.floor(by), k0 = Math.floor(bz), ring = this.ring; let first = 1e9, own = 0, m = 0, near = 0;
+      for (let k = k0 - 1; k <= k0 + 1; k++) for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
+        const n = hash3(i, j, k), a = bx - i - 0.15 - 0.7 * unit(n), b = by - j - 0.15 - 0.7 * unit(n, 10), c = bz - k - 0.15 - 0.7 * unit(n, 20), d = Math.sqrt(a * a + b * b + c * c);
+        if (d < first) { first = d; own = m; mine = n; } ring[m++] = d;
+      }
+      // every neighbour counts, or a crease would run on from each corner
+      for (let i = 0; i < m; i++) if (i !== own) { const d = ring[i] - first; near += 1 / (d * d + 1e-12); }
+      gap = 1 / Math.sqrt(near); this.tilted = 0.16 * lod * turns * (unit(mine, 5) - 0.5) * smooth(0, 0.12, gap);
     }
-    // every neighbour counts, or a crease would run on from each corner
-    for (let i = 0; i < m; i++) if (i !== own) { const d = ring[i] - first; near += 1 / (d * d + 1e-12); }
     // (dust gathers along the creases, and in fields of pits where the ice has gone off into the air)
-    const gap = 1 / Math.sqrt(near), g = this.R / 420, pit = admit(g, see), field = pit > 0 ? pit * smooth(-0.35, 0.35, this.nA.noise(bx * 0.7, by * 0.7, bz * 0.7)) * smooth(0.04, 0.2, gap) : 0, hole = field > 0 ? field * smooth(0.0, 0.6, this.nB.noise(x * g, y * g + 0.4 * this.nA.noise(x * g * 0.6, y * g * 0.6, z * g * 0.6), z * g)) : 0;
-    this.seam = lod * Math.max(0.8 * (1 - smooth(0, 0.09, gap)), 0.30 * hole);
-    return lod * (45 * smooth(0, 0.5, gap) - 95 * (1 - smooth(0, 0.07, gap)) - 24 * hole);
+    const g = this.R / 420, pit = admit(g, see), field = pit > 0 ? pit * smooth(-0.35, 0.35, this.nA.noise(bx * 0.7, by * 0.7, bz * 0.7)) * mix(1, smooth(0.04, 0.2, gap), turns) : 0, hole = field > 0 ? field * smooth(0.0, 0.6, this.nB.noise(x * g, y * g + 0.4 * this.nA.noise(x * g * 0.6, y * g * 0.6, z * g * 0.6), z * g)) : 0;
+    this.seam = lod * Math.max(0.8 * turns * (1 - smooth(0, 0.09, gap)), 0.30 * hole);
+    return lod * (turns * (45 * smooth(0, 0.5, gap) - 95 * (1 - smooth(0, 0.07, gap))) - 24 * hole);
   }
 
   // Height in metres; `see` is the finest angular frequency wanted.
@@ -505,11 +537,11 @@ export class Ice {
       blue = blue * (1 - mark.fresh) + 0.35 * mark.rock;
     } else for (let k = 0; k < top.length; k++) h += top[k];
     // soft ice finds its level in the lowest country, not in every hole
-    const low = smooth(-0.1, 0.9, -broad / this.swellHeight) * (1 - lift); let rock = 0, wet = 0; h += crack;
+    const low = smooth(-0.1, 0.9, -broad / this.swellHeight) * (1 - lift); let rock = 0, wet = 0, over = 0; h += crack;
     if (o.plains > 0) {
-      let over = this.level - broad - 0.25 * (h - broad);             // its shore is as ragged as the land it laps at
-      if (Math.abs(over) < 220) over += 70 * this.nB.noise(x * 19, y * 19, z * 19) + 38 * admit(58, see) * this.nA.noise(x * 58, y * 58, z * 58) + 20 * admit(190, see) * this.nB.noise(x * 190, y * 190, z * 190) + 9 * admit(620, see) * this.nA.noise(x * 620, y * 620, z * 620);
-      wet = smooth(-25, 25, over); if (wet > 0) h = mix(h, this.level - 60 + this.slab(x, y, z, see) + top[top.length - 1], wet);
+      const own = h - broad; over = this.level - broad - (own > 0 ? 0.85 : 0.25) * own;             // what stands up in it goes on standing: rims and ridges run out into it as islands
+      if (over > -SHORE && over < SHORE) { const cut = this.inlets(x, y, z, see, over); over += cut; h -= cut; }
+      wet = smooth(-25, 25, over); if (wet > 0) h = mix(h, this.level - 60 + this.slab(x, y, z, see, over) + top[top.length - 1], wet);
     }
     if (o.peaks > 0) {
       let r = broad + crags; if (this.tongues) { Q[PX] = x; Q[PY] = y; Q[PZ] = z; this.tongues.find(at); const up = this.tongueAt(see); if (up > 0 || this.trough > 0) { const bed = 0.45 * smooth(-200, 700, crown) * Math.max(0, crown); h += up + bed * this.lies; r = mix(r, Math.min(r, broad + bed - 60), this.trough); } } else { this.trough = this.debris = this.river = 0; }
@@ -517,15 +549,16 @@ export class Ice {
     }
     h -= split;
     if (out) {
-      const old = o.dirt * (1 - young) * (1 - wet); out.old = 0; out.level = wet;
+      // frost and the dust of ages lie on level ice too, thinnest where it is deep and still turning
+      const clear = wet > 0 ? wet * this.clearAt(x, y, z, see, over) : 0, old = o.dirt * (1 - young) * (1 - wet); out.old = 0; out.level = clear;
       // no two places are quite as bright, at any size, and the dust of ages lies thick and thin
       let mottle = 0; for (let f = 6, a = 0.085; f < 400 && see > f; f *= 2.7, a *= 0.8) mottle += a * admit(f, see) * this.nB.noise(x * f + 3, y * f, z * f);
       if (young < 1) {
         let thick = 0.62 + 0.3 * this.block + o.laid; for (let f = 8, a = 0.3; f < 2000 && see > f; f *= 3.1, a *= 0.78) thick += a * admit(f, see) * this.nA.noise(x * f, y * f + 5, z * f);
-        out.old = (1 - young) * (1 - wet) * clamp(thick, 0.1, 1);
+        out.old = (1 - young) * (1 - Math.max(0.42 * wet, 0.95 * clear)) * clamp(thick, 0.1, 1);
         if (o.sided > 0) { const { lead } = this, face = smooth(-0.22, 0.22, x * lead.x + y * lead.y + z * lead.z + 0.30 * this.nB.noise(x * 2.3, y * 2.3 + 1, z * 2.3) + 0.12 * this.nA.noise(x * 9, y * 9, z * 9) + 0.07 * this.nB.noise(x * 37, y * 37, z * 37)); out.old *= mix(1 - o.sided, 1, face); }
       }
-      out.shade = mix(1.04 - 0.16 * low, 1.1, wet) * (1 + mottle);
+      out.shade = mix(1.04 - 0.16 * low, 1.0 + 0.1 * clear, wet) * (1 + mottle);
       out.fresh = (white - 1) / (BRIGHT - 1) * (1 - wet);
       out.albedo = mix((1 - old) * white * (1.04 - 0.16 * low), 1.12, wet); out.stain = clamp(stain * (1 - wet) + 0.35 * old + (wet > 0 ? 0.4 * wet * this.seam : 0));
       out.blue = clamp((blue + 0.3 * low) * (1 - wet)); out.rock = rock;
