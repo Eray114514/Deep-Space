@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
 import { Chassis, RADIUS } from '../src/rover/chassis.js';
+import { Ruts } from '../src/rover/ruts.js';
+import { GroundTracks } from '../src/ground-tracks.js';
+import { WHEEL } from '../src/webgpu/world/materials/track-wgsl.js';
 import { GroundPatch } from '../src/rover/patch.js';
 import { BEND, SNAP, STAND, TreeStrikes, UPROOT } from '../src/vegetation/tree-strikes.js';
 import { carMeets } from '../src/vegetation/car-hull-shape.js';
@@ -396,5 +399,54 @@ for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
   log('ship contact', 'hull, wings, gear, ramp, recovery, pads and doors');
 }
 
+{ // the ruts begin where the tyres stand, and lie nowhere that no tyre has been
+  assert.equal(WHEEL, RADIUS);
+  const soft = .1, base = 2.5e6, turn = new Quaternion().setFromAxisAngle(new Vector3(.6, .48, .64), .9), origin = new Vector3(0, base, 0).applyQuaternion(turn), back = turn.clone().invert();
+  const scene = () => {
+    const tracks = new GroundTracks(), ruts = new Ruts(tracks), c = make(flat), been = [];
+    const patch = { planet: { bodyId: 'a' }, under: 'snow', rise: Infinity, soft, turn, lift: 0, toLocal: (p, out) => { out.copy(p); out.y += patch.lift; return out.applyQuaternion(turn).add(origin); } };
+    c.settle(0, 0, 0);
+    // how deep it is pressed at a place, as the shader has it
+    const deep = (x, z) => {
+      let sum = 0, left = 1;
+      for (let i = tracks.marks.length - 1; i >= 0; i--) {
+        const m = tracks.marks[i], at = new Vector3(...m.place).sub(origin).applyQuaternion(back), e = new Vector3(...m.point).applyQuaternion(back), u = (x - at.x) * e.x + (z - at.z) * e.z, v = (z - at.z) * e.x - (x - at.x) * e.z;
+        if (Math.abs(u) > m.long || Math.abs(v) > m.half) continue;
+        const round = Math.sqrt(2 * WHEEL * m.deep), t = Math.min(1, m.open[0] ? (u + m.long) / round : 1, m.open[1] ? (m.long - u) / round : 1), part = t * (2 - t);
+        sum += left * m.deep * part; left *= 1 - part;
+      }
+      return sum;
+    };
+    const roll = (seconds, input, watch) => run(c, seconds, input, () => {
+      ruts.update(1 / 60, c, patch); tracks.update(1 / 60);
+      for (const w of c.wheels) if (w.contact) been.push([w.point.x, w.point.z, w.axle]);
+      watch?.();
+    });
+    const check = (name) => {
+      for (let i = 0; i < been.length; i += 11) if (been[i][2] !== 1) assert.ok(deep(...been[i]) > soft * .8, `${name}: pressed where a tyre was, ${deep(...been[i]).toFixed(3)} at ${been[i]}`);
+      for (const m of tracks.marks) for (const k of [-1, -.5, 0, .5, 1]) {
+        const at = new Vector3(...m.point).multiplyScalar(k * m.long).add(new Vector3(...m.place)).sub(origin).applyQuaternion(back);
+        const off = been.reduce((d, [x, z]) => Math.min(d, Math.hypot(x - at.x, z - at.z)), 9);
+        assert.ok(off < Math.sqrt(2 * WHEEL * m.deep) + .06, `${name}: no rut ${off.toFixed(2)} m from any tyre`);
+      }
+    };
+    return { tracks, ruts, c, patch, been, deep, roll, check };
+  };
+  const s = scene();
+  s.roll(.3, { brake: 1 }); s.check('stands'); assert.equal(s.tracks.marks.length, 6, 'an imprint under each wheel');
+  let behind = 0;
+  s.roll(1.2, { throttle: .3 }, () => { for (const w of s.c.wheels) if (w.axle === 2) for (let d = .4; d < 1.6; d += .1) behind = Math.max(behind, s.deep(w.x, 2.25 + d)); });
+  assert.ok(behind < .002, `nothing comes up behind her as she sets off: ${behind}`);
+  s.roll(1.5, { throttle: .5 }); s.check('ahead');
+  const laid = s.tracks.marks.length;
+  s.roll(1.2, { brake: 1 }); s.roll(1, { throttle: -.4 }); s.roll(.7, { brake: 1 });
+  assert.ok(s.tracks.marks.length <= laid + 6, 'back in her own ruts she lays no others'); s.check('back');
+  s.roll(2.5, { throttle: -.5, steer: -.7 }); s.check('backs away, turning');
+  s.roll(1.2, { brake: 1 }); s.patch.lift = .4; s.roll(.5, { brake: 1 }); s.roll(1.6, { throttle: .5, steer: .5 }); s.check('the ground is drawn anew');
+  s.ruts.end(); s.c.settle(s.c.position.x + 4, s.c.position.z + 1, 0); s.roll(.2, { brake: 1 }); s.roll(1, { throttle: .5 }); s.check('set down again near by');
+  const far = scene(); far.roll(9, { throttle: 1 }); const long = Math.abs(far.c.position.z) / (far.tracks.marks.length / 2);
+  assert.ok(long > 1.9, `long lengths where it runs straight: ${long.toFixed(2)} m`);
+  log('ruts', s.tracks.marks.length, 'lengths; straight ahead', long.toFixed(2), 'm each');
+}
 
 console.log('rover: ok, wheel', RADIUS);

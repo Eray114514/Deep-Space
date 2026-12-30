@@ -15,6 +15,7 @@ import { rumble } from '../gamepad.js';
 import { EYE, seatedIn } from './seat.js';
 import { Marker } from './marker.js';
 import { WheelDust } from './dust.js';
+import { Ruts } from './ruts.js';
 import { RoverSound } from './sound.js';
 import { RoverDisplays } from './displays.js';
 import { LandingWash } from '../landing-wash.js';
@@ -61,6 +62,7 @@ export class MotorPool {
     this.ride = new Ride(walk);
     this.marker = new Marker(scene);
     this.dust = new WheelDust(scene);
+    this.ruts = new Ruts(tracks);
     this.sound = new RoverSound(audio);
     this.goal = new V();
     this.lamps = { want: null, on: 0, head: null, flood: null, burn: [] };
@@ -299,7 +301,7 @@ export class MotorPool {
     chassis.settle(0, 0, 0);
     for (let i = 0; i < 120; i++) chassis.update(1 / 60);
     chassis.takeHit();
-    this.where = 'ground'; this.#stood();
+    this.where = 'ground'; this.ruts.end(); this.#stood();
     return true;
   }
 
@@ -340,7 +342,7 @@ export class MotorPool {
     for (let i = 0; i < 90; i++) rest.update(1 / 60);
     const pad = new Pad(patch), seen = patch.toPatch(this.walk.posLocal, new V());
     this.flight = { kind: 'down', t: 0, pad, g: chassis.gravity, way: this.#way(pad, seen), rest: { position: rest.position.clone(), quaternion: rest.quaternion.clone() } };
-    this.where = 'slung';
+    this.where = 'slung'; this.ruts.end();
     this.errand = null; this.refused = false;
     this.chassis.place(rest.position, rest.quaternion);
     this.#stir(pad);
@@ -424,7 +426,7 @@ export class MotorPool {
     } else {
       if (past(LIFTED - .7)) this.sound.once('rover_hook', .8);
       if (flight.t >= LIFTED) {
-        if (this.where === 'ground') { this.where = 'slung'; this.sound.once('rover_creak', .6); }
+        if (this.where === 'ground') { this.where = 'slung'; this.ruts.end(); this.sound.once('rover_creak', .6); }
         chassis.position.copy(pose.rover.position); chassis.quaternion.copy(pose.rover.quaternion); chassis.velocity.set(0, 0, 0);
         this.#dangle(dt);
       }
@@ -531,7 +533,7 @@ export class MotorPool {
       _b.normalize().multiplyScalar(patch.planet.surfaceRadius(_c.copy(_b).normalize()));
       this.grass?.inject(_b, 2.6, 1, 1.0);
     }
-    this.#print(chassis);
+    this.ruts.update(dt, chassis, patch);
     // what stood in the way: down, or shaken
     if (this.struck?.knock) { chassis.hit = Math.max(chassis.hit, this.struck.knock); this.struck.knock = 0; }
     for (const t of patch.trunks) {
@@ -546,28 +548,6 @@ export class MotorPool {
         if (this.aboard) rumble(clamp(.2 + t.struck / 12, 0, 1), 180, clamp(t.struck / 12, 0, .9));
       }
       t.struck = 0;
-    }
-  }
-
-  /** Two ruts of the rear wheels, a length at a time. */
-  #print(chassis) {
-    const { patch, tracks } = this;
-    if (!tracks?.rut || patch.under == null) return;
-    for (const w of chassis.wheels) {
-      if (w.axle !== 2) continue;
-      const from = w.from ??= new V(NaN, 0, 0), way = w.way ??= new V();
-      if (!w.contact || chassis.wading > .1) { from.x = NaN; continue; }
-      if (Number.isNaN(from.x)) { from.copy(w.point); way.set(0, 0, 0); continue; }
-      _a.copy(w.point).sub(from); const long = _a.length();
-      if (long > 3) { from.copy(w.point); way.set(0, 0, 0); continue; }
-      if (long < .25) continue;
-      _a.divideScalar(long);
-      const bent = way.lengthSq() ? 1 - way.dot(_a) : 0;
-      if (long < 1.15 && !(bent > .006 && long > .4)) { if (!way.lengthSq() && long > .3) way.copy(_a); continue; }
-      const a = patch.toLocal(from, new V()), b = patch.toLocal(w.point, new V());
-      tracks.setPlanet(patch.planet.bodyId || patch.planet.seed);
-      tracks.rut({ from: a, to: b, half: .19, ground: patch.under, rise: patch.rise, slip: w.slip, sunk: patch.soft });
-      from.copy(w.point); way.copy(_a);
     }
   }
 

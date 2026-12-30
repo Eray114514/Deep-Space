@@ -6,10 +6,12 @@
 // under the eye. A table of cells says which prints reach into each, newest first,
 // so that a pixel looks at one entry of it and, where nobody has been, at nothing.
 export const TRACK_CAP = 240, TRACK_SIDE = 16, TRACK_CELL = 0.8, TRACK_SLOTS = 8;
+// a length of rut is told in steps of half its length, metres; from how many on the number says which ends are open; how far one lies over the next; and the radius of the wheel that made it
+export const RUT_STEP = 0.02, RUT_ENDS = 128, RUT_LAP = 0.03, WHEEL = 0.62;
 export const TRACK_LAYOUT = [
   // where, and how the print points times how deep it is, in metres (of a pad: how deep, and its radius)
   ['uTrackAt', `array<vec4f, ${TRACK_CAP}>`],
-  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad; over 4 a length of rut: twenty times half its length more, and nine tenths of how sharp it is
+  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad; over 4 a length of rut: the steps of half its length more, which ends are open, and nine tenths of how sharp it is
   ['uTrackKind', `array<vec4f, ${TRACK_CAP / 4}>`],
   ['uTrackCells', `array<vec4u, ${TRACK_SIDE * TRACK_SIDE / 2}>`],
   ['uTrackCount', 'f32'],
@@ -30,17 +32,23 @@ fn trackDeepest(who: vec2u) -> f32 {
   }
   return most;
 }
+// A length of rut: how far on from where the wheel stood at its beginning, how far aside, how deep there, and which part of its
+// whole depth that is: an open end runs out as round as the wheel, and less far under its shoulders. torn: how much shorter still
+fn trackRut(at: vec4f, kind: f32, d: vec2f, torn: f32) -> vec4f {
+  let n = u32(kind - 4.0); let long = f32(n & ${RUT_ENDS - 1}u) * ${RUT_STEP}; let deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let run = dot(d, e) + long; if (run < 0.0 || run > 2.0 * long) { return vec4f(0.0, 9.0, 0.0, 0.0); }
+  let open = vec2<bool>((n & ${RUT_ENDS}u) != 0u, (n & ${2 * RUT_ENDS}u) != 0u); let ends = select(vec2f(9.0), vec2f(run, 2.0 * long - run), open); let round_ = sqrt(max(${2 * WHEEL} * deep, 1e-6)); let v = dot(d, vec2f(-e.y, e.x)); let t = saturate((min(ends.x, ends.y) - torn) / round_ - 11.0 * v * v);
+  return vec4f(run - select(${RUT_LAP}, round_, open.x), v, vec2f(deep, 1.0) * (t * (2.0 - t)));
+}
 // How high the ground stands there, and how much is left of what lay on it before
 fn trackAt(p: vec2f, who: vec2u) -> vec2f {
   var high = 0.0; var left = 1.0;
   for (var i = 0u; i < ${TRACK_SLOTS}u; i++) {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
     let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy;
-    var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0;
+    var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0; var whole = 1.0;
     if (kind > 3.9) {
-      let long = floor(kind - 4.0) * 0.05; deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let u = dot(d, e); let v = dot(d, vec2f(-e.y, e.x));
-      if (abs(u) > long) { continue; }
-      crisp = fract(kind) / 0.9; edge = abs(v) - 0.185; let own = dot(p, vec2f(7.1, 5.3));
+      let rut = trackRut(at, kind, d, 0.0); let u = rut.x; let v = rut.y; deep = rut.z; whole = rut.w; if (deep <= 0.0) { continue; }
+      crisp = fract(kind) / 0.9; edge = abs(v) - 0.185; let own = 3.0 * v;
       edge += (1.0 - crisp) * 0.006 * (sin(23.0 * u + own) + 0.6 * sin(51.0 * u - 1.7 * own));
       // the lugs: two rows of slanting blocks and a broken line down the middle
       let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
@@ -74,7 +82,7 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
     if (edge > 0.085) { continue; }
     let steep = smoothstep(0.050, 0.095, deep) * step(crisp, 0.99); let wall = mix(mix(0.046, 0.0065, crisp), 0.030, steep); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
     let off_ = (edge - mix(mix(0.021, 0.009, crisp), 0.030, steep)) / mix(mix(0.019, 0.0085, crisp), 0.024, steep); let rim = exp(-off_ * off_) * mix(mix(0.34, 0.16, crisp), 0.10, steep) * (0.75 + 0.6 * behind);
-    let own_ = saturate(deep / 0.004); high += left * deep * (rim * (1.0 - pressed) - floor_ * pressed); left *= 1.0 - own_ * (1.0 - smoothstep(0.006, 0.048, edge));
+    let own_ = saturate(deep / 0.004) * whole; high += left * deep * (rim * (1.0 - pressed) - floor_ * pressed); left *= 1.0 - own_ * (1.0 - smoothstep(0.006, 0.048, edge));
   }
   return vec2f(high, left);
 }

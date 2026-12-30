@@ -39,11 +39,11 @@ fn snowTread(c: SnowChart, p: vec2f, fine: bool) -> SnowTread {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
     let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy; var edge = 9.0; var deep = at.z; var floor_ = 1.0; var thrown = 0.4; var lug = 0.0; var tall = 0.0;
     if (kind > 3.9) {
-      let long = floor(kind - 4.0) * 0.05; deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let u = dot(d, e); let v = dot(d, vec2f(-e.y, e.x)); if (abs(u) > long) { continue; }
+      let rut = trackRut(at, kind, d, 0.05 + 0.07 * a + 0.03 * b); let v = rut.y; deep = rut.z; if (deep <= 0.0) { continue; }
       let sunk = smoothstep(0.045, 0.09, deep); edge = abs(v) - 0.185 - sunk * (0.030 * a + 0.016 * b); thrown = 0.45;
       // (slanting blocks in two rows and a rib between them. What came down off the walls has filled some of it)
       if (fine) {
-        let run = dot(c.at + p / SAND_TILE, e) * SAND_TILE; let row = abs(fract((run - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let soft = max(0.05, c.foot / 0.08);
+        let row = abs(fract((rut.x - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let soft = max(0.05, c.foot / 0.08);
         let gap = (1.0 - smoothstep(0.17 - soft, 0.17 + soft, row)) + (1.0 - smoothstep(0.006, 0.012 + c.foot, abs(abs(v) - 0.055))); lug = min(gap, 1.0) * smoothstep(0.30, -0.10, wide + 0.4 * a) * (1.0 - smoothstep(0.012, 0.05, c.foot)); tall = min(0.014, 0.30 * deep);
       }
     } else if (kind > 1.5) { edge = length(d) - at.w - 0.02 * a; }
