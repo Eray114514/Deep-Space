@@ -28,6 +28,9 @@ const VIEWS = 3;                 // sizes of picture that are kept at a time
 export const CAST = { cover: 0.5 };
 // Metres within which plants are drawn before it is asked what those behind them still show
 export const FIRST = { metres: 400 };
+// Plants and batches that a view may come to with so many plants on the pages in sight, and about it the field's own, which are few and take
+// many batches each. A plant is a pixel wide `focal` pixels away at one metre. (Measured over woods of all latitudes, 60 to 1600 metres up.)
+export const roomFor = (asked, focal) => [3.5e4 + 0.8 * asked, (1.25e6 + 5 * asked) * (focal / 1200) ** 2];
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4();
 const isCarrier = (mesh, sun) => mesh.userData.voxels && mesh.count && !(sun && mesh.userData.distant);
 
@@ -92,8 +95,10 @@ export class PlantVoxels {
     viewLocal.multiplyMatrices(camera.matrixWorldInverse, set.screen.matrixWorld); clip.multiplyMatrices(projection, viewLocal);
     const e = viewLocal.elements, toEye = (x, y, z) => [e[0] * x + e[1] * y + e[2] * z, e[4] * x + e[5] * y + e[6] * z, e[8] * x + e[9] * y + e[10] * z];
     const view = this.#viewOf(sun ? grove.suns : grove.views, trees, width, height, sun);
+    let asked = 0; if (!sun) for (const mesh of carriers) asked += world.vegetation.meshes.get(mesh)?.asked ?? 0;
     trees.encode(encoder, view, { clip: clip.elements, eye: sun ? toEye(0, 0, 1) : toEye(-e[12], -e[13], -e[14]), scale: sun ? 0.5 * width * projection.elements[0] : 0.5 * height * projection.elements[5],
-      width, height, fine: sun ? 1 : set.fine, gaps: sun ? SUN_GAP : 1, cover: sun ? CAST.cover : 1, first: FIRST.metres, ground: sun ? null : ground }, species, { group: this.#own(world, set) });
+      width, height, fine: sun ? 1 : set.fine, gaps: sun ? SUN_GAP : 1, cover: sun ? CAST.cover : 1, first: FIRST.metres, ground: sun ? null : ground,
+      ahead: sun ? null : roomFor(asked, 0.5 * height * projection.elements[5] / set.fine) }, species, { group: this.#own(world, set) });
     if (sun) this.casting = view; else this.buffers = view.buffers;
   }
 

@@ -101,8 +101,10 @@ export class VoxelTrees {
       if (this.lists.room !== room) this.#makeRoom(room);
     };
   }
-  // As much room as the last views wanted, and some over
-  #settle() {
+  // As much room as the last views wanted, and some over. What they wanted is known some frames late:
+  // `ahead`, what this view may want at most, keeps a wood that comes into sight all at once from being cut short till then.
+  #settle(ahead) {
+    ahead?.forEach((n, k) => { this.wanted[k] = Math.max(this.wanted[k], n / 1.15); });
     const { lists } = this, { limits } = this.device, grown = lists.room.map((r, k) => { let to = r; const most = k ? Math.floor(limits.maxStorageBufferBindingSize / 4) : Math.min(PLANTS, Math.floor(limits.maxStorageBufferBindingSize / TREE_BYTES)); while (to < this.wanted[k] * 1.15 && to < most) to = Math.min(most, to * 2); return to; });
     if (grown.some((r, k) => r > lists.room[k])) this.#makeRoom(grown);
   }
@@ -143,9 +145,10 @@ export class VoxelTrees {
   // The compute passes of a view. `clip`: from the frame the plants are placed in, near at 1 for an eye and at 0 for the sun; `eye`: where it is, or the
   // way toward the sun; `scale`: pixels to a metre one metre away, or of the map; `fine`: how many pixels a voxel is to be wide; `gaps`: above which value
   // of a noise the sun gets through a crown (1: nowhere); `cover`: how much of what a voxel covers is drawn; `first`: how far off the plants are that are drawn
-  // before the others are sifted (of an eye only); `ground`: the depths of what already hides plants, a picture of that size. `group`: what `own` binds.
-  encode(encoder, view, { clip, eye, scale, width, height, fine = 1, gaps = 1, cover = 1, first = Infinity, ground = null }, species, { group = null, timestampWrites } = {}) {
-    const sifted = !view.sun && first < Infinity; this.#settle(); this.#size(view, width, height, ground); const { kit } = this, { args, turns, room } = this.lists, data = new Float32Array(LOOK_BYTES / 4);
+  // before the others are sifted (of an eye only); `ground`: the depths of what already hides plants, a picture of that size; `ahead`: plants and batches
+  // there may be at most, where that is known. `group`: what `own` binds.
+  encode(encoder, view, { clip, eye, scale, width, height, fine = 1, gaps = 1, cover = 1, first = Infinity, ground = null, ahead = null }, species, { group = null, timestampWrites } = {}) {
+    const sifted = !view.sun && first < Infinity; this.#settle(ahead); this.#size(view, width, height, ground); const { kit } = this, { args, turns, room } = this.lists, data = new Float32Array(LOOK_BYTES / 4);
     data.set(clip); data.set([...eye, scale, width, height, fine, Number(view.sun)], 16); new Uint32Array(data.buffer).set(room, 24); data.set([gaps, cover, sifted ? first : 1e30], 28); this.device.queue.writeBuffer(view.look, 0, data);
     encoder.clearBuffer(args); encoder.clearBuffer(view.cells); if (view.names) encoder.clearBuffer(view.names);
     const who = view.sun ? 'voxel trees: sun ' : 'voxel trees: '; let pass = encoder.beginComputePass({ label: who + 'claim', timestampWrites: timestampWrites?.('claim') }); pass.setBindGroup(0, view.claims); pass.setPipeline(kit.claim); if (group) pass.setBindGroup(2, group);

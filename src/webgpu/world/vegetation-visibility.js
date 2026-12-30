@@ -161,7 +161,8 @@ export class VegetationVisibility {
     if (record.capacity >= n) return;
     this.release(record);
     const d = this.device;
-    const cap = record.capacity = 2 ** Math.ceil(Math.log2(Math.max(n,64))), placed = mesh.plantField || mesh.userData.distant;
+    // (doubling would take tens of megabytes at a time for a wood of a single kind)
+    const cap = record.capacity = mesh.userData.distant && n > 131072 ? Math.ceil(n / 65536) * 65536 : 2 ** Math.ceil(Math.log2(Math.max(n,64))), placed = mesh.plantField || mesh.userData.distant;
     const vertex = (label,size) => d.createBuffer({label:mesh.name+' '+label,size,
       usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     record.matrix = vertex('visible',cap*64);
@@ -210,8 +211,11 @@ export class VegetationVisibility {
     for (const mesh of meshes) {
       const span = spans[pickedKind(mesh.userData.treePick)], record = world.vegetation.meshes.get(mesh);
       mesh.userData.voxels?.see(mesh.userData.plants, span?.trees ?? 0);
+      record.asked = span?.trees ?? 0;
       if (!span?.runs) continue;
-      this.allocate(record, mesh, Math.min(span.trees, 131072), true);
+      // Room for every one of them: the list goes from near to far, so of one that is
+      // cut short whole hillsides at its end come and go with the order of the pages.
+      this.allocate(record, mesh, span.trees, true);
       record.show ??= this.device.createBuffer({ label: mesh.name + ' view', size: SHOW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       const sphere = mesh.geometry.boundingSphere, geo = mesh.geometry, len = geo.index?.count ?? geo.attributes.position.count;
