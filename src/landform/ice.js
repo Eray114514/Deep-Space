@@ -332,7 +332,7 @@ export class Ice {
       broad = 1 + 0.55 * grain(s * 7.3, 15.5, k) + 0.3 * grain(s * 23, 16.5, k);
       if (colour) told = this.veil * mix(0.30, 1, smooth(-0.70, 0.10, grain(s * 3.7, 17.5, k) + 0.5 * grain(s * 11, 18.5, k)));
     }
-    if (!colour && cuts < 2 && Math.abs(v) > (a[w + CELL] ? 3.2 : 4.8) * half) return;    // beyond its sag there is only its stain
+    if (!colour && cuts < 2 && Math.abs(v) > (a[w + CELL] ? 3.2 : 1.9 * broad + 1.25) * half) return;    // beyond its sag there is only its stain
     const key = a[w + KEY], run = u / half; v += half * (cuts < 2 ? 0.9 * grain(run * 0.11, 0.5, key) + 0.25 * grain(run * 0.45, 2.5, key) : 0.3 * grain(run * 0.35, 0.5, key));
     const q = v / (half * (a[w + CELL] ? cuts < 2 ? 0.35 + 0.65 * (1 - s * s * s * s) : 0.12 + 0.88 * (1 - Math.abs(s) ** 2.4) : (0.1 + 0.9 * (1 - s * s)) * broad));
     let b = Math.abs(q); if (b * far >= a[w + REACHED] + (cuts < 2 ? 0 : 0.5) || (!colour && cuts < 2 && b >= 1.9)) return;

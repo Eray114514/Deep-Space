@@ -25,14 +25,37 @@ function chute(j, k, key, l) {
   const h2 = hash3(h, j, 433), size = 0.35 + 0.65 * unit(h, 14), top = 1.06 - (k ? 0.62 : 0.34) * unit(h, 5) ** (k ? 1.6 : 1);
   kept[w] = 1; kept[w + AT] = 0.5 + 0.6 * (unit(h, 22) - 0.5); kept[w + SIZE] = size; kept[w + TOP] = top; kept[w + LONG] = Math.min(top - 0.10, l * size * (2.0 + 6 * unit(h2) ** 2)); kept[w + SEED] = (h2 >>> 12 & 1023) + 0.5; return w;
 }
+// Those about the last point asked for, size by size: the next one asks for the same nearly every time.
+const rowAt = new Int32Array(SIZES).fill(-0x7fffffff), rowKey = new Int32Array(SIZES), rowLong = new Float64Array(SIZES), rowOf = new Int32Array(SIZES), rows = new Float64Array(SIZES * 3 * WIDE);
+function row(i, n, k, key, l) {
+  rowAt[k] = i; rowKey[k] = key; rowLong[k] = l; let w = k * 3 * WIDE, m = 0;
+  for (let c = i - 1; c <= i + 1; c++) { const o = chute(cell(c, n), k, key, l); if (!kept[o]) continue; rows[w + AT] = c + kept[o + AT]; rows[w + SIZE] = kept[o + SIZE]; rows[w + TOP] = kept[o + TOP]; rows[w + LONG] = kept[o + LONG]; rows[w + SEED] = kept[o + SEED]; w += WIDE; m++; }
+  rowOf[k] = m;
+}
 // A slump likewise: half its width, in cells, and a number of its own.
 function slump(j, key) {
   const slot = slotOf(j, 7, key), w = slot * WIDE, tag = (key << 3) + 7 | 0; if (tagJ[slot] === j && tagK[slot] === tag) return w; tagJ[slot] = j; tagK[slot] = tag;
   const h = hash3(j, key, 401); kept[w] = unit(h) > SLID ? 0 : 1; kept[w + AT] = 0.5 + 0.5 * (unit(h, 20) - 0.5); kept[w + SIZE] = 0.09 + 0.33 * unit(h, 10) ** 2; kept[w + TOP] = 0.6 + 0.4 * unit(h, 3); kept[w + SEED] = h & 63; return w;
 }
 
+// The brink is the same for every point up and down the slope from it, so it is worked out at marks along the
+// slope, about as far apart as the points that ask, and read off between them.
+const MARKS = 4096, markAt = new Float64Array(MARKS).fill(NaN), markKey = new Int32Array(MARKS), markSee = new Float64Array(MARKS), markLoop = new Float64Array(MARKS), marks = new Float64Array(MARKS);
+let lastSee = 0, lastStep = 1;
+const pairAt = new Float64Array(16).fill(NaN), pairKey = new Int32Array(16), pairStep = new Float64Array(16), pairs = new Float64Array(32); // (the two last read for each slope)
+function mark(i, step, key, see, loop) {
+  const m = (Math.imul(i, 0x9e3b) ^ Math.imul(key, 0x5bd1)) >>> 3 & MARKS - 1; if (markAt[m] === i && markKey[m] === key && markSee[m] === see && markLoop[m] === loop) return marks[m];
+  markAt[m] = i; markKey[m] = key; markSee[m] = see; markLoop[m] = loop; return marks[m] = bite(i * step, key, see, loop);
+}
+
 /** How far the brink has gone back at `run` along the slope. `loop` is the length of a slope that closes on itself, else 0. */
 export function bitten(run, key, see, loop = 0) {
+  if (see !== lastSee) { lastSee = see; lastStep = 2 ** Math.round(Math.log2(0.8 / Math.min(see, 330))); }
+  const step = loop ? loop / Math.ceil(loop / lastStep) : lastStep, u = run / step, i = Math.floor(u), p = key & 15;
+  if (pairAt[p] !== i || pairKey[p] !== key || pairStep[p] !== step + see) { pairAt[p] = i; pairKey[p] = key; pairStep[p] = step + see; pairs[2 * p] = mark(i, step, key, see, loop); pairs[2 * p + 1] = mark(i + 1, step, key, see, loop); }
+  const a = pairs[2 * p]; return a + (pairs[2 * p + 1] - a) * (u - i);
+}
+function bite(run, key, see, loop) {
   let back = 0, n = loop ? Math.max(3, Math.round(loop / BOW)) : 0, s = n ? loop / n : BOW, u = run / s, i = Math.floor(u);
   for (let c = i - 1; c <= i + 1; c++) {
     const q = slump(cell(c, n), key); if (!kept[q]) continue;
@@ -63,15 +86,15 @@ export function flank(run, t, key, see, loop = 0, crag = 1) {
     rise -= deep * e * smooth(0.25, 0.62, t) * (1 - smooth(head - 0.12, head, t)); bare = Math.max(bare, e * smooth(0.50, 0.72, t));
   }
   s = FIRST; for (let k = 0, high = 0.27; k < SIZES; k++, s *= RATIO, high *= 0.86) {
-    const on = admit(3 / s, see); if (!on) break; n = loop ? Math.max(5, Math.round(loop / s)) : 0; const l = n ? loop / n : s; u = x / l; i = Math.floor(u); let pull = 0;
-    for (let c = i - 1; c <= i + 1; c++) {
-      const o = chute(cell(c, n), k, key, l); if (!kept[o]) continue;
-      const m = u - c - kept[o + AT]; if (m > 1.2 || m < -1.2) continue;
-      const top = kept[o + TOP], long = kept[o + LONG], mouth = top - long, reach = 0.55 * long, p = (t - mouth) / long; if (p > 1 || t < mouth - reach) continue;
-      const size = kept[o + SIZE], own = kept[o + SEED], d = m + 0.18 * grain(t * 2.3, own, key + k) + 0.09 * grain(t * 1.3 / l, own + 0.4, key + k + 9), q = Math.abs(d); if (q >= 1) continue; const amp = on * high * l * size;
+    const on = admit(3 / s, see); if (!on) break; n = loop ? Math.max(5, Math.round(loop / s)) : 0; const l = n ? loop / n : s; u = x / l; i = Math.floor(u); let pull = 0; if (rowAt[k] !== i || rowKey[k] !== key || rowLong[k] !== l) row(i, n, k, key, l);
+    for (let o = k * 3 * WIDE, end = o + rowOf[k] * WIDE; o < end; o += WIDE) {
+      const m = u - rows[o + AT]; if (m > 1.1 || m < -1.1) continue;
+      const top = rows[o + TOP], long = rows[o + LONG], mouth = top - long, reach = 0.55 * long, p = (t - mouth) / long; if (p > 1 || t < mouth - reach) continue;
+      const size = rows[o + SIZE]; if ((p <= 0 || k === SIZES - 1) && Math.abs(m) > 0.65 * size + 0.3) continue; // (too far for what follows, however it winds)
+      const own = rows[o + SEED]; let d = m + 0.18 * grain(t * 2.3, own, key + k); if (k < 2) d += 0.09 * grain(t * 1.3 / l, own + 0.4, key + k + 9); const q = Math.abs(d); if (q >= 0.8) continue; const amp = on * high * l * size;
       if (p > 0) { // an alcove under the brink, drawn out below it to a throat
         const w = size * mix(0.12, 0.42, smooth(0.35, 0.88, p)), a = q / w; if (a < 1) { const v = (1 - a) * (1 + 0.6 * a); rise -= amp * v * smooth(0, 0.30, p) * (1 - smooth(0.86, 1.0, p)); bare = Math.max(bare, on * v * smooth(0.45, 0.8, p)); }
-        pull += size * d * (1 - q * q) ** 2 * smooth(0, 0.3, p) * (1 - p) * 1.6;
+        if (k < SIZES - 1) { const e = 1 - q * q / 0.64; pull += size * d * e * e * smooth(0, 0.3, p) * (1 - p) * 1.9; }
       }
       if (p < 0.16) { // what came down it
         const f = (mouth + 0.16 * long - t) / (reach + 0.16 * long), w = size * (0.10 + 0.55 * f), a = q / w; if (f < 1 && a < 1) rise += 0.5 * amp * (1 - a * a) * smooth(0, 0.3, f) * (1 - smooth(0.55, 1, f));
