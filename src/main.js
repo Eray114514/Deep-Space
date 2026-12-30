@@ -5700,6 +5700,11 @@ function worldPublicationConfig(publication) {
 async function prepareWorldPublication(publication, system) {
   let revision = null;
   const signal = nodePipeline.programPreparation.signal;
+  // A world that has not been drawn yet does not know how far off it is. Taken to be at hand
+  // it wants the whole program of its ground, and in a new system all the others wait for that.
+  for (const world of system.planets) if (world.group?.visible === false) {
+    world.terrainMaterial?.userData.wgslWorld?.seenFrom?.(nav.pos.distanceTo(world.posUniv));
+  }
   for (const shadows of [false, true]) {
     const observed = await nodePipeline.prepare(() => compileWorldPublicationVariant(renderer,
       { ...worldPublicationConfig(publication), shadows }, { signal }),

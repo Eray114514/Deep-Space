@@ -3804,8 +3804,10 @@ export function portTerrainMaterial(material, planet) {
     pages: planet?.createGridSnapshot && !land ? new TerrainPageCache(planet) : null, ground: land,
     tiles: land && GroundTiles.fits(planet) ? new GroundTiles(land) : null,
     landingPad, landingRadius,
+    // How far the eye is from the middle of the world.
+    seenFrom(away) { orbit.over = away - planet.R - 2 * planet.hAmp; },
     syncFloor(eye) {
-      eyeAt.copy(eye); orbit.over = eye.length() - planet.R - 2 * planet.hAmp;
+      eyeAt.copy(eye); this.seenFrom(eye.length());
       if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
       else scrubU.set(0, 0, 0, 0);
       if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre);
