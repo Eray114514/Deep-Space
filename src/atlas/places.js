@@ -69,7 +69,7 @@ export class Places {
   visit(key) { const w = this.#world(key); if (!w.been) { w.been = 1; this.#save(); } }
   been(key) { return !!this.worlds[key]?.been; }
 
-  /** Where the traveller is bound: { key, kind, dir: [x, y, z] }, or null. */
-  setGoal(goal) { this.goal = goal && { key: goal.key, kind: goal.kind ?? null, dir: [goal.dir.x, goal.dir.y, goal.dir.z].map(short) }; this.#save(); }
+  /** Where the traveller is bound: { key, kind, dir: [x, y, z], event }, or null. event: what is to be seen there, and when. */
+  setGoal(goal) { this.goal = goal && { key: goal.key, kind: goal.kind ?? null, dir: [goal.dir.x, goal.dir.y, goal.dir.z].map(short), ...(goal.event && { event: goal.event }) }; this.#save(); }
   goalOn(key) { return this.goal?.key === key ? unit(this.goal.dir) : null; }
 }

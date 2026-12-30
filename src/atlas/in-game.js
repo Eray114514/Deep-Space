@@ -120,6 +120,9 @@ export class WristInGame {
     if (!flown) this.g.say(() => (goal ? t('wrist.boundFor', { name: placeName(goal.kind) }) : t('wrist.unbound')));
   }
 
+  /** Bound for a place on this world or another of its system, and what is to be said of it. */
+  bind(goal, words) { this.places.setGoal(goal); this.offered = null; this.abroad = this.places.goal; this.map.model = null; this.word = words; }
+
   // ---- places ------------------------------------------------------------------------
 
   #places(dt) {
@@ -134,6 +137,10 @@ export class WristInGame {
       if (reached({ away, high, foot, named: !!places.goal.kind, from: this.from })) { const { kind } = places.goal; places.setGoal(null); this.g.say(() => t('wrist.arrived', { name: placeName(kind) })); this.quiet = QUIET; }
       // Under way again: the drive is given the course that was set on the wrist, once.
       else if (flying && away > FAR && this.offered !== places.goal) { this.offered = places.goal; this.g.course(planet, goal, placeName(places.goal.kind)); }
+    }
+    // One that was picked on another world: the way there is flown first.
+    else if (flying && places.goal && this.abroad === places.goal && this.offered !== places.goal) {
+      const world = this.g.world(places.goal.key); if (world) { this.offered = places.goal; this.g.course(world, places.goalOn(places.goal.key), placeName(places.goal.kind)); }
     }
     if (this.look > 0) return;
     this.look = LOOK_ABOUT;

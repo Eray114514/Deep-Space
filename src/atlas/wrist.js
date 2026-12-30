@@ -154,7 +154,12 @@ export class WristMap {
     if (sort === 'row') {
       if (this.mode === 'radio') { if (id === 'list') this.close(); return game.do.radio(id); }
       if (this.mode === 'gear') { if (game.do.gear(id) !== false) this.close(); return; }
-      if (this.mode === 'wait') { if (game.do.wait(id) !== false) this.close(); return; }
+      if (this.mode === 'wait') {
+        const done = game.do.wait(id);
+        // (to be seen from somewhere else on this world: that is shown)
+        if (done === 'goal') { this.mode = null; this.chosen = 'goal'; this.going = { ...this.places.goalOn(this.key) }; } else if (done !== false) this.close();
+        return;
+      }
     }
     if (sort === 'act') {
       if (id === 'drop') { if (this.places.goal) { this.places.setGoal(null); game.bound(null); } return; }
@@ -183,11 +188,12 @@ export class WristMap {
   // How the run at a place goes: slid down once, and kept
   #run({ id, dir }) { const key = `${this.key}|${id}`; if (this.slid?.key !== key) this.slid = { key, run: runFrom(this.planet, dir) }; return this.slid.run; }
 
-  #facts(dir, here, { self = false, run = null } = {}) {
+  #facts(dir, here, { self = false, run = null, event = null } = {}) {
     const { planet, game } = this, hour = hourAt(dir, planet.sunDirLocal), facts = [];
     if (!self) { const { metres, way } = wayTo(here, dir, planet.R); facts.push({ label: t('wrist.distance'), value: `${inWords(metres)} · ${t('way.' + way)}` }); }
+    if (event) { const { when, much } = event; facts.push({ label: t('wrist.eclipseBegins'), value: when }, { label: t('wrist.eclipseHides'), value: much }); }
     if (run) facts.push({ label: t('wrist.drop'), value: `${Math.round(run.drop)} m · ${t('wrist.run.' + ['easy', 'middling', 'steep'][hardness(run)])}` });
-    facts.push({ label: t('wrist.localTime'), value: clock(hour) });
+    if (!event) facts.push({ label: t('wrist.localTime'), value: clock(hour) });
     const air = game.weather(dir); if (air) facts.push({ label: t('wrist.weather'), value: air });
     return facts;
   }
@@ -196,7 +202,7 @@ export class WristMap {
     const { planet, game, mode } = this;
     if (mode === 'radio') { const r = game.radio(); return { eyebrow: t('wrist.radio'), title: r.on ? r.title : t('wrist.radioOff'),
       rows: r.on ? [{ id: 'next', label: t('wrist.next') }, { id: 'prev', label: t('wrist.previous') }, { id: 'list', label: t('wrist.allTracks') }, { id: 'power', label: t('wrist.turnOff') }] : [{ id: 'power', label: t('wrist.turnOn') }, { id: 'list', label: t('wrist.allTracks') }] }; }
-    if (mode === 'wait') return { eyebrow: t('wrist.now', { time: clock(hourAt(here, planet.sunDirLocal)) }), title: t('wrist.waitUntil'), rows: ['sunrise', 'sunset', 'eclipse'].map((id) => ({ id, label: t('warp.' + id) })) };
+    if (mode === 'wait') return { eyebrow: t('wrist.now', { time: clock(hourAt(here, planet.sunDirLocal)) }), title: t('wrist.waitUntil'), rows: game.waits().map((row) => ({ ...row, label: t('warp.' + row.id) })) };
     if (mode === 'gear') return { eyebrow: t('wrist.gear'), title: t('wrist.gearSend'), rows: game.gear(true).map(({ id, label, note, can }) => ({ id, label, note, dim: !can })) };
     const c = this.#choice(), dir = c?.dir ?? here, h = planet.height(dir, min(planet.fullMaxFreq ?? 4096, 4096)), over = h - (planet.hasLiquid ? planet.seaLevel : 0);
     const country = groundName(planet, dir, h) ?? game.kind(planet);
@@ -204,7 +210,7 @@ export class WristMap {
     if (c.sort === 'craft') return { eyebrow: t('wrist.yours'), title: c.label, facts: this.#facts(dir, here), actions: [{ id: 'back', label: t('wrist.backToMe') }] };
     const bound = this.places.goalOn(this.key), going = !!bound && angleTo(bound, dir) < 2e-4, kept = this.places.isKept(this.key, dir);
     const eyebrow = c.sort === 'first' ? t('wrist.sight') : c.sort === 'met' ? t('wrist.met') : c.sort === 'kept' ? t('wrist.keptPlace') : c.sort === 'goal' ? t('wrist.goal') : whereabouts(dir);
-    return { eyebrow, title: c.kind ? placeName(c.kind) : country, figure: c.figure ? String(Math.round(c.figure)) : over > 0 ? String(Math.round(over)) : null, unit: c.figure || over > 0 ? 'm' : null, facts: this.#facts(dir, here, { run: c.kind === 'slope' ? this.#run(c) : null }),
+    return { eyebrow, title: c.kind ? placeName(c.kind) : country, figure: c.figure ? String(Math.round(c.figure)) : over > 0 ? String(Math.round(over)) : null, unit: c.figure || over > 0 ? 'm' : null, facts: this.#facts(dir, here, { run: c.kind === 'slope' ? this.#run(c) : null, event: going && this.places.goal.event ? game.eclipse(this.places.goal.event) : null }),
       actions: [{ id: 'go', label: t(going ? 'wrist.unsetGoal' : 'wrist.setGoal'), main: true, on: going }, { id: 'keep', label: t(kept ? 'wrist.kept' : 'wrist.keep'), on: kept }] };
   }
 

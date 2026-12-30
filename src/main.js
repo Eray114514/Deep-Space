@@ -101,6 +101,7 @@ import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
 import { TimeWarp } from './time-warp.js';
+import { SkyWatch } from './sky-watch.js';
 import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt, seenStarRadius } from './astronomy.js';
 import { VERSION } from './version.js';
 import { FlightAudio } from './audio.js';
@@ -110,6 +111,7 @@ import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
 import { WalkHud } from './walk-hud.js';
 import { WristInGame } from './atlas/in-game.js';
+import { wayTo } from './atlas/wrist.js';
 import { ChartCard } from './atlas/chart-card.js';
 import { Charts } from './atlas/charts.js';
 import { Places } from './atlas/places.js';
@@ -2038,7 +2040,6 @@ const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 const _up = new THREE.Vector3();
-const _eclipseSeparator = new THREE.Vector3();
 const flightStepStart = new THREE.Vector3();
 const flightPath = new THREE.Vector3();
 let hazardCheck = 0;
@@ -3133,31 +3134,25 @@ document.getElementById('pause-map-btn').addEventListener('click', async () => {
   openStarMap();
 });
 
-function findNextSolarEvent(body, kind, commit = false) {
-  if (!body || body.isGasGiant) return null;
-  const localUp = state === 'walk' && walkCtl.planet === body
-    ? walkCtl.posLocal.clone().normalize()
-    : (state === 'landed' || state === 'shipwalk') && ship.parkedPlanet === body && ship.parkedLocal
-      ? ship.parkedLocal.clone().normalize()
-      : body.worldPositionToLocal(nav.pos, new THREE.Vector3()).normalize();
-  const start = celestialClock.hours;
-  const step = Math.max(0.08, Math.min(0.5, body.rotationPeriodHours / 160));
-  const limit = Math.min(240, body.rotationPeriodHours * 2.2);
-  universe.system.updateCelestial(start);
-  let previous = localUp.clone().applyQuaternion(body.frameOrientation).dot(body.sunDirWorld);
-  let found = null;
-  for (let dtHours = step; dtHours <= limit; dtHours += step) {
-    const t = start + dtHours;
-    universe.system.updateCelestial(t);
-    const value = localUp.clone().applyQuaternion(body.frameOrientation).dot(body.sunDirWorld);
-    const crossed = kind === 'sunrise' ? previous < 0 && value >= 0 : previous >= 0 && value < 0;
-    if (crossed) { found = t; break; }
-    previous = value;
-  }
-  universe.system.updateCelestial(commit && found != null ? found : start);
-  if (commit && found != null) celestialClock.set(found);
-  return found;
+// What the sky over whoever plays is going to do (src/sky-watch.js).
+const skyWatch = new SkyWatch({
+  spec: () => universe.system?.spec, hours: () => celestialClock.hours,
+  fits: (id) => { const body = universe.system.bodyById.get(id); return !!body?.height && !body.isGasGiant; },
+  lands: (id, dir) => { const body = universe.system.bodyById.get(id); return !body?.height || !body.hasLiquid || body.height(dir, 256) > body.seaLevel + 2; },
+});
+
+// Which world of the catalogue the sky is seen from, and where on it: { world, id, up }.
+function underTheSky(body) {
+  const known = (id) => universe.system?.spec?.bodies?.some((spec) => spec.bodyId === id);
+  // Floating habitats are not catalogue bodies; observe from the parent world instead.
+  const world = known(body?.bodyId) ? body : known(body?.parentPlanet?.bodyId) ? body.parentPlanet : null;
+  if (!world) return null;
+  const local = state === 'walk' && walkCtl.planet === world ? walkCtl.posLocal
+    : (state === 'landed' || state === 'shipwalk') && ship.parkedPlanet === world && ship.parkedLocal ? ship.parkedLocal
+      : world.worldPositionToLocal(world === body ? nav.pos : body.posUniv, new THREE.Vector3());
+  return { world, id: world.bodyId, up: local.clone().normalize() };
 }
+const skyOverMe = () => underTheSky(walkCtl.planet || ship.parkedPlanet || nearest || focusPlanet);
 
 function localSolarTimeAt(body, worldPosition = null) {
   if (!body) return null;
@@ -3172,114 +3167,33 @@ function localSolarTimeAt(body, worldPosition = null) {
   return ((12 + angle * 12 / Math.PI) % 24 + 24) % 24;
 }
 
-function findNextEclipse(body, commit = false) {
-  if (!body) return null;
-  const system = universe.system;
-  const specs = system.spec?.bodies || [];
-  if (specs.length < 2) return null;   // no other body can ever block a star
-  const indexByBodyId = new Map(specs.map((spec, index) => [spec.bodyId, index]));
-  let anchorView = body;
-  let anchorSpec = specs.find((spec) => spec.bodyId === body.bodyId) || null;
-  let localUp = state === 'walk' && walkCtl.planet === body
-    ? walkCtl.posLocal.clone().normalize()
-    : (state === 'landed' || state === 'shipwalk') && ship.parkedPlanet === body && ship.parkedLocal
-      ? ship.parkedLocal.clone().normalize()
-      : new THREE.Vector3(0, 1, 0);
-  if (!anchorSpec && body.parentPlanet) {
-    // Floating habitats are not catalogue bodies; observe from the parent
-    // world at the habitat's local direction instead.
-    const parentSpec = specs.find((spec) => spec.bodyId === body.parentPlanet.bodyId);
-    if (parentSpec) {
-      anchorView = body.parentPlanet;
-      anchorSpec = parentSpec;
-      localUp = anchorView.worldPositionToLocal(body.posUniv, new THREE.Vector3()).normalize();
-    }
-  }
-  if (!anchorSpec) return null;
-  const start = celestialClock.hours;
-  const observerLocal = localUp.multiplyScalar(anchorView.R + 2);
-
-  // The search only needs ephemeris positions; stepping the live system would
-  // re-run stellar lighting and weather-stream work thousands of times and
-  // freeze the main thread.
-  const positions = specs.map(() => new THREE.Vector3());
-  const parentIndices = specs.map((spec) => (spec.parentId ? indexByBodyId.get(spec.parentId) ?? -1 : -1));
-  const anchorIndex = indexByBodyId.get(anchorSpec.bodyId);
-  const blockers = [];
-  for (let i = 0; i < specs.length; i++) {
-    if (i === anchorIndex) continue;
-    blockers.push({
-      position: positions[i],
-      radius: system.bodyById.get(specs[i].bodyId)?.R ?? specs[i].radius,
-    });
-  }
-  const starViews = system.starViews;
-  const starPositions = starViews.map(() => new THREE.Vector3());
-  const starMasses = starViews.map((view) => view.spec.massSolar);
-  const totalStarMass = starMasses.reduce((sum, mass) => sum + mass, 0) || 1;
-  const isBlackHoleSystem = !!system.spec.isBlackHoleSystem;
-  const updateStars = (time) => {
-    if (isBlackHoleSystem) {
-      for (let i = 0; i < starViews.length; i++) {
-        orbitalPosition(starViews[i].spec.orbit, time, starPositions[i]).add(system.star.pos);
-      }
-      return;
-    }
-    if (starViews.length === 1) {
-      starPositions[0].copy(system.star.pos);
-      return;
-    }
-    orbitalPosition(system.spec.binaryOrbit, time, _eclipseSeparator);
-    starPositions[0].copy(system.star.pos)
-      .addScaledVector(_eclipseSeparator, -starMasses[1] / totalStarMass);
-    starPositions[1].copy(system.star.pos)
-      .addScaledVector(_eclipseSeparator, starMasses[0] / totalStarMass);
-  };
-
-  const observer = new THREE.Vector3();
-  const orientation = new THREE.Quaternion();
-  const visibilityAt = (time) => {
-    updateStars(time);
-    for (let i = 0; i < specs.length; i++) {
-      orbitalPosition(specs[i].orbit, time, positions[i]);
-      const parentIndex = parentIndices[i];
-      positions[i].add(parentIndex >= 0 ? positions[parentIndex] : system.star.pos);
-    }
-    orientationAt(anchorSpec, time, orientation);
-    observer.copy(observerLocal).applyQuaternion(orientation).add(positions[anchorIndex]);
-    let visibility = 1;
-    for (let i = 0; i < starViews.length; i++) {
-      visibility = Math.min(visibility, eclipseFraction(
-        observer, starPositions[i], seenStarRadius(starViews[i].spec, observer.distanceTo(starPositions[i])), blockers));
-    }
-    return visibility;
-  };
-
-  let previous = visibilityAt(start);
-  let found = null;
-  const longestOrbit = Math.max(240, ...specs.map((spec) => spec.orbit.periodHours));
-  const step = Math.max(0.25, Math.min(3, longestOrbit / 5000));
-  const limit = Math.min(longestOrbit * 1.2, 12000);
-  for (let elapsed = step; elapsed <= limit; elapsed += step) {
-    const visible = visibilityAt(start + elapsed);
-    if (previous > 0.985 && visible <= 0.985) { found = start + elapsed; break; }
-    previous = visible;
-  }
-  if (commit && found != null) {
-    celestialClock.set(found);
-    system.updateCelestial(found);
-  }
-  return found;
-}
+// Words for whoever asked: under the buttons of the pause menu, or in the picture.
+const answer = (words) => (paused ? say(pauseStatus, words) : ui.setHint(words, false));
+const fromNow = (hours) => { const wait = Math.max(1, hours - celestialClock.hours); return wait < 48 ? t('time.inHours', { n: Math.round(wait) }) : t('time.inDays', { n: Math.round(wait / 24) }); };
+const howMuch = (hidden) => (hidden > 0.985 ? t('time.much.all') : t('time.much.part', { percent: Math.round(hidden * 100) }));
 
 function waitForSolarEvent(kind) {
-  const body = walkCtl.planet || ship.parkedPlanet || nearest || focusPlanet;
-  beginTimeWarp(kind, body, () => findNextSolarEvent(body, kind));
+  const at = skyOverMe(), target = at && skyWatch.horizon(at, kind);
+  if (target == null) { answer(() => t(at ? 'time.noHorizon' : 'time.noBody')); return false; }
+  return beginTimeWarp(kind, at.world, target);
 }
 
+// To the hour of the next eclipse, where one is seen from here. Where none is, to the place
+// from which one is: it becomes what the traveller is bound for ('goal').
 function waitForEclipse() {
-  const body = walkCtl.planet || ship.parkedPlanet || nearest || focusPlanet;
-  beginTimeWarp('eclipse', body, () => findNextEclipse(body));
+  const at = skyOverMe(), next = at && skyWatch.eclipse(at), away = next?.away ?? next?.other;
+  if (next?.here) {
+    const { arrive, deep, by } = next.here, look = () => t('time.lookUp', { by: localName(by.name), way: t('way.' + wayTo(at.up, at.world.sunDirLocal, 1).way) });
+    if (arrive > celestialClock.hours + 0.15) return beginTimeWarp('eclipse', at.world, arrive, look);
+    if (deep > celestialClock.hours - 0.1) { answer(look); return true; }
+  }
+  if (!away) { answer(() => t(at ? 'time.noEclipse' : 'time.noBody')); return false; }
+  const world = next.other ? universe.system.bodyById.get(next.other.id) : at.world, { deep, hidden, by } = away;
+  const words = () => t(next.other ? 'time.eclipseElsewhere' : 'time.eclipseAway', { distance: distanceText(at.up.angleTo(away.dir) * at.world.R), world: localName(world.name),
+    when: fromNow(deep), by: localName(by.name), much: howMuch(hidden) });
+  wristMap.bind({ key: Places.key(universe.system.star?.id, world.bodyId), kind: 'eclipse', dir: away.dir, event: { deep, hidden, by: by.bodyId } }, words);
+  if (paused) say(pauseStatus, words);
+  return next.other ? true : 'goal';
 }
 
 document.getElementById('wait-sunrise-btn').addEventListener('click', () => waitForSolarEvent('sunrise'));
@@ -4107,29 +4021,19 @@ const TIME_WARP_LABELS = {
   eclipse: () => t('time.next.eclipse'),
 };
 
-async function beginTimeWarp(kind, body, findTarget) {
-  if (!body) {
-    say(pauseStatus, () => t('time.noBody'));
-    return;
-  }
-  say(pauseStatus, () => t('time.solving'));
-  const target = findTarget();
-  if (target == null) {
-    say(pauseStatus, () => (kind === 'eclipse'
-      ? t('time.noEclipse')
-      : t('time.noHorizon')));
-    return;
-  }
+// To the hour `target`. reached: words for when it is there.
+async function beginTimeWarp(kind, body, target, reached = () => t(`time.reached.${kind}`)) {
   const resumed = await resumeGame();
   if (!resumed) return;
+  const wait = target - celestialClock.hours;
   const course = new TimeWarp({ start: celestialClock.hours, target, ...skyOver(body) });
   const scale = Math.max(600, course.rate);
   celestialClock.scale = scale;
   aimWeather(target);
-  timeWarp = { kind, target, scale, course, label: TIME_WARP_LABELS[kind], at: performance.now() };
+  timeWarp = { kind, target, scale, course, reached, label: TIME_WARP_LABELS[kind], at: performance.now() };
   ui.setTimeWarp(true, { label: timeWarp.label, progress: 0, scale });
-  const next = timeWarp.label;
-  ui.setHint(() => t('time.skipping', { event: next() }), true);
+  const next = timeWarp.label, when = fromNow(target);
+  ui.setHint(() => t(kind !== 'eclipse' && wait > 96 ? 'time.skippingFar' : 'time.skipping', { event: next(), when }), true);
 }
 
 // Where the sun stands over the reader's head, hour by hour, from the ephemeris alone.
@@ -4184,7 +4088,7 @@ function updateTimeWarp() {
     aimWeather(null);
     celestialClock.scale = TIME_SCALE;
     ui.setTimeWarp(false);
-    ui.setHint(() => t(`time.reached.${completed.kind}`), true);
+    ui.setHint(completed.reached, false);
     return;
   }
   ui.setTimeWarp(true, { label: timeWarp.label, progress: course.progress, scale: timeWarp.scale });
@@ -7110,7 +7014,8 @@ const wristMap = new WristInGame({
   wait: (kind) => (kind === 'eclipse' ? waitForEclipse() : waitForSolarEvent(kind)),
   radio, hearRadio: unlockAudio, radioPanel: () => { unlockAudio(); radioUI.open(); },
   holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
-  say: (words) => ui.setHint(words, true),
+  say: (words) => ui.setHint(words, false),
+  world: (key) => universe.system?.planets.find((planet) => planet.height && !planet.isGasGiant && Places.key(universe.system.star?.id, planet.bodyId) === key) ?? null,
   shown: (scene) => nodePipeline.post?.holo.ahead(scene),
   course: (body, dir, label) => setCourse({ body, destination: { kind: 'coordinates', label, place: true,
     latitude: Math.asin(clamp(dir.y, -1, 1)) * 180 / Math.PI, longitude: Math.atan2(-dir.z, dir.x) * 180 / Math.PI } }),
@@ -7148,6 +7053,14 @@ const wristMap = new WristInGame({
     raised() { keys.ShiftLeft = keys.ShiftRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; },
     arm: () => surfaceGameplay.fpBody?.wrist ?? null,
     gain: () => 1 / Math.max(renderer.toneMappingExposure, 1e-3),
+    // when each thing that can be waited for comes: { id, note, dim }
+    waits() {
+      const at = skyOverMe(), rise = at && skyWatch.horizon(at, 'sunrise'), set = at && skyWatch.horizon(at, 'sunset'), next = at ? skyWatch.eclipse(at, 6) : {}, away = next?.away ?? next?.other;
+      const of = (hour) => (hour == null ? t('wrist.never') : fromNow(hour));
+      return [{ id: 'sunrise', note: of(rise), dim: rise == null }, { id: 'sunset', note: of(set), dim: set == null },
+        { id: 'eclipse', dim: !next?.here && !away, note: !next ? t('wrist.eclipseLooking') : next.here ? t('wrist.eclipseHere', { when: fromNow(next.here.deep), by: localName(next.here.by.name) }) : t(away ? 'wrist.eclipseAway' : 'wrist.eclipseNone') }];
+    },
+    eclipse: ({ deep, hidden, by }) => (celestialClock.hours > deep ? null : { when: fromNow(deep), much: `${localName(universe.system.bodyById.get(by)?.name ?? '')} · ${Math.round(hidden * 100)}%` }),
     cue: (kind) => audio.playUi?.(kind === 'hover' ? 'ui_hover' : 'ui_click'),
     name: (planet) => localName(planet.name), kind: worldKind,
     weather(dir) {
@@ -12969,8 +12882,8 @@ window.NMS = {
   nextEvent(bodyId, kind = 'sunrise') {
     const body = universe.system.planets.find((p) => p.bodyId === bodyId || p.name === bodyId);
     if (!body || !['sunrise', 'sunset', 'eclipse'].includes(kind)) return null;
-    if (kind === 'eclipse') return findNextEclipse(body);
-    return findNextSolarEvent(body, kind, false);
+    const at = underTheSky(body);
+    return !at ? null : kind === 'eclipse' ? skyWatch.eclipse(at).here?.arrive ?? null : skyWatch.horizon(at, kind);
   },
   system: () => ({
     id: universe.system.star.id,
