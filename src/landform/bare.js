@@ -5,6 +5,7 @@ import { createCraters } from './craters.js';
 import { createDesert } from './desert.js';
 import { createIce } from './ice.js';
 import { createLava } from './lava.js';
+import { made } from './makes.js';
 import { LAVA, createStrata } from './strata.js';
 import { admit, clamp, mix, smooth } from './shape.js';
 import { TerrainSimplex } from '../terrain-noise.js';
@@ -112,7 +113,10 @@ function burnt([ground, , sulphur, , old, rust], light, vent, i) {
 }
 
 /** The recipe of a world, in numbers a thread can be handed, or null when it is not one of these. */
-export function bareSpec({ seed, R, type, isMoon = false, gravity = 0.3, formation = null, airless = false }) {
+export function bareSpec(world) { const spec = typical(world); return spec && !AT_HOME_ANY.test(world.seed) ? made(spec) : spec; }
+const AT_HOME_ANY = /:[pm]:0,0,0:/;               // (the worlds of the home system are as they were chosen)
+
+function typical({ seed, R, type, isMoon = false, gravity = 0.3, formation = null, airless = false }) {
   const rng = makeRng(seed + ':bare:1'), pick = rng(), f = formation || {}, hot = f.equilibriumK ?? 200;
   if (type === 'barren') {
     const options = { mare: isMoon ? 0.17 + 0.1 * rng() : 0.3, density: clamp(0.72 + 0.3 * (f.impactRate ?? 0.7), 0.6, 1), heroes: 5 + 5 * rng() };
