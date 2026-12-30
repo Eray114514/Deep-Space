@@ -315,7 +315,7 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
 const terrainText = /* wgsl */`
 //#land
 ${GROUND_LOOKUP}${LAND_COVER_WGSL}
-var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0;
+var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0; var<private> gCragFrost: f32 = 0.0;
 var<private> gStream: f32 = 0.0;   // share of the pixel that is running water
 var<private> gStirFroth: vec2f = vec2f(0.0); var<private> gStirRise: f32 = 0.0;
 var<private> gFoam: f32 = 0.0; var<private> gFroth: f32 = 0.5; // foam, and how thick it stands
@@ -1558,7 +1558,7 @@ override fromOrbit: bool = false;
       var rise = normalize(vLocalNrm); { let sheer = dot(facing_, nd); rise = normalize(mix(rise, facing_, (1.0 - smoothstep(0.44, 0.64, sheer)) * smoothstep(0.0, 0.12, dot(rise, nd) - sheer) * (1.0 - smoothstep(0.6, 2.0, pixelMetres)))); }
       let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
       let craggy = max(smoothstep(0.12, 0.40, ground.rock), smoothstep(0.36, 0.62, climb)) * U.uNearReady;
-      var crag = Crag(vec3f(0.0), 1.0);
+      var crag = Crag(vec3f(0.0), 1.0); let lineHere = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(nd.y)) - 0.33 * smoothstep(0.88, 0.99, abs(nd.y))); gCragFrost = smoothstep(0.66, 0.90, (hgt - U.uT0) / lineHere); var shelf = vec3f(0.0); var hollow = 0.0;
       if (!fromOrbit) { if (craggy > 0.0) {
         let dx = -(U.uTerrainViewToLocal * dpdx(vViewPosition)); let dy = -(U.uTerrainViewToLocal * dpdy(vViewPosition));
         if (cragMade(NEAR_CRAG) && !distantLand) {
@@ -1568,9 +1568,16 @@ override fromOrbit: bool = false;
           gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
+        // Snow lies on ledges and in hollows of a pace and more, whatever chips there are in them, and next to nothing hangs on a wall
+        // (near by its small chips count for little, or the edge of the snow sparkles)
+        shelf = crag.tilt * (0.55 * craggy * mix(0.25, 1.0, smoothstep(0.02, 0.14, pixelMetres)));
+        if (gCragFrost > 0.0) {
+          var broad = crag; if (pixelMetres < 0.9) { let wide = 0.9 / max(pixelMetres, 1e-4); broad = cragAt(rise, terrainDetailPosition() + gSink, dx * wide, dy * wide, 0.9); }
+          let wall = smoothstep(0.85, 1.45, climb); shelf = mix(shelf, broad.tilt * (craggy * mix(0.55, 0.22, wall)), gCragFrost); hollow = gCragFrost * craggy * (1.0 - wall) * 0.45 * smoothstep(0.10, 0.45, 1.0 - broad.open);
+        }
       } }
       if (!fromOrbit) { gCragHeld = cragHeld(gCragFace, gCragTile) * craggy; }
-      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy * mix(0.25, 1.0, smoothstep(0.02, 0.14, pixelMetres)))), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
+      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + shelf), nd, max(hollow, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep))))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
       // (and a hand's breadth away the scans of blocks are out of focus)
@@ -3302,7 +3309,7 @@ override fromOrbit: bool = false;
   let uncovered = gCanopyFar != 1.0 && gSnowW != 1.0;
   if (!fromOrbit) { if (uncovered && gCraggy > 0.003 && gCragSeen < 3.2) {
     // (as far off as its blocks can be told apart)
-    let k = saturate(gCraggy) * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - smoothstep(1.2, 3.2, gCragSeen)); let paint = cragPaint(gCragFace, groundTone * 1.12, gCragTile, gCragSeen, 1.0);
+    let k = saturate(gCraggy) * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - smoothstep(1.2, 3.2, gCragSeen)); let paint = cragPaint(gCragFace, groundTone * 1.12, gCragTile, gCragSeen, 1.0 - gCragFrost);
     diffuseColor = vec4f(mix(diffuseColor.rgb, paint.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, paint.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * gCragFace.tilt, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gCragFace.sun, k); gStand = mix(gStand, 0.5, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - gCragFace.sky) * k);
   } }

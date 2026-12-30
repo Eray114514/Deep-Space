@@ -150,15 +150,16 @@ fn cragCrust(p: vec3f, tile: vec3i, fine: u32, salt: u32, share: f32, seen: f32)
   for (var i = 0; i < 8; i++) { let at = c + vec3i(i & 1, (i >> 1u) & 1, i >> 2u); let h = cragDice((whole + at) & round_, salt); if (h.w >= share) { continue; } let r = length(f - vec3f(at) - 0.5 - (h.xyz - 0.5) * 0.7) / (0.22 + 0.42 * h.w / share); let on = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, r); if (on > o.x) { o = vec2f(on, smoothstep(0.9, 0.4, r)); } }
   return o;
 }
-// What it is, and what has settled on it. tone is the colour of the country's rock.
+// What it is, and what has settled on it. tone is the colour of the country's rock; alive is 0 up in the frost,
+// where rock is grey, next to nothing lives on it, and iron and the scan's own colours would show for green in blue shade.
 fn cragPaint(face: CragFace, tone_: vec3f, tile: vec3i, seen: f32, alive: f32) -> CragPaint {
   let p = face.solid; let closeBy = 1.0 - smoothstep(0.07, 0.24, seen); var rough = 0.90; let grey = dot(tone_, vec3f(0.30, 0.60, 0.10));
   let broad = cragLump(p, tile, 2u, 0u, 741u); let mid = cragLump(p, tile, 0u, 1u, 742u); let hand = cragLump(p, tile, 0u, 4u, 743u); let bits = mix(0.5, cragLump(p, tile, 0u, 5u, 748u), closeBy);
   // the scan's own light and dark, and a little of its colour
-  let own = face.tint / max(U_CRAG_MEAN, vec3f(0.01)); let shade = dot(own, vec3f(0.30, 0.60, 0.10)); var tone = tone_ * mix(vec3f(shade), own, 0.45);
+  let own = face.tint / max(U_CRAG_MEAN, vec3f(0.01)); let shade = dot(own, vec3f(0.30, 0.60, 0.10)); let warm = mix(0.30, 1.0, alive); var tone = tone_ * mix(vec3f(shade), own, 0.45 * warm);
   tone *= mix(vec3f(1.05, 1.0, 0.93), vec3f(0.95, 1.0, 1.05), mid) * (0.80 + 0.40 * (0.45 * broad + 0.35 * mid + 0.20 * mix(0.5, hand, closeBy)));
   // iron bleeds out of the joints
-  let rust = smoothstep(0.52, 0.78, 0.6 * mid + 0.4 * cragLump(p, tile, 1u, 0u, 749u)) * (0.35 + 0.65 * face.open); tone = mix(tone, grey * shade * vec3f(1.55, 0.98, 0.52), 0.36 * rust);
+  let rust = smoothstep(0.52, 0.78, 0.6 * mid + 0.4 * cragLump(p, tile, 1u, 0u, 749u)) * (0.35 + 0.65 * face.open); tone = mix(tone, grey * shade * vec3f(1.55, 0.98, 0.52), 0.36 * warm * rust);
   // water runs down it and leaves it dark, in tongues
   let wall = smoothstep(0.35, 0.80, face.steep); let wind = vec3f(0.05 * (hand - 0.5), 0.05 * (bits - 0.5), 0.0); let fall = vec3f(1.0, 1.0, 0.0625); let ft = vec3i(tile.xy, tile.z >> 4u); let fp = vec3f(p.xy, (f32(tile.z & 15) + p.z) * 0.0625);
   let tongue = 0.5 * cragLump(fp + wind, ft, 0u, 0u, 744u) + 0.32 * cragLump(fp + wind, ft, 0u, 2u, 745u) + 0.18 * mix(0.5, cragLump(fp + wind * 0.5, ft, 0u, 4u, 746u), 1.0 - smoothstep(0.03, 0.10, seen));
@@ -167,7 +168,7 @@ fn cragPaint(face: CragFace, tone_: vec3f, tile: vec3i, seen: f32, alive: f32) -
   tone *= 1.0 - 0.45 * face.open;
   // crusts that live on it: pale ones grown into one another, some black, a few the colour of egg
   // (thick where the rock has long stood in the weather, and in most places next to none)
-  let kept = smoothstep(0.50, 0.74, 0.62 * broad + 0.38 * mid) * (1.0 - 0.6 * stain) * (1.0 - face.open) * alive;
+  let kept = smoothstep(0.50, 0.74, 0.62 * broad + 0.38 * mid) * (1.0 - 0.6 * stain) * (1.0 - face.open) * warm;
   if (kept > 0.0) {
     let wobble = vec3f(hand, bits, cragLump(p, tile, 0u, 6u, 760u)) * 0.05; let share = 0.35 + 0.65 * kept;
     let pale = cragCrust(p + wobble * 1.5, tile, 2u, 764u, 0.30 * share, seen); tone = mix(tone, grey * mix(vec3f(1.52, 1.58, 1.38), vec3f(1.22, 1.30, 1.10), pale.y), 0.30 * smoothstep(0.0, 0.5, kept) * pale.x);
