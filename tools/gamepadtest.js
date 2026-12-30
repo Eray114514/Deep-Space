@@ -33,6 +33,8 @@ try {
     window.__padAxes = (a) => { a.forEach((v, i) => { if (v != null) pad.axes[i] = v; }); pad.timestamp++; };
     navigator.getGamepads = () => [pad, null, null, null];
   });
+  // Pictures are for looking at; a busy graphics card that keeps one waiting fails nothing.
+  const shot = (path) => page.screenshot({ path }).catch(() => console.log('no picture', path));
   const tap = async (i, hold = 140) => {
     await page.evaluate((b) => window.__padSet(b, true), i);
     await wait(hold);
@@ -57,7 +59,7 @@ try {
   await wait(1600);
   assert.equal(await page.evaluate(() => document.body.classList.contains('input-gamepad')), true, 'controller becomes the input device');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#hero-start-btn')).cursor), 'none', 'no cursor over menus');
-  await page.screenshot({ path: `${out}/hero.png` });
+  await shot(`${out}/hero.png`);
   await tap(B.A);
   await page.waitForSelector('#hero-overlay', { state: 'hidden', timeout: 30000 });
   await page.waitForFunction(() => document.pointerLockElement === document.querySelector('canvas'), null, { timeout: 30000 });
@@ -77,7 +79,7 @@ try {
   await axes([0, -0.5, 0.8, 0]);
   await wait(1200);
   const foot = await padState();
-  await page.screenshot({ path: `${out}/walk.png` });
+  await shot(`${out}/walk.png`);
   await axes([0, 0, 0, 0]);
   const seen = await page.evaluate(() => window.__seen);
   console.log('foot', foot, seen);
@@ -105,7 +107,7 @@ try {
     await axes([0, 0, -1, 0]);                      // left: slot 6 of 8, hide the interface
     await wait(250);
     const centre = await page.evaluate(() => document.querySelector('.pad-wheel-centre b')?.textContent);
-    if (shot) await page.screenshot({ path: `${out}/wheel.png` });
+    if (shot) await shot(`${out}/wheel.png`);
     await page.evaluate(() => window.__padSet(4, false));
     await axes([0, 0, 0, 0]);
     await wait(300);
@@ -137,7 +139,7 @@ try {
   await tap(B.MENU);
   await page.waitForSelector('#pause-overlay:not(.hidden)', { timeout: 10000 });
   await tap(B.DOWN);
-  await page.screenshot({ path: `${out}/pause.png` });
+  await shot(`${out}/pause.png`);
   const settingsBtn = await page.evaluate(() => [...document.querySelectorAll('#pause-overlay .menu-item')]
     .filter((b) => !b.disabled && b.offsetParent).findIndex((b) => b.id === 'pause-settings-btn'));
   const current = await page.evaluate(() => [...document.querySelectorAll('#pause-overlay .menu-item')]
@@ -159,14 +161,14 @@ try {
   assert.equal(await preset(), 'A 交互 · Y 跳跃', 'the default preset: A interacts, Y jumps');
   await tap(B.RIGHT);                               // -> A jumps
   assert.equal(await preset(), 'A 跳跃 · X 交互');
-  await page.screenshot({ path: `${out}/settings-controls.png` });
+  await shot(`${out}/settings-controls.png`);
   // Walk down to the flight bindings (ten preference rows) and on to fire.
   for (let i = 0; i < 12; i++) await tap(B.DOWN);
   assert.equal(await page.evaluate(() => document.querySelector('.gfx-row.selected')?.dataset.setting), 'padbind.flight.fire');
   await tap(B.A);                                   // start capture
   assert.equal(await page.evaluate(() => !!document.querySelector('.gfx-row.capturing')), true, 'capture armed');
   await tap(B.LB);                                  // fire -> LB
-  await page.screenshot({ path: `${out}/settings-rebound.png` });
+  await shot(`${out}/settings-rebound.png`);
   assert.equal(await preset(), '自定义', 'a moved button makes the layout custom');
   await tap(B.X);                                   // apply
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')).controls);
@@ -230,7 +232,7 @@ try {
   await axes([0, 0, 0.7, 0]);
   await wait(600);
   const steer = await flight('return { yaw: ctl.angularVelocity.y, stick: ctl.steerInput.x };');
-  await page.screenshot({ path: `${out}/flight.png` });
+  await shot(`${out}/flight.png`);
   await axes([0, 0, 0, 0]);
   await wait(500);
   const settled = await flight('return { yaw: ctl.angularVelocity.y };');
@@ -258,7 +260,7 @@ try {
   await wait(500);
   await axes([0, 0, 0, 0]);
   await wait(600);
-  await page.screenshot({ path: `${out}/starmap.png` });
+  await shot(`${out}/starmap.png`);
   const hints = await page.evaluate(() => document.querySelector('#starmap-overlay').textContent.includes('选择准星下的恒星'));
   assert.equal(hints, true, 'map hints speak controller');
   const map = (src) => page.evaluate(async (code) => {
@@ -283,7 +285,7 @@ try {
   await axes([0, 0, 0, 0]);
   await wait(400);
   const hovered = await map('return { name: map.sysview.padHover?.name || null, body: !!map.sysview.padHover, reticle: map._padReticle?.classList.contains("is-body") };');
-  await page.screenshot({ path: `${out}/system-hover.png` });
+  await shot(`${out}/system-hover.png`);
   await axes([-0.95, -0.1, 0, 0]);
   await wait(160);
   await axes([0, 0, 0, 0]);
@@ -297,7 +299,7 @@ try {
   await page.evaluate(() => window.__padValue(7, 0));
   await wait(400);
   const zoomed = await map('return map.sysview.cameraDistance;');
-  await page.screenshot({ path: `${out}/system.png` });
+  await shot(`${out}/system.png`);
   console.log('system', { hovered, second, chosen, zoomed });
   assert.ok(hovered.body && hovered.reticle, 'the left stick highlights a body and frames it');
   assert.notEqual(second, hovered.name, 'pushing again moves the highlight on');
