@@ -4,10 +4,15 @@
 import { hash3, locate, position } from './lattice.js';
 import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
+import { F as WALL, bitten, flank as worn } from './flank.js';
 import { grain } from './grain.js';
+import { Massif } from './massif.js';
 import { Pile } from './pile.js';
-import { admit, around, clamp, lower, mix, smooth, unit } from './shape.js';
+import { Ranges } from './ranges.js';
+import { Sheets } from './sheets.js';
+import { admit, around, clamp, lower, mix, smooth, unit, upper } from './shape.js';
 import { ACROSS, AGE, ALONG, BEND, EDGE, HALF, KEY, LONG, OWN, PX, PY, PZ, Q, RANK, SEE, U, V, meets, passes } from './strip.js';
+import { Vents } from './vents.js';
 import { TerrainSimplex } from '../terrain-noise.js';
 import { makeRng } from '../rng.js';
 
@@ -111,12 +116,21 @@ export class Lava {
       swell: 1,                                   // long undulation of the plains
       rifts: 1,                                   // how wide the great clefts are where the crust is pulled apart, 0 for none
       melt: 0.3 * activity,                       // share of the globe under seas of melt
+      reach: 1, faded: 0, vented: 0,              // how wide the plains of one age are, how far most have paled, and how dark the country about a live vent is
+      fields: 5, pits: 36,                        // great fields of flows on the globe, and lesser ones
+      massifs: 2, high: 3600,                     // ranges of older rock that no lava has buried, and how high, metres
       craters: 0.04, finest: 300,                 // impacts since the last resurfacing, and the least that air lets through, metres
       ...options,
     };
     this.R = R; this.activity = activity; const rng = makeRng(seed + ':lava:1'), salt = Math.floor(rng() * 0x7fffffff);
     this.nA = new TerrainSimplex(makeRng(seed + ':lava:A')); this.nB = new TerrainSimplex(makeRng(seed + ':lava:B'));
     this.swellHeight = 1100 * Math.sqrt(R / 1e6) * o.swell; this.shields = this.layShields(rng, salt); this.level = this.levelFor(o.melt);
+    this.sheets = new Sheets({ seed: seed + ':lava', R, often: 3.1 / o.reach, dark: 0.5 * Math.exp(-2.2 * o.faded) });
+    this.vents = o.fields + o.pits > 0 ? new Vents({ seed: seed + ':lava', R, great: o.fields, small: o.pits, fire: 0.45 * activity, ashen: 0.45, sea: this.level, heightAt: (x, y, z) => this.countryHeight(x, y, z) }) : null;
+    if (o.massifs > 0) {
+      const own = makeRng(seed + ':lava:massifs'), wide = Math.min(1.1, Math.sqrt(480000 / R)), lead = { x: own() - 0.5, y: own() - 0.5, z: own() - 0.5 };
+      this.massif = new Massif({ ranges: new Ranges({ seed: seed + ':lava', R, chains: o.massifs, small: 3 * o.massifs, high: o.high, most: 0.9, wide, bent: 1.6 }), nA: this.nA, nB: this.nB, R, salt, lead, first: clamp(0.021 * R, 9000, 46000), sizes: 8, strength: 0.07 * Math.min(1, 24000 / (0.021 * R)) });
+    }
     this.scars = o.craters > 0 ?
       createCraters({ seed: seed + ':lava', R, gravity, keen: o.keen ?? 1, density: o.craters, finest: o.finest, basins: 0, mare: 0, swell: 0, hills: 0, heroes: 0, rayed: 0.1 }) : null;
     this.pile = new Pile(this.scars ? this.scars.sum.length : 18, PILE); if (this.scars) this.scars.under = this.pile.top;
@@ -159,6 +173,8 @@ export class Lava {
 
   swellAt(x, y, z) { return this.swellHeight * (0.8 * this.nA.noise(x * 1.6, y * 1.6, z * 1.6) + 0.3 * this.nA.noise(x * 4.3, y * 4.3 + 7, z * 4.3)); }
 
+  countryHeight(x, y, z) { let h = this.swellAt(x, y, z); for (let a = this.shields, w = 0; w < a.length; w += SHIELD) h += a[w + TALL] * flank(Math.hypot(a[w] - x, a[w + 1] - y, a[w + 2] - z) / a[w + WIDE]); return h; }
+
   // Country with ragged borders: `least` and `most` bound the noise it lies between.
   countryAt(x, y, z, see, shift, least, most) {
     let n = this.nA.noise(x * 2.7 + shift, y * 2.7, z * 2.7);
@@ -167,20 +183,11 @@ export class Lava {
     return smooth(least, most, n);
   }
 
-  // Hills and hollows of the plains, which make the shores ragged.
-  hillsAt(x, y, z, see) {
-    let h = 0;
-    for (let f = 11, k = 0.15; k > 0.01; f *= 2.7, k *= 0.52) { const seen = admit(f, see); if (!seen) break; h += k * seen * this.nB.noise(x * f, y * f - 3, z * f); }
-    return h * this.swellHeight;
-  }
-
   // The level that puts a given share of the globe under melt.
   levelFor(share) {
-    if (!(share > 0)) return -1e9; const all = new Float64Array(2400), a = this.shields;
+    if (!(share > 0)) return -1e9; const all = new Float64Array(2400);
     for (let i = 0; i < all.length; i++) {
-      const y = 1 - 2 * (i + 0.5) / all.length, r = Math.sqrt(1 - y * y), t = i * 2.399963, x = Math.cos(t) * r, z = Math.sin(t) * r; let h = this.swellAt(x, y, z);
-      for (let w = 0; w < a.length; w += SHIELD) h += a[w + TALL] * flank(Math.hypot(a[w] - x, a[w + 1] - y, a[w + 2] - z) / a[w + WIDE]);
-      all[i] = h;
+      const y = 1 - 2 * (i + 0.5) / all.length, r = Math.sqrt(1 - y * y), t = i * 2.399963, x = Math.cos(t) * r, z = Math.sin(t) * r; all[i] = this.countryHeight(x, y, z);
     }
     return all.sort()[Math.floor(share * all.length)];
   }
@@ -424,7 +431,7 @@ export class Lava {
       colour ? clamp(0.10 + 0.34 * unit(key, 3) + 0.10 * grain(x * 3.1, y * 3.1, key + 5) + (a[w + HEAT] > 0 || unit(key, 12) > 0.72 ? 0.52 * (1 - smooth(0.05, 0.24, Math.abs(t - lip) + 0.10 * grain(x * 5, y * 5, key + 6))) * clamp(0.45 + 0.9 * grain(x * 2.3, y * 2.3, key + 7)) : 0)) : 0);
   }
 
-  // Lowers the summit into its pits: walls that came down in benches round
+  // Lowers the summit into its pits: cliffs over their own scree round
   // level floors, with cracks in rings outside them.
   collapse(a, w, u, v, dome) {
     const R = this.R, wide = a[w + WIDE], key = a[w + MARK], see = Q[SEE]; let low = 1e9, inside = 0, ring = 0;
@@ -432,9 +439,10 @@ export class Lava {
       const x = u - a[b], y = v - a[b + 1], d = Math.sqrt(x * x + y * y) + 1e-12, r = a[b + 2], q = d / r; if (q > 2.6) continue;
       const turn = around(x / d, y / d), out = (d - r * (1 + 0.09 * grain(turn * 8, 1.5, key + k, 7) + 0.035 * grain(turn * 32, 3.5, key + k, 31))) * wide * R, floor = a[b + 3];
       let wall = 0;
-      if (out > 0) {
-        const step = 420, n = out / step + 0.45 * grain(turn * 16, 5.5, key + k, 15), i = Math.floor(n), c = n - i;
-        wall = Math.max(0, out + step * 0.8 * (smooth(0.5, 0.95, c) - c)) * 0.78;
+      if (out > 0) { // a cliff over its scree, with a bench left standing along a part of it
+        const drop = Math.max(80, a[w + TALL] * flank(Math.hypot(a[b], a[b + 1]) + 0.6 * r) - floor), long = Math.min(drop / 0.62, 1.1 * r * wide * R), loop = 6.2831853 * r * wide * R / long, run = turn * loop, lens = see * long / R;
+        let t = out / long; if (t < 1.6) t -= smooth(0, 0.35, t) * (1 - smooth(1.2, 1.6, t)) * bitten(run, key + 21 + k, lens, loop); if (t < 1) { worn(run, t, key + 21 + k, lens, loop, 1.5); wall = WALL.rise * drop; }
+        const bench = smooth(0.05, 0.45, grain(turn * 8, 5.5, key + k, 7)) * 0.16, at = 0.42 + 0.3 * grain(turn * 4, 3.5, key + k + 4, 3); wall += drop * Math.max(0, (t < 0.5 ? 0.78 * t : 0.39 + 1.22 * (t - 0.5)) - bench * smooth(at, at + 0.06, t) * (1 - smooth(at + 0.12, at + 0.30, t)));
       }
       if (floor + wall < low) low = floor + wall; inside = Math.max(inside, 1 - smooth(-120, 0, out));
       if (q > 1.05) {
@@ -480,7 +488,7 @@ export class Lava {
 
   // Height in metres; `see` is the finest angular frequency wanted.
   sample(x, y, z, see = 1e12, out = null) {
-    const R = this.R, at = locate(x, y, z, this.at), pile = this.pile, top = pile.top, a = this.shields, near = this.near; pile.count = 0; top.fill(0);
+    const R = this.R, o = this.options, at = locate(x, y, z, this.at), pile = this.pile, top = pile.top, a = this.shields, near = this.near; pile.count = 0; top.fill(0);
     const shed = this.shed; shed.near = false; shed.fell = shed.low = shed.heap = 0; shed.age = shed.over = 9;
     this.sealed.fill(9); Q[PX] = x; Q[PY] = y; Q[PZ] = z; Q[SEE] = see;
     for (let l = 0; l < this.beds.length; l++) { const bed = this.beds[l]; if (see <= bed.least) continue; bed.find(at); this.gather(bed.data, bed.from, bed.count, out); }
@@ -490,7 +498,7 @@ export class Lava {
       rough = mix(rough, this.rubble[e], c);
     }
     // the shields, and what fell in at their tops
-    let base = this.swellAt(x, y, z), floor = 0, lake = 0, pu = 0, pv = 0, fume = 0; near.find(at);
+    let base = this.swellAt(x, y, z), about = 0, floor = 0, lake = 0, pu = 0, pv = 0, fume = 0; near.find(at);
     for (let n = 0; n < near.count; n++) {
       const w = near.list[near.from + n] * SHIELD, dx = x - a[w], dy = y - a[w + 1], dz = z - a[w + 2], wide = a[w + WIDE],
         u = (dx * a[w + ALONG] + dy * a[w + ALONG + 1] + dz * a[w + ALONG + 2]) / wide, v = (dx * a[w + ACROSS] + dy * a[w + ACROSS + 1] + dz * a[w + ACROSS + 2]) / wide,
@@ -498,7 +506,7 @@ export class Lava {
       if (d >= 1.3) continue;
       const key = a[w + MARK], t = d * (1 + (0.16 * grain(u * 1.7, v * 1.7, key) + 0.05 * grain(u * 5, v * 5, key + 1)) * smooth(0.25, 0.7, d)),
         dome = a[w + TALL] * flank(t);
-      base += dome;
+      base += dome; if (out && o.vented > 0 && t < 1.3 && a[w + FIRE] > 0) about = Math.max(about, 1 - smooth(0.25, 1.25, t * (1 + 0.5 * grain(u * 2.3, v * 2.3, key + 5) + 0.35 * grain(u * 7, v * 7, key + 6) + 0.2 * grain(u * 23, v * 23, key + 7))));
       if (out && a[w + FIRE] > 0) fume = Math.max(fume,
         a[w + FIRE] * (1 - smooth(0.04, 0.42, t * (1 + 0.8 * grain(u * 3, v * 3, key + 2)))) * clamp(0.55 + 0.6 * grain(u * 9, v * 9, key + 3) + 0.5 * grain(u * 31, v * 31, key + 4)));
       if (d < 0.6) { base += this.collapse(a, w, u, v, dome); cliff = Math.max(cliff, this.sheer); if (this.inside > floor) { floor = this.inside; lake = a[w + FIRE]; pu = u * wide * R; pv = v * wide * R; } }
@@ -506,19 +514,26 @@ export class Lava {
     if (floor > 0) { for (let k = 0; k < top.length; k++) top[k] *= 1 - 0.9 * floor; age = mix(age, lake > 0 ? 0.01 : 0.3, floor); }
     if (floor < 1) top[top.length - 1] += (1 - floor) * this.crusted(x, y, z, see, rough) * mix(1, 0.6, smooth(0.6, 1, age));
     // the youngest plains are the darkest, and there are plains of every age
-    if (out) age = Math.min(age, 1 - 0.85 * this.countryAt(x, y, z, see, 9, 0.02, 0.62), 1 - 0.62 * this.countryAt(x * 1.9, y * 1.9, z * 1.9, see, 17, -0.75, 0.85));
-    base += this.hillsAt(x, y, z, see);
+    this.sheets.find(x, y, z, see); const { young } = this.sheets; if (out) age = clamp(Math.min(age, 1 - 0.95 * young, 1 - 0.9 * o.vented * about) - 0.16 * this.sheets.soot);
+    base += this.swellHeight * this.sheets.hills + this.sheets.high;
+    const vents = this.vents; if (vents) {
+      vents.find(x, y, z, at, see, !!out, base); if (out) { age = mix(age, vents.age, vents.cover); fume = Math.max(fume, vents.ash * (0.75 + 0.35 * vents.cover)); } base = vents.ground + vents.high * (1 - vents.down);
+      if (vents.down > 0) { // what the lava fell back into is level, whatever stood there
+        const d = vents.down; for (let k = 0; k < top.length; k++) top[k] *= 1 - 0.95 * d;
+        const in_ = smooth(0.985, 1, d) * smooth(4, 30, base - this.level); if (in_ > floor) { floor = in_; lake = vents.fire * vents.half; pu = vents.u; pv = vents.v; } if (out) age = mix(age, mix(0.02, 0.30, 1 - vents.half), smooth(0.9, 1, d)); cliff = Math.max(cliff, vents.sheer * (1 - in_));
+      }
+    }
     // the cleft cuts through all of it, and new lava covers its floor
     let sunk = 0, stream = -1e9, bared = 0; const cleft = floor < 0.5 && this.riftWide > 0 && this.cloven(at) ? this.cleftAt(x, y, z, see, smooth(20, 420, base - this.level)) : null;   // (it opens into the seas)
     if (cleft && cleft.into > -2.4 * cleft.wide) {
       const { into, wide, fire } = cleft, swell = 0.10 * smooth(-2.4 * wide, 0, into), deep = lower(cleft.deep, Math.max(0, base - this.level - 14), 60), run = 1.15 * deep; base += swell * deep;   // (its floor lies above the seas)
-      if (into > 0) {
-        const fall = this.wallAt(into, run, deep, x, y, z, see); base -= 1.1 * deep * fall; sunk = smooth(0.82, 1.02, into / run); bared = smooth(0, 0.05, into / run) * (1 - sunk);
-        for (let k = 0; k < top.length; k++) top[k] *= 1 - 0.94 * smooth(0, 0.12, into / run);
+      const real = smooth(5, 60, deep); if (into > 0 && real > 0) { // (near the seas it runs out to nothing, and its floor with it)
+        const fall = this.wallAt(into, run, deep, x, y, z, see); base -= 1.1 * deep * fall; sunk = real * smooth(0.82, 1.02, into / run); bared = real * smooth(0, 0.05, into / run) * (1 - sunk);
+        for (let k = 0; k < top.length; k++) top[k] *= 1 - 0.94 * real * smooth(0, 0.12, into / run);
         if (sunk > 0) {
           top[top.length - 1] += sunk * (this.crusted(x, y, z, see, 0.25) + 5 * this.nA.noise(x * R / 700, y * R / 700, z * R / 700 + 2) * admit(R / 700, see));
           const half = (wide - run) * mix(0.10, 1.25, smooth(0.45, 1, fire + 0.30 * this.nB.noise(x * R / (4 * this.riftWide), y * R / (4 * this.riftWide), z * R / (4 * this.riftWide) + 1) + 0.05 * this.nA.noise(x * R / 900, y * R / 900, z * R / 900) * admit(R / 900, see) + 0.025 * this.nB.noise(x * R / 240, y * R / 240, z * R / 240) * admit(R / 240, see))); stream = fire > 0.08 && half > 20 ? half - Math.abs(cleft.off) : -1e9;
-          if (stream > into - run) stream = into - run;   // (it laps against the scree)
+          stream = Math.min(stream, into - run) - 2 * wide * (1 - real);   // (it laps against the scree)
         }
       }
     }
@@ -526,6 +541,7 @@ export class Lava {
     if (this.scars) {
       h += this.scars.sample(x, y, z, see, this.mark, 0.9 + 0.09 * this.regionAt(x, y, z)); fresh = this.mark.fresh;
     } else for (let k = 0; k < top.length; k++) h += top[k];
+    let crag = 0; if (this.massif && sunk < 0.5) { const r = this.massif.sample(x, y, z, at, see) + base - 9000 * sunk; if (r > h - 30) { crag = smooth(-4, 25, r - h); h = upper(h, r, 30); } }
     let sea = 0, bright = 0, lit = 0, aged = 0;
     if (stream > -60) {
       const bank = base - 4; sea = smooth(-14, 12, stream); lit = smooth(2, 14, stream);
@@ -538,8 +554,9 @@ export class Lava {
     if (out) {
       if (floor > 0) { if (lake > 0 && floor > 0.02) glow = mix(glow, lake * seams(pu / R, pv / R, 5, R / 700, R / 5, see), floor); else glow *= 1 - floor; rough = mix(rough, 0, floor); }
       const wall = Math.max(sunk, bared); glow *= 1 - wall; stain *= 1 - wall; age = mix(mix(age, 0.36 + 0.2 * this.nB.noise(x * R / 5000, y * R / 5000, z * R / 5000), bared), 0.05, sunk); rough = mix(rough, mix(1, 0.3, sunk), wall);
+      if (crag > 0) { glow *= 1 - crag; stain *= 1 - crag; age = mix(age, 0.80, crag); rough = mix(rough, 0.55, crag); cliff = Math.max(cliff, crag * this.massif.bare); fume *= 1 - 0.7 * crag * this.massif.bare; }
       // what the vents breathed out settles on cold ground, and old plains rust in places
-      if (fume > 0) fume *= 0.35 + 0.65 * this.countryAt(x * 3, y * 3, z * 3, see, 6, -0.25, 0.45); if (age > 0.4) fume = Math.max(fume, 0.22 * smooth(0.4, 0.8, age) * this.countryAt(x, y, z, see, 3, 0.10, 0.85));
+      if (fume > 0) fume *= 0.35 + 0.65 * this.countryAt(x * 3, y * 3, z * 3, see, 6, -0.25, 0.45); if (age > 0.4) fume = Math.max(fume, 0.22 * smooth(0.4, 0.8, age) * this.sheets.rust);
       if (cleft && cleft.into > -2.4 * cleft.wide) { const reek = this.nB.noise(x * R / 3100, y * R / 3100, z * R / 3100 + 6) + 0.5 * this.nA.noise(x * R / 640, y * R / 640, z * R / 640) * admit(R / 640, see); fume = Math.max(fume, cleft.fire * smooth(-1.6 * cleft.wide, 0, cleft.into) * (1 - sunk) * clamp(0.22 + 0.55 * reek, 0, 0.85), bared * clamp(0.16 + 0.4 * reek, 0, 0.42)); }
       out.near = shed.near ? 1 : 0; out.fell = shed.over < shed.age ? 0 : shed.fell * (1 - sea) * (1 - floor) * (1 - wall); out.low = shed.low; out.heap = shed.heap;
       out.glow = clamp(mix(glow * (1 - fresh) * (1 - sea), bright, lit)); out.age = clamp(mix(mix(age, 1, fresh), aged, sea)); out.rough = mix(rough, 0.2, sea); out.wall = Math.max(cliff, bared) * (1 - sea); out.sulfur = Math.max(clamp(fume * (1 - 0.6 * floor)) * mix(0.35, 1, age), stain) * (1 - sea);
