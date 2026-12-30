@@ -7,7 +7,7 @@ import { ClampToEdgeWrapping, LinearFilter, LinearMipmapLinearFilter, Vector3, V
 import { FACES, LAYERS, PAGE, SLOT } from '../../landform/bare-page.js';
 import { locate, position } from '../../landform/lattice.js';
 import { RING } from './bare-lookup-wgsl.js';
-import { groundView } from './ground-pages.js';
+import { groundView, lendGroundSpace } from './ground-pages.js';
 
 const HALF_PI = Math.PI / 2, FINEST = 1.4;                             // metres to a texel, at most
 const KEEN = 0.55, LEAST = -2.6, LEAD = 2.5;                 // levels finer than a texel to a pixel, where there is room for it, and how soft it may get; seconds ahead that pages are made
@@ -20,8 +20,9 @@ class BareAtlas {
     this.device = device; this.across = across; this.capacity = across * across; const size = across * SLOT, usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
     const map = (texture) => ({ isCloudVolume: true, texture, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, wrapR: ClampToEdgeWrapping, anisotropy: 4 });
     this.slope = map(device.createTexture({ label: 'bare slopes', size: [size, size], format: 'rg16float', usage }));
-    this.tone = map(device.createTexture({ label: 'bare tones', size: [size, size, LAYERS], format: 'rgba8unorm', usage }));
+    this.tone = map(device.createTexture({ label: 'bare tones', size: [size, size, LAYERS], format: 'rgba8unorm', usage: usage | GPUTextureUsage.COPY_SRC }));
     this.slots = Array.from({ length: this.capacity }, () => ({ owner: null, key: -1, used: -1 }));
+    lendGroundSpace(device, this, SLOT, LAYERS);
   }
 
   // The slot unseen for longest, or -1 when every page is wanted.
@@ -29,7 +30,7 @@ class BareAtlas {
     let best = -1, oldest = Infinity;
     for (let i = 0; i < this.capacity; i++) { const s = this.slots[i]; if (s.used < oldest && (!s.owner || s.used < s.owner.selected)) { oldest = s.used; best = i; if (oldest < 0) break; } }
     if (best < 0) return -1;
-    const s = this.slots[best]; s.owner?.forget(s.key); s.owner = owner; s.key = key; s.used = now; return best;
+    const s = this.slots[best]; s.owner?.forget(s.key); s.spare = null; s.owner = owner; s.key = key; s.used = now; return best;
   }
 
   // How many are left for one world beside what the others show.

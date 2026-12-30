@@ -38,7 +38,7 @@ class GroundAtlas {
     this.device = device; this.across = Math.floor(size / SLOT); this.size = size;
     this.capacity = Math.min(4095, this.across * this.across);
     this.texture = device.createTexture({ label: 'ground pages', size: [size, size, 3], format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
     this.map = { isCloudVolume: true, texture: this.texture, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter,
       wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, wrapR: ClampToEdgeWrapping, anisotropy: 6 };
     this.slots = Array.from({ length: this.capacity }, () => ({ owner: null, key: -1, used: -1 }));
@@ -77,6 +77,19 @@ class GroundAtlas {
   }
 }
 
+// A turn can cycle through more pages than the atlas holds. Keep a second
+// copy of returning pages in otherwise empty slots of the bare worlds'
+// colour atlas. Bare pages have first claim and invalidate the copy on use.
+// No other world is kept alive by the shelf, or charged for another texture.
+const spareSpace = new WeakMap();
+export function lendGroundSpace(device, atlas, size, layers) {
+  if (size === SLOT && layers === 3) spareSpace.set(device, atlas);
+}
+
+function tile(texture, across, slot) {
+  return { texture, origin: [slot % across * SLOT, Math.floor(slot / across) * SLOT] };
+}
+
 const atlases = new WeakMap();
 export function groundAtlas(device, size = groundView.atlasSize ?? 4096) {
   let atlas = atlases.get(device);
@@ -90,7 +103,7 @@ export class GroundPages {
     // the coarsest level is one page to a face, the finest just under two metres to a texel
     this.levels = 1 + Math.ceil(Math.log2(HALF_PI * this.R / (PAGE * 2)));
     this.entries = new Map(); this.wanted = []; this.params = new Vector4(0, 0, 0, 0); this.born = performance.now();
-    this.made = 0; this.frame = 0; this.sharpness = 1; this.selected = 0; this.missing = [];
+    this.copyId = Symbol(); this.made = 0; this.frame = 0; this.sharpness = 1; this.selected = 0; this.missing = [];
     this.table = new Uint32Array(6 * RING * this.levels * RING * 2); this.dirty = new Set();
   }
 
@@ -163,28 +176,61 @@ export class GroundPages {
         if (e) { atlas.slots[e.slot].used = stamp; if (this.table[cell] !== e.tag) { this.table[cell] = e.tag; this.table[cell + 1] = e.born; this.dirty.add(p.level); } } else this.missing.push(p);
       }
     }
-    if (this.missing.length) this.make(this.missing.splice(0, Math.min(budget, BATCH, groundView.frameLimit ?? Infinity)), stamp);
+    if (this.missing.length) this.make(this.missing.splice(0, Math.min(budget, BATCH, groundView.frameLimit ?? Infinity)), stamp, focused && !lod.startupPriority);
     if (focused) groundView.missing = this.missing.length;
     this.upload();
   }
 
-  make(pages, stamp) {
-    const { atlas, device } = this, jobs = [];
+  // A wider page gathers tributaries from more cells. Save those first,
+  // across the whole turn. A page not asked for in several atlas loads
+  // gives up its place even to a cheaper one.
+  reserve(shelf, p, start) {
+    let save = -1, finest = p.level;
+    for (let i = 0; i < shelf.capacity; i++) {
+      const s = shelf.slots[i]; if (s.owner) continue;
+      const copy = s.spare;
+      const own = copy?.id === this.copyId;
+      if (own && copy.key === p.key) { copy.used = this.made; return { read: i }; }
+      if (own && copy.used >= start) continue;
+      const priority = own && this.made - copy.used <= 3 * this.atlas.capacity ? copy.level : Infinity;
+      if (priority > finest) { save = i; finest = priority; }
+    }
+    if (save < 0) return null;
+    shelf.slots[save].spare = { id: this.copyId, key: p.key, level: p.level, used: this.made };
+    return { write: save };
+  }
+
+  make(pages, stamp, recycle = true) {
+    const { atlas, device } = this, jobs = [], copies = [], start = this.made;
+    const shelf = recycle && start >= atlas.capacity ? spareSpace.get(device) : null;
+    const encoder = device.createCommandEncoder({ label: 'ground pages' });
     atlas.ints.fill(0);
     for (const p of pages) {
       const slot = atlas.claim(this, p.key, stamp); if (slot < 0) break;
       const born = Math.max(1, Math.round(stamp - this.born)) >>> 0, tag = (1 | slot << 1 | (p.x >> 5) << 13 | (p.y >> 5) << 22) >>> 0;
-      jobs.push(this.lay(p, slot, jobs.length)); this.entries.set(p.key, { ...p, slot, born, tag });
+      // A restored page takes exactly the same slot, budget and fade as
+      // a fresh one. Finish all reads before saving this batch's misses.
+      const copy = shelf && this.reserve(shelf, p, start);
+      if (copy?.read !== undefined) {
+        encoder.copyTextureToTexture(tile(shelf.tone.texture, shelf.across, copy.read), tile(atlas.texture, atlas.across, slot), [SLOT, SLOT, 3]);
+      } else {
+        jobs.push(this.lay(p, slot, jobs.length));
+        if (copy) copies.push([slot, copy.write]);
+      }
+      this.entries.set(p.key, { ...p, slot, born, tag });
       const cell = this.cellOf(p); this.table[cell] = tag; this.table[cell + 1] = born; this.dirty.add(p.level); this.made++;
     }
-    if (!jobs.length) return;
-    device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
-    const encoder = device.createCommandEncoder({ label: 'ground pages' }), pass = encoder.beginComputePass({ label: 'ground pages' });
-    jobs.forEach((job, i) => {
-      pass.setBindGroup(0, this.group, [i * PAGE_BYTES]);
-      for (const name of PASSES) if (job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }
-    });
-    pass.end(); device.queue.submit([encoder.finish()]);
+    if (jobs.length) {
+      device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
+      const pass = encoder.beginComputePass({ label: 'ground pages' });
+      jobs.forEach((job, i) => {
+        pass.setBindGroup(0, this.group, [i * PAGE_BYTES]);
+        for (const name of PASSES) if (job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }
+      });
+      pass.end();
+      for (const [slot, i] of copies) encoder.copyTextureToTexture(tile(atlas.texture, atlas.across, slot), tile(shelf.tone.texture, shelf.across, i), [SLOT, SLOT, 3]);
+    }
+    device.queue.submit([encoder.finish()]);
   }
 
   // Pages that are not to be shown but read, `n` of them to a side of a face, which
