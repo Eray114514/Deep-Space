@@ -166,7 +166,6 @@ async function run() {
   await page.keyboard.down('Shift');
   await page.keyboard.down('w');
   await wait(()=>NMS.state==='shipwalk');
-  await page.evaluate(()=>{ window.steady=false; });
   await page.keyboard.up('Shift');
   await photo('ramp');
   if (powered) {
@@ -179,6 +178,7 @@ async function run() {
   // Use the player's interaction cue. Collision leaves a frame-dependent
   // fraction of a stride between the walker and the back of the seat.
   await wait(()=>NMS._internals.shipView.interactPrompt(true).includes('坐入驾驶座'));
+  await page.evaluate(()=>{ window.steady=false; });
   await page.keyboard.up('w');
   await page.keyboard.press('f');
   await wait(()=>NMS.state==='landed');
