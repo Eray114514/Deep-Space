@@ -889,7 +889,7 @@ export default {
     'prompt.boardWalk': '沿坡道走入飞船 · [F] 关闭尾舱门',
     'prompt.berthed': '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身',
     'prompt.seatHigh': '[F] 起身前往尾舱跳伞 · [SPACE / W] 恢复飞行 · [V] 切换视角',
-    'prompt.seatLow': '[F] 起身去尾舱跳下 · [SPACE / W] 起飞 · [V] 切换视角',
+    'prompt.seatLow': '[F] 起身去尾舱跳下 · [SPACE / W] 飞离 · [V] 切换视角',
     'prompt.seatLanded': '[SPACE / W] 点火起飞 · [F] 离开驾驶座 · [V] 切换视角',
 
     'landing.below': '下方落点',
@@ -1065,6 +1065,7 @@ export default {
     'pilot.stopping': '自动驾驶 · 正在减速悬停',
     'hint.cabin': '<b>WASD</b> 舱内移动 · <b>滚轮</b> 放大细看 · <b>中键</b> 复位 · <b>F</b> 坐入驾驶座 / 开关尾舱门',
     'hint.takeoffView': '引擎点火升空中… <b>V</b> 切换视角',
+    'hint.leaveHoverView': '正在脱离悬停… <b>V</b> 切换视角',
     'hint.launched': '<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看',
     'hint.needClearance': '高速航行需要至少 12 km 净空',
 

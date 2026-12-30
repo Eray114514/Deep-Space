@@ -889,7 +889,7 @@ export default {
     'prompt.boardWalk': 'Walk up the ramp · [F] Close ramp',
     'prompt.berthed': '[Space / W] Open doors and depart  ·  [V] Change view  ·  [F] Stand up',
     'prompt.seatHigh': '[F] Get up and skydive from the rear · [SPACE / W] Resume flight · [V] Change view',
-    'prompt.seatLow': '[F] Get up and jump off the ramp · [SPACE / W] Take off · [V] Change view',
+    'prompt.seatLow': '[F] Get up and jump off the ramp · [SPACE / W] Fly off · [V] Change view',
     'prompt.seatLanded': '[SPACE / W] Take off · [F] Leave the seat · [V] Change view',
 
     'landing.below': 'Below you',
@@ -1065,6 +1065,7 @@ export default {
     'pilot.stopping': 'Autopilot · Slowing to a hover',
     'hint.cabin': '<b>WASD</b> Move in the cabin · <b>WHEEL</b> Zoom in · <b>MMB</b> Reset · <b>F</b> Take the pilot seat / Rear ramp',
     'hint.takeoffView': 'Engines lit, lifting off… <b>V</b> Change view',
+    'hint.leaveHoverView': 'Flying out of the hover… <b>V</b> Change view',
     'hint.launched': '<b>W / S</b> Thrust and reverse · Release to coast · <b>R/C</b> Up/Down · <b>A/D</b> Strafe · <b>X</b> Stop · <b>Z</b> Look back',
     'hint.needClearance': 'Cruise needs at least 12 km of clear space',
 

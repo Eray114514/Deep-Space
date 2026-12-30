@@ -4256,7 +4256,7 @@ function setState(s, keepView = false) {
     walk: () => t('hint.walk'),
     shipwalk: () => t('hint.cabin') + jumpHint(),
     boarding: boardingWords,
-    takeoff: () => t('hint.takeoffView'),
+    takeoff: () => t(hover ? 'hint.leaveHoverView' : 'hint.takeoffView'),
     warp: warpWords,
   };
   if (!tutorialHintsEnabled()) delete hints.walk, delete hints.shipwalk;

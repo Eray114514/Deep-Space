@@ -711,8 +711,10 @@ export class FlightAudio {
     if (this.lastState !== null && state !== this.lastState) {
       if (state === 'landing') this.cue('landing');
       else if (state === 'walk' && this.lastState === 'landing') this.cue('touchdown');
-      else if (state === 'takeoff') this.cue('takeoff');
+      // (she lights nothing to fly off when the jets hold her already)
+      else if (state === 'takeoff' && !this.carried) this.cue('takeoff');
     }
+    this.carried = !!jets;
     if (atmosphere > 0.18 && this.lastAtmosphere <= 0.18 && speed > 180) this.cue('atmosphere');
     if (boostK && !this.wasBoosting) this.cue('boost', { atmosphere });
     // Pulse and warp transients are cued explicitly by the transit timeline
