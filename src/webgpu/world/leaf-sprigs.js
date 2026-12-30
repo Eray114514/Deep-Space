@@ -330,7 +330,8 @@ export class LeafSprigs {
         for (const leaves of draws) {
           const record = records.get(leaves), draw = leaves.userData;
           draw.shown = Boolean(record && shows(draw));
-          if (!draw.shown && !(record && asks(draw))) continue;
+          // A pipeline request needs the geometry layout, not an instance list.
+          if (!draw.shown) continue;
           if (!record.matrix) {
             record.words.set([leaves.geometry.index.count]);
             device.queue.writeBuffer(record.args, 0, record.words);

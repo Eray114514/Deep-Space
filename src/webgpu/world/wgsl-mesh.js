@@ -1836,6 +1836,8 @@ export class WgslWorldRenderer {
           shadow.incomplete = true;
           continue;
         }
+        // A sprig with no blades here only asked for its shadow pipeline.
+        if (mesh.userData.leavesOf && !mesh.userData.shown) continue;
         entry = this.drawState(mesh, state, desc, group);
         if (reusable && !shadow.terrainOnly) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
       }
@@ -2186,6 +2188,9 @@ export class WgslWorldRenderer {
         : grid && desc.distantLand ? this.distantPipeline(own, mesh, camera, desc, colorTexture.height) : own;
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
+      // The zero-count entries in the warm-up list only need the pipeline.
+      // Their first visible draw will have its own placement and history.
+      if (plants && mesh.userData.leavesOf && !mesh.userData.shown) continue;
       const objectGroup = streamMask
         ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask,
           (plants || mesh.userData.shadeOf) && this.vegetation.meshes.get(mesh.userData.shadeOf ?? mesh)?.prior)
