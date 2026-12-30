@@ -18,6 +18,7 @@ export const ICE_WGSL = SNOW_WGSL + ICE_CRACKS_WGSL + /* wgsl */`
 struct IceIn {
   ground: BareGround, offset: vec3f, px: vec3f, py: vec3f, up: vec3f, sun: vec3f,
   away: f32, texel: f32, steep: f32, drift: f32, high: f32,       // (how high it lies, in metres)
+  tilt: vec3f,                                                    // (which way it rises, and steep is how much)
   base: vec3f, rock: vec3f, first: vec3f, second: vec3f,          // the four colours of the world
   at: vec2f, tile: vec2f, chartX: vec3f, chartY: vec3f,           // the chart of the sand and the snow
 }
@@ -71,6 +72,33 @@ fn iceBlock(s: Spot, key: i32) -> vec4f {
   return vec4f(fract(id.z * 7.31) - 0.5, fract(id.w * 5.17) - 0.5, id.z, next_ - best);
 }
 
+// One set of beds, each so thick: what lies here of two things, out of what it holds at the corners of a stretch of ground and in the bed above
+// and below. None is the same all along, so it swells, pinches out and comes again.
+fn iceBeds(c: SandCell, h: f32, thick: f32, salt: u32) -> vec2f {
+  let at = h / thick; let i = floor(at); let w = c.f * c.f * (3.0 - 2.0 * c.f); var v = array<vec2f, 2>(vec2f(0.0), vec2f(0.0));
+  for (var n = 0; n < 2; n++) { let key = salt + 7919u * u32(i32(i) + n + 65536); let one = vec2i(c.wrap); v[n] = mix(mix(sandChance(c.id, key).xz, sandChance((c.id + vec2i(1, 0)) & one, key).xz, w.x), mix(sandChance((c.id + vec2i(0, 1)) & one, key).xz, sandChance((c.id + vec2i(1, 1)) & one, key).xz, w.x), w.y); }
+  return mix(v[0], v[1], smoothstep(0.32, 0.68, at - i)) - 0.5;
+}
+// What a wall of it shows. x: how white it is, 0 to 1; y: how much dirt; z: how rime and small breaks have mottled it. h: how high up;
+// span: metres of height to a pixel; side: which way it rises
+fn iceYears(at: vec2f, tile: vec2f, h: f32, span: f32, side: vec2f, salt: u32) -> vec3f {
+  // (laid out over the ground a wall is drawn out into fur: up a wall these go on by its height as well, along whichever axis it rises most)
+  var rime = 0.0; let turned = smoothstep(0.36, 0.64, side.x * side.x / max(dot(side, side), 1e-6));
+  for (var j = 0; j < 2; j++) {
+    let much = select(1.0 - turned, turned, j == 0); if (much < 0.01) { continue; } let on = at + 0.55 * h * select(vec2f(0.0, sign(side.y)), vec2f(sign(side.x), 0.0), j == 0); var v = 0.0;
+    for (var i = 0; i < 4; i++) { let size = array<f32, 4>(1.0733, 0.3795, 0.1664, 0.0557)[i]; let show = 1.0 - smoothstep(0.25, 0.8, 1.4 * span / size); if (show <= 0.0) { break; } let c = sandCell(on + 0.10 * v, tile, array<vec2i, 4>(vec2i(2, 1), vec2i(-1, 3), vec2i(3, -2), vec2i(2, 5))[i], u32(i)); v += show * array<f32, 4>(1.0, 0.75, 0.55, 0.40)[i] * (iceMurk(c.id, c.f, c.wrap, salt + 9u + u32(i)) - 0.5); }
+    rime += much * v;
+  }
+  let m = array<vec2i, 5>(vec2i(0, 1), vec2i(1, 1), vec2i(1, 2), vec2i(3, 1), vec2i(4, 3)); let far_ = array<u32, 5>(3u, 2u, 2u, 1u, 0u); let thick = array<f32, 5>(3.10, 1.13, 0.37, 0.124, 0.041);
+  var air = 0.0; var fold = 0.05 * rime; var laid = vec3f(0.0);
+  for (var i = 0; i < 5; i++) {
+    let show = 1.0 - smoothstep(0.20, 0.75, span / thick[i]); if (show <= 0.0) { break; } let g = i32(1u << far_[i]); let c = sandCell(at, tile, m[i], 0u); let cell = SandCell(c.id >> vec2u(far_[i]), (vec2f(c.id & vec2i(g - 1)) + c.f) / f32(g), c.wrap >> far_[i]);
+    let b = iceBeds(cell, h + fold, thick[i], salt + u32(i)); fold += 0.30 * thick[i] * b.y; air += show * array<f32, 5>(0.30, 0.34, 0.42, 0.50, 0.40)[i] * b.x; if (i > 0 && i < 4) { laid[i - 1] = b.y * show; }
+  }
+  // (thin seams, where the thicker bed they lie in is a dusty one, and only as far as that goes; and rime hides much of all this)
+  let plain = smoothstep(0.30, -0.22, rime); let dusty = smoothstep(-0.06, 0.24, laid.x + 0.30 * laid.y); let seam = smoothstep(0.05, 0.24, laid.z + 0.30 * laid.y); return vec3f(saturate(0.5 + air * mix(0.35, 1.25, plain)), dusty * seam * mix(0.25, 1.0, plain), rime);
+}
+
 const ICE_WIND = vec2i(5, 3);   // the way the wind blows, and the ways the ice has parted
 fn iceGround(q: IceIn) -> IceOut {
   var out: IceOut; let g = q.ground; let tone = g.tone; let texel = q.texel; let key = g.face * 64; let here = 1000u + 64u * u32(g.face); let a = length(q.px); let b = length(q.py); let long = max(max(a, b), 1e-4); let foot = pow(max(min(a, b), 1e-4), 0.35) * pow(long, 0.65);
@@ -105,15 +133,12 @@ fn iceGround(q: IceIn) -> IceOut {
     var hard = vec2f(0.0);
     // layers it was laid down in, white with air and clear by turns, tilted and squeezed since
     let bend = iceGrain(spot(g, vec2i(5), vec2f(0.0)), here + 30u); let bend2 = iceGrain(spot(g, vec2i(2), vec2f(0.0)), here + 31u); let warp = vec2f(bend.x - 0.5, bend2.x - 0.5);
-    let bandA = iceMist(iceSpot(g, vec2i(2, -7), vec2i(4, 9), vec2f(60.0 * warp.x + 12.0 * warp.y, 0.0)), here + 32u); let bandB = iceMist(iceSpot(g, vec2i(2, -7), vec2i(2, 8), vec2f(60.0 * warp.x + 12.0 * warp.y, 0.0)), here + 33u);
+    let wall = smoothstep(0.55, 1.05, q.steep + 0.5 * (bend2.x - 0.5) + 0.35 * (swell - 0.5)); let sheerly = wall > 0.99; var bandA = 0.5; var bandB = 0.5;   // (a wall shows other things: iceYears)
+    if (!sheerly) { bandA = iceMist(iceSpot(g, vec2i(2, -7), vec2i(4, 9), vec2f(60.0 * warp.x + 12.0 * warp.y, 0.0)), here + 32u); bandB = iceMist(iceSpot(g, vec2i(2, -7), vec2i(2, 8), vec2f(60.0 * warp.x + 12.0 * warp.y, 0.0)), here + 33u); }
     var white = 0.34 + 0.55 * (bandA - 0.5) * iceShows(2.2 * texel, foot) + 0.40 * (bandB - 0.5) * iceShows(0.55 * texel, foot) - 0.35 * (blue - 0.4);
-    // where it breaks off, the years lie one on another: pale, blue, and now and then a grey one with ash in it
-    let wall = smoothstep(0.55, 1.0, q.steep); var ash = 0.0;
-    if (wall > 0.01) {
-      let h = q.high + 9.0 * warp.x + 1.6 * warp.y; let spans = foot * q.steep; var years = 0.0;
-      for (var i = 0; i < 4; i++) { let metres = array<f32, 4>(47.0, 13.0, 3.7, 0.9)[i]; let show = 1.0 - smoothstep(0.15, 0.6, spans / metres); if (show <= 0.0) { break; } let v = iceBand(h, metres, 90 + i) - 0.5; years += v * array<f32, 4>(0.75, 0.75, 0.6, 0.4)[i] * show; if (i > 0) { ash = max(ash, smoothstep(0.36, 0.48, v) * show * array<f32, 4>(0.0, 0.55, 0.65, 0.5)[i]); } }
-      white = mix(white, 0.42 + years, wall); ash *= wall;
-    }
+    // where it breaks off, the years lie one on another: bubbly and white, clear and blue, and a few with the dust of a summer in them
+    var beds = vec3f(0.5, 0.0, 0.0);
+    if (wall > 0.01) { beds = iceYears(q.at, q.tile, q.high + 2.4 * warp.x + 0.8 * warp.y, foot * q.steep, vec2f(dot(q.tilt, q.chartX), dot(q.tilt, q.chartY)), here + 34u); white = mix(white, 0.30, wall); }
     let spanX = vec2f(dot(q.px, g.du), dot(q.px, g.dv)); let spanY = vec2f(dot(q.py, g.du), dot(q.py, g.dv));   // (a crack is as fine as a pixel is across it, however long that lies along it)
     // refracted, one looks more steeply down than one stands
     let bent = eye.xy / 1.31; let down = bent / sqrt(max(1.0 - dot(bent, bent), 0.05)); var gape = 0.0; var walls = vec3f(0.0); var lip = 0.0;
@@ -147,9 +172,9 @@ fn iceGround(q: IceIn) -> IceOut {
     white += 0.22 * lip;
     // how clear it is, layer under layer: clouds of air hang in it at half a pace and at two, and slide under what is above them
     var cloud = 0.0; let into = IceSee(down / texel, foot, texel, here + 40u);
-    cloud += 0.42 * iceHaze(g, vec2i(2, 1), 5, into, cloud); cloud += 0.42 * iceHaze(g, vec2i(3, -2), 4, into, cloud); cloud += 0.36 * iceHaze(g, vec2i(1, 4), 2, into, cloud);
-    let wisp = iceHaze(g, vec2i(-3, 4), 1, into, cloud); cloud += 0.26 * wisp; let shred = iceHaze(g, vec2i(5, 2), -1, into, cloud); cloud += 0.24 * shred; cloud += 0.24 * iceHaze(g, vec2i(2, -3), -4, into, cloud);
-    let pure = saturate(0.11 + 0.36 * blue - 0.62 * (white - 0.20) + 0.62 * cloud + 0.09 * (1.0 - iceShows(8.0 * texel, foot)));   // (from afar the clear and the clouded run together, and that is bluer than the middle of the two)
+    if (!sheerly) { cloud += 0.42 * iceHaze(g, vec2i(2, 1), 5, into, cloud); cloud += 0.42 * iceHaze(g, vec2i(3, -2), 4, into, cloud); cloud += 0.36 * iceHaze(g, vec2i(1, 4), 2, into, cloud); }
+    let wisp = iceHaze(g, vec2i(-3, 4), 1, into, cloud); cloud += 0.26 * wisp; let shred = iceHaze(g, vec2i(5, 2), -1, into, cloud); cloud += 0.24 * shred; if (!sheerly) { cloud += 0.24 * iceHaze(g, vec2i(2, -3), -4, into, cloud); }
+    let pure = saturate(0.11 + 0.36 * blue - 0.62 * (white - 0.20) + 0.62 * cloud * (1.0 - wall) + wall * (0.55 - 0.76 * beds.x - 0.30 * beds.z) + 0.09 * (1.0 - iceShows(8.0 * texel, foot)));   // (from afar the clear and the clouded run together, and that is bluer than the middle of the two)
     clear = mix(mix(milk, thickBlue, smoothstep(0.02, 0.70, pure)), abyss, smoothstep(0.56, 0.95, pure) * 0.80);
     // gas in it (ice-cracks-wgsl.js), where one can look some way in
     let near = 1.0 - smoothstep(0.020, 0.060, foot); let rich = 1.45 * near * smoothstep(0.33, 0.50, bend2.x) * smoothstep(0.04, 0.22, pure);
@@ -157,7 +182,7 @@ fn iceGround(q: IceIn) -> IceOut {
       let look = vec2f(dot(ray, q.chartX), dot(ray, q.chartY)) / 1.31; let gas = iceGas(q.at, q.tile, look / sqrt(max(1.0 - dot(look, look), 0.05)), vec2f(wisp, shred), rich, foot, 860u);
       clear = mix(clear, milk, 0.30 * gas.haze); clear = mix(clear, mix(vec3f(0.97, 1.0, 1.0), thickBlue * vec3f(1.15, 1.45, 1.55), 1.0 - exp(-gas.low / 0.07)), gas.seen);
     }
-    clear = mix(clear, vec3f(0.74, 0.84, 0.88) * mix(vec3f(1.0), vec3f(0.42, 0.82, 0.95), saturate(0.75 * sheets.low)), sheets.veil); clear = mix(clear, vec3f(0.84, 0.90, 0.93), sheets.line * 0.85); clear = mix(clear, q.first, max(stain * 0.75, 0.6 * ash));
+    clear = mix(clear, vec3f(0.74, 0.84, 0.88) * mix(vec3f(1.0), vec3f(0.42, 0.82, 0.95), saturate(0.75 * sheets.low)), sheets.veil); clear = mix(clear, vec3f(0.84, 0.90, 0.93), sheets.line * 0.85); clear = mix(clear, q.first, stain * 0.75); clear = mix(clear, mix(q.first, vec3f(0.15, 0.145, 0.14), 0.55), 0.62 * wall * beds.y);
     clear = mix(clear, walls, gape); sky = mix(1.0, 0.75, gape * bare); rough = mix(mix(0.10, 0.32, 1.0 - pure), 0.9, gape); glow = clear * (0.30 * (1.0 - gape) * bare);
     slope = mix(slope, slope - hard, bare); lit = mix(1.0, 0.35, gape * bare);
   }
