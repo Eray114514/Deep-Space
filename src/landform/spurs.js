@@ -4,7 +4,7 @@
 // crest itself, which makes its peaks and passes. Works on any smooth ground whose slope is known,
 // point by point.
 import { cellIndex, hash3, place } from './lattice.js';
-import { admit, clamp, mix, smooth } from './shape.js';
+import { admit, clamp, mix, smooth, unit } from './shape.js';
 
 const TAU = Math.PI * 2, _c = {};
 const ease = (t) => t >= 1 ? 1 : 1 - (1 - t) * (1 - t), round = (t, q) => t >= q ? t - q * 0.5 : t * t / (2 * q);
@@ -16,7 +16,7 @@ const turn = (t) => { t = 2 * (t - Math.round(t)); t = 4 * t * (1 - Math.abs(t))
 class Combs {
   constructor(R, length, salt) {
     this.length = length; this.f = R / length; this.cells = Math.max(4, Math.round(Math.PI / 2 * R / (length * 0.74))); this.salt = salt; this.share = (this.cells / (Math.PI / 2)) ** 2;
-    this.face = -1; this.i = this.j = 0; this.at = new Float64Array(64); this.c = this.s = 0;
+    this.face = -1; this.i = this.j = 0; this.at = new Float64Array(80); this.c = this.s = 0;
   }
 
   // The cosine and sine of the phase for the unit tangent t, in c and s. `wide` is the square of how many
@@ -25,16 +25,16 @@ class Combs {
     const N = this.cells, I = Math.round(at.s * N) - 2, J = Math.round(at.t * N) - 2, a = this.at;
     if (this.face !== at.f || this.i !== I || this.j !== J) {
       this.face = at.f; this.i = I; this.j = J;
-      for (let q = 0, o = 0; q < 4; q++) for (let p = 0; p < 4; p++, o += 4) {
+      for (let q = 0, o = 0; q < 4; q++) for (let p = 0; p < 4; p++, o += 5) {
         const k = cellIndex(N, at.f, I + p, J + q); if (k < 0) { a[o] = 9; continue; }
         const f = Math.floor(k / (N * N)), rest = k - f * N * N, j = Math.floor(rest / N), h = hash3(k, N, this.salt);
-        place(f, (rest - j * N + 0.5 + ((h & 32767) / 32768 - 0.5) * 0.7) / N, (j + 0.5 + ((h >>> 15 & 32767) / 32768 - 0.5) * 0.7) / N, _c); a[o] = _c.x; a[o + 1] = _c.y; a[o + 2] = _c.z; a[o + 3] = h >>> 30 & 1 ? 1 : -1;
+        place(f, (rest - j * N + 0.5 + ((h & 32767) / 32768 - 0.5) * 0.7) / N, (j + 0.5 + ((h >>> 15 & 32767) / 32768 - 0.5) * 0.7) / N, _c); a[o] = _c.x; a[o + 1] = _c.y; a[o + 2] = _c.z; a[o + 3] = h >>> 30 & 1 ? 1 : -1; a[o + 4] = this.f * (0.62 + 0.76 * unit(hash3(h, 5, 11)));    // (evenly spaced, they would be the legs of a centipede)
       }
     }
-    const k = this.f, inv = this.share / wide; let cs = 0, sn = 0;
-    for (let o = 0; o < 64; o += 4) {
+    const inv = this.share / wide; let cs = 0, sn = 0;
+    for (let o = 0; o < 80; o += 5) {
       const dx = x - a[o], dy = y - a[o + 1], dz = z - a[o + 2]; let w = 1 - (dx * dx + dy * dy + dz * dz) * inv; if (w <= 0) continue;
-      w *= w * w * a[o + 3]; const p = (dx * tx + dy * ty + dz * tz) * k; cs += w * turn(p + 0.25); sn += w * turn(p);
+      w *= w * w * a[o + 3]; const p = (dx * tx + dy * ty + dz * tz) * a[o + 4]; cs += w * turn(p + 0.25); sn += w * turn(p);
     }
     const m = 1 / Math.max(0.3, Math.sqrt(cs * cs + sn * sn)); this.c = Math.max(-1, Math.min(1, cs * m)); this.s = sn * m;
   }
@@ -58,13 +58,14 @@ export class Spurs {
   // `rough` the mean square of the slopes too small for `see`.
   carve(x, y, z, at, gx, gy, gz, nx, ny, nz, sx, sy, sz, see, much = 1) {
     const { waves } = this; let sum = 0, target = 0, crest = 0, all = 0, rough = 0, weight = 1, mask = 1, amp = this.strength * waves[0].length * much;
+    const low = mix(0.38, 1, smooth(0.02, 0.27, Math.sqrt(sx * sx + sy * sy + sz * sz)));    // (a pass is not cut as deep as the valleys on both sides of it: the crest runs on)
     // (towards the edges of the cube's faces its cells are narrow and stand aslant: a wave may reach no further than the block it asks)
     const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z), mid = Math.max(Math.min(ax, ay), Math.min(Math.max(ax, ay), az)), wide = Math.min(2.1, 2.62 * (1 - mid * mid));
     for (let i = 0; i < waves.length; i++) {
       const g = waves[i], lod = admit(g.f, see), steep = 4.4 * amp / g.length; sum += amp * target * (1 - mask);
       if (lod > 0 && mask > 0) {
         // (where the slopes left by the larger ones cancel there is no way down, and none can form)
-        const vx = i ? sx : nx, vy = i ? sy : ny, vz = i ? sz : nz, l = Math.sqrt(vx * vx + vy * vy + vz * vz + 1e-18), q = 1 / l, tx = (y * vz - z * vy) * q, ty = (z * vx - x * vz) * q, tz = (x * vy - y * vx) * q, held = lod * smooth(0.04, 0.26, l), m = mask * held; g.find(x, y, z, at, tx, ty, tz, wide);
+        const vx = i ? sx : nx, vy = i ? sy : ny, vz = i ? sz : nz, l = Math.sqrt(vx * vx + vy * vy + vz * vz + 1e-18), q = 1 / l, tx = (y * vz - z * vy) * q, ty = (z * vx - x * vz) * q, tz = (x * vy - y * vx) * q, held = lod * (i ? smooth(0.04, 0.26, l) : low), m = mask * held; g.find(x, y, z, at, tx, ty, tz, wide);
         const c = g.c, d = -g.s * TAU / g.length * amp, wave = c + (1 - 2 * Math.acos(c) / Math.PI - c) * this.keen, on = held * smooth(0, 0.2, mask), b = d * this.tree * on; sum += amp * m * wave;
         gx += d * tx * m; gy += d * ty * m; gz += d * tz * m; sx += b * tx; sy += b * ty; sz += b * tz; target = mix(target, wave, m);
         rough += (1 - lod) * mask * steep * steep; mask = Math.max(0, Math.pow(mask, this.fade) * mix(0.72, ease(round(Math.abs(g.s) * 1.7, mix(this.flat, 0.1, clamp(0.5 + 2.5 * c)))), on) - 0.004);
