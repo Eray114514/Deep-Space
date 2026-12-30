@@ -37,12 +37,15 @@ fn snowTread(c: SnowChart, p: vec2f, fine: bool) -> SnowTread {
   var down = 0.0; var left = 1.0; var near = 0.0; var flat_ = 0.0; var stands = 0.0; var beside = 9.0; let who = trackList(p); if (who.x == 0u) { return SnowTread(0.0, 1.0, 0.0, 0.0, 0.0); } let a = snowWob(c, p, vec2i(5, 3), 2u, 701u); let b = snowWob(c, p, vec2i(4, -7), 3u, 702u); let wide = snowWob(c, p, vec2i(3, 1), 1u, 703u);
   for (var i = 0u; i < 8u; i++) {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
-    let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy; var edge = 9.0; var deep = at.z; var floor_ = 1.0; var thrown = 0.4; var lug = 0.0; var tall = 0.0;
+    let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy; var edge = 9.0; var deep = at.z; var floor_ = 1.0; var thrown = 0.4; var lug = 0.0; var tall = 0.0; var laid = 1.0; var loose = 1.0;
     if (kind > 3.9) {
       let rut = trackRut(at, kind, d, 0.05 + 0.07 * a + 0.03 * b); let v = rut.y; deep = rut.z; if (deep <= 0.0) { continue; }
-      let sunk = smoothstep(0.045, 0.09, deep); edge = abs(v) - 0.185 - sunk * (0.030 * a + 0.016 * b); thrown = 0.45;
+      let sunk = smoothstep(0.045, 0.09, deep); let half = trackHalf(kind, at, d); edge = abs(v) - half - sunk * (0.030 * a + 0.016 * b); thrown = 0.45;
+      // (what slid over it, and did not roll, combed it along its way and left no ruled edge)
+      // and crumbs along both sides of where it slid
+      if (trackSmooth(kind)) { let slid = smoothstep(0.09, 0.30, half); laid = rut.w; loose = 1.0 + 2.2 * slid; thrown = 0.45 + 2.6 * slid; edge -= min(half, 0.34) * (0.13 * wide + 0.07 * a + 0.07 * b); floor_ = 1.0 - smoothstep(0.05, 0.25, half) * (0.16 + 0.20 * sin(37.0 * v + 2.4 * a) * sin(83.0 * v + 3.0 * b)); }
       // (slanting blocks in two rows and a rib between them. What came down off the walls has filled some of it)
-      if (fine) {
+      if (fine && !trackSmooth(kind)) {
         let row = abs(fract((rut.x - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let soft = max(0.05, c.foot / 0.08);
         let gap = (1.0 - smoothstep(0.17 - soft, 0.17 + soft, row)) + (1.0 - smoothstep(0.006, 0.012 + c.foot, abs(abs(v) - 0.055))); lug = min(gap, 1.0) * smoothstep(0.30, -0.10, wide + 0.4 * a) * (1.0 - smoothstep(0.012, 0.05, c.foot)); tall = min(0.014, 0.30 * deep);
       }
@@ -68,12 +71,12 @@ fn snowTread(c: SnowChart, p: vec2f, fine: bool) -> SnowTread {
     // how far in the wall takes to come down, and how far out the snow has given way: never the same twice
     let sunk = smoothstep(0.035, 0.11, deep); let give = saturate(0.38 + 1.1 * wide + 1.5 * a);
     // (what was left standing between two of them has fallen in)
-    let own_ = edge; var part_ = 1.0; if (kind < 3.9 && sunk > 0.0) { let h = max(0.13 - abs(edge - beside), 0.0) / 0.13; edge = mix(edge, min(edge, beside) - h * h * 0.0325, sunk); part_ = 1.0 - smoothstep(0.055, 0.105, own_); beside = min(beside, own_); } let wall = mix(0.0045 + 0.015 * give * give, mix(0.020, 0.088, give * give), sunk) + 1.2 * c.foot; let t = saturate((0.30 * wall - edge) / (1.30 * wall)); let come = t * t * (3.0 - 2.0 * t) * part_;
+    let own_ = edge; var part_ = 1.0; if (kind < 3.9 && sunk > 0.0) { let h = max(0.13 - abs(edge - beside), 0.0) / 0.13; edge = mix(edge, min(edge, beside) - h * h * 0.0325, sunk); part_ = 1.0 - smoothstep(0.055, 0.105, own_); beside = min(beside, own_); } let wall = mix(0.0045 + 0.015 * give * give, mix(0.020, 0.088, give * give), sunk) * loose + 1.2 * c.foot; let t = saturate((0.30 * wall - edge) / (1.30 * wall)); let come = t * t * (3.0 - 2.0 * t) * part_;
     let brow = saturate(1.0 - (edge - 0.30 * wall) / (0.003 + 0.017 * give + 0.050 * give * sunk)); let bowed = brow * brow * min(0.10 * deep, 0.012) * (0.15 + 0.85 * give) * part_ * step(1e-4, 1.0 - come);
     let level = smoothstep(0.80, 1.0, come) * mix(1.0, smoothstep(0.018, 0.045, -own_), sunk); lug *= level; let own = max(deep * floor_ - lug * tall, 0.0) * come + bowed * (1.0 - come); let k_ = min(0.075, 2.4 * min(own, down)); let m = max(k_ - abs(own - down), 0.0) / max(k_, 1e-5);
     // (a later step has the say about what the bottom looks like)
     down = mix(max(own, down) + 0.25 * m * m * k_, max(down, own - 0.012), (1.0 - left) * (1.0 - left));
-    near = max(near, thrown * mix(0.30, 1.0, sunk) * exp(-max(edge, 0.0) / 0.045) * (1.0 - smoothstep(0.08, 0.112, own_)) * saturate(deep / 0.07)); flat_ = max(flat_, level); stands = max(stands, lug * left); left *= 1.0 - saturate(deep / 0.004) * part_ * smoothstep(1.35, -0.10, edge / max(0.45 * wall, 0.004));
+    near = max(near, thrown * mix(0.30, 1.0, sunk) * exp(-max(edge, 0.0) / 0.045) * (1.0 - smoothstep(0.08, 0.112, own_)) * saturate(deep / 0.07)); flat_ = max(flat_, level); stands = max(stands, lug * left); left *= 1.0 - saturate(deep / 0.004) * part_ * laid * smoothstep(1.35, -0.10, edge / max(0.45 * wall, 0.004));
   }
   return SnowTread(-down, left, near * smoothstep(-0.05, 0.30, wide + 0.7 * a), flat_, stands);
 }

@@ -8,10 +8,14 @@
 export const TRACK_CAP = 240, TRACK_SIDE = 16, TRACK_CELL = 0.8, TRACK_SLOTS = 8;
 // a length of rut is told in steps of half its length, metres; from how many on the number says which ends are open; how far one lies over the next; and the radius of the wheel that made it
 export const RUT_STEP = 0.02, RUT_ENDS = 128, RUT_LAP = 0.03, WHEEL = 0.62;
+// Half as wide as this is what presses it in: a tyre, with its lugs, or one of the smooth ones a board leaves
+export const RUT_WIDE = [0.185, 0.040, 0.075, 0.125, 0.19, 0.30, 0.46, 0.66], RUT_KIND = 4 * RUT_ENDS, RUT_NEXT = 8 * RUT_KIND;     // (as wide as the one at its beginning, as the other at its end)
+// and the smooth ones go over into each other: how far past each other they lie, how much of that they fade in, and how much more to a metre of width
+export const RUT_FADE = 0.10, RUT_LEAN = 0.2;
 export const TRACK_LAYOUT = [
   // where, and how the print points times how deep it is, in metres (of a pad: how deep, and its radius)
   ['uTrackAt', `array<vec4f, ${TRACK_CAP}>`],
-  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad; over 4 a length of rut: the steps of half its length more, which ends are open, and nine tenths of how sharp it is
+  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad; over 4 a length of rut: the steps of half its length more, which ends are open, how wide at its beginning and at its end, and nine tenths of how sharp it is
   ['uTrackKind', `array<vec4f, ${TRACK_CAP / 4}>`],
   ['uTrackCells', `array<vec4u, ${TRACK_SIDE * TRACK_SIDE / 2}>`],
   ['uTrackCount', 'f32'],
@@ -32,12 +36,20 @@ fn trackDeepest(who: vec2u) -> f32 {
   }
   return most;
 }
+fn trackHalf(kind: f32, at: vec4f, d: vec2f) -> f32 {
+  let n = u32(kind - 4.0); if (n < ${RUT_KIND}u) { return ${RUT_WIDE[0].toFixed(3)}; }
+  let w = array<f32, 8>(${RUT_WIDE.map((w) => w.toFixed(3)).join(', ')}); let a = w[(n / ${RUT_KIND}u) & 7u]; let b = w[(n / ${RUT_NEXT}u) & 7u]; let long = f32(n & ${RUT_ENDS - 1}u) * ${RUT_STEP}; let run = dot(d, at.zw) / max(length(at.zw), 1e-5) + long;
+  let from_ = ${RUT_FADE.toFixed(2)} + ${RUT_LEAN} * a; let to = 2.0 * long - ${RUT_FADE.toFixed(2)} - ${RUT_LEAN} * b; let t = saturate((run - from_) / max(to - from_, 0.02)); return mix(a, b, t * t * (3.0 - 2.0 * t));
+}
+fn trackSmooth(kind: f32) -> bool { return u32(kind - 4.0) >= ${RUT_KIND}u; }
 // A length of rut: how far on from where the wheel stood at its beginning, how far aside, how deep there, and which part of its
 // whole depth that is: an open end runs out as round as the wheel, and less far under its shoulders. torn: how much shorter still
 fn trackRut(at: vec4f, kind: f32, d: vec2f, torn: f32) -> vec4f {
   let n = u32(kind - 4.0); let long = f32(n & ${RUT_ENDS - 1}u) * ${RUT_STEP}; let deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let run = dot(d, e) + long; if (run < 0.0 || run > 2.0 * long) { return vec4f(0.0, 9.0, 0.0, 0.0); }
-  let open = vec2<bool>((n & ${RUT_ENDS}u) != 0u, (n & ${2 * RUT_ENDS}u) != 0u); let ends = select(vec2f(9.0), vec2f(run, 2.0 * long - run), open); let round_ = sqrt(max(${2 * WHEEL} * deep, 1e-6)); let v = dot(d, vec2f(-e.y, e.x)); let t = saturate((min(ends.x, ends.y) - torn) / round_ - 11.0 * v * v);
-  return vec4f(run - select(${RUT_LAP}, round_, open.x), v, vec2f(deep, 1.0) * (t * (2.0 - t)));
+  let open = vec2<bool>((n & ${RUT_ENDS}u) != 0u, (n & ${2 * RUT_ENDS}u) != 0u); let ends = select(vec2f(9.0), vec2f(run, 2.0 * long - run), open); let round_ = sqrt(max(${2 * WHEEL} * deep, 1e-6)); let v = dot(d, vec2f(-e.y, e.x)); let aside = v * 0.185 / trackHalf(kind, at, d); let t = saturate((min(ends.x, ends.y) - torn) / round_ - 11.0 * aside * aside);
+  // (where one goes over into the next neither has an end to be seen)
+  var part = t * (2.0 - t); if (trackSmooth(kind)) { let fade = clamp(select(vec2f(run, 2.0 * long - run) / ${RUT_FADE.toFixed(2)}, vec2f(1.0), open), vec2f(0.0), vec2f(1.0)); let f = min(fade.x, fade.y); part *= f * f * (3.0 - 2.0 * f); }
+  return vec4f(run - select(${RUT_LAP}, round_, open.x), v, vec2f(deep, 1.0) * part);
 }
 // How high the ground stands there, and how much is left of what lay on it before
 fn trackAt(p: vec2f, who: vec2u) -> vec2f {
@@ -48,11 +60,12 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
     var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0; var whole = 1.0;
     if (kind > 3.9) {
       let rut = trackRut(at, kind, d, 0.0); let u = rut.x; let v = rut.y; deep = rut.z; whole = rut.w; if (deep <= 0.0) { continue; }
-      crisp = fract(kind) / 0.9; edge = abs(v) - 0.185; let own = 3.0 * v;
+      crisp = fract(kind) / 0.9; edge = abs(v) - trackHalf(kind, at, d); let own = 3.0 * v;
       edge += (1.0 - crisp) * 0.006 * (sin(23.0 * u + own) + 0.6 * sin(51.0 * u - 1.7 * own));
       // the lugs: two rows of slanting blocks and a broken line down the middle
       let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
       floor_ = 0.74 + 0.42 * smoothstep(0.13, 0.13 + mix(0.22, 0.07, crisp), row) * smoothstep(0.004, 0.004 + mix(0.03, 0.010, crisp), gap);
+      if (trackSmooth(kind)) { floor_ = 1.0; }
       // in deep snow the lugs are no deeper, and lumps have come down off the walls
       let sunk = smoothstep(0.045, 0.09, deep); floor_ = mix(floor_, 1.0 + (floor_ - 1.0) * 0.032 / max(deep, 0.032), sunk);
       edge += sunk * (0.012 * sin(9.0 * u + own) * sin(17.0 * v + 2.0 * own) + 0.006 * sin(41.0 * u - 23.0 * v + own));
