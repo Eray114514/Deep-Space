@@ -4,18 +4,18 @@ import { sharedVolume } from './landing-wash-wgsl.js';
 import { shadeBody } from '../../../rover/shade.js';
 
 export const dustWGSL = /* wgsl */`
-struct DustUniforms { uSun: vec4f, uKey: vec4f, uSky: vec4f, uTint: vec4f }
+struct DustUniforms { uSun: vec4f, uKey: vec4f, uSky: vec4f }   // (w: air to hang in; how much of a low sun gets through to the near side)
 @group(2) @binding(0) var<uniform> U: DustUniforms;
 @group(2) @binding(1) var uNoise: texture_3d<f32>;
 @group(2) @binding(2) var uWrap: sampler;
-struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) look: vec4f, @location(2) above: vec2f, @location(3) near: f32 }
-@vertex fn vs(@location(0) position: vec3f, @location(1) aAt: vec4f, @location(2) aLook: vec4f) -> DOut {
+struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) look: vec4f, @location(2) above: vec2f, @location(3) near: f32, @location(4) @interpolate(flat) tint: vec3f }
+@vertex fn vs(@location(0) position: vec3f, @location(1) aAt: vec4f, @location(2) aLook: vec4f, @location(3) aTint: vec4f) -> DOut {
   var out: DOut;
   let right = vec3f(frame.viewMatrix[0].x, frame.viewMatrix[1].x, frame.viewMatrix[2].x); let above = vec3f(frame.viewMatrix[0].y, frame.viewMatrix[1].y, frame.viewMatrix[2].y);
   let up = normalize(object.modelMatrix[1].xyz);
   let world = (object.modelMatrix * vec4f(aAt.xyz, 1.0)).xyz + (right * position.x + above * position.y) * aAt.w;
   out.position = frame.projectionMatrix * frame.viewMatrix * vec4f(world, 1.0);
-  out.uv = position.xy; out.look = aLook;
+  out.uv = position.xy; out.look = aLook; out.tint = aTint.rgb;
   // metres over the ground it was raised from
   out.above = vec2f(aLook.w + dot(right * position.x + above * position.y, up) * aAt.w, aAt.w);
   out.near = -(frame.viewMatrix * vec4f(world, 1.0)).z;
@@ -35,13 +35,16 @@ struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @locat
   let right = vec3f(frame.viewMatrix[0].x, frame.viewMatrix[1].x, frame.viewMatrix[2].x); let up = vec3f(frame.viewMatrix[0].y, frame.viewMatrix[1].y, frame.viewMatrix[2].y); let back = vec3f(frame.viewMatrix[0].z, frame.viewMatrix[1].z, frame.viewMatrix[2].z);
   let ball = normalize(right * (in.uv.x + lump * 0.35) + up * (in.uv.y - lump * 0.35) + back * sqrt(max(0.05, 1.0 - r * r)));
   let facing = 0.5 + 0.5 * dot(ball, U.uSun.xyz); let through = pow(saturate(-dot(back, U.uSun.xyz)), 6.0) * U.uSun.w;
-  let lit = U.uSky.rgb * (0.72 + 0.28 * ball.y) + U.uKey.rgb * (0.16 + 0.74 * facing * facing + 1.3 * through * (1.0 - a));
-  return vec4f(U.uTint.rgb * lit / 3.14159265 * a, a);
+  // Snow has more snow under it, which throws all of the sky and the sun back up into it: a low sun does not make sand of it.
+  let white = smoothstep(0.45, 0.75, min(in.tint.r, min(in.tint.g, in.tint.b)));
+  let key = mix(U.uKey.rgb, vec3f(dot(U.uKey.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.45 * white);
+  let lit = U.uSky.rgb * (0.72 + 0.28 * ball.y + 0.5 * white) + key * (U.uKey.w * (0.16 + 0.74 * facing * facing) + 1.3 * through * (1.0 - a));
+  return vec4f(in.tint * lit / 3.14159265 * a, a);
 }
 `;
 export function portRoverDust(material) {
   material.userData.wgslWorld = {
-    code: dustWGSL, layout: [['uSun', 'vec4f'], ['uKey', 'vec4f'], ['uSky', 'vec4f'], ['uTint', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aLook']],
+    code: dustWGSL, layout: [['uSun', 'vec4f'], ['uKey', 'vec4f'], ['uSky', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aLook'], ['aTint']],
     textures: [{ binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } }],
     phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied', decal: true }, castShadow: false,
     onCompile(mat, renderer) {

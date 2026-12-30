@@ -4,6 +4,8 @@ import { Quaternion, Vector3 } from 'three';
 import { Chassis, RADIUS } from '../src/rover/chassis.js';
 import { Ruts } from '../src/rover/ruts.js';
 import { GroundTracks } from '../src/ground-tracks.js';
+import { WheelDust } from '../src/rover/dust.js';
+import { registerWebGPUPort } from '../src/webgpu/registry.js';
 import { WHEEL } from '../src/webgpu/world/materials/track-wgsl.js';
 import { GroundPatch } from '../src/rover/patch.js';
 import { BEND, SNAP, STAND, TreeStrikes, UPROOT } from '../src/vegetation/tree-strikes.js';
@@ -258,6 +260,25 @@ for (const [height, trunkRadius, fast, kinds, keeps] of [
 for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
   const material = { uniforms: {}, userData: {} }; port(material);
   assert.ok(material.userData.wgslWorld.state.decal, `${port.name} is a decal`);
+}
+{ // snow flies from under the wheels on snow and red dust from those on red sand; what is thrown keeps its colour
+  registerWebGPUPort('rover-dust', portRoverDust);
+  const R = 2.5e6, light = { sun: new Vector3(.8, .3, .5).normalize(), key: { r: 2, g: 1, b: .4 }, sky: { r: .3, g: .3, b: .4 } };
+  const planet = { R, fullMaxFreq: 1, height: (d) => d.x > 3000 / R ? 3000 : 0, hasLiquid: false, seaLevel: 0, atmoDensity: 1, pal: {}, landT: () => 0, landMoisture: () => -.8, colorAt: (d, h, k, f, out) => out.setRGB(.45, .22, .08), snowWeightAt: (d) => d.x * R > 0 ? 1 : 0 };
+  const patch = { planet, turn: new Quaternion(), water: () => -Infinity, toLocal: (p, out) => out.copy(p).setY(p.y + R) };
+  const c = make(flat), dust = new WheelDust({ add() {} }); c.settle(0, 0, 0);
+  run(c, 4, { throttle: 1 }, () => dust.update(1 / 60, c, patch, light, 9.81));
+  let white = 0, red = 0;
+  for (let n = 0; n < dust.count; n++) if (dust.life[n] > dust.age[n] && Math.abs(dust.at[4 * n]) > .8) {
+    const [r, , b] = dust.tint.subarray(4 * n);
+    if (dust.at[4 * n] > 0) { white++; assert.ok(b > r, 'white on the snowy side'); } else { red++; assert.ok(r > 2 * b, 'red on the other'); }
+  }
+  assert.ok(white > 8 && red > 8, `both sides throw: ${white}, ${red}`);
+  assert.ok(dust.open < .6, `behind a hill the low sun does not reach it: ${dust.open.toFixed(2)}`);
+  planet.snowWeightAt = () => 0; run(c, .5, { throttle: 1 }, () => dust.update(1 / 60, c, patch, light, 9.81));
+  assert.ok([...dust.tint.filter((_, i) => i % 4 === 2)].some((b) => b > .9), 'what hangs in the air stays white over sand');
+  const t0 = performance.now(); for (let i = 0; i < 600; i++) dust.update(1 / 60, c, patch, light, 9.81);
+  log('dust', white, 'white,', red, 'red;', ((performance.now() - t0) / 600 * 1000).toFixed(0), 'us a frame');
 }
 // The same exterior the walking collision uses, mounted in ship coordinates.
 {

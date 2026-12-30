@@ -8454,6 +8454,7 @@ function ambience(dt = 1 / 60) {
     day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
   renderer.toneMappingExposure = film
     * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight, deep }) ?? 1);
+  roverScene.exposure = renderer.toneMappingExposure;   // before what the player or a photograph adds to it
   nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
     ? { dt, exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
   const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';

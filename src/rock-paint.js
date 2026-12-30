@@ -70,7 +70,7 @@ export function snowThere(field, up) {
   const a = f(x, y, z, 0.00041, 5.3), b = f(y, z, x, 0.0027, a * 1.6), c = f(z, x, y, 0.017, b * 1.3), d = f(x, y, z, 0.094, c * 1.1), hollow = 0.3 * Math.max(-0.8, Math.min(1.2, field.groundAt(up).crease));
   const lat = Math.abs(up.y), line = field.snowLineAt(lat), high = h(0, 0) - (field.hasLiquid ? field.seaLevel : -0.85 * field.contAmp), shade = -Math.sign(up.y) * gv * _n.y / Math.hypot(1, tilt);
   const lying = (high - line) / (0.1 * field.hAmp) + 0.75 * shade - 2 * hollow + 1.1 * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45);
-  return Math.max(smoothstep(-0.35, 0.55, lying), smoothstep(pal.capLat - 0.02, pal.capLat + 0.05, lat + 0.1 * high / line))
+  return Math.max(smoothstep(-0.35, 0.55, lying), smoothstep(pal.capLat - 0.02, pal.capLat + 0.05, lat + 0.09 * (f(up.x, up.y, up.z, 9, 0) - 0.5) + 0.1 * high / line))
     * (1 - 0.96 * smoothstep(0.80, 1.34, tilt + hollow + 0.5 * (d - 0.5) + 0.4 * (c - 0.5) + 0.3 * (b - 0.5)));
 }
 

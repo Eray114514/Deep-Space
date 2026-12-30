@@ -31,6 +31,7 @@ const DRIVES = 420;                             // metres it comes by itself
 const SEEK = 170, LOOKS = 260;                  // metres about the walker a clearing is looked for, and heights read for it in a frame
 const room = (r) => (r > .14 ? 7.6 : 4.6) + r;  // from the middle of a pad to a trunk so thick: the hoist comes down between the crowns
 const PODS = [[3.35, .24, 3.15], [-3.35, .24, 3.15], [3.35, .24, -3.15], [-3.35, .24, -3.15]];
+const HEAD = { light: 11, print: 26 };          // the head lamps; and no brighter than keeps the ground before them on the picture, however far that is opened up
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _m = new M(), _m2 = new M();
 
 /** Where a script plays: a frame on the ground of a planet that nobody lays anew. */
@@ -90,9 +91,9 @@ export class MotorPool {
       this.car.root.name = 'argali'; this.hoist.root.name = 'stork';
       this.car.root.visible = this.hoist.root.visible = false;
       this.scene.add(this.car.root, this.hoist.root);
-      // (a reflector throws its light ahead: it thins out more slowly than a bare bulb's)
+      // (a reflector throws its light ahead, and more of it the farther it has to go)
       const lamp = (name, colour, reach, thin) => { const l = new THREE.PointLight(new THREE.Color().setRGB(...colour), 0, reach, thin); l.name = name; l.visible = false; this.scene.add(l); return l; };
-      this.lamps.head = lamp('argali-head', [.82, .93, 1], 180, .8);
+      this.lamps.head = lamp('argali-head', [.88, .95, 1], 180, .1);
       this.lamps.flood = lamp('stork-flood', [.90, .96, 1], 60, 1.2);
       // what the engines burn is the light the whole thing is seen by at night: a pair of fires to each side
       // (a flame metres long, not a point: close by its light falls off with the distance and not with its square)
@@ -769,7 +770,7 @@ export class MotorPool {
       u.uGlowC.value.set(1, .97, .92).multiplyScalar(lamps.on * lerp(6, 1.4, night)); u.uGlowD.value.set(1, .10, .05).multiplyScalar((lamps.on * 1.2 + stop * 2.5) * lerp(1, .35, night));
       u.uScreenGain.value = lerp(.62, .17, night) * (.35 + .65 * this.lit);
       car.setEnvironment(ctx.environment, ctx.intensity);
-      this.#beam(lamps.head, car.root, _a.set(0, 1.18, -3.32), _b.set(0, -.022, -1), .60, lamps.on * 78, far < 160);
+      this.#beam(lamps.head, car.root, _a.set(0, 1.18, -3.32), _b.set(0, -.022, -1), .60, lamps.on * Math.min(HEAD.light, HEAD.print / Math.max(ctx.exposure ?? 1.2, 1e-3)), far < 160);
       if (this.lit > .01 && far < 12) this.#screens(dt, ctx);
     } else lamps.head.visible = false;
     if (flight) {
@@ -815,7 +816,7 @@ export class MotorPool {
 
   /** A lamp with a cone: `half` its half angle in radians. */
   #beam(lamp, root, from, way, half, power, near) {
-    lamp.visible = near && power > .5;
+    lamp.visible = near && power > .002;      // (by night, with the picture opened up, a fraction of one is a bright lamp)
     if (!lamp.visible) return;
     lamp.position.copy(from).applyQuaternion(root.quaternion).add(root.position);
     way.normalize().applyQuaternion(root.quaternion);
