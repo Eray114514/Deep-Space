@@ -7,7 +7,7 @@
 //   node tools/skydivetest.js [--gpu]
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchTestBrowser } from './test-renderer.js';
+import { launchTestBrowser, patience } from './test-renderer.js';
 
 
 const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
@@ -17,6 +17,7 @@ await mkdir(OUT, { recursive: true });
 const { server, port } = await startServer(0);
 const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+page.setDefaultTimeout(30000 * patience);
 
 const errors = [];
 const shaderErrors = [];
@@ -65,7 +66,7 @@ async function shot(name) {
 
 try {
   await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 * patience });
   console.log('booted');
 
   // Locate:
@@ -148,13 +149,13 @@ try {
   await page.waitForTimeout(350);
   // (the flight captions say it; the button is only for a touch screen)
   const offered = (words) => page.waitForFunction((words) => [...document.querySelectorAll('.hc-action, #land-btn:not(.hidden)')]
-    .some((el) => el.textContent.includes(words)), words, { timeout: 20000 }).then(() => true, () => false);
+    .some((el) => el.textContent.includes(words)), words, { timeout: 20000 * patience }).then(() => true, () => false);
   check(await offered('着陆'), 'moderate slope offers normal landing');
 
   await page.keyboard.press('KeyL');
-  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 * patience });
   if (await page.evaluate('NMS.shipViewState().viewMode !== "chase"')) await page.keyboard.press('KeyV');
-  await page.waitForFunction('NMS.shipViewState().viewMode === "chase" && NMS.shipViewState().parkedCamBlend >= 0.99', null, { timeout: 25000 });
+  await page.waitForFunction('NMS.shipViewState().viewMode === "chase" && NMS.shipViewState().parkedCamBlend >= 0.99', null, { timeout: 25000 * patience });
   await page.waitForTimeout(450);
   const forms = await page.evaluate('[...__groundForms]');
   check(forms.length <= 1, `the ground's shader is built in one form (${forms.join(' | ') || 'none'})`);
@@ -179,7 +180,7 @@ try {
 
   // Launch back to space
   await page.keyboard.press('Space');
-  await page.waitForFunction('NMS.state === "space"', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.state === "space"', null, { timeout: 60000 * patience });
 
   // =========================================================================
   // 2. Steep mountainside (> 24°): reject landing -> Hover -> Open Ramp ->
@@ -197,14 +198,14 @@ try {
   check(await offered('悬停跳伞'), 'steep mountainside switches L prompt to hover-skydive');
 
   await page.keyboard.press('KeyL');
-  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 * patience });
   const hoverState = await page.evaluate(() => NMS.shipLandingState());
   check(hoverState.hoverMode === 'high' && hoverState.gearT < 0.08,
     `ship settles in level high-hover with landing gear stowed ${JSON.stringify(hoverState)}`);
 
   // Stand up (F), walk to cargo hold, open jump ramp (F), and leap out!
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 1', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 1', null, { timeout: 30000 * patience });
   await page.evaluate(() => {
     const sv = NMS._internals.shipView;
     sv.walkPos.set(0, 0, sv.def.dims.rampControlZ + 0.7);
@@ -213,7 +214,7 @@ try {
   });
   await page.waitForTimeout(200);
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.shipViewState().rampWalkable', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.shipViewState().rampWalkable', null, { timeout: 30000 * patience });
   await shot('02-hover-ramp-abyss');
 
   await page.evaluate(() => {
@@ -242,7 +243,7 @@ try {
   });
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
-  await page.waitForFunction('NMS.state === "skydive"', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "skydive"', null, { timeout: 30000 * patience });
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
 
@@ -251,7 +252,7 @@ try {
       && freefall0.handsVisible && !freefall0.canopyVisible,
     `running off open hover ramp enters seamless freefall ${JSON.stringify(freefall0)}`);
   // (the leap throws the hands forward: what is asked here is of the fall that follows)
-  await page.waitForFunction('NMS._internals.skydiveCtl.time > 1.5 || NMS.state !== "skydive"', null, { timeout: 30000 });
+  await page.waitForFunction('NMS._internals.skydiveCtl.time > 1.5 || NMS.state !== "skydive"', null, { timeout: 30000 * patience });
   // Verify freefall camera pitch/yaw decoupling: looking up or sideways does not drag hands with camera!
   const freefallLookCheck = await page.evaluate(() => {
     const THREE = NMS._THREE;
@@ -302,7 +303,7 @@ try {
 
   // Deploy the parafoil canopy manually with Space!
   await page.keyboard.press('Space');
-  await page.waitForFunction('NMS.skydiveState().phase === "canopy" && NMS.skydiveState().deployT > 0.65', null, { timeout: 20000 });
+  await page.waitForFunction('NMS.skydiveState().phase === "canopy" && NMS.skydiveState().deployT > 0.65', null, { timeout: 20000 * patience });
   const canopyState = await page.evaluate(() => NMS.skydiveState());
   check(canopyState.canopyVisible && canopyState.handsVisible && !canopyState.aadTriggered,
     `manual deployment raises the nine-cell wing and keeps both gloves visible ${JSON.stringify(canopyState)}`);
@@ -346,7 +347,7 @@ try {
 
   // Hold W to swoop down faster to touchdown on the mountain!
   await page.keyboard.down('KeyW');
-  await page.waitForFunction('NMS.state === "walk"', null, { timeout: 90000 });
+  await page.waitForFunction('NMS.state === "walk"', null, { timeout: 90000 * patience });
   await page.keyboard.up('KeyW');
 
   const postTouchdown = await page.evaluate(() => ({
@@ -362,12 +363,12 @@ try {
     `parachute touchdown transitions seamlessly to walk with knee dip, run-out, canopy collapse and empty hands ${JSON.stringify(postTouchdown)}`);
   await page.waitForFunction(() => NMS._internals.skydiveCtl.holding === 0
       && Math.abs(NMS._internals.walkCtl.eyeHeight - NMS._internals.walkCtl.standEyeHeight) < 0.06,
-    null, { timeout: 10000 });
+    null, { timeout: 10000 * patience });
   const settled = await page.evaluate(() => { const { rig, lying } = NMS._internals.skydiveCtl, { x } = rig.cloth; let top = 0; for (let i = 1; i < x.length; i += 3) top = Math.max(top, x[i]); return { lying: !!lying, seen: rig.root.visible, layer: rig.root.layers.mask, top }; });
   check(settled.lying && settled.seen && settled.layer === 1, `the wing lies where the feet came down, a thing of the world ${JSON.stringify(settled)}`);
   check(true, 'hands let the loops go and knees recover to standing height');
 
-  await page.waitForFunction('NMS.shipLandingState().orbitalStandby === true', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.shipLandingState().orbitalStandby === true', null, { timeout: 30000 * patience });
   check(true, 'unmanned hover ship automatically seals ramp and climbs to orbital standby');
 
   // =========================================================================
@@ -376,7 +377,7 @@ try {
   //    open hovering ramp -> sit -> takeoff!
   // =========================================================================
   await page.keyboard.press('KeyG');
-  await page.waitForFunction('NMS.surfaceWeaponState().equip === "ready"', null, { timeout: 25000 });
+  await page.waitForFunction('NMS.surfaceWeaponState().equip === "ready"', null, { timeout: 25000 * patience });
   await page.evaluate((dirArr) => {
     const THREE = NMS._THREE;
     const { walkCtl, nav } = NMS._internals;
@@ -413,7 +414,7 @@ try {
   await page.waitForTimeout(250);
   await shot('06-recall-flyin');
 
-  await page.waitForFunction('!NMS.shipLandingState().recallInFlight', null, { timeout: 60000 });
+  await page.waitForFunction('!NMS.shipLandingState().recallInFlight', null, { timeout: 60000 * patience });
   await page.evaluate('NMS.faceShip()');
   await page.waitForTimeout(300);
   const extractState = await page.evaluate(() => ({
@@ -448,7 +449,7 @@ try {
   await page.waitForTimeout(180);
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
-  await page.waitForFunction('NMS.state === "shipwalk"', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "shipwalk"', null, { timeout: 30000 * patience });
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
   check(await page.evaluate(() => {
@@ -459,9 +460,9 @@ try {
   await page.evaluate(() => window.NMS.shipViewDebug?.teleportNearSeat?.());
   await page.waitForTimeout(200);
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "landed"', null, { timeout: 30000 * patience });
   await page.keyboard.press('Space');
-  await page.waitForFunction('NMS.state === "space"', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.state === "space"', null, { timeout: 60000 * patience });
   check(true, 'seated pilot launches cleanly from recalled ship back into space');
 
   // =========================================================================
@@ -469,7 +470,7 @@ try {
   //    AND tripod-flush open-ramp landing!
   // =========================================================================
   await page.evaluate('NMS.land(0)');
-  await page.waitForFunction('NMS.state === "walk"', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "walk"', null, { timeout: 30000 * patience });
   // Force heavy cloud cover overhead and move 95 m away so recall flies right across the clouds!
   await page.evaluate(() => {
     const THREE = NMS._THREE;
@@ -507,7 +508,7 @@ try {
     `recalled ship renders after LiteCloudPass with scene-depth occlusion preserved ${JSON.stringify(recallCloudOrder)}`);
   await shot('09-recall-flyin-in-front-of-clouds');
 
-  await page.waitForFunction('!NMS.shipLandingState().recallInFlight', null, { timeout: 60000 });
+  await page.waitForFunction('!NMS.shipLandingState().recallInFlight', null, { timeout: 60000 * patience });
   await page.evaluate('NMS.faceShip()');
   // (it can be boarded while its legs still give and come back)
   await page.waitForFunction(() => { const legs = NMS.shipLandingState().gearOffsets.join(), still = window.legsWere === legs; window.legsWere = legs; return still; }, null, { timeout: 15000, polling: 400 });
@@ -668,7 +669,7 @@ try {
         'stand input during hover capture carries through to the cabin at the held altitude');
       continue;
     }
-    await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 });
+    await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 * patience });
     const hoverElapsedMs = Date.now() - hoverStartMs;
     const hoverCamera = await page.evaluate(() => window.__hoverCameraTrace);
     check(hoverCamera.frames > 5 && hoverCamera.tailClear && hoverCamera.interiorReady
