@@ -44,22 +44,22 @@ fn iceSheets(cell: vec2i, f: vec2f, wrap: i32, size: vec2f, go: vec2f, deep: f32
   let dim = 0.80 * (1.0 - exp(-thick / max(face, 0.20))) * exp(-1.1 * z); out.low = (out.low * out.veil + z * dim) / max(out.veil + dim, 1e-4); out.veil = 1.0 - (1.0 - out.veil) * (1.0 - dim);
   return out;
 }
-// Gas that rose as it froze, held in it where it came to: a pile of flat bubbles, one frozen over the last, none as wide as the
-// next and each a little aside of it; most are small. Bright along the edge that turns to one, and it hides what is under it. p: where one looks in,
-// metres; go: how far aside for each metre down; size: from one pile to the next; rich: how many there are
+// Gas that rose as it froze, held in it where it came to: flat pockets one frozen over the last, some hardly there and some as wide
+// as a plate, no two as far apart. Each thins out towards its edge, and that is ragged and catches the light on one side only; it hides
+// what is under it. p: where one looks in, metres; go: how far aside for each metre down; size: from one pile to the next; rich: how many there are
 fn iceBubbles(cell: vec2i, f: vec2f, wrap: i32, size: f32, go: vec2f, rich: f32, foot: f32, salt: u32) -> f32 {
-  let level = 0.028; let top = floor(f + go * (0.010 / size));
+  let deep = array<f32, 8>(0.008, 0.021, 0.050, 0.058, 0.088, 0.119, 0.130, 0.158); let top = floor(f + go * (0.008 / size));
   // (where the look stays within one cell all the way down, and that holds none, there is nothing to see)
-  if (rich <= 0.0 || (all(top == floor(f + go * ((0.010 + 6.0 * level) / size))) && sandChance((cell + vec2i(top)) & vec2i(wrap), salt).x >= rich)) { return 0.0; } var left = 1.0; var out = 0.0;
-  for (var i = 0; i < 7; i++) {
-    let z = 0.010 + level * f32(i); let p = f + go * (z / size); let step_ = floor(p); let id = (cell + vec2i(step_)) & vec2i(wrap); let h = sandChance(id, salt); if (h.x >= rich) { continue; }
-    let own = sandChance(id, salt + 1u + u32(i)); let grown = h.w * h.w * h.w * h.w; let r = size * (0.022 + 0.30 * grown) * (0.35 + 0.75 * own.x) * step(own.y, 0.82) * min((rich - h.x) * 8.0, 1.0); let told = smoothstep(0.45, 1.0, r / foot); if (told <= 0.0) { continue; }   // (none that is less than two pixels wide)
-    let d = (p - step_ - 0.5 - (0.5 - 0.36 * grown) * 1.8 * (h.yz - 0.5)) * size - 0.30 * r * (own.zw - 0.5); let turn = atan2(d.y, d.x); let l = length(d) / (r * (1.0 + 0.11 * sin(2.0 * turn + 40.0 * own.x) + 0.08 * sin(3.0 * turn + 40.0 * own.z) + 0.04 * sin(7.0 * turn + 40.0 * own.w)));
-    let soft = max(foot / r, 0.05); if (l > 1.0 + soft) { continue; }
-    let within = 1.0 - smoothstep(1.0 - 0.3 * soft, 1.0 + soft, l); let rim = smoothstep(0.80 - soft, 0.99, l) * within * (0.50 + 0.50 * dot(d / max(length(d), 1e-5), normalize(go + vec2f(1e-4, 0.0))));
-    // (its roof is rimed here and clear there; a small one is white all through)
-    let film = within * mix(0.75, 0.06 + 0.26 * smoothstep(0.3, 0.8, iceFrost(d / (0.45 * r) + 9.0, id, salt + 9u + u32(i))), smoothstep(0.008, 0.030, r));
-    let seen = max(rim * 0.80, film); out += left * seen * told * exp(-z * 5.0); left *= (1.0 - 0.8 * seen) * (1.0 - 0.55 * within);
+  if (rich <= 0.0 || (all(top == floor(f + go * (0.158 / size))) && sandChance((cell + vec2i(top)) & vec2i(wrap), salt).x >= rich)) { return 0.0; } var left = 1.0; var out = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let z = deep[i]; let p = f + go * (z / size); let step_ = floor(p); let id = (cell + vec2i(step_)) & vec2i(wrap); let h = sandChance(id, salt); if (h.x >= rich) { continue; }
+    let one = sandChance(id, salt + 2u + u32(i)); let grown = h.w * h.w * h.w * h.w; let r = size * (0.020 + 0.30 * grown) * (0.10 + 1.05 * one.x * one.x) * step(one.y, 0.80) * min((rich - h.x) * 8.0, 1.0); let told = smoothstep(0.45, 1.0, r / foot); if (told <= 0.0) { continue; }   // (none that is less than two pixels wide)
+    let d = (p - step_ - 0.5 - (0.5 - 0.36 * grown) * 1.8 * (h.yz - 0.5)) * size - (0.10 * r + 0.045 * size * grown) * 2.0 * (one.zw - 0.5); let far_ = length(d) / r; if (far_ > 1.5 + foot / r) { continue; }
+    // (three lobes run together, and torn along the edge)
+    let large = smoothstep(0.006, 0.022, r); let turn = atan2(d.y, d.x); let torn = select(0.5, iceFrost(d / (0.30 * r) + 9.0, id, salt + 12u + u32(i)), large > 0.0) - 0.5; let l = far_ / (1.0 + large * (0.16 * sin(2.0 * turn + 40.0 * one.x) + 0.12 * sin(3.0 * turn + 40.0 * one.z) + 0.55 * torn));
+    let soft = max(foot / r, 0.05); if (l > 1.0 + soft) { continue; } let within = 1.0 - smoothstep(1.0 - 0.3 * soft, 1.0 + soft, l);
+    let thin = within * mix(0.78, 0.05 + 0.42 * (1.0 - smoothstep(0.15, 1.0, l)) * smoothstep(-0.30, 0.25, torn), large); let rim = smoothstep(0.78 - soft, 0.97, l) * within * smoothstep(-0.1, 0.9, dot(d / max(length(d), 1e-5), normalize(go + vec2f(1e-4, 0.0))) + 1.6 * torn);
+    let seen = max(rim * 0.62, thin); out += left * seen * told * exp(-z * 5.0); left *= (1.0 - 0.8 * seen) * (1.0 - 0.40 * within);
   }
   return out;
 }
