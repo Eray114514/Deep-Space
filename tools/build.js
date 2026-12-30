@@ -260,6 +260,16 @@ for (const rel of sortedAddons) {
   imports[`${ADDON_PREFIX}${rel}`] = `./vendor/three-addons/${rel}?v=${BUILD_VERSION}`;
 }
 imports[ADDON_PREFIX] = './vendor/three-addons/';
+// What every script has to be, to the byte. For some minutes after a release a
+// few of the host's servers still answer with the file before it, under the new
+// address, and a browser keeps that for hours: two releases in one game, with
+// two copies of what they share. With this it refuses such a file, and the
+// loading card fetches the right one.
+importMap.integrity = {};
+for (const file of [...shippedEdges.keys()].sort()) {
+  const sum = createHash('sha256').update(await readFile(file)).digest('base64');
+  importMap.integrity[`./${relative(OUT, file).replaceAll('\\', '/')}?v=${BUILD_VERSION}`] = `sha256-${sum}`;
+}
 const formattedImportMap = JSON.stringify(importMap, null, 2)
   .split('\n')
   .map((line) => `    ${line}`)
@@ -276,7 +286,8 @@ for (const name of openingModules) {
   const file = join(OUT, name), edges = shippedEdges.get(file);
   if (!edges) throw new Error(`Build failed: ${name} is imported at the start but was not built.`);
   for (const { kind, value } of edges) {
-    if (kind !== 'static') continue;
+    // (what is imported a moment later is asked for with the rest: everybody needs it, and here a wrong copy is noticed)
+    if (kind === 'worker' || !isRelativeSpecifier(value) && !imports[value] && !value.startsWith(ADDON_PREFIX)) continue;
     const target = isRelativeSpecifier(value)
       ? relative(OUT, resolve(dirname(file), stripQuery(value)))
       : stripQuery(imports[value] ?? imports[ADDON_PREFIX] + value.slice(ADDON_PREFIX.length)).slice(2);
@@ -287,7 +298,8 @@ for (const name of openingModules) {
 // they can miss the worker deadline and force a second, full download.
 // These are optional hints, outside the loading card's required module set.
 const decoders = ['geometry-page-worker', 'station/mesh-worker', 'station/mesh-columns']
-  .map(name => `<link rel="modulepreload" href="./src/${name}.js?v=${BUILD_VERSION}">`)
+  .map(name => `./src/${name}.js?v=${BUILD_VERSION}`)
+  .map(url => `<link rel="modulepreload" integrity="${importMap.integrity[url]}" href="${url}">`)
   .join('\n  ');
 indexHtml = indexHtml.replace(
   importMapMatch[0],

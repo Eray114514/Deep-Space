@@ -316,15 +316,51 @@
 
       let arrived = 0, seen = performance.now(), begun = false, over = false, got = 0, due = 0;
       let failure = '';
-      const lost = [];
+      const lost = [], broken = [];
+      // What each of them has to be (tools/build.js). One of the release before is as good as lost.
+      let sums = {};
+      try { sums = JSON.parse(document.querySelector('script[type="importmap"]').textContent).integrity ?? {}; } catch {}
+      // The game begins once main.js runs and every script is here. One of a thread it can do without, when
+      // no more tries are left.
+      const settled = () => arrived + lost.length === total;
+      const spared = () => lost.every(name => name.endsWith('worker.js')) && tried() >= TRIES;
+      let started = false, go;
+      const whole = new Promise(resolve => { go = resolve; });
+      const check = () => {
+        if (!started || !settled() || lost.length && !spared()) return;
+        begun = true;
+        go();
+      };
+      // The browser has kept what it was given, and would take it again: fetched
+      // past that, until it is the right one.
+      const mend = async (name) => {
+        for (let wait = 0, end = performance.now() + 9000; performance.now() + wait < end; wait = Math.min(3000, wait * 2 + 250)) {
+          await new Promise(next => setTimeout(next, wait));
+          try {
+            const answer = await fetch(name, { cache: 'reload', integrity: sums['./' + name] ?? '' });
+            if (answer.ok) { await answer.arrayBuffer(); return; }
+          } catch {}
+        }
+      };
+      // Is this page itself the one of the release before? Then nothing fits it, and only a new one helps.
+      const outdated = async () => {
+        try { return (await (await fetch('build.json', { cache: 'no-store' })).json()).version !== modules[0].split('=')[1]; } catch { return false; }
+      };
+      const tried = () => {
+        try {
+          const last = JSON.parse(sessionStorage.getItem(KEY));
+          return last && Date.now() - last.at < 600000 ? last.tries : 0;
+        } catch { return TRIES; }
+      };
       // A browser learns of a module only from the one that imports it, a round
       // trip for each step down. Ask for all of them at once, and count them.
       for (const name of modules) {
         const link = document.createElement('link');
         link.rel = 'modulepreload';
+        link.integrity = sums['./' + name] ?? '';
         link.href = name;
-        link.onload = () => { arrived++; seen = performance.now(); };
-        link.onerror = () => { lost.push(name.split('?')[0]); seen = performance.now(); };
+        link.onload = () => { arrived++; seen = performance.now(); check(); };
+        link.onerror = () => { lost.push(name.split('?')[0]); broken.push(name); seen = performance.now(); check(); };
         document.head.append(link);
       }
       // Said here, not by the language files, and so not hidden until they come.
@@ -380,7 +416,7 @@
         if (waiting()) moved = performance.now();
         if (!begun) {
           // Everything still on its way first: the next load finds it here.
-          if ((failure || lost.length) && arrived + lost.length === total) { again(failure, lost.length > 0); return; }
+          if ((failure || lost.length && !spared()) && settled()) { again(failure, lost.length > 0); return; }
           if (quiet > 60000) { again('nothing arrived for a minute'); return; }
           label.textContent = say(quiet > 12000 ? 'loading.slow' : 'loading.code', { n: arrived, total });
         } else if (got < due && quiet < 12000) label.textContent = say('loading.assets', { got: mega(got), total: mega(due) }) ?? '';
@@ -402,14 +438,14 @@
         clearInterval(timer);
         going?.cancel();
         let tries = line ? 0 : TRIES;
+        tries = Math.max(tries, tried());
         try {
-          const last = JSON.parse(sessionStorage.getItem(KEY));
-          if (last && Date.now() - last.at < 600000) tries = Math.max(tries, last.tries);
           sessionStorage.setItem(KEY, JSON.stringify({ tries: tries + 1, at: Date.now() }));
         } catch { tries = TRIES; }
         if (tries < TRIES) {
           label.textContent = say('loading.again', { n: tries + 1, total: TRIES });
-          setTimeout(() => location.reload(), 1500 * (tries + 1));
+          const pause = new Promise(next => setTimeout(next, 1500 * (tries + 1)));
+          outdated().then(old => Promise.all([pause, ...(old ? [] : broken.map(mend))])).then(() => location.reload());
           return;
         }
         try { sessionStorage.removeItem(KEY); } catch {}
@@ -429,8 +465,9 @@
       window.deepSpaceBoot = {
         // How far the game is with its own part of it.
         at(progress) { game = Math.max(game, progress); return !over; },
-        // The whole module graph is here and main.js has started.
-        begun() { begun = true; },
+        // main.js has started. What it does not import at once may still be on its way.
+        begun() { started = true; check(); },
+        whole,
         stage(key, progress, tracker) {
           phase = key;
           milestone = progress;
@@ -445,6 +482,7 @@
           clearInterval(timer);
           going?.cancel();
           if (!opened) return;
+          if (!lost.length) try { sessionStorage.removeItem(KEY); } catch {}
           // The title card behind this one has a full bar: it runs up to that from here.
           for (const bar of document.querySelectorAll('#hero-splash .title-card-bar i'))
             bar.animate?.([{ transform: `scaleX(${p.toFixed(5)})` }, { transform: 'scaleX(1)' }], { duration: 420, easing: 'cubic-bezier(.45, 0, .3, 1)' });
@@ -455,7 +493,7 @@
       // The same module, imported once more, is the same instance and does both.
       if (total) document.addEventListener('DOMContentLoaded', () => {
         const main = document.querySelector('script[src*="src/main.js"]');
-        import(main.src).then(() => { try { sessionStorage.removeItem(KEY); } catch {} }, (error) => {
+        import(main.src).catch((error) => {
           console.error('The game did not start:', error);
           failure = String(error?.message ?? error);
           if (begun) again(failure, /fetch|network|asset/i.test(failure));

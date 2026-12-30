@@ -251,6 +251,8 @@ const rendererOptions = {
   powerPreference: qs.get('gpu') === 'low' ? 'low-power' : 'high-performance',
 };
 let rendererRuntime;
+// (a script that is lost here would look like a graphics card that cannot do it)
+await window.deepSpaceBoot?.whole;
 try {
   rendererRuntime = await createGameRenderer(rendererPolicy, rendererOptions);
 } catch (error) {
