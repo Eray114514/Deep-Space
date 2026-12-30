@@ -4,7 +4,7 @@ from mathutils import Matrix, Vector
 
 from . import cockpit, habitation
 from . import hold_liner
-from .interior import Kit, portal_frame, sewn_pad
+from .interior import Kit, sewn_pad
 
 def pitch(degrees):
     return Matrix.Rotation(math.radians(degrees), 3, 'X')
@@ -173,7 +173,6 @@ def cabin(k):
         k.box('metal',(.082,.028,8.81),(x,.018,10.42),bevel=.005)
         for ti in range(18):
             k.box('rubber',(.034,.010,.055),(x,.030,6.25+ti*.48),bevel=.002)
-    portal_frame(k,5.43,.92,.012,2.36,.22,'metalDark',chamfer=.16,t=.09,lamp='lampWarm')
     # Individual survey samples nest in a shock-mounted rack with locking collars on the port workbench.
     for i in range(4):
         z=6.69+i*.37

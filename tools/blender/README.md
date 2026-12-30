@@ -19,10 +19,12 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 | File | Production geometry |
 |---|---|
 | `halcyon/isobath.py` | Hull stations, swept wings, lift cartridges, radiators, landing gear and hinged belly ramp |
+| `halcyon/lift_nozzle.py` | Lift nozzle: housing, burners, turning vanes and lip. Its measures are read again by the flame, `src/halcyon/ship/lift-shape.js`: change both |
+| `halcyon/doors.py` | Pressure door between the living quarters and the field bay: stepped leaves, lock, surround, the header with its display (`sign-door-*`) and the wall switch |
 | `halcyon/ventral.py` | Conformal keel panels, survey optics, lift slides and landing bay surrounds |
 | `halcyon/expedition_decks.py` | Flight deck, raised habitation deck and lower field bay |
 | `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |
-| `halcyon/expedition_trim.py` | Cabin liners, atlas plates, automatic pressure door and hinged sample lockers |
+| `halcyon/expedition_trim.py` | Cabin liners, atlas plates and hinged sample lockers |
 | `halcyon/expedition_assemblies.py` | Instrument bearings, windshield sill, berth drape, core scanner and ramp pressings |
 | `halcyon/ramp_bay.py` | Aft ramp bay: portal, ring frames and skin, light lines, the coaming the ramp closes on with its latch drives, the ramp's inner face (`ramp-liner`) and its two actuators (`ramp-strut-*`, `ramp-rod-*`) |
 | `halcyon/stern.py`, `aft_door.py` | Drive housings and the faces between them; the aft door from outside, its hinge shaft, loading rail and sill |

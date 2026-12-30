@@ -491,12 +491,19 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(shell, hold, fittings);
   if (rampLiner) hold.add(rampLiner);
   for (const strut of rampStruts) hold.add(strut.body, strut.rod);
-  const cabinDoors = ['door-1-port', 'door-1-stbd', 'door-2-port', 'door-2-stbd'].map(optional).filter(Boolean);
+  const cabinDoors = ['door-2-port', 'door-2-stbd'].map(optional).filter(Boolean);
   for (const door of cabinDoors) {
     door.userData.closedX = door.position.x;
     door.userData.side = sideOf(door.name);
-    door.userData.travel = door.name.startsWith('door-1') ? 0.77 : 1.01;
+    door.userData.travel = 1.035;
     fittings.add(door);
+  }
+  // The leaves meet on a step: the lock turns on the tongue of the starboard one.
+  const doorLock = optional('door-2-lock');
+  if (doorLock) {
+    root.updateMatrixWorld(true);
+    fittings.updateMatrixWorld(true);
+    cabinDoors.find((door) => door.userData.side > 0).attach(doorLock);
   }
   const fans = [];
   for (let i = 0; ; i++) {
@@ -595,7 +602,22 @@ export function assembleShip(gltf, def, probes = null) {
     if (match[2] === 'attitude') cassette.attach(child);
     else cockpitGroup.add(child);
   }
-
+  /* over the pressure door, one on each side: redrawn as it moves (Ship.updateDoors) */
+  const doorSigns = [];
+  for (const side of ['hab', 'bay']) {
+    const sign = optional(`sign-door-${side}`);
+    if (!sign) continue;
+    const page = screenMaterial(`door-${side}`, sign.scale.x, sign.scale.z, 11 + doorSigns.length);
+    fittings.add(sign);
+    sign.traverse((object) => {
+      if (!object.isMesh) return;
+      object.material = page;
+      bindScreen(object, page, intGroup);
+      object.castShadow = false;
+      object.receiveShadow = false;
+    });
+    doorSigns.push(page);
+  }
 
   const lights = [];
   const fixtureGain = bakedLight ? 0.12 : 1;
@@ -636,7 +658,7 @@ export function assembleShip(gltf, def, probes = null) {
     ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, jets, strobes, strobeGlows, mistLights, approachLamps, boardingLights, gear, engines },
     bakedLight,
     int: {
-      group: intGroup, fittings, showCabin, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
+      group: intGroup, fittings, showCabin, barrier, lights, doors: cabinDoors, doorLock, doorSigns, fans, hook, lightSwitch, lockers, bunkLamps,
       cockpit: { group: cockpitGroup, seat, cassette, glass, screens, lights: [], stick, throttle },
     },
     mats: { ...Object.fromEntries(surface.materials), screens: screenMaterials, glass: glassMaterial, glassCoat, glassBack },

@@ -647,10 +647,36 @@ function comms(g, W, H, s = IDLE) {
   g.stroke();
 }
 
-const PAGES = { attitude, radar, nav, systems, comms };
-export const DISPLAY_PAGES = Object.keys(PAGES);
+/* Over the pressure door, a page on each side of the bulkhead: where it leads,
+   the seal, and the leaves as they stand. `door` is 0 shut .. 1 home. */
+const doorPage = (number, room) => (g, W, H, s) => {
+  const open = clamp01(s.door), u = H / 100, shut = open <= 0, home = open >= 1;
+  const tone = home ? GREEN : shut ? INK : AMBER;
+  clear(g, W, H);
+  // number, on a plate of its own
+  g.fillStyle = tone;
+  g.fillRect(0, 0, 1.16 * H, H);
+  text(g, number, 0.58 * H, H * 0.54, 74 * u, BG, 'center', 700);
+  const x = 1.42 * H;
+  text(g, room, x, H * 0.35, 37 * u, WHITE, 'left', 500);
+  text(g, shut ? 'SEALED' : home ? 'OPEN' : s.closing ? 'CLOSING' : 'OPENING', x, H * 0.78, 25 * u, tone, 'left', 600);
+  text(g, '101.3 KPA', x + 1.24 * H, H * 0.78, 20 * u, DIM, 'left', 500);
+  // the two leaves in their frame, seen from above
+  const w = 0.86 * H, x0 = W - w - 0.20 * H, y = H * 0.5, half = w / 2, gap = open * half * 0.86;
+  g.fillStyle = FAINT;
+  g.fillRect(x0, y - 1 * u, w, 2 * u);
+  g.fillStyle = tone;
+  g.fillRect(x0, y - 15 * u, half - gap - 1.2 * u, 30 * u);
+  g.fillRect(x0 + half + gap + 1.2 * u, y - 15 * u, half - gap - 1.2 * u, 30 * u);
+  g.fillStyle = DIM;
+  g.fillRect(x0 - 4 * u, y - 29 * u, 3 * u, 58 * u);
+  g.fillRect(x0 + w + 1 * u, y - 29 * u, 3 * u, 58 * u);
+};
+const PAGES = { attitude, radar, nav, systems, comms, 'door-hab': doorPage('02', 'FIELD BAY'), 'door-bay': doorPage('01', 'HABITATION') };
+/** The flight-deck pages. */
+export const DISPLAY_PAGES = Object.keys(PAGES).filter((page) => !page.startsWith('door-'));
 /* canvas width per page: the primary display is nearly twice as wide as the others */
-const PAGE_WIDTH = { attitude: 1536 };
+const PAGE_WIDTH = { attitude: 1536, 'door-hab': 1280, 'door-bay': 1280 };
 const HISTORY = 90;
 
 /** emissive page for one display, drawn at the screen's own aspect */

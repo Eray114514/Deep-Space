@@ -32,6 +32,8 @@ const PLANET_FILL_CAP = 3.3;
 const COCKPIT_FILL = 2.9;
 // How far the lowered ramp's baked light rises under a full daytime sky.
 const RAMP_DAYLIGHT = 7;
+// How far the stepped edge of the starboard pressure-door leaf reaches past the middle (tools/blender/halcyon/doors.py).
+const DOOR_TONGUE = 0.115;
 const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // The hero ship is authored in Blender (tools/blender/build_halcyon.py) and
@@ -913,14 +915,7 @@ export class Ship {
     }
     const liftTarget = Number(mode === 'hover' || (this.liftDemand || 0) > 0.02);
     this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);
-    for (const lift of this.ext.lifts) {
-      const travel = THREE.MathUtils.smoothstep(this.liftOpen, 0.56, 1);
-      lift.position.y = lift.userData.stowedY - travel * 0.30;
-      for (const cover of lift.userData.covers) {
-        const side = cover.name.endsWith('right') ? 1 : -1;
-        cover.position.x = cover.userData.closedX + side * 0.74 * THREE.MathUtils.smoothstep(this.liftOpen, 0, 0.56);
-      }
-    }
+    this.poseLifts(this.liftOpen);
   }
 
   /** switch the cabin between normal and night-watch lighting */
@@ -966,6 +961,55 @@ export class Ship {
     this.emit(this.lockerOpen[side] ? 'locker-open' : 'locker-close', [side === 'stbd' ? 1.6 : -1.6, 0.55, 7.4]);
   }
 
+  /** The lift nozzles: 0 behind their covers .. 1 out in the stream. */
+  poseLifts(open) {
+    for (const lift of this.ext.lifts) {
+      const travel = THREE.MathUtils.smoothstep(open, 0.56, 1);
+      lift.position.y = lift.userData.stowedY - travel * 0.30;
+      for (const cover of lift.userData.covers) {
+        const side = cover.name.endsWith('right') ? 1 : -1;
+        cover.position.x = cover.userData.closedX + side * 0.74 * THREE.MathUtils.smoothstep(open, 0, 0.56);
+      }
+    }
+  }
+
+  /** One leaf of the pocket door at `t` of its travel, 0 shut and 1 home in the bulkhead. */
+  poseDoor(door, t) {
+    const open = THREE.MathUtils.smootherstep(t, 0.2, 1) * door.userData.travel;
+    door.position.x = door.userData.closedX + door.userData.side * open;
+    if (door.userData.side < 0) return;
+    // A quarter turn lets the bolts go before anything moves.
+    if (this.int?.doorLock) this.int.doorLock.rotation.z = -Math.PI / 2 * THREE.MathUtils.smoothstep(t, 0, 0.18);
+    // The tongue on this leaf reaches past the middle, so it is what one would walk into.
+    (this.doorway ??= { z: door.position.z, clear: 0 }).clear = open - DOOR_TONGUE;
+  }
+
+  /**
+   * The pressure door between the cabin and the field bay. It opens for whoever
+   * comes towards it, the sooner the faster they come, so that somebody walking
+   * is never held up; what stops a sprinter short of it is ShipView.walk.
+   */
+  updateDoors(step, walker) {
+    const doors = this.int.doors || [], z = doors[0]?.position.z;
+    if (z === undefined) return;
+    const off = walker ? walker.z - z : 0;
+    const coming = walker ? Math.max(0, -Math.sign(off) * (this.doorWalker === undefined || !step ? 0 : (walker.z - this.doorWalker) / step)) : 0;
+    this.doorWalker = walker?.z;
+    this.doorComing = THREE.MathUtils.lerp(this.doorComing ?? 0, Math.min(6, coming), 1 - Math.exp(-step * 14));
+    const reach = 2.1 + this.doorComing * 0.45 + (this.doorNear ? 0.35 : 0);
+    const near = !!walker && Math.hypot(walker.x * 0.8, off) < reach;
+    if (this.doorNear !== undefined && near !== this.doorNear) this.emit(near ? 'door-open' : 'door-close', [0, 1.1, z]);
+    this.doorNear = near;
+    const was = this.doorT ?? 0;
+    this.doorT = near ? Math.min(1, was + step / 0.85) : Math.max(0, was - step / 1.5);
+    for (const door of doors) this.poseDoor(door, this.doorT);
+    // Its two displays are drawn only while there is something to tell.
+    const shown = Math.round(this.doorT * 24) / 24;
+    if (shown === this.doorShown) return;
+    this.doorShown = shown;
+    for (const { map } of this.int.doorSigns || []) map.userData.redraw({ door: shown, closing: !near });
+  }
+
   /**
    * Everything inside that moves: doors that open for the walker, fans,
    * the crane hook swinging with the ship, the light switch, the stick and
@@ -978,21 +1022,7 @@ export class Ship {
     this.mats.glass.uniforms.uCabinLight.value = 0.10 + 0.90 * this.cabinLightT;
     const walking = !!view?.shipwalk;
     const p = view?.walkPos;
-    for (const door of this.int.doors || []) {
-      const near = walking && p && Math.hypot(p.x, p.z - door.position.z) < 2.7;
-      if (door.userData.side > 0 && door.userData.wasNear !== undefined && near !== door.userData.wasNear) {
-        this.emit(near ? 'door-open' : 'door-close', [0, 1.1, door.position.z]);
-      }
-      if (door.userData.side > 0) door.userData.wasNear = near;
-      // A pressure door: the seal lets go first, then the leaf runs on its
-      // track at a steady rate and eases into the stops.
-      const was = door.userData.openT ?? 0;
-      const openT = near ? Math.min(1, was + step / 1.25) : Math.max(0, was - step / 1.7);
-      door.userData.openT = openT;
-      const open = THREE.MathUtils.clamp((openT - 0.14) / 0.86, 0, 1);
-      door.position.x = door.userData.closedX + door.userData.side * door.userData.travel
-        * open * open * open * (open * (open * 6 - 15) + 10);
-    }
+    this.updateDoors(step, walking ? p : null);
     for (const fan of this.int.fans || []) fan.rotation.y += step * 11;
     // crane hook: a damped pendulum driven by the hull's apparent motion
     if (this.int.hook) {
@@ -1054,7 +1084,7 @@ export class Ship {
 
   /** redraw the cockpit pages from live telemetry, a page at a time */
   updateDisplays(dt, telemetry, active) {
-    const pages = (this.mats?.screens || []).filter((material) => material.map?.userData?.redraw);
+    const pages = (this.mats?.screens || []).filter((material) => material.map?.userData?.redraw && !this.int.doorSigns?.includes(material));
     if (!active || !pages.length) return;
     this.displayClock = (this.displayClock ?? 0) + dt;
     if (this.displayClock < 0.1) return;

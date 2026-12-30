@@ -763,14 +763,7 @@ def aft_bulkhead(k):
             hinge(k, (lx + s * 0.675, yy, lz0 - 0.018), UP, 0.08)
         label_card(k, (c.x, 1.72, lz0 - 0.0232), NZ, UP, 'EVA  %d' % (1 if s < 0 else 2), 0.09, 0.03)
     k.label('EVA  /  SUIT  LOCKER', 0.030, (lx, 2.215, lz0 - 0.0005), (-1, 0, 0), (0, 1, 0), 'decalLight')
-    # Door controls and the manual pressure wheel on the jambs.
-    bar(k, 'metalDark', (0.20, 0.32, 0.030), (-1.19, 1.36, z - 0.015), 0.008, 'door-control')
-    bar(k, 'panelDark', (0.15, 0.085, 0.004), (-1.19, 1.44, z - 0.031), 0.003, 'door-control-display')
-    for i, key in enumerate(('btnGreen', 'btnAmber')):
-        bar(k, key, (0.040, 0.020, 0.006), (-1.225 + i * 0.07, 1.44, z - 0.034), 0.002, 'door-key')
-    for i in range(2):
-        bar(k, 'metal', (0.060, 0.050, 0.010), (-1.225 + i * 0.07, 1.335, z - 0.034), 0.004, 'door-button')
-    k.label('LOCK', 0.016, (-1.19, 1.25, z - 0.0305), (-1, 0, 0), (0, 1, 0), 'decalLight')
+    # The manual pressure wheel beside the door; its switch is the door's own (doors.py).
     k.rev('metalDark', [(0.0, 0.0), (0.060, 0.0), (0.060, 0.024), (0.034, 0.034), (0.0, 0.034)], (1.22, 1.26, z), NZ, 24, 'wheel-hub')
     ring = [(1.22 + math.cos(math.radians(a)) * 0.105, 1.26 + math.sin(math.radians(a)) * 0.105, z - 0.065) for a in range(0, 361, 15)]
     k.tube('metal', ring, 0.010, 10, 'pressure-wheel')

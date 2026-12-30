@@ -157,6 +157,21 @@ function walkableIn(V, x, z, allowRampExit = false, rampHalfW = 1.42, rampMaxZ =
   return true;
 }
 
+/**
+ * Whether the pressure door lets somebody step from z0 to (x, z). `way` is
+ * { z: its plane, clear: half the gap between the leaves }: until there is room for
+ * the shoulders nobody gets into the doorway, however fast, and whoever stands in
+ * it already may leave it.
+ */
+const DOOR_HALF = 0.10, SHOULDER = 0.24;
+export function doorLets(way, z0, x, z) {
+  if (!way) return true;
+  const near = DOOR_HALF + PR, from = z0 - way.z, to = z - way.z;
+  if (Math.abs(to) >= near && from * to > 0) return true;           // short of it, or past it
+  if (Math.abs(x) + SHOULDER <= way.clear) return true;
+  return Math.abs(from) < near && from * to > 0 && Math.abs(to) >= Math.abs(from);
+}
+
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -1350,9 +1365,10 @@ export class ShipView {
     const D = this.def.dims;
     const rampHalfW = rampWalkHalfWidth(D);
     const rampMaxZ = allowRamp ? this.rampTipLocal().z + RAMP_RUNOUT : 6.0;
-    if (walkableIn(this.vol, p.x + dx, p.z + dz, allowRamp, rampHalfW, rampMaxZ)) { p.x += dx; p.z += dz; }
-    else if (walkableIn(this.vol, p.x + dx, p.z, allowRamp, rampHalfW, rampMaxZ)) p.x += dx;
-    else if (walkableIn(this.vol, p.x, p.z + dz, allowRamp, rampHalfW, rampMaxZ)) p.z += dz;
+    const free = (tx, tz) => walkableIn(this.vol, tx, tz, allowRamp, rampHalfW, rampMaxZ) && doorLets(this.ship.doorway, z, tx, tz);
+    if (free(p.x + dx, p.z + dz)) { p.x += dx; p.z += dz; }
+    else if (free(p.x + dx, p.z)) p.x += dx;
+    else if (free(p.x, p.z + dz)) p.z += dz;
     this.finishDeckStep(dt, p.x - x, p.z - z, p.z >= (D?.holdStartZ ?? 5.4) ? 'metal' : 'deck');
   }
 

@@ -342,6 +342,48 @@ keys.KeyW = keys.ShiftLeft = false;
   assert.equal(walker.rampTarget, 0, 'the door can close behind the walker');
 }
 
+// The pressure door amidships is a thing one cannot walk through: whatever the
+// pace and the frame rate, nobody is ever where a leaf is, and it still opens
+// early enough that somebody walking is not held up at all.
+{
+  const { Ship } = await import('../src/effects.js');
+  const { HALCYON } = await import('../src/halcyon/ship/ships/halcyon.js');
+  const { doorLets } = await import('../src/ship-view.js');
+  const Z = 5.4, SIDE = 0.24, THICK = 0.10;
+  const cross = (dt, sprint, sign, x) => {
+    const leaf = (side) => ({ position: new THREE.Vector3(side * 0.4725, 0, Z), userData: { side, closedX: side * 0.4725, travel: 1.035 } });
+    const ship = Object.assign(Object.create(Ship.prototype), {
+      def: HALCYON, int: { doors: [leaf(-1), leaf(1)] }, emit() {}, group: new THREE.Group(),
+    });
+    const walker = new ShipView(ship, camera);
+    walker.shipwalk = true; walker.seatT = 1; walker.walkYaw = 0;
+    walker.walkPos.set(x, 0, Z - sign * 1.9);
+    keys.KeyW = sign < 0; keys.KeyS = sign > 0; keys.ShiftLeft = sprint;
+    const pace = sprint ? PACE.run : PACE.walk;
+    walker.walkVelocity.set(0, 0, sign * pace);
+    let time = 0;
+    while (sign * (walker.walkPos.z - Z) < 0.6 && time < 6) {
+      ship.updateDoors(dt, walker.walkPos);
+      const z0 = walker.walkPos.z;
+      walker.walk(dt, false);
+      const { x: at, z } = walker.walkPos, met = (z0 - Z) * (z - Z) <= 0 || Math.abs(z - Z) < THICK + SIDE;
+      if (met) assert.ok(Math.abs(at) + SIDE <= ship.doorway.clear + 1e-9, `inside a door leaf: x ${at.toFixed(2)}, z ${z.toFixed(2)}, open ${ship.doorway.clear.toFixed(2)}`);
+      time += dt;
+    }
+    return time - 2.5 / pace;
+  };
+  for (const dt of [1 / 144, 1 / 60, 0.1]) for (const sign of [-1, 1]) for (const x of [0, 0.45]) {
+    const walked = cross(dt, false, sign, x), ran = cross(dt, true, sign, x);
+    assert.ok(walked < dt + 1e-6, `a walker is not held up (${walked.toFixed(2)} s at ${dt.toFixed(3)})`);
+    assert.ok(ran < 0.75, `a sprinter waits a moment at most (${ran.toFixed(2)} s at ${dt.toFixed(3)})`);
+  }
+  keys.KeyW = keys.KeyS = keys.ShiftLeft = false;
+  const shut = { z: Z, clear: -0.115 };
+  assert.equal(doorLets(shut, Z - 1, 0, Z + 1), false, 'not through a shut door in one long step');
+  assert.equal(doorLets(shut, Z + 0.2, 0, Z + 0.4), true, 'whoever stands in the doorway may leave it');
+  assert.equal(doorLets(shut, Z + 0.2, 0, Z - 0.4), false, 'but only the way that is open');
+}
+
 // Sloped planetary landing: standing cabin walk aligns camera up to local
 // planet gravity regardless of hull roll/pitch or planet rotation, while space
 // and hangar (no parkedPlanet) remain hull-aligned.
