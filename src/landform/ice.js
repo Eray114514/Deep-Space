@@ -159,7 +159,7 @@ export class Ice {
     const n = this.options.stripes, off = (i - (n - 1) / 2 + 0.35 * (rng() - 0.5)) * 0.115, c = this.vent, flat = Math.hypot(c.x, c.z), e = { x: c.z / flat, y: 0, z: -c.x / flat }, s = 0.22 * (rng() - 0.5), up = { x: -c.x * c.y / flat, y: flat, z: -c.z * c.y / flat }, p = { x: c.x + off * e.x + s * up.x, y: c.y + s * up.y, z: c.z + off * e.z + s * up.z }, q = 1 / Math.hypot(p.x, p.y, p.z); p.x *= q; p.y *= q; p.z *= q;
     turned(a, w + ALONG, p, 0); const at = w + ALONG, sway = 0.08 * (rng() - 0.5); let ax = up.x + sway * e.x, ay = up.y, az = up.z + sway * e.z; const d = ax * p.x + ay * p.y + az * p.z; ax -= d * p.x; ay -= d * p.y; az -= d * p.z; const l = 1 / Math.hypot(ax, ay, az); ax *= l; ay *= l; az *= l;
     a[at] = ax; a[at + 1] = ay; a[at + 2] = az; a[at + 3] = p.y * az - p.z * ay; a[at + 4] = p.z * ax - p.x * az; a[at + 5] = p.x * ay - p.y * ax;
-    a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = 0.24 + 0.20 * rng() - 0.5 * Math.abs(off); a[w + HALF] = (1500 + 1100 * rng()) / this.R; a[w + BEND] = (rng() - 0.5) * 0.5; a[w + KEY] = Math.floor(rng() * 1e9); a[w + EDGE] = 0.03;
+    a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = 0.24 + 0.20 * rng() - 0.5 * Math.abs(off); a[w + HALF] = (1500 + 1100 * rng()) / this.R; a[w + BEND] = (rng() - 0.5) * 0.5; a[w + KEY] = Math.floor(rng() * 1e9); a[w + EDGE] = Math.max(0.03, 10.5 * a[w + HALF]);
   }
 
   // What they leave of the ground, in metres; `hue` is how blue their banks are.
