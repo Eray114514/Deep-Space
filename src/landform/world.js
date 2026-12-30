@@ -4,9 +4,10 @@
 import { clamp } from '../noise.js';
 import { makeRng } from '../rng.js';
 import { buildLandform } from './build.js';
+import { scriptBack, scriptLost } from '../worker-loss.js';
 
 const KEEP = 8, THREADS = 2, maps = new Map(), pending = new Map();
-let crew = null, serial = 0;
+let crew = null, serial = 0, losses = 0;
 
 export function landformSpec({ seed, R, type, formation, tuning }) {
   // acid stands in the lowest basins only, and what holds a slope is the rock
@@ -47,20 +48,37 @@ export function requestLandform(spec) {
   try { crew ??= Array.from({ length: THREADS }, hire); } catch { dismiss(); return Promise.resolve(); }
   const job = { id: ++serial, spec }; job.promise = new Promise((done) => { job.done = done; });
   pending.set(key, job);
-  const worker = crew.reduce((a, b) => b.jobs < a.jobs ? b : a);
-  worker.jobs++; worker.postMessage({ id: job.id, spec });
+  if (crew.length) give(job);
   return job.promise;
+}
+
+function give(job) {
+  const worker = job.worker = crew.reduce((a, b) => b.jobs < a.jobs ? b : a);
+  worker.jobs++; worker.postMessage({ id: job.id, spec: job.spec });
 }
 
 function hire() {
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.jobs = 0;
   worker.onmessage = ({ data }) => {
-    worker.jobs--;
+    worker.heard = true; losses = 0; worker.jobs--;
     for (const [key, job] of pending) if (job.id === data.id) { pending.delete(key); storeLandform(job.spec, data.map); job.done(); }
   };
-  worker.onerror = dismiss;
+  worker.onerror = (event) => { if (worker.heard || !scriptLost(event)) dismiss(); else miss(worker); };
   return worker;
+}
+
+// The script of one did not come down: what it was given waits for another.
+function miss(worker) {
+  if (!crew || !crew.includes(worker)) return;
+  crew.splice(crew.indexOf(worker), 1); worker.terminate();
+  const left = [...pending.values()].filter((job) => job.worker === worker);
+  for (const job of left) job.worker = null;
+  scriptBack(new URL('./worker.js', import.meta.url), losses++).then(() => {
+    if (!crew) return;
+    crew.push(hire());
+    for (const job of pending.values()) if (!job.worker) give(job);
+  }, dismiss);
 }
 
 // No thread will come: whoever waits is let go, and solves its own land.

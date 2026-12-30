@@ -23,6 +23,7 @@ import { topAt } from './rock-surface.js';
 import { GroundHeaps, heapReach } from './ground-heaps.js';
 import { HEAP_REACH } from './ground-feet.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { scriptBack, scriptLost } from './worker-loss.js';
 import { buildRockCell } from './rock-placement.js';
 import { seatRock } from './rock-seat.js';
 import { layered } from './rock-geology.js';
@@ -501,11 +502,19 @@ export class RockField {
       const url = new URL('./rock-worker.js', import.meta.url);
       url.search = new URL(import.meta.url).search;
       const worker = this.worker = new Worker(url, { type: 'module' });
-      worker.onerror = worker.onmessageerror = () => {
-        if (this.worker === worker) this.stopWorker();
+      let heard = false;
+      worker.onerror = worker.onmessageerror = event => {
+        if (this.worker !== worker) return;
+        this.stopWorker();
+        if (heard || !scriptLost(event)) return;
+        const { token } = this;
+        scriptBack(url, this.losses = (this.losses ?? -1) + 1).then(() => {
+          if (token === this.token && !this.worker) this.startWorker(byId);
+        }, () => {});
       };
       worker.onmessage = ({ data }) => {
         if (this.worker !== worker) return;
+        heard = true;
         if (data.far) {
           this.far.receive(data.far, () => { if (this.worker === worker) worker.postMessage({ took: 1 }); });
           return;

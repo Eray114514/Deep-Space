@@ -37,6 +37,7 @@ import { download, loadImage } from './binary-asset.js';
 import { visit, startPlacement, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { scriptBack, scriptLost } from './worker-loss.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
 import { direction, discover } from './vegetation/surface-cells.js';
@@ -463,8 +464,13 @@ export class PlantField {
       const url = new URL('./plant-worker.js', import.meta.url);
       url.search = new URL(import.meta.url).search;
       const worker = this.worker = new Worker(url, { type: 'module' });
-      worker.onerror = worker.onmessageerror = () => {
-        if (worker === this.worker) this.stopWorker();
+      worker.onerror = worker.onmessageerror = event => {
+        if (worker !== this.worker) return;
+        const lost = !this.workerReady && scriptLost(event), { token } = this;
+        this.stopWorker();
+        if (lost) scriptBack(url, this.losses = (this.losses ?? -1) + 1).then(() => {
+          if (token === this.token && !this.worker) this.startWorker();
+        }, () => {});
       };
       worker.onmessage = ({ data }) => {
         if (worker !== this.worker) return;

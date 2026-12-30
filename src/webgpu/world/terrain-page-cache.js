@@ -1,3 +1,4 @@
+import { scriptBack, scriptLost } from '../../worker-loss.js';
 import { DataTexture, LinearFilter, RGBAFormat, Vector4 } from 'three';
 import { pageCount, RATIO, ROW, SIDE, PAGE, LIGHT_SIDE } from '../../terrain-material-pages.js';
 
@@ -73,15 +74,23 @@ export class TerrainPageCache {
     this.ready = [];
     this.anchor = null;
     this.uploads = 0;
+    this.losses = 0;
   }
 
   start() {
     const url = new URL('../../terrain-material-worker.js', import.meta.url);
     url.search = new URL(import.meta.url).search;
     this.worker = new Worker(url, { type: 'module' });
-    this.worker.onerror = e => { e.preventDefault(); this.stop(true); };
+    this.worker.onerror = e => {
+      e.preventDefault();
+      if (this.heard || !scriptLost(e)) return this.stop(true);
+      this.stop();
+      this.away = true;
+      scriptBack(url, this.losses++).then(() => { this.away = false; }, () => { this.failed = true; });
+    };
     this.worker.onmessageerror = () => this.stop(true);
     this.worker.onmessage = ({ data }) => {
+      this.heard = true;
       if (!(data instanceof Uint8Array) || data.length !== ROW*SIDE*4) return this.stop(true);
       this.ready.push({ page: this.busy, data });
       this.busy = null;
@@ -115,7 +124,7 @@ export class TerrainPageCache {
   }
 
   update(eye, motion) {
-    if (this.failed || typeof Worker === 'undefined') return;
+    if (this.failed || this.away || typeof Worker === 'undefined') return;
     const alt = eye ? eye.length() - this.planet.R : Infinity;
     if (alt > this.planet.hAmp + 14800) {
       if (this.worker) this.stop();

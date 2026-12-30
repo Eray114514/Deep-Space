@@ -266,6 +266,12 @@ const formattedImportMap = JSON.stringify(importMap, null, 2)
   .join('\n');
 // The loading card asks for all of these at once and counts them in.
 const openingModules = new Set(['src/i18n/boot.js', 'src/main.js']);
+// So it does for the scripts of the threads, a few small files: one that is lost while the ground is being made
+// leaves the player before land that hardly ever comes.
+for (const [file, edges] of shippedEdges) {
+  if (!file.startsWith(join(OUT, 'src') + sep)) continue;
+  for (const { kind, value } of edges) if (kind === 'worker') openingModules.add(relative(OUT, resolve(dirname(file), stripQuery(value))).replaceAll('\\', '/'));
+}
 for (const name of openingModules) {
   const file = join(OUT, name), edges = shippedEdges.get(file);
   if (!edges) throw new Error(`Build failed: ${name} is imported at the start but was not built.`);

@@ -1,6 +1,7 @@
 import { rimOffset } from './terrain-grid.js';
 import { rapidApproach, streamDistance } from './surface-motion.js';
 import { vertexRequest } from './terrain-vertices.js';
+import { scriptBack, scriptLost } from './worker-loss.js';
 
 // What the workers are timed by. Where the page's clock is made to stand, as for a
 // film that is drawn frame by frame, theirs has to go on: they seem to have died else.
@@ -111,7 +112,10 @@ function rank(node, urgent) {
 }
 
 export class TerrainPrefetch {
-  constructor({ spawn, threads } = {}) {
+  constructor({ spawn, threads, back = scriptBack } = {}) {
+    this.back = back;
+    this.losses = 0;
+    this.short = false;  // a worker did not come down, and none is hired till it can be had
     this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
     const cores = threads ?? globalThis.navigator?.hardwareConcurrency ?? 2;
     this.limit = Math.min(cores < 16 ? 3 : 8, Math.floor(cores / 3));
@@ -367,6 +371,8 @@ export class TerrainPrefetch {
     const waterLanes = lanes >= 6 && queue.length >= 96 && queue.some(({ lod }) =>
       lod.focused && !lod.startupPriority && lod.planet.depthField && lod.pendingBuilds >= 80
         && rapidApproach(lod.motion)) ? Math.floor(lanes / 3) : Number(lanes > 1);
+    if (this.short) lanes = Math.min(lanes, this.slots.length);
+    if (!lanes) return;
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
@@ -488,9 +494,14 @@ export class TerrainPrefetch {
     url.search = new URL(import.meta.url).search;
     const worker = this.spawn(url), slot = { worker, line: [] };
     this.slots.push(slot);
-    worker.onerror = event => { event.preventDefault(); this.stop(true); };
+    worker.onerror = event => {
+      event.preventDefault();
+      if (slot.heard || !scriptLost(event)) this.stop(true);
+      else this.miss(slot, url);
+    };
     worker.onmessageerror = () => this.stop(true);
     worker.onmessage = ({ data }) => {
+      if (!slot.heard) { slot.heard = true; this.losses = 0; }
       const now = workerClock.now(), told = Array.isArray(data) ? data : [data];
       // A second queued tile can't be overtaken by an urgent ground
       // split. Keep all workers busy, but stop speculating one job
@@ -577,6 +588,23 @@ export class TerrainPrefetch {
       frequency: depth ? p.depthFreqAtLevel(level) : p.freqAtLevel(level) };
     if (letter) letter.tiles.push(tile);
     else slot.worker.postMessage(tile, transfer);
+  }
+
+  // The script of this worker did not come down. What it was given goes back to the queue, the others work on, and
+  // the page builds the ground by itself only until another can be hired.
+  miss(slot, url) {
+    const at = this.slots.indexOf(slot);
+    if (at < 0) return;
+    this.slots.splice(at, 1);
+    slot.worker.terminate();
+    for (const job of [slot.busy, slot.next, ...slot.line]) if (job && this.jobs.get(job.node) === job) this.jobs.delete(job.node);
+    this.lanes = Math.min(this.lanes ?? 0, this.slots.length);
+    if (this.short) return;
+    this.short = true;
+    this.back(url, this.losses++).then(() => {
+      this.short = false;
+      if (this.queue) this.pump(this.queue, this.current);
+    }, () => { this.short = false; this.stop(true); });
   }
 
   idle() {
