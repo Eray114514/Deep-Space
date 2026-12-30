@@ -18,6 +18,7 @@ from mathutils import Vector
 from armour import ASH, DEEP, FLOOR, HULL, MID, PALE, SHELL, Block, Sheet, Shop, area, bright, prism, rect
 from dressing import WALL, line as lay
 from kit import family
+import gatefront
 
 
 def skin(size, coat, fine=5.6, **kw):
@@ -62,6 +63,8 @@ def band(shop, p, q, low, high, recess, style, bays, pylon=(5, HULL), trim=(0, 0
     length = (q-p).length
     lo = lambda t: low[0]+(low[1]-low[0])*t
     hi = lambda t: high[0]+(high[1]-high[0])*t
+    if style.get('kind') == 'calm':
+        return shop.calm(f, [(0, lo(0), .01), (length, lo(1), .01), (length, hi(1)+.5, .01), (0, hi(0)+.5, .01)], dict(style, recess=recess))
     for i in range(bays):
         a, b = i/bays, (i+1)/bays
         getattr(shop, style.get('kind', 'city'))(f, rect(a*length, b*length, min(lo(a), lo(b)), max(hi(a), hi(b))+3), dict(style, recess=recess))
@@ -101,6 +104,9 @@ def raked(y0, z0, y1, z1, sign):
     return (0, sign, -sign*(y1-y0)/(z1-z0)), (0, y0, z0)
 
 
+# Lit decks of the canyon, in line with the runs of the rampart.
+LIT = (-26.5, -19), (6.5, 14)
+
 # Channels around the lower shell.
 BOW = (-160, -141), (-98, -75)
 
@@ -125,13 +131,13 @@ def wing(shop, w):
                         {'*': skin(86, HULL, open=.16, **run), 'top': skin(86, HULL), 'bottom': skin(60, DEEP, 9), 0: skin(60, HULL, open=.12, **run), 1: skin(60, HULL, open=.12, **run), 4: None, 5: None}, chamfer=6.5))
     # Core seen through the slot between them.
     c0, c1 = out(near, far, -15), out(bow, heel, -15)
-    blocks.append(prism(shop, w.plan([(c0[0][0], near[1]), (c0[1][0], far[1]-24), (c1[0][0]-4, bow[1]-24), (c1[1][0], heel[1]), (heel[0]-15, back), (near[0]+15, back)]), 0,
-                        w.front[0]-16, w.jaw[1]-30, (7, 17, 9, 9, 0, 0), {'*': skin(24, DEEP, 0), 'bottom': None, 4: None, 5: None}, chamfer=0))
+    blocks.append(prism(shop, w.plan([(c0[0][0], near[1]), (c0[1][0], far[1]-14), (c1[0][0]-4, bow[1]-14), (c1[1][0], heel[1]), (heel[0]-15, back), (near[0]+15, back)]), 0,
+                        w.front[0]-9, w.jaw[1]-30, (7, 17, 9, 9, 0, 0), {'*': skin(24, DEEP, 0), 'bottom': None, 4: None, 5: None}, chamfer=0))
     # Lower shell: apron falling to the forecourt, quay in front of the city.
     r0, _ = out(bow, heel, 4)
     blocks.append(Block(shop, {
         'apron': ((-.599*s, .705, .381), (84*s, -57, 22), skin(60, MID, depth=9, channels=((-76, -57), (-128, -98), (-168, -150)))),
-        'top': ((0, 1, .012), (0, -44, 22), skin(52, FLOOR, works=1.4, depth=6, course=46)),
+        'top': ((0, 1, .012), (0, -44, 22), skin(84, FLOOR, 12, depth=6, course=58, fit=0)),
         'cheek': ((0, .03, 1), (0, -190, 300), skin(64, HULL, depth=9, channels=BOW)),
         'nose': ((s*.216, .03, .97), (s*far[0], -190, 299), skin(64, HULL, depth=9, channels=BOW)),
         'flank': ((s*.8562, .09, .5166), (s*r0[0], -190, r0[1]), skin(80, HULL, channels=BOW)),
@@ -144,13 +150,13 @@ def wing(shop, w):
     n = Vector((-.599*s, .705, .381)).normalized()
     edge = n.cross(Vector((0, 1, .012))).normalized()*s
     fall = edge.cross(n)*(1 if edge.cross(n).y < 0 else -1)
-    for z in range(58, 290, 38):
+    # They sit in one low fender from end to end.
+    for z in range(72, 290, 36):
         g = Sheet(n, (s*(99.3+.636*(z-22)), -44, z), edge)
-        for x in (-7, 7): shop.block(g, x-.45, x+.45, -.45, .45, -7, 10.5, 'steel', 'steel')
-        shop.box(g.at(0, 0, 11.5), fall, n, edge, (2.8, 2.4, 18), 'slate', .5)
-        face = Sheet(fall, g.at(0, 0, 11.5)+fall*1.4, edge)
-        for x in (-6, 0, 6): shop.block(face, x-2.5, x+2.5, -.8, .8, 0, .2, 'white', 'steel')
-        shop.lamp(g.at(0, 0, 9.4), fall*.86-n*.5, 1.15, 250, .1)
+        shop.box(g.at(0, 0, .8), fall, n, edge, (2.6, 2.6, 42), MID, .5)
+        face = Sheet(fall, g.at(0, 0, .8)+fall*1.32, edge)
+        shop.block(face, -20.6, 20.6, -.35, .35, -.1, .05, 'white', 'steel')
+        for x in (-12, 12): shop.lamp(g.at(x, 0, 5), fall*.86-n*.5, .6, 230, .1)
     # Flank shield: a second skin over the seam, folded at the waist.
     j, _ = out(between(bow, heel, .2), heel, 15)
     k = (heel[0]+15, heel[1]-4)
@@ -162,14 +168,16 @@ def wing(shop, w):
             shield[name+fold] = ((n[0], lift, n[1]), (s*at[0], -30, at[1]), skin(88, HULL, open=.2))
     blocks.append(Block(shop, shield, chamfer=lambda k: 0 if {'back', 'in'} & set(k) else 5))
     # City along the seam: channel side, bow, then the open part of the flank.
-    warm = dict(warm=w.warm, bay=(22, 52), decks=3)
+    look = dict(kind='calm', layers=LIT)
+    # The runs start where the rampart ends.
+    t = .235
+    near, jaw = between(near, far, t), (jaw[0], jaw[1]+(jaw[0]-jaw[1])*t)
     tail = between(bow, heel, .34)
     side = (jaw[0], jaw[0]+(jaw[1]-jaw[0])*.4)
     low, high = -50, jaw[0]+2
     if s > 0: runs = (near, far, jaw[::-1], (0, 15)), (far, bow, (high, high), (19, 14)), (bow, tail, side, (15, 0))
     else: runs = (far, near, jaw, (15, 0)), (bow, far, (high, high), (14, 19)), (tail, bow, side[::-1], (0, 15))
-    for (p, q, top, trim), depth, n, look in zip(runs, (19, 15, 14), (5, 2, 3), (warm, dict(warm, bay=(16, 26)), warm)):
-        band(shop, *w.plan([p, q]), (low, low), top, depth, look, n, (5, HULL) if n > 2 else (3, HULL), trim)
+    for (p, q, top, trim), depth in zip(runs, (19, 15, 14)): band(shop, *w.plan([p, q]), (low, low), top, depth, look, 1, None, trim)
     for c, p, q in ((far, near, bow), (bow, far, heel)): post(shop, *w.plan([c, p, q]), low, high+9)
     return blocks
 
@@ -186,38 +194,28 @@ def forecourt(shop):
         for s in (-1, 1):
             a, b = seam(s, z0), seam(s, z1)
             ends['l' if s < 0 else 'r'] = ((s*(b.z-a.z), 0, -s*(b.x-a.x)), tuple(a+Vector((s*2, 0, 0))), None)
-        Block(shop, {'top': (n, at, skin(size, FLOOR, 5.6, **lane)), 'riser': ((0, 0, 1), (0, 0, z1), riser), **ends,
+        Block(shop, {'top': (n, at, skin(size, FLOOR, 13, fit=0, **lane)), 'riser': ((0, 0, 1), (0, 0, z1), riser), **ends,
                      'bottom': ((0, -1, 0), (0, floor, 0), None), 'back': ((0, 0, -1), (0, 0, z0), None)}, chamfer=lambda k: 2.4 if riser and set(k) == {'top', 'riser'} else 0).build()
         for s in (-1, 1):
-            a, b = seam(s, max(z0+3, 24)), seam(s, z1-2)
+            a, b = seam(s, max(z0+3, gatefront.LIP+4)), seam(s, z1-2)
             g = Sheet(n, a, b-a)
             if g.y.x*s < 0: g = Sheet(n, b, a-b)
             length, r = (b-a).length, random.Random('kerb/%d/%d' % (z0, s))
-            count = round(length/23)
+            count = round(length/40)
             for k in range(count):
                 x0, x1 = length*k/count+.2, length*(k+1)/count-.2
                 shop.block(g, x0, x1, -4, 5.4, -13, 5.6+r.choice((0, 0, .5)), HULL, MID, .6)
                 shop.block(g, x0+.5, x1-.5, -6.6, -3.8, -2, 1.1, MID, 'steel', .25)
-                if k % 2: shop.block(g, x0+6, x1-6, -2.4, 3.4, 5, 7.6, MID, 'steel', .4)
-    # Cargo lifts down the middle of the lower ramp.
-    f = Sheet((0, .9432, .332), (0, -186, 303), (0, -.332, .9432))
-    lay(shop, f, rect(-196, 0, -26, 26), bright(FLOOR), 'A01/ramp', (0, 48, family('hatch')+family('patch'), 1))
     f = Sheet((0, 0, 1), (0, 0, 119))
-    shop.city(f, rect(-92, 92, -119, -104), dict(kind='city', recess=6, warm=.2, decks=9, bay=(24, 50), rails=False))
-    # Approach lights: two converging rows, and a centre line near the sill.
+    gatefront.gallery(shop, f, -84, 84, -115.5, -107, -.6, 6)
+    # Approach lights: two thin converging lines.
     for y0, z0, y1, z1 in ((-186, 302, -121, 122), (-98, 114, -68, 47)):
         run = Vector((0, y1-y0, z1-z0))
-        n, length = round((z0-z1)/17), run.length
+        length = run.length
         g = Sheet(Vector((1, 0, 0)).cross(run), (0, y0, z0), (1, 0, 0))
-        for k in range(n):
-            y = length*(k+.5)/n
-            z = z0+(z1-z0)*(k+.5)/n
-            for s in (-1, 1):
-                x = s*(48+z*.09)
-                shop.block(g, x-1.5, x+1.5, y-5, y+5, -.6, .55, 'slate', 'steel', .3)
-                shop.block(g, x-.5, x+.5, y-4, y+4, .5, .8, 'white', 'steel')
-                shop.lamp(g.at(x, y, 4.4), (0, -1, 0), .62, 17, -1.1)
-            if z < 150: shop.block(g, -.35, .35, y-1.4, y+1.4, -.6, .4, 'gold', 'steel')
+        for s in (-1, 1):
+            a, b = (s*(46+z0*.09), 3), (s*(46+z1*.09), length-3)
+            gatefront.strip(shop, g, a, b, .1, .5, .34, 15, (0, 1, 0), 3.4, 30)
 
 
 def belt(shop):
@@ -301,34 +299,13 @@ def line(shop, f, a, b, z, w, power, reach, aim):
         shop.lamp(f.at(a[0]+x*t, a[1]+y*t, max(z, 0)+2.6), f.x*aim[0]+f.y*aim[1]+f.n*aim[2], power, reach, -1.1)
 
 
-def wall(shop, port, starboard):
-    """Decks behind the gate frame, then two tiers leaning back over it."""
-    top = max(port.jaw[1], starboard.jaw[1])
-    for s, w in ((-1, port), (1, starboard)):
-        a, b = sorted((126*s, (w.near[0]+10)*s))
-        band(shop, (a, 10), (b, 10), (-46, -46), (top+16, top+16), 17, dict(warm=w.warm, bay=(18, 34), decks=3), 1, None)
-    band(shop, (-128, 14), (128, 14), (74, 74), (top+16, top+16), 13, dict(warm=.85, bay=(24, 40), decks=9), 2, (4, HULL))
+def wall(shop):
+    """What rises behind the brow: one long lit deck, then the roof."""
+    y, z = gatefront.BROW
+    hi = 196
     lean = lambda y, z, deg: ((0, sin(radians(deg)), cos(radians(deg))), (0, y, z))
-    lo, hi = top+10, 196
-    ends = {'l': ((-1, 0, 0), (-262, 0, 0), None), 'r': ((1, 0, 0), (262, 0, 0), None)}
-    tier = Block(shop, {'face': (*lean(lo, 20, 21), skin(64, HULL, works=0)), 'bottom': ((0, -1, .42), (0, lo, 20), skin(50, DEEP, 9)),
-                        'top': ((0, 1, 0), (0, hi, 0), skin(60, MID)), 'back': ((0, 0, -1), (0, 0, -88), None), **ends},
-                 chamfer=lambda k: 0 if {'l', 'r', 'back'} & set(k) else 5)
-    for x, w in ((-122, 15), (112, 22)):
-        a, b = tier.at('face', .5, lo+16), tier.at('face', .5, hi-9)
-        tier.open('face', a+Vector((x-w/2, 0, 0)), b+Vector((x+w/2, 0, 0)), dict(kind='trench', recess=12, glow=1.2), 3.4)
-    tier.build()
-    # The name of the port over its gate, washed from the ledge below.
-    f = Sheet(tier.planes[tier.sides['face']][1], tier.at('face', .5, (lo+hi)/2))
-    shop.inscription(f, '\u5929\u9619', 1, 60, DEEP)
-    for x in (-62, -36, -12, 12, 36, 62): shop.lamp(f.at(x, -39, 11), (0, .93, -.36), .42, 88, -.1)
-    # Galleries either side of it, a main under the eave from end to end.
-    tone = .55
-    for x0, x1 in ((-258, -136), (130, 258)):
-        lay(shop, f, rect(x0, x1, -48, 48), tone, 'A01/name/%d' % x0, (36, 23, WALL, 1), (12, 23, family('ribbon'), 1), (-13, 23, WALL, 1), (-38, 14, 'conduit0', 1))
-    lay(shop, f, rect(-104, 92, -49, 49), tone, 'A01/name', (37, 23, family('strip')+family('shelf'), 1), (-41, 14, family('conduit'), 1))
-    z = 20-(hi-lo)*.384-13
-    band(shop, (-256, z), (256, z), (hi, hi), (hi+17, hi+17), 11, dict(warm=.6, bay=(34, 70), decks=9), 4, (6, HULL))
+    z -= (hi-y)*.384+13
+    band(shop, (-256, z), (256, z), (hi, hi), (hi+17, hi+17), 11, dict(kind='calm', layers=((hi+4.5, hi+10.5),)), 1, None)
     Block(shop, {'face': (*lean(hi+15, z+2, 27), skin(76, HULL, channels=((230, 250),))), 'bottom': ((0, -1, .3), (0, hi+15, z+2), skin(50, DEEP, 9)),
                  'top': ((0, 1, .05), (0, 268, -150), skin(70, HULL)), 'back': ((0, 0, -1), (0, 0, -478), None),
                  'l': ((-1, 0, 0), (-300, 0, 0), None), 'r': ((1, .1, 0), (286, 200, 0), skin(60, HULL))},
@@ -405,13 +382,23 @@ def a01(palette):
     keel(shop)
     parts = wing(shop, port)+wing(shop, starboard)
     forecourt(shop)
-    wall(shop, port, starboard)
+    gatefront.build(shop)
+    wall(shop)
     head(shop)
     for b in parts: b.build()
-    portal(shop, around([(91, -70), (131, -30), (131, 36), (91, 76)]), around([(77, -53), (93, -29), (93, 32.2), (74.8, 59)]),
-           around([(60, -39.2), (71.6, -28.5), (71.6, 28.5), (58.5, 39.4)]), 21, 45, -12)
     control(shop)
     lifts(shop)
+    # Grey plant only in the canyon.
+    plain = {'bed1': 'bed2', 'raft1': 'raft3', 'raft4': 'raft2', 'raft5': 'raft0', 'tray0': 'tray1'}
+    near = lambda at: at.z > -20 and at.y < 60
+    # Its walls keep the long lines of windows high up, not the short blocks
+    # of small panes beside the gate.
+    low = lambda at: at.z > -90 and 40 < at.y < 150 and abs(at.x) < 340
+    high = lambda at: at.z > -90 and 150 <= at.y < 270 and abs(at.x) < 440
+    shop.kits = [(plain.get(name, name) if near(at) else name, at, *rest) for name, at, *rest in shop.kits
+                 if not (near(at) and name.startswith(('conduit', 'mains', 'stub')))
+                 and not (low(at) and name.startswith(('ribbon', 'bank', 'strip', 'slot', 'berth')))
+                 and not (high(at) and name.startswith(('ribbon', 'bank')))]
     return shop
 
 

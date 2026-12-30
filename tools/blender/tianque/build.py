@@ -19,6 +19,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).parent))
 import districts
+import gatefront
 import gatehouse
 import kit
 import mounts
@@ -39,7 +40,7 @@ started=time.monotonic()
 DRAFTED={'Equator':equator,'Residence':residence,'Works':works,'Passenger':lambda f:terminal(f,0),'Capital':lambda f:terminal(f,1),
          'Freight':lambda f:terminal(f,2),'Train':train}
 # Fitted armour and decks carry their own chamfers.
-FITTED={'A01':gatehouse.a01,'B01':gatehouse.b01}
+FITTED={'A01':gatehouse.a01,'B01':gatehouse.b01,'LeafL':lambda p:gatefront.leaf(p,'LeafL'),'LeafR':lambda p:gatefront.leaf(p,'LeafR')}
 GATES=('A01','B01','Leaf')
 shops={}
 skins={}
@@ -65,7 +66,7 @@ def drafted(name):
         values[np.repeat([c=='legend' for c,row in f.faces],sizes),3]=10
         uv=np.zeros((len(xyz),2),'f')
         formed=len(xyz)
-    elif (out/(name+'.raw')).exists():
+    elif base not in FITTED and (out/(name+'.raw')).exists():
         corners=np.fromfile(out/(name+'.raw'),dtype='f').reshape(-1,9)
         sizes=np.fromfile(out/(name+'.sizes'),dtype=np.uint16).astype('i')
         assert sum(map(int,sizes))==len(corners)
@@ -321,7 +322,7 @@ def small(share,shares):
 
 def station():
     only=next((a[7:].split(',') for a in sys.argv if a.startswith('--only=')),None)
-    for name in ['Spindle','Equator','Residence','Works','Passenger','Capital','Freight','Train','A01','LeafL','LeafR','LeafLockL','LeafLockR','B01']:
+    for name in ['Spindle','Equator','Residence','Works','Passenger','Capital','Freight','Train','A01','LeafL','LeafR','B01']:
         if only and name not in only: continue
         # The shell goes first: its broad bays decide where the jackets lie.
         parts={} if name.startswith(('Leaf','Train')) else {name+'_Shell':('shell',)}

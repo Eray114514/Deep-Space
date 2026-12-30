@@ -152,9 +152,4 @@ export class Fabricator {
   ring(r, y, w, h, coat, cut = 0, start, end, steps) {
     this.revolve(octagon(r, y, w, h, cut), coat, start, end, steps);
   }
-
-  label(x, y, z, w, h, row) {
-    this.face([[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j]) =>
-      this.point(x + i*w/2, y + j*h/2, z)), [1,1,1,4+row], true);
-  }
 }

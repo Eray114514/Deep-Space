@@ -160,6 +160,7 @@ class Shop:
         self.blocks = []
         self.block_now = None
         self.runs = {}
+        self.prints = []
         self.charts = {k: {} for k in self.layers}
         self.round = {k: [] for k in self.layers}
         self.layer = 'trim'
@@ -409,6 +410,26 @@ class Shop:
                 self.block(g, x+.2, x+.8, .1, .4, .3, .5, r.choice(('white', 'gold', 'running')), 'steel')
                 x += r.uniform(9, 16)
 
+    def print(self, f, triangles, coat):
+        """Paint for the sheets fitted to this face from now on. It takes the
+        level of each sheet and breaks off at the joints."""
+        x, y = ([p[i] for t in triangles for p in t] for i in (0, 1))
+        self.prints.append((f, triangles, coat, (min(x), max(x), min(y), max(y))))
+
+    def mark(self, f, poly, z):
+        """The part of every print that falls on one finished sheet."""
+        for g, triangles, coat, (a, b, c, d) in self.prints:
+            if g.n.dot(f.n) < .9999 or abs(g.n.dot(f.o-g.o)) > .01: continue
+            own = [(*g.local(f.at(x, y)), 0) for x, y, _ in poly]
+            x0, x1, y0, y1 = bounds(own)
+            if a > x1 or b < x0 or c > y1 or d < y0: continue
+            sides = list(edges(own))
+            for t in triangles:
+                q = [(x, y, 0) for x, y in t]
+                for m, n, e, _ in sides:
+                    if len(q) > 2: q = clip(q, m, n, e, 0)
+                if len(q) > 2 and area(q) > 1e-4: self.face(coat, [g.at(x, y, z+.07) for x, y, _ in q])
+
     def armour(self, f, poly, style):
         """Sheets of one face. Castings are cut to length, broad faces are
         laid in strakes."""
@@ -554,7 +575,8 @@ class Shop:
         for q in self.cutout(f, q, style, rise) if r.random() < style.get('open', 0) else [q]:
             x0, x1, y0, y1 = bounds(q)
             if not fine or min(x1-x0, y1-y0) < fine*1.3:
-                self.plate(f, q, rise, depth, lip, self.tone(coat, gain), wall, style.get('grid', 0), far=True)
+                flat = self.plate(f, q, rise, depth, lip, self.tone(coat, gain), wall, style.get('grid', 0), far=True)
+                if self.prints and flat: self.mark(f, flat, rise)
                 continue
             step = style.get('step', min(.5, .16+fine*.011))
             core = self.plate(f, q, rise-step, depth, lip, self.tone(coat, gain*.86), wall)
@@ -562,8 +584,9 @@ class Shop:
             self.mass(self.tone(coat, gain), [f.at(x, y, rise-step*1.5) for x, y, g in core])
             field = [(x, y, .02) for x, y, g in core]
             for t in self.seams(field, fine, style.get('slit', step*.7)):
-                self.plate(f, t, rise+r.choice((0, 0, 0, 0, .3, -.3))*step, 0, style.get('ease', step*.32),
-                           self.tone(coat, gain*r.uniform(.988, 1.01)), None, style.get('grid', 0))
+                level = rise+r.choice((0, 0, 0, 0, .3, -.3))*step
+                flat = self.plate(f, t, level, 0, style.get('ease', step*.32), self.tone(coat, gain*r.uniform(.988, 1.01)), None, style.get('grid', 0))
+                if self.prints and flat: self.mark(f, flat, level)
             if r.random() < style.get('fit', .5):
                 with self.on('fine'): self.fittings(f, core, rise, self.tone(coat, gain*.82))
 
@@ -661,6 +684,11 @@ class Shop:
                     if r.random() < .28: continue
                     x = x0+(i+.5)*11
                     self.face('white' if warm < .5 else 'gold', [f.at(a, b, z) for a, b in ((x-.8, y-.52), (x+.8, y-.52), (x+.8, y-.28), (x-.8, y-.28))])
+
+    def calm(self, f, poly, style):
+        """The quiet kind of `city`: a few long lit decks between blank walls."""
+        from gatefront import decks
+        decks(self, f, poly, style)
 
     def unit(self, f, xa, xb, ya, yb, style, floors, r):
         """One bay between two posts and two decks."""
