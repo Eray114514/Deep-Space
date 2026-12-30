@@ -128,7 +128,9 @@ const approach = new THREE.Vector3();
 const nose = new THREE.Vector3();
 const inverse = new THREE.Quaternion();
 // Floodlights of the A01 deck, for a berth that does not describe its own.
-const floodlights = { key: [-34,61,-22,3.8,.85,.96,1], fill: [48,24,-42,1.52,1,.76,.53], ambient: [.62,.77,.94,.81] };
+// The key stands for the two rows of great luminaires over the pad, the fill
+// for the lit wall across the room.
+const floodlights = { key: [-19,58,-9,10,1,.975,.94], fill: [52,19,-34,3.6,.88,.94,1], ambient: [.90,.95,1,1.1] };
 
 // A berth frame is fixed in its station. Resolve it once for each port.
 const berths = new WeakMap();

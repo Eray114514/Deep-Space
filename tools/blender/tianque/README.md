@@ -35,12 +35,13 @@
 | [plating.py](plating.py) | 外皮，1000 × 500 米一段，五档漆色 |
 | [mounts.py](mounts.py) | 设备段、外皮和小件各放在哪里，剔除看不见的 |
 | [gatehouse.py](gatehouse.py) | A01、B01 的门楼 |
+| [gatefront.py](gatefront.py) | A01 门楼的正面：连贯的厚墙、门圈、坡道、大门外侧的装甲。门缝的咬合齿形（`TEETH`、`REACH`）要和 `hangar/threshold.py` 的 `leaf` 一致 |
 | [armour.py](armour.py) | 门楼用的凸体、倒角、板列、开口、灯和字 |
 | [kit.py](kit.py) | 小件库。每件画在自己的安装面上，X 沿行，Y 跨行，Z 朝外 |
 | [dressing.py](dressing.py) | 门楼和泊位的小件怎么成行 |
 | [rays.py](rays.py) | 烘焙遮蔽和灯光，也用来找船壳上的空位 |
-| [apron.js](apron.js)、[lock-equipment.js](lock-equipment.js) | 可动门叶和门框里的传动件 |
-| [hangar/](hangar/) | A01 机库和相连的仓库 |
+| [hangar/](hangar/) | A01 机库 |
+| [interior/](interior/) | A01 仓库、气密门、门两侧的墙和调度台，以及它们的灯光 |
 
 外皮不手工摆。`mounts.py` 从船壳上方打射线，找出没有设备段的空位，再在每块空位里放下最大的矩形。所以改过船壳后要重新落座，旧的位置会悬空或埋进去。
 
@@ -96,7 +97,7 @@ node tools/blender/tianque/lamps.mjs
 | Bays（单段是 `District5`） | districts |
 | Kit（可拆成 `Kit0/3` 等） | kit |
 
-机库和仓库分别运行 [hangar/build.py](hangar/build.py) 及其 `-- --store` 模式。检查：
+机库在 [hangar/](hangar/)，仓库、气密门和调度台在 [interior/](interior/)，两处共用一套建模、材质和烘焙代码，做法和命令见各自的 README。检查：
 
 ```sh
 node tools/stationtest.js

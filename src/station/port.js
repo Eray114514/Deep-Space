@@ -115,7 +115,6 @@
  * @property {(position:THREE.Vector3, out:THREE.Vector3)=>THREE.Vector3} localPoint  Universe to station frame.
  * @property {()=>Promise<void>} prepare  Load exterior and hangar. Resolves when `hall` is set or loading failed.
  * @property {()=>Promise<void>} prepareExterior
- * @property {()=>void} primeApproach
  */
 
 // Both ports stream in three stages. place() may ask for the next stage on
@@ -181,10 +180,16 @@ export const A01 = Object.freeze({
       { min: [-6.35,-217], max: [6.35,-188], surface: 'deck' },
       { min: [-10.45,-188.36], max: [6.35,-188], surface: 'deck' },
       { min: [-4.47,-188], max: [4.47,-184], surface: 'deck' },
-      { min: [-4.47,-184], max: [4.47,-178], surface: 'hangar' },
-      { min: [-37,-178], max: [37,-12], surface: 'hangar' },
+      { min: [-4.47,-184], max: [4.47,-175.6], surface: 'hangar' },
+      // up to the workshops along both walls
+      { min: [-57.6,-175.6], max: [57.6,-12], surface: 'hangar' },
     ],
-    blocks: [],
+    // Gear on the deck: PLACES in tools/blender/tianque/hangar/apron.py.
+    blocks: [
+      { min: [30.3,-130.6], max: [33,-116.6] },
+      { min: [-34.4,-107.2], max: [-29.6,-96.4] },
+      { min: [38.2,-52.4], max: [43.8,-42.6] },
+    ],
   },
   // Inward display of the dispatch desk.
   dispatch: { x: -9.17, y: -22 + 1.99, z: -186.797, reach: 4.75,

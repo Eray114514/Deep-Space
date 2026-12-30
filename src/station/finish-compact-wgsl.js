@@ -18,12 +18,10 @@ export function compactPortFinish(lampOffset) {
   let dy = dpdy(i.uv);
   if (interior) {
     color = base + vec3f(0.022,0.03,0.041)*grazing;
-    if (kind > -14.5 && kind < -13.5) { color = base*2.0; }
-    if (kind > -17.5 && kind < -16.5) { color = base*(0.09+U.warning*2.5); }
   } else if (kind >= 3.5) {
-    let rows = 1.0+step(11.5,kind)-step(15.5,kind);
-    let st = vec2f(i.uv.x,1.0-(max(0.0,round(kind)-4.0)+rows*(1.0-i.uv.y))/16.0);
-    let ink = textureSampleGrad(signs,signsSampler,st,dx*vec2f(1.0,rows/16.0),dy*vec2f(1.0,rows/16.0)).rgb;
+    let line = 256.0/f32(textureDimensions(signs).y);
+    let st = vec2f(i.uv.x,1.0-(max(0.0,round(kind)-4.0)+1.0-i.uv.y)*line);
+    let ink = textureSampleGrad(signs,signsSampler,st,dx*vec2f(1.0,line),dy*vec2f(1.0,line)).rgb;
     color = ink*ink*(0.65+0.35*sun);
   } else if (kind >= 0.5 && kind < 1.5) {
     let window = textureSampleGrad(hull,hullSampler,i.uv/64.0,dx/64.0,dy/64.0).rgba;

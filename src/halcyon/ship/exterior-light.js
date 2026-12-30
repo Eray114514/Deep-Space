@@ -31,51 +31,50 @@ export function berthFunctions(wgsl) {
     vec3 r = berthLocal(worldRay);
     float cone = 0.006 + rough * rough * 0.68;
 
-    // Roof lights use the same positions and spacing as the A01 floor
-    // reflections in station/finish.js. Rays beyond the room miss the rows.
-    float reach = max(0.1, 52.184 - p.y) / max(0.06, r.y);
+    // The room of tools/blender/tianque/hangar/deckplan.py, floor at 0: six
+    // great luminaires in the roof over the pad, two rows of three.
+    float reach = max(0.1, 49.8 - p.y) / max(0.05, r.y);
     vec2 roof = p.xz + reach * r.xz;
-    float lane = min(abs(abs(roof.x) - 15.9), abs(abs(roof.x) - 39.9));
-    float row = clamp(round((-roof.y - 22.9) / 24.16), 0.0, 6.0);
-    float endGap = max(0.0, abs(roof.y + 22.9 + row * 24.16) - 8.9);
-    float width = 1.22 + cone * reach;
-    float panel = 1.0 / (1.0 + (lane * lane + endGap * endGap) / (width * width));
-    float light = panel * panel * smoothstep(0.1, 0.44, r.y) / (width * (1.0 + width * 0.043));
+    float bank = clamp(round((roof.y + 94.0) / 26.0), -1.0, 1.0);
+    float along = roof.y + 94.0 - bank * 26.0;
+    vec2 off = max(vec2(0.0, 0.0), vec2(abs(abs(roof.x) - 16.3) - 5.2, abs(along) - 8.5));
+    float width = 0.35 + cone * reach;
+    float panel = 1.0 / (1.0 + dot(off, off) / (width * width));
+    // the bars that cross each of them, while the paint is glossy enough
+    float bar = mix(smoothstep(0.02, 0.05, abs(abs(fract(along / 8.5) - 0.5) - 0.25)), 0.9, smoothstep(0.3, 1.6, width));
+    float light = panel * panel * bar * smoothstep(0.06, 0.34, r.y) / (1.0 + width * width * 0.011);
 
-    // A band of cool glazing and a narrower line of warm work lights on
-    // the side galleries. Keep their parallax across the forty metre hull.
-    float wall = (47.5 - sign(r.x) * p.x) / max(0.07, abs(r.x));
+    // The leaning walls: pale fields lit from the ledge upwards between dark
+    // ribs, and under them the warm gallery.
+    float lean = max(0.08, abs(r.x) + 0.352 * r.y);
+    float wall = (64.8 - 0.352 * p.y - sign(r.x) * p.x) / lean;
     vec2 side = p.yz + wall * r.yz;
-    float blur = 0.58 + cone * wall;
-    float bay = abs(fract((side.y + 6.0) / 16.0) - 0.5);
-    float windows = 0.34 + 0.66 * smoothstep(0.025, 0.14, bay + min(0.1, blur * 0.014));
-    float visible = smoothstep(0.09, 0.35, abs(r.x)) * (1.0 - smoothstep(80.0, 96.0, abs(side.y + 92.0)));
-    float strip = (side.x - 9.2) / blur;
-    float gallery = (side.x - 14.6) / (blur * 1.7 + 0.35);
-    float band = 1.0 / (1.0 + gallery * gallery);
-    // A sharp mirror resolves the mullions. Without them a flat pane that
-    // happens to face the gallery fills with one blank grey.
-    float soft = smoothstep(0.9, 2.6, blur);
-    float mullion = smoothstep(0.05, 0.12, abs(fract(side.y / 2.3) - 0.5));
-    float glazing = band * band * mix(0.05 + 0.15 * mullion, 1.35, soft);
-    vec3 gantry = visible * (vec3(4.1, 2.12, 0.88) / (blur * (1.0 + strip * strip))
-      + vec3(1.79, 2.57, 3.32) * windows * glazing / (1.0 + blur * 0.42));
+    float blur = 0.4 + cone * wall;
+    float rib = abs(fract((side.y + 29.0) / 26.0 + 0.5) - 0.5) * 26.0;
+    float field = smoothstep(2.2 - 0.5 * blur, 2.8 + blur, rib) * smoothstep(13.6 - blur, 14.8 + blur, side.x)
+      * (1.0 - 0.7 * exp(-(side.x - 31.0) * (side.x - 31.0) / (2.0 + blur * blur)));
+    float visible = smoothstep(0.05, 0.30, abs(r.x)) * (1.0 - smoothstep(80.0, 90.0, abs(side.y + 94.0)));
+    float wash = 0.13 + 0.80 * exp(-max(0.0, side.x - 14.4) * 0.085);
+    float strip = (side.x - 11.6) / (1.5 + blur);
+    vec3 gantry = visible * (vec3(0.90, 0.95, 1.0) * field * wash
+      + vec3(1.05, 0.62, 0.29) / (1.0 + strip * strip * strip * strip));
 
     // Contact darkening in the deck reflection releases as the pad rises.
     float floorT = max(0.05, p.y) / max(0.035, -r.y);
     vec2 floorHit = p.xz + r.xz * floorT;
     vec2 q = (floorHit - vec2(0.0, uBerthPad.x)) / vec2(10.2, 18.0);
     float shade = exp(-dot(q,q) - uBerthPad.y * 0.13);
-    float edge = (abs(floorHit.x) - 18.6) / (1.9 + cone * floorT);
-    vec3 deck = vec3(0.25, 0.304, 0.32) * (1.0 - shade * 0.84)
-      + vec3(0.27, 0.211, 0.12) / (1.0 + edge * edge);
-    vec3 room = mix(deck, vec3(0.032, 0.043, 0.062), smoothstep(-0.15, 0.06, r.y));
-    // Low oblique rays under the hull catch the illuminated apron beyond
-    // the contact shadow. Let the far edge roll off as the ship climbs.
+    // The pale pad stands in the light, the apron round it is dark.
+    vec2 rim = max(vec2(0.0, 0.0), abs(floorHit - vec2(0.0, -94.0)) - vec2(26.0, 42.0));
+    float lit = 1.0 / (1.0 + dot(rim, rim) / (9.0 + 30.0 * cone * floorT));
+    vec3 deck = mix(vec3(0.115, 0.122, 0.130), vec3(0.37, 0.38, 0.385), lit) * (1.0 - shade * 0.80);
+    vec3 room = mix(deck, vec3(0.045, 0.050, 0.058), smoothstep(-0.15, 0.06, r.y));
+    // Low oblique rays under the hull catch the illuminated pad beyond the
+    // contact shadow. Let the far edge roll off as the ship climbs.
     float horizon = (r.y + 0.052 + 0.023 * p.y) / (0.046 + cone * 0.76);
-    vec3 apron = vec3(0.255, 0.335, 0.375) / ((1.0 + horizon * horizon) * (1.0 + 5.0 * cone));
+    vec3 apron = vec3(0.22, 0.23, 0.24) / ((1.0 + horizon * horizon) * (1.0 + 5.0 * cone));
     float door = uBerthPad.z * smoothstep(0.74, 0.99, r.z);
-    return room + apron + gantry + vec3(0.81, 0.923, 1.0) * (light * 12.5 + door * 0.17);
+    return room + apron + gantry + vec3(1.0, 0.975, 0.94) * (light * 6.2) + vec3(0.81, 0.923, 1.0) * (door * 0.17);
   }`, wgsl);
 }
 
@@ -124,7 +123,7 @@ export function exteriorFinish(wgsl, coat) {
       vec3 r = inverseTransformDirection(reflect(-geometryViewDir, normal), ${view});
       vec3 facet = berthLocal(inverseTransformDirection(normal, ${view}));
       float up = facet.y;
-      vec3 bounce = mix(vec3(0.168, 0.20, 0.216), vec3(0.24, 0.273, 0.31), 0.5 + 0.5 * up);
+      vec3 bounce = mix(vec3(0.225, 0.232, 0.236), vec3(0.42, 0.42, 0.415), 0.5 + 0.5 * up);
       // The belly faces a deck that stands in the ship's own shadow.
       vec2 beneath = (p.xz - vec2(0.0, uBerthPad.x)) / vec2(10.2, 18.0);
       float lee = smoothstep(0.10, 0.80, -up) * exp(-dot(beneath, beneath) - uBerthPad.y * 0.13);
@@ -133,7 +132,7 @@ export function exteriorFinish(wgsl, coat) {
       vec2 off = (vec2(10.2, 10.2) + vec2(-p.x, p.x)) * 0.11;
       vec2 near = vec2(1.0, 1.0) / (vec2(1.0, 1.0) + off * off);
       vec2 rake = max(vec2(0.0, 0.0), vec2(facet.x, -facet.x) * 0.94 - vec2(facet.y, facet.y) * 0.34);
-      vec3 side = vec3(0.36, 0.46, 0.51) * (dot(near, rake) * (1.0 - smoothstep(-0.30, 0.10, facet.y)));
+      vec3 side = vec3(0.44, 0.455, 0.46) * (dot(near, rake) * (1.0 - smoothstep(-0.30, 0.10, facet.y)));
       reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse,
         material.diffuseContribution * (bounce * (1.0 - 0.48 * lee) + side) * uBerthLight.y, uBerthLight.x);
       vec3 spec = berthRadiance(p, r, material.roughness) * EnvironmentBRDF(normal, geometryViewDir,

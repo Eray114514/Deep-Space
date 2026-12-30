@@ -1,0 +1,33 @@
+# Tianque interior
+
+The stores where the game opens, the pressure gate between them and the flight
+deck, and the dispatch desk. The flight deck beyond is in
+[`../hangar`](../hangar/README.md) and is made with the same kit, finishes and
+bake, so that both read as one building.
+
+- `plan.py` is the plan and the gate frame, `finish.py` the finishes and colours,
+  `forge.py` the modelling kit. Read these three first.
+- One module per part with a `build(k)` function: see `PARTS` in `build.py`.
+- `workshop.py`, `stagecraft.py`, `light.py` drive Blender for both rooms: meshes,
+  lamps, review stills, bake.
+- `views.py` holds the review cameras.
+
+```sh
+B="blender -b -t 8 --python-exit-code 1 -P tools/blender/tianque/interior/build.py --"
+$B --shots lock,desk      # Cycles stills of some views, a few seconds each
+$B --bake --draft         # quick light, to look at in the game
+$B --bake --probe         # full light and both probes, about two and a half minutes
+node tools/blender/tianque/interior/pack.mjs    # writes assets/station/interior.glb
+node tools/blender/tianque/interior/screens.mjs # after changing what the screens show
+node tools/blender/tianque/hangar/hangartest.js # walkways, floors, the display
+```
+
+The screens are drawn at run time by `src/station/tianque-screens.js`;
+`screens.mjs` only lays out where each one sits on the shared canvas. The light
+is baked into the vertices, so a large face needs enough of them where the light
+changes. `src/station/tianque-hall.js` holds the finishes: the number a face
+carries in its alpha is its place in the list of `finish.py`.
+
+The mesh, lamp and bake code is shared with `../../zhenhai/hangar`; its look is
+not. The yardstick is the ship: large calm surfaces, real thin joints, narrow
+chamfers, detail gathered where a hand or a machine needs it.

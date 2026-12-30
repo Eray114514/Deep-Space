@@ -149,8 +149,7 @@ export function lightExterior(port, stars) {
     total += power;
   }
   u.sun.value.normalize();
-  u.gateLight.value.copy(u.sun.value).applyQuaternion(inverse.copy(port.group.quaternion).invert());
-  u.toHall.value.makeRotationFromQuaternion(inverse);
+  u.toHall.value.makeRotationFromQuaternion(inverse.copy(port.group.quaternion).invert());
   u.flux.value.multiplyScalar(1.42 / Math.max(1e-30,total));
   // Sunlit ocean and cloud below fill the shadows; the night side does not.
   u.bounce.value = THREE.MathUtils.smoothstep(u.up.value.dot(u.sun.value),-.85,.46)*.84+.16;

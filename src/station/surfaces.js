@@ -48,10 +48,10 @@ export function windowTexture() {
 
 // Legends use the same material pass as the gate. The large identification
 // marks are drawn as slotted stencils to keep typographic weight constant.
-export function signs(plan) {
+export function signs() {
   const c=document.createElement('canvas');
   c.width=1024;
-  c.height=4096;
+  c.height=2048;
   const g=c.getContext('2d');
   const bone='#c2bfb4', amber='#ba7d4a', dark='#343938';
   const rand=makeRng('tianque:stencil');
@@ -123,126 +123,6 @@ export function signs(plan) {
     for (let j=0;j<1300;j++) {
       const px=rand()*1024, py=rand()*256;
       line(px,py,rand()**3*16+1,.4+rand()**3,'rgba(24,18,14,'+rand()*.21+')');
-    }
-    g.restore();
-  }
-  // The screens in the stores are staff displays. The two views use the
-  // same surrounding frames, but different instrumentation and layout.
-  const blue='#74b9c9', white='#c6e4e6', dim='#497782', grid='#233b47';
-  for (let i=0;i<2;i++) {
-    g.save();
-    g.translate(0,2048+i*512);
-    line(0,0,1024,512,'#0e1e28');
-    line(26,26,6,40,amber);
-    text(i?'STORES   /   08':'A01   /   FLIGHT  DECK',51,58,32,white);
-    text(i?'MANIFEST    04':'RHEA    /    TQ',782,54,22,blue);
-    line(24,88,976,2,dim);
-    if (!i) {
-      for (let k=0;k<14;k++) line(40+44*k,113,1,355,grid);
-      for (let k=0;k<9;k++) line(41,114+44*k,572,1,grid);
-      g.lineWidth=3;
-      g.strokeStyle=dim;
-      g.strokeRect(93,143,454,292);
-      line(150,152,341,3,blue);
-      line(150,426,341,3,blue);
-      for (let k=0;k<10;k++) {
-        line(135,168+k*26,18,8,k<2?amber:dim);
-        line(487,168+k*26,18,8,k<2?amber:dim);
-      }
-      // Orthographic survey of the same mesh that casts the parked shadow.
-      g.drawImage(plan,122,98,396,396);
-      g.lineWidth=1.5;
-      for (const [x,y,side,dy,label] of [[307,237,-1,-31,'CAB'],[339,369,1,29,'AFT'],[377,313,1,-57,'STBD']]) {
-        const end=320+side*141;
-        g.strokeStyle=white;
-        g.strokeRect(x-4,y-4,8,8);
-        g.beginPath();
-        g.moveTo(x+4*side,y);
-        g.lineTo(x+side*(4+Math.abs(dy)),y+dy);
-        g.lineTo(end,y+dy);
-        g.stroke();
-        text(label,end-(side>0?36:0),y+dy-5,13,blue);
-      }
-      for (let k=0;k<51;k++) line(193+k*5,450,1,k%5===0?10:4,dim);
-      line(318,446,2,18,white);
-      text('01',96,131,15,blue);
-      text('PLAN   /   A',465,131,15,blue);
-      line(640,117,1,349,dim);
-      text('HALCYON  VII',681,158,37,white);
-      text('BERTH    /    01',682,198,21,blue);
-      for (const [j,key] of ['GEAR LOCK','AFT RAMP','OUTER GATE'].entries()) {
-        const y=275+59*j;
-        text(key,685,y,20,blue);
-        text(['SET','OPEN','SEALED'][j],882,y,22,j===1?'#e7a169':white);
-        line(683,y+18,294,1,dim);
-      }
-      text('SHIP   /   INSPECT',685,465,23,white);
-    } else {
-      const freight=['GENERAL','COOLANT','LIFT  02','REELS','PALLETS','LIFT  01','TOOLS','GENERAL'];
-      for (let j=0;j<8;j++) {
-        const x=35+496*(j>>2),y=112+93*(j%4);
-        line(x,y,458,80,'#142d39');
-        line(x,y,5,80,j===2||j===5?amber:dim);
-        text((j<4?'L':'R')+'0'+(j%4+1),x+27,y+50,28,blue);
-        text(freight[j],x+152,y+50,26,white);
-        for (let k=0;k<6;k++) line(x+355+k*13,y+28,7,24,k<=j%4+1?blue:grid);
-      }
-    }
-    for (let j=0;j<512;j+=4) line(0,j,1024,1,'rgba(3,11,15,.20)');
-    g.restore();
-  }
-  // Rows 12–15 are non-emissive inserts, on the same pass as the screens.
-  // The upper two are stretched back to the dimensions of the paper sleeve.
-  for (let i=0;i<4;i++) {
-    g.save();
-    g.translate(0,3072+256*i);
-    g.beginPath();
-    g.rect(0,0,1024,256);
-    g.clip();
-    const ink='#1d282b',stock='#ddd9c6',oxide='#b5592b';
-    line(0,0,1024,256,stock);
-    if (i<2) {
-      g.scale(2.4,1);
-      line(0,0,427,56,i?ink:oxide);
-      text(i?'SERVICE    /    TQ':'RHEA    CARGO',18,39,29,stock);
-      text(i?'04':'A01',344,39,29,stock);
-      text(i?'INSPECTED':'ORBITAL',18,107,39,ink);
-      text(i?'STORES   /   GROUP  B':'TRANSFER  /  LIFT  03',19,137,19,ink);
-      line(18,150,389,3,ink);
-      text(i?'TQ  4-18':'TQ  1-06',303,97,23,ink);
-      text(i?'PASS':'INBOUND',307,132,19,oxide);
-      for (let x=19;x<299;) {
-        const w=1+Math.floor(rand()*5);
-        line(x,167,w,59,ink);
-        x+=w+2+Math.floor(rand()*4);
-      }
-      for (let t=0;t<2;t++) {
-        const x=339+t*42;
-        fill([[x-15,190],[x,169],[x+15,190],[x+5,190],[x+5,219],[x-5,219],[x-5,190]],ink);
-      }
-      line(319,221,81,5,ink);
-    } else if (i===2) {
-      line(0,0,1024,256,ink);
-      for (let x=-40;x<1100;x+=114) {
-        fill([[x,16],[x+59,16],[x+22,240],[x-37,240]],'#d59b49');
-      }
-      for (let j=0;j<4;j++) line(j*256,0,4,256,ink);
-    } else {
-      line(0,0,1024,256,ink);
-      for (const [j,number] of ['04','07','12','22'].entries()) {
-        g.save();
-        g.translate((j%2)*512,Math.floor(j/2)*128);
-        g.scale(.5,.5);
-        line(18,18,249,220,oxide);
-        text(number,37,194,182,stock);
-        text('T I A N Q U E',301,115,91,stock);
-        line(306,140,670,4,stock);
-        text('CARGO    /    LIFT      3 500 kg',307,210,47,stock);
-        g.restore();
-      }
-    }
-    for(let n=0;n<1500;n++) {
-      line(rand()*1024,rand()*256,1+rand()**5*19,rand()*2,'rgba(49,38,21,.19)');
     }
     g.restore();
   }

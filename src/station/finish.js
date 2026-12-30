@@ -1,4 +1,3 @@
-import { textureLoader } from '../binary-asset.js';
 import { materialBudget } from '../webgpu/world/material-budget.js';
 import { compactPortFinish } from './finish-compact-wgsl.js';
 import * as THREE from 'three';
@@ -15,25 +14,7 @@ const shading = /* glsl */`
   vec3 patina = grain(uv*vec2(0.00068,0.00133)+vec2(uv.y,-uv.x)*0.00037);
   vec3 polish = grain(uv*vec2(.516,.284)+vec2(-uv.y,uv.x)*.062);
   vec3 streaks = grain(uv*vec2(.103,.016)+patina.rr*.008);
-  // Coordinates from a rotating per-vertex tangent collapse on curved
-  // housings. Project in the rigid hall frame instead. Weight per pixel.
-  if (coat.w < -11.5 && coat.w > -12.5 && length(eye)<85.0) {
-    vec3 an = abs((toHall*vec4(normalize(norm),0.0)).xyz);
-    vec3 weight3 = an*an*an*an;
-    weight3 /= max(.001,weight3.x+weight3.y+weight3.z);
-    vec3 chart = localPos*vec3(.69,.86,.72);
-    float mip = max(0.0,log2(max(.01,length(eye)*.54)));
-    vec3 grain3 = satin(chart.yz,mip)*weight3.x+satin(chart.zx,mip)*weight3.y+satin(chart.xy,mip)*weight3.z;
-    float localFade = 1.0-smoothstep(53.0,85.0,length(eye));
-    polish = mix(polish,grain3,localFade);
-    scuff = mix(scuff,grain3.brg,localFade);
-    streaks = mix(streaks,grain3.gbr,localFade);
-    oxide = mix(oxide,vec3(.50),localFade);
-    patina = mix(patina,vec3(.50),localFade);
-  }
-  float heightRows = 1.0+step(11.5,coat.w)-step(15.5,coat.w);
-  vec2 labelUV = vec2(uv.x,1.0-(max(0.0,round(coat.w)-4.0)+heightRows*(1.0-uv.y))/16.0);
-  vec3 legend = lettering(labelUV).rgb;
+  vec3 legend = lettering(vec2(uv.x,max(0.0,round(coat.w)-4.0)+1.0-uv.y)).rgb;
   vec3 n = normalize(norm);
   vec3 v = normalize(eye);
   vec3 gm = oxide;
@@ -94,13 +75,6 @@ const shading = /* glsl */`
     gloss = (.067+.38*(1.0-topcoat)*(1.0-topcoat)+.24*scoured)*(1.0-.82*seam);
     burnish = 1.0-topcoat;
     glow *= 1.0+abrasion;
-    // Reflected strip lighting on the recessed service gallery. Fall
-    // off across the jamb depth rather than washing the outside wall.
-    float jamb = smoothstep(44.0,46.0,abs(localPos.x))*(1.0-smoothstep(49.0,51.0,abs(localPos.x)))
-      *smoothstep(3.0,6.0,localPos.z)*(1.0-smoothstep(23.0,26.0,localPos.z));
-    float walkway = exp(-abs(localPos.y-1.6)*.53);
-    vec3 rackNormal = (toHall*vec4(plane,0.0)).xyz;
-    glow += albedo*vec3(.69,.82,.96)*jamb*(.15+.81*walkway+.29*max(0.0,rackNormal.y));
   } else if (emitter>0.5) {
     if (emitter>9.0) {
       emitter = 0.14+9.0*pow(max(0.0,cos(phase)),44.0);
@@ -220,179 +194,6 @@ const shading = /* glsl */`
   radiance *= 1.0-(.78*glancing+.17*unresolved)*excess/(.28+excess);
   float rangeFog = smoothstep(3400.0,104000.0,length(eye));
   radiance += vec3(.0045,.0067,.0105)*bounce*rangeFog;
-  if (coat.w > 15.5) {
-    // Ink and reflective tape share the cargo's baked irradiance. Unlike
-    // the dispatch screens these should disappear into a shaded recess.
-    radiance = coat.rgb*legend*legend*1.63+vec3(.025,.027,.028)*fresnel;
-  } else if (coat.w > 11.5) {
-    vec3 glassRay = (toHall*vec4(reflect(-v,n),0.0)).xyz;
-    float canopy = exp(-abs(glassRay.y-.64)*11.0)*smoothstep(.0,.57,-glassRay.z);
-    float bezel = min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y)*.55);
-    radiance = legend*legend*(.72+.28*facing)*smoothstep(.0,.017,bezel);
-    radiance += vec3(.085,.123,.155)*(.025+fresnel+canopy*.47);
-  }
-  if (coat.w < -16.5 && coat.w > -17.5) {
-    radiance = coat.rgb*(.091+warning*(1.4+3.1*facing*facing));
-  }
-  if (coat.w < -15.5 && coat.w > -16.5) {
-    float q = abs(localPos.x);
-    float liftWash = (q-18.0)*.083;
-    float lamp = exp(-liftWash*liftWash-(21.0-localPos.y)*.083);
-    float beam = exp(-abs(q-1.6)*.18)+exp(-abs(q-44.0)*.21);
-    float spill = exp(-abs(abs(localPos.y)-20.1)*.52)+exp(-abs(localPos.y)*1.6);
-    vec3 wash = vec3(.104,.158,.207)*(.25+lamp*3.15)+vec3(.29,.127,.045)*(beam+spill*.76);
-    float lampX = q-6.34-8.38*clamp(round((q-6.34)/8.38),0.0,4.0);
-    vec3 delta = vec3(lampX,localPos.y,-2.83-localPos.z);
-    float pool = warning/(1.0+dot(delta,delta)*2.8);
-    radiance = coat.rgb*(wash*1.95+vec3(.042)+vec3(3.0,.76,.08)*pool)*joint*wear;
-    // The form of a ram or turned bearing should read in the bay even
-    // when the sun is behind it. Resolve the deck and ceiling in its bevel.
-    vec3 lockNormal = (toHall*vec4(plane,0.0)).xyz;
-    vec3 lockRay = (toHall*vec4(mirror,0.0)).xyz;
-    float grazing = smoothstep(.16,.92,lockRay.y);
-    float overhead = smoothstep(.4,.99,lockRay.y);
-    float reflectedDeck = smoothstep(.49,.98,-lockRay.y);
-    float satinWear = .31*(polish.r-.5)+.27*(scuff.r-.5)+.17*(streaks.r-.5);
-    float steel = smoothstep(.035,.31,coat.g);
-    radiance *= (.86+.48*max(0.0,lockNormal.y)+.22*abs(lockNormal.x))*(1.0+satinWear);
-    radiance += vec3(.15,.193,.236)*(grazing*.33+overhead*.78+reflectedDeck*.41)
-      *(.15+steel)*(.31+gloss+fresnel)*joint;
-    radiance += vec3(.08,.14,.18)*lamp*burnish*sheen;
-  }
-  // Baked area lights and a physical aperture: project each receiver onto
-  // the door plane along the true sun direction. The wing shadow follows
-  // the parked craft until lift-off. Deck lights remain live throughout.
-  if (coat.w < -11.5 && coat.w > -14.5) {
-    float depth = -localPos.z;
-    vec2 strike = localPos.xy+gateLight.xy*(depth/max(.002,gateLight.z));
-    float opening = 1.0-smoothstep(-.23,.23,abs(strike.x)-flightDeck.x*50.5);
-    float reveal = min(22.0-abs(strike.y),min(48.0-abs(strike.x),64.0-abs(strike.y)-abs(strike.x)));
-    float shaft = smoothstep(.015,.064,gateLight.z)*smoothstep(0.0,.03,flightDeck.x)
-                *opening*smoothstep(-.24,.24,reveal);
-    float abrasion = clamp((polish.r-.5)*.49+(scuff.r-.50)*.54+.63*buildup,-.43,.34);
-    float grit = clamp(.52+.54*wear+abrasion,.31,1.31);
-    if (coat.w > -12.5) {
-      float paintMix = 1.0-smoothstep(27.0,68.0,length(eye));
-      grit = mix(grit,clamp(.918+.82*abrasion,.53,1.22),paintMix);
-      joint = mix(joint,.94,paintMix);
-    }
-    float scratches = clamp(.59*polish.g+.67*scuff.g+.63*streaks.g,.0,1.0);
-    radiance = coat.rgb*grit*mix(.54,1.0,joint);
-    float metal = smoothstep(-11.72,-11.66,coat.w);
-    float enamel = smoothstep(-11.96,-11.90,coat.w)*(1.0-metal);
-    float matte = smoothstep(12.04,12.10,-coat.w)*(1.0-step(12.46,-coat.w));
-    float shine = (1.0-.87*matte)*(1.0+.83*metal+.47*enamel);
-    radiance += vec3(.062,.075,.082)*scratches*(.12+fresnel)*shine;
-    if (matte>.5 && length(eye)<25.0) {
-      // Warp and weft follow the vertical drape over the load. Filter out
-      // the fine layer before its pitch becomes subpixel.
-      float lod = max(0.0,log2(max(.01,length(eye)*2.8)));
-      vec2 thread = vec2(localPos.x+localPos.z,localPos.y-localPos.z*.19);
-      float fibre = satin(thread*vec2(4.6,.59),lod).r-.5;
-      float twill = satin(thread.yx*vec2(4.9,1.5),lod).r-.5;
-      float wood = step(12.30,-coat.w);
-      float cloth = step(12.18,-coat.w)-wood;
-      float nap = .31*fibre+cloth*(.47*fibre+.65*twill)+wood*(1.46*twill+.23*fibre);
-      float dirt = (1.0-smoothstep(-21.92,-21.45,localPos.y+fibre*.19))*(.5+twill);
-      float amount = 1.0-smoothstep(12.0,25.0,length(eye));
-      radiance *= 1.0+amount*clamp(nap-.46*dirt,-.56,.54);
-      radiance += vec3(.057,.048,.036)*amount*dirt*(.42+.26*wood);
-      radiance += vec3(.043,.047,.051)*cloth*amount*fresnel*(1.0+nap);
-    }
-    // Analytic reflections of the two recessed ceiling banks in the
-    // warehouse. Intersect the reflected view in station space, so highlights
-    // travel across rolled edges and die away on the undersides of equipment.
-    if (depth>181.0 && coat.w > -12.5) {
-      vec3 ray = (toHall*vec4(reflect(-v,normalize(n*.82+plane*.18)),0.0)).xyz;
-      float reach = max(.01,-13.225-localPos.y)/max(ray.y,.04);
-      vec2 hit = localPos.xz+ray.xz*reach;
-      float offX = min(abs(abs(hit.x)-3.74),abs(abs(hit.x)-10.87));
-      float offY = hit.y+193.0+6.0*clamp(round((-hit.y-193.0)/6.0),0.0,3.0);
-      float endY = max(abs(offY)-2.1,0.0);
-      float spread = .24+reach*(.037+.069*scratches)*(1.0-.56*metal+.83*matte);
-      float line = exp(-(offX*offX+endY*endY)/(spread*spread));
-      float energy = smoothstep(.052,.37,ray.y)*(.053+.37*fresnel)*joint/(.89+spread*spread*.37);
-      radiance += vec3(.89,.94,1.0)*line*energy*shine;
-      // Broad reflection of the dark lower racks and brighter ceiling in
-      // unpainted collars, hubs and the rolled edges of cases.
-      float ceiling = smoothstep(-.15,.52,ray.y);
-      float rack = 1.0-smoothstep(.04,.18,abs(ray.y-.035));
-      float clearcoat = clamp(.64+polish.r*.67-1.42*polish.g,.1,1.0);
-      radiance *= 1.0-metal*(.46-.31*ceiling);
-      radiance += vec3(.035,.044,.055)*metal*ceiling*(.43+scratches)*joint;
-      radiance += vec3(.041,.033,.021)*(metal+.33*enamel)*rack*joint;
-      radiance += vec3(.057,.067,.078)*(ceiling+.12)*enamel*clearcoat*(.32+fresnel);
-      radiance += vec3(.10,.091,.073)*polish.g*enamel;
-    }
-    radiance += flux*shaft*(coat.rgb*2.4+vec3(.11))*(diffuse+.44*spec);
-    radiance += vec3(.044,.075,.12)*flightDeck.x*exp(-depth*.074)*(.17+.75*joint)*(.17+sky);
-    if (coat.w < -12.5 && coat.w > -13.5) {
-      // Reflect the ceiling fixtures in the abraded anti-slip paint.
-      // tangentU is -X on the deck and the bitangent follows the launch axis.
-      float store = smoothstep(182.0,187.0,depth);
-      vec2 viewRay = vec2(-dot(v,tangentU),dot(v,cross(n,tangentU)));
-      vec2 pos = localPos.xz;
-      vec2 ceilingPoint = pos-viewRay*mix(52.184,8.775,store)/max(.015,facing);
-      float x = abs(pos.x);
-      float sideLane = abs(x-mix(29.4,4.35,store));
-      float oil = exp(-sideLane*sideLane*.22)*.45+.32*smoothstep(23.0,49.0,x);
-      float tread = abs(abs(x-6.15)-.34);
-      float nose = abs(x-.22);
-      float trail = exp(-tread*tread*24.0-abs(depth-103.7)*.095);
-      trail += exp(-nose*nose*15.0-abs(depth-86.4)*.123);
-      trail += exp(-abs(sideLane-1.18)*5.8)*.63;
-      float stain = clamp(trail*(.59+abrasion+streaks.b*.5)+oil,.0,.91);
-      radiance *= (.88-.6*stain+abrasion*.54)*vec3(.94,.965,1.0);
-      // Scuffs are breaks in lane paint. Sample the existing scratched
-      // metal scan on two scales to avoid visible polygonal "chips".
-      float paint = smoothstep(.011,.086,coat.r-coat.b*.75)*smoothstep(-21.997,-21.993,localPos.y);
-      float chip = smoothstep(.049,.27,polish.g+.56*scuff.g+.1*(streaks.r-.5));
-      radiance *= 1.0-.71*paint*chip;
-      float period = mix(24.16,6.0,store);
-      float row = clamp(round((-ceilingPoint.y-mix(22.9,193.0,store))/period),0.0,mix(6.0,3.0,store));
-      float longitudinal = ceilingPoint.y+mix(22.9,193.0,store)+period*row;
-      float across = abs(ceilingPoint.x)-mix(15.9,3.74,store);
-      float edge = abs(ceilingPoint.x)-mix(39.9,10.87,store);
-      float strip = min(abs(across),abs(edge));
-      float smear = mix(1.0,.24,store)*(1.43+3.46*fresnel+2.8*scratches+2.0*abs(abrasion));
-      float longEdge = max(.0,abs(longitudinal)-mix(8.9,2.1,store));
-      float lobe = exp(-(.83*strip*strip+.33*longEdge*longEdge)/(smear*smear));
-      float broken = clamp(.61+abrasion*1.43+.75*scratches-.62*stain,.04,1.19);
-      float intense = mix(1.0,.52,step(1.9,abs(row-3.0))*(1.0-store));
-      float glossFloor = (.13+.43*fresnel)*broken*joint*joint;
-      radiance += vec3(.77,.91,1.0)*glossFloor*lobe*intense;
-      // Blue spill through the pressure lock is strongest at grazing angles.
-      radiance += vec3(.074,.115,.16)*flightDeck.x*exp(-depth*.016)*glossFloor*3.0;
-      vec2 footprint = vec2(localPos.x,localPos.z-flightDeck.y);
-      float weight = exp(-flightDeck.z*.115);
-      vec2 uvDeck = footprint/64.0+vec2(.5);
-      float blur = .22+flightDeck.z*.215;
-      float hull = pad(uvDeck,blur).r;
-      float keyShade = pad(uvDeck-vec2(.557,.36)*(flightDeck.z/64.0),blur).g;
-      float fillShade = pad(uvDeck-vec2(-.44,.47)*(flightDeck.z/64.0),blur).b;
-      vec2 tyre = vec2(abs(footprint.x)-6.15,footprint.y+9.7);
-      float gear = min(dot(tyre,tyre),dot(footprint-vec2(0.0,7.6),footprint-vec2(0.0,7.6)));
-      float occlusion = .33*hull+.41*keyShade+.19*fillShade;
-      radiance *= (1.0-weight*occlusion)*(1.0-.88*weight*exp(-gear*.65));
-      float pool = abs(localPos.x)-18.6;
-      float poolZ = abs(depth-94.0)-29.4;
-      float halo = 1.0/(1.0+pool*pool*2.0+poolZ*poolZ*.5);
-      radiance += vec3(.28,.29,.24)*halo;
-      radiance += vec3(.054,.086,.117)*pow(fresnel,.75)*burnish;
-      // Same four lanes as tools/blender/tianque/freight.py. Clamp to
-      // the empty border within each lane, including across the centreline.
-      float lane = step(0.0,pos.x);
-      vec2 aisleUV = vec2(clamp((x-5.0)*24.0,.5,255.5)+256.0*lane,
-        clamp((217.0-depth)*24.0,.5,767.5));
-      vec2 apronUV = vec2(clamp((157.0-depth)*6.0,.5,511.5),
-        768.0+128.0*lane+clamp((x-33.0)*6.0,.5,127.5));
-      radiance *= 1.0-cargoShadow(mix(apronUV,aisleUV,step(180.0,depth))/vec2(512.0,1024.0));
-    }
-    if (coat.w < -13.5) {
-      float lens = 1.0-smoothstep(-21.99,-21.96,localPos.y);
-      radiance=coat.rgb*2.4*(1.0-lens*(.14+.66*scratches+.22*(polish.r-.5)));
-    }
-  }
 `;
 
 // Kilometres off a pixel holds whole streets of the port. What is left there of
@@ -409,7 +210,7 @@ const farPaint = /* glsl */`
 `;
 
 const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],['bounce','f32'],
-  ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
+  ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],
   ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['shellWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f'],
   ['seamDetail','f32']];
 
@@ -559,9 +360,6 @@ struct Finish {
 @group(2) @binding(12) var midSun: texture_depth_2d;
 @group(2) @binding(7) var finishTex: texture_2d<f32>;
 @group(2) @binding(8) var finishSampler: sampler;
-@group(2) @binding(9) var shadeTex: texture_2d<f32>;
-@group(2) @binding(10) var shadeSampler: sampler;
-@group(2) @binding(11) var freightShade: texture_2d<f32>;
 @group(2) @binding(13) var enamelTex: texture_2d<f32>;
 `;
 const finishVertex = /* wgsl */`
@@ -638,10 +436,7 @@ fn portCoat(raw: vec4f, kind: f32) -> vec4f {
 const wgsl = /* wgsl */`
 ${finishBindings}
 fn rolled(st:vec2f) -> vec3f { return textureSample(enamelTex,hullSampler,st).rgb; }
-fn cargoShadow(st:vec2f) -> f32 { return textureSampleLevel(freightShade,shadeSampler,st,0.0).r; }
-fn pad(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(shadeTex,shadeSampler,st,lod).rgb; }
 fn grain(st:vec2f) -> vec3f { return textureSample(finishTex,finishSampler,st).rgb; }
-fn satin(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(finishTex,finishSampler,st,lod).rgb; }
 fn sunlight(uv: vec2f,edge: f32,res: f32,z: f32) -> f32 {
   let pixel = vec2i(uv*res);
   if (edge < 0.5) { return step(z,textureLoad(nearSun,pixel,0)); }
@@ -665,7 +460,8 @@ fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
 }
 fn floorPlan(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
 fn roomsAt(uv:vec2f,lod:f32) -> f32 { return textureSampleLevel(hull,hullSampler,uv,lod).a; }
-fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,uv); }
+// y counts the lines of the chart from its top
+fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,vec2f(uv.x,1.0-uv.y*256.0/f32(textureDimensions(signs).y))); }
 ${finishVertex}
 @fragment fn fs(i: Out) -> @location(0) vec4f {
   let eye = i.eye;
@@ -680,7 +476,6 @@ ${finishVertex}
   let sun = U.sun;
   let flux = U.flux;
   let phase = U.phase;
-  let warning = U.warning;
   let shadowWeight = U.shadowWeight;
   let shellWeight = U.shellWeight;
   let toHall = U.toHall;
@@ -693,8 +488,6 @@ ${finishVertex}
   let midTile = U.midTile;
   let tangentU = i.tangentU;
   let localPos = i.localPos;
-  let flightDeck = U.flightDeck;
-  let gateLight = U.gateLight;
   let seamDetail = U.seamDetail;
   let panel = i.panel;
   ${mathWGSL(farPaint)}
@@ -716,8 +509,6 @@ const port = worldMaterialPort((material) => {
       {binding: 5, uniform: 'farSun', sampleType: 'depth'},
       {binding: 6, uniform: 'nearSun', sampleType: 'depth'},
       {binding: 7, uniform: 'finishTex', sampler: {binding: 8}},
-      {binding: 9, uniform: 'shadeTex', sampler: {binding: 10}},
-      {binding: 11, uniform: 'freightShade'},
       {binding: 12, uniform: 'midSun', sampleType: 'depth'},
       {binding: 13, uniform: 'enamelTex'}],
     // At spawn this mesh surrounds the eye. A deferred first draw would
@@ -744,23 +535,16 @@ export function trimFinish(shell) {
   return trim;
 }
 
-/** `markings`: the chart of legends, 16 lines of 1024 x 256 for codes 4 to 19. */
+/** `markings`: the chart of legends, a line of 1024 x 256 for each code from 4 up. */
 export function stationFinish(markings,images) {
   const hull = windowTexture();
   const { enamel, grain } = envelopeTextures(images);
-  const shadow = textureLoader(THREE.Texture, { show: false }).load('/assets/station/pad-shadow.png');
-  shadow.flipY = false;
-  const freight=new THREE.DataTexture(new Uint8Array(512*1024),512,1024,THREE.RedFormat);
-  freight.minFilter=freight.magFilter=THREE.LinearFilter;
-  freight.needsUpdate=true;
   const mat = new THREE.ShaderMaterial({
     name: 'Tianque / orbital cladding',
     uniforms: {
       hull: { value: hull }, signs: { value: markings }, finishTex: { value: grain }, sun: { value: new THREE.Vector3() },
       enamelTex: { value: enamel }, seamDetail: { value: 1 },
       up: { value: new THREE.Vector3() }, flux: { value: new THREE.Vector3() },
-      flightDeck: { value: new THREE.Vector3() }, gateLight:{ value:new THREE.Vector3() }, shadeTex:{value:shadow},
-      freightShade:{ value:freight },
       bounce: { value: 1 }, phase: { value: 0 },
       layerCoverage: { value: 1 }, shadowWeight: { value: 1 }, shellWeight: { value: 0 },
       warning: { value: 0 }, toHall: { value: new THREE.Matrix4() },
@@ -771,7 +555,7 @@ export function stationFinish(markings,images) {
     },
   });
   mat.addEventListener('dispose', () => {
-    hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose(); enamel.dispose();
+    hull.dispose(); markings.dispose(); grain.dispose(); enamel.dispose();
   });
   return port(mat);
 }

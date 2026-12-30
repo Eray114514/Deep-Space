@@ -38,7 +38,7 @@ await writeFile(join(OUT, 'src/geometry-catalog.js'),
 // where gzip halves most of them. Split and pack the assets with a loader that
 // understands the manifest. Fail here on a new unsupported oversize file.
 const assetParts = {}, meshParts = {};
-const assemblies = /^\/assets\/station\/(crown|orbital|commercial|residential|interchange|industrial|terminals|b01|kit|districts|hangar|hangar-store)\.glb$/;
+const assemblies = /^\/assets\/station\/(crown|orbital|commercial|residential|interchange|industrial|terminals|b01|kit|districts|hangar|interior)\.glb$/;
 // Small enough that a cut line loses little, and that the parts arrive side by side.
 const partSize = 4 * 1024 * 1024;
 for await (const name of glob('assets/**/*', { cwd: OUT })) {

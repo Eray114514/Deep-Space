@@ -155,10 +155,6 @@ export class ZhenhaiYard extends OrbitalPort {
     return out.copy(position).sub(this.posUniv).applyQuaternion(inverse.copy(this.group.quaternion).invert());
   }
 
-  primeApproach() {
-    this.prepareExterior();
-  }
-
   drawShadows(renderer, camera, world) {
     if (!this.material) return;
     const u = this.material.uniforms;

@@ -4,8 +4,7 @@ import { stationAsset, parseStation } from './read-mesh.js';
 import { stationFinish, trimFinish } from './finish.js';
 import { signs } from './surfaces.js';
 import { loadEnvelope } from './envelope.js';
-import { geometryPages } from '../geometry-pages.js';
-import { loadImage, releaseTable } from '../binary-asset.js';
+import { releaseTable } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior, readyContacts } from './contact.js';
@@ -14,8 +13,7 @@ import { Fittings } from './fittings.js';
 import { FarLamps } from './far-lamps.js';
 import { materialBudget } from '../webgpu/world/material-budget.js';
 import { addWorks, decodeAssemblies, hideWorks, inPicture, lightExterior, placeWorks, stationCatalogue } from './exterior.js';
-import { fitHangar, loadCargo } from './hangar.js';
-import { createOutpostProps } from '../surface/props.js';
+import { loadTianqueRooms } from './tianque-hall.js';
 import { TIANQUE } from './sites.js';
 export { TIANQUE };
 
@@ -47,12 +45,11 @@ export async function decodeStation(files, material) {
       return obj;
     }).filter(Boolean);
     const leaves=['LeafL','LeafR'].map(lookup).filter(Boolean);
-    const locks=['LeafLockL','LeafLockR'].map(lookup).filter(Boolean);
-    for (const obj of [...leaves,...locks]) {
+    for (const obj of leaves) {
       obj.position.set(A01.x,A01.y,A01.z);
       obj.userData.bay=A01;
     }
-    return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), leaves, locks};
+    return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), leaves};
   });
 }
 
@@ -102,12 +99,12 @@ export class HomePort extends OrbitalPort {
   async load(trim) {
     const packages = trim ? stationTrim : stationShell;
     const options = this.assets(trim ? 300000 : 3000000);
-    this.surfaceImage ??= Promise.all([loadImage('/assets/station/halcyon-plan.png', options), loadEnvelope(options)]);
+    this.surfaceImage ??= loadEnvelope(options);
     const names=trim ? [...packages,'districts.bin','kit.bin','lamps.bin'] : packages;
-    const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
+    const [finishImages,...files] = await Promise.all([this.surfaceImage,...names.map(name =>
       name.endsWith('.bin') ? releaseTable('/assets/station/'+name, options) : stationAsset('/assets/station/'+name+'.glb', options))]);
     if (this.disposed) return;
-    const finish = this.finish ??= stationFinish(signs(plan),finishImages);
+    const finish = this.finish ??= stationFinish(signs(),finishImages);
     const [mounts,places,lamps]=trim ? files.splice(-3) : [];
     const surface = trim ? trimFinish(finish) : finish;
     const [[structure,services],templates] = await Promise.all([decodeStation(files,surface),trim && stationCatalogue(surface)]);
@@ -144,32 +141,25 @@ export class HomePort extends OrbitalPort {
     }
   }
 
-  // The pressurised deck and freight are not needed for exterior flight
+  // The pressurised rooms are not needed for exterior flight
   // or collision. Fetch them concurrently on an explicit entry, but give
   // the exterior decoder priority and publish the interior atomically.
   async loadHall() {
     const options = this.assets(55000);
-    const [,freight,...rooms] = await Promise.all([
-      this.prepareExterior(),
-      releaseTable('/assets/station/freight.bin', options),
-      stationAsset('/assets/station/hangar.glb', options),
-      stationAsset('/assets/station/hangar-store.glb', options),
+    const exterior = this.prepareExterior();
+    const [,rooms] = await Promise.all([
+      exterior,
+      exterior.then(() => this.finish && loadTianqueRooms(options,this.finish.uniforms)),
     ]);
-    if (this.disposed || !this.structure || !this.services) return;
-    const hall=await Promise.all(rooms.map(parseStation));
-    const cargo = !this.disposed && await loadCargo(this.finish,createOutpostProps({palette:'halcyon'}),new Uint8Array(freight));
-    if (this.disposed) {
-      if (cargo) cargo.geometry.dispose();
-      for (const room of hall) for (const mesh of room.scene.children) {
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      }
-      return;
-    }
+    if (this.disposed || !this.structure || !this.services) { rooms?.dispose(); return; }
     const deck=new THREE.Group();
     deck.name='Tianque / A01 flight deck';
-    for (const room of hall) for (const mesh of [...room.scene.children]) deck.add(fitHangar(mesh,this.finish));
-    deck.add(cargo);
+    for (const mesh of rooms.meshes) {
+      mesh.position.set(A01.x,A01.y,A01.z);
+      deck.add(mesh);
+    }
+    this.rooms=rooms;
+    this.finish.addEventListener('dispose',()=>rooms.dispose());
     deck.visible=false;
     this.group.add(deck);
     this.hall=deck;
@@ -177,10 +167,6 @@ export class HomePort extends OrbitalPort {
 
   localPoint(position, out) {
     return out.copy(position).sub(this.posUniv).applyQuaternion(inverse.copy(this.group.quaternion).invert());
-  }
-
-  primeApproach() {
-    geometryPages.prime(this.services?.root, performance.now()+9000);
   }
 
   drawShadows(renderer, camera, world) {
@@ -296,13 +282,12 @@ export class HomePort extends OrbitalPort {
       if (this.hall) this.hall.visible=tmp.distanceToSquared(this.services.gates[0].position)<4300**2;
     }
     const u = this.material.uniforms;
-    // First release the cross-bolts, then break the seal and run the
-    // carriages. One reversible stroke also covers interrupted closures.
-    const unlock=THREE.MathUtils.smoothstep(this.aperture,0,.045);
+    // First release the bolts inside the seam, then break the seal and run
+    // the carriages. One reversible stroke also covers interrupted closures.
     const travel=Math.max(0,(this.aperture-.045)/.955);
     const slide=travel*THREE.MathUtils.smoothstep(travel,0,.09);
-    u.flightDeck.value.set(slide,this.padZ ?? -800,this.lift || 0);
     lightExterior(this,stars);
+    if (this.hall?.visible) this.rooms.update(this,slide,u.sun.value);
     const spin = (this.seconds*this.spinRate) % (2*Math.PI);
     this.structure.rotor.rotation.y = spin;
     if (this.services) {
@@ -314,12 +299,8 @@ export class HomePort extends OrbitalPort {
         const side=i===0?-1:1;
         obj.position.x=side*slide*50.5;
         obj.position.z=A01.z-.43*THREE.MathUtils.smoothstep(this.aperture,.045,.105);
-        const lock=this.services.locks[i];
-        if (lock) {
-          lock.visible=obj.visible;
-          lock.position.copy(obj.position);
-          lock.position.x+=side*unlock*4.3;
-        }
+        // the armour on the side of the deck belongs to the same leaf
+        this.rooms?.leaves[i]?.position.set(A01.x+obj.position.x,A01.y,obj.position.z);
       }
       placeWorks(this,!this.inBay && this.services.root.visible,camPos,camera,spin,zoom);
     }
