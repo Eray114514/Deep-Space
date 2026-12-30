@@ -112,7 +112,7 @@ struct PlumeUniforms { uJet: vec4f, uLook: vec4f }   // thrust, reach, time, air
 @group(2) @binding(0) var<uniform> U: PlumeUniforms;
 @group(2) @binding(1) var uNoise: texture_3d<f32>;
 @group(2) @binding(2) var uWrap: sampler;
-struct POut { @builtin(position) position: vec4f, @location(0) p: vec3f, @location(1) eye: vec3f, @location(2) @interpolate(flat) seed: f32 }
+struct POut { @builtin(position) position: vec4f, @location(0) p: vec3f, @location(1) eye: vec3f, @location(2) @interpolate(flat) seed: f32, @location(3) @interpolate(flat) craft: f32 }
 const MOUTH = 0.34; const STEPS = 32;
 fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0.98 + 0.058 * d, U.uJet.w); }
 @vertex fn vs(@location(0) position: vec3f, @location(1) aNozzle: vec4f) -> POut {
@@ -122,7 +122,7 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
   let world = object.modelMatrix * vec4f(out.p * wide + aNozzle.xyz, 1.0);
   let axes = mat3x3f(object.modelMatrix[0].xyz, object.modelMatrix[1].xyz, object.modelMatrix[2].xyz);
   out.eye = ((frame.cameraPosition - object.modelMatrix[3].xyz) * axes / dot(axes[0], axes[0]) - aNozzle.xyz) / wide;
-  out.seed = aNozzle.w;
+  out.seed = aNozzle.w; out.craft = step(0.5, dot(axes[0], axes[0]));
   out.position = frame.projectionMatrix * frame.viewMatrix * world;
   return out;
 }
@@ -144,7 +144,7 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
   let coreLong = (0.30 + 0.16 * thrust) * reach * mix(0.26, 1.0, air) * (1.0 + 0.10 * sin(time * 19.0 + in.seed * 2.0));
   var light = vec3f(0.0);
   for (var i = 0; i < STEPS; i++) {
-    let q = in.eye + ray * (a + (f32(i) + jitter) * len);
+    let off = a + (f32(i) + jitter) * len; let q = in.eye + ray * off;
     let d = -q.y; if (d < 0.0 || d > min(reach, U.uLook.z)) { continue; }
     let s = d / reach; let rho = length(q.xz); let girth = plumeGirth(d);
     // the flow tears at its edge, the more the further it has come
@@ -164,7 +164,9 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
     let shock = node * node * exp(-kk * 0.95) * air * smoothstep(0.35, 0.9, thrust);
     // blue where it burns; further down it is only hot, and all but clear
     let blue = mix(mix(vec3f(0.44, 0.68, 1.12), vec3f(0.30, 0.60, 1.28), air), mix(vec3f(0.36, 0.42, 0.62), vec3f(0.44, 0.50, 0.66), air), smoothstep(0.02, 0.40, s));
-    light += (blue * shell * 1.55 + vec3f(3.6, 4.6, 5.6) * core + vec3f(8.5, 8.6, 8.4) * shock) * len;
+    // Who hangs on the hoist's line looks out from between the four. What passes that near is clear hot air, not a beam.
+    let near = mix(1.0, smoothstep(3.0, 10.0, off), in.craft);
+    light += near * (blue * shell * 1.55 + vec3f(3.6, 4.6, 5.6) * core + vec3f(8.5, 8.6, 8.4) * shock) * len;
   }
   // an eye used to the dark sees the colour of it, which by day drowns in its brightness
   light *= mix(vec3f(1.0), vec3f(0.34, 0.74, 1.30), U.uLook.w * (1.0 - 0.6 * smoothstep(3.0, 9.0, light.g)));

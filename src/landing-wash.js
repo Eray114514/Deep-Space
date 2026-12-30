@@ -351,8 +351,8 @@ export class LandingWash {
       this.ringData[i * 4 + 2] = THREE.DataUtils.toHalfFloat(flow.label[i]); this.ringData[i * 4 + 3] = THREE.DataUtils.toHalfFloat(flow.roll[i]);
     }
     this.ring.needsUpdate = true;
-    // the lobes reach a little past the profile
-    const span = Math.min(WASH_REACH, far * 1.3), low = this.low - 0.5, high = this.top + tall * 1.9 + 1;
+    // the lobes reach past the profile, and along the hull the ring is the longer: puff() in the shader
+    const span = Math.min(WASH_REACH, far * 1.7), low = this.low - 0.5, high = this.top + tall * 1.9 + 1;
     mesh.scale.set(span, high - low, span); mesh.position.addScaledVector(_y, low);
     mesh.updateMatrixWorld(true);
     u.uSpan.value.set(span, low, high, this.time);
