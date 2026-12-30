@@ -65,8 +65,8 @@ export const worldKind = ({ type, isMoon }) => (!WORLDS.includes(type) ? t('worl
   : t(`world.${type}.${isMoon && MOONS.includes(type) ? 'moon' : 'planet'}`));
 
 const starKind = code => (code in STAR_COLOURS ? t('star.' + code) : undefined);
-const STAR_COLOURS = { O: '#a9c4ff', B: '#bcd2ff', A: '#dbe6ff', F: '#fff6e4', G: '#ffe6b0', K: '#ffc98f', M: '#ffa878', D: '#eef4ff' };
-const starClass = star => star?.spectralClass?.[0] ?? 'G';
+const STAR_COLOURS = { O: '#a9c4ff', B: '#bcd2ff', A: '#dbe6ff', F: '#fff6e4', G: '#ffe6b0', K: '#ffc98f', M: '#ffa878', D: '#eef4ff', III: '#ffb27e' };
+const starClass = star => (star?.spectralClass?.endsWith('III') ? 'III' : star?.spectralClass?.[0] ?? 'G');
 
 const GASES = { 'N₂': 'N2', 'O₂': 'O2', Ar: 'Ar', 'CO₂': 'CO2', 'SO₂': 'SO2', 'CH₄': 'CH4', 'Cl₂': 'Cl2', Xe: 'Xe', 'H₂': 'H2', He: 'He' };
 function air(atmosphere) {
@@ -155,7 +155,7 @@ export function systemPlace(system, position) {
   return {
     key: 'system:' + spec.systemId, name: localName(system.name),
     rest: { name: localName(system.name), figure: distanceFigure(at), line: { kind: 'system', orbits, at, colour: STAR_COLOURS[kind] ?? '#ffe6b0' },
-      facts: [{ value: spec.stars.length > 1 ? t('reading.binary', { star: what }) : what }, orbits.length && { value: String(orbits.length), unit: t('reading.planets', { n: orbits.length }) }].filter(Boolean) },
+      facts: [{ value: spec.companion ? t('reading.triple', { star: what }) : spec.stars.length > 1 ? t('reading.binary', { star: what }) : what }, orbits.length && { value: String(orbits.length), unit: t('reading.planets', { n: orbits.length }) }].filter(Boolean) },
   };
 }
 

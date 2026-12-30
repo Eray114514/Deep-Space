@@ -251,6 +251,19 @@ export function flightCatalog(catalog) {
   }));
 }
 
+let ranks = null;
+/** How many systems lie nearer home than this one; Infinity for a star outside the catalogue. */
+export function rankFromHome(seed, id) {
+  if (ranks?.seed !== seed) {
+    const records = buildGalaxyCatalog(seed), home = records[0].positionCells;
+    const order = [...records].sort((a, b) => distanceSq(a.positionCells, home) - distanceSq(b.positionCells, home) || (a.id < b.id ? -1 : 1));
+    ranks = { seed, order: order.map((record) => record.id), of: new Map(order.map((record, i) => [record.id, i])) };
+  }
+  return ranks.of.get(id) ?? Infinity;
+}
+/** The whole catalogue by distance from home, home itself first. */
+export function outwardFromHome(seed) { rankFromHome(seed, HOME_SYSTEM_ID); return ranks.order; }
+
 export class GalaxyCatalog {
   constructor(seed, records = buildGalaxyCatalog(seed)) {
     this.seed = seed;

@@ -10,8 +10,8 @@ import { surfaceTemperatureK } from '../src/surface-climate.js';
 import { getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 
 // Indices, projected radii in metres and terrain seeds from 9577ec4f.
-// The first two share a body ID and an index. The former barren moon now
-// has a sea. The old radius of MW-0002/planet-5 predates its reclassification.
+// The first two share a body ID and an index. The old radius of MW-0002/planet-5
+// predates its reclassification; the last two are under water where the ship was left.
 const stops = [
   ['MW-0001', 'planet-1-moon-0', 3, 263179.5973274857, 'm:MW-0001:1:0'],
   ['0,0,0', 'planet-1-moon-0', 3, 797294.205090031, 'm:0,0,0:1:0'],
@@ -20,6 +20,8 @@ const stops = [
   ['MW-0861', 'planet-5-moon-3', 16, 995699.8752811924, 'm:MW-0861:5:3'],
   ['MW-0002', 'planet-7-moon-3', 13, 1143169.7111469693, 'm:MW-0002:7:3'],
   ['MW-0861', 'planet-2-moon-0', 4, 482628.74012533575, 'm:MW-0861:2:0'],
+  ['MW-0903', 'planet-0', 0, 2400000, 'p:MW-0903:0'],
+  ['MW-0865', 'planet-0', 0, 2400000, 'p:MW-0865:0'],
 ];
 const { seed } = getGalaxyConfig();
 const catalog = new GalaxyCatalog(seed);

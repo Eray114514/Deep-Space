@@ -1,12 +1,11 @@
 // World data keeps its authored Chinese names: they come out of seeded rolls
 // and some serve as identifiers. Only what the player reads is converted here.
-import { BODY_NAMES, GREEK_ZH, SYSTEM_NAMES } from '../names.js';
+import { designationLatin, HOME_NAMES, MOON_NAMES, STAR_NAMES, SYSTEM_NAMES, WORLD_THEMES } from '../celestial-names.js';
 import { isChinese, lang, LANGUAGES, t } from './index.js';
 
-const LATIN = new Map([...SYSTEM_NAMES, ...BODY_NAMES].map(([zh, latin]) => [zh, latin]));
-const GREEK_LATIN = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'];
-// base, survey qualifier, kind, component letter or moon numeral
-const GENERATED = new RegExp(`^(.+?)(?: (${GREEK_ZH.join('|')})-(\\d{4}))?(星系|星)?((?: \\(AB\\))?(?: (?:[A-Za-z]|[IVX]+))?)$`);
+const LATIN = new Map([...SYSTEM_NAMES, ...Object.values(STAR_NAMES).flat(), ...WORLD_THEMES.flat(), ...MOON_NAMES, HOME_NAMES.system, ...HOME_NAMES.bodies, ...HOME_NAMES.moons]);
+// base, kind, then the pair it goes round, the letter of a star or world and the number of a moon
+const GENERATED = /^(.+?)(星系|星)?((?: \(AB\))?(?: [A-Za-z])?(?: [IVX]+)?)$/;
 
 // Authored names and survey terms are found by their Chinese wording.
 let authored = null;
@@ -25,11 +24,10 @@ function convert(name) {
   if (key) return t(key);
   if (name.includes(' · ')) return name.split(' · ').map(convert).join(' · ');
   const m = GENERATED.exec(name);
-  const latin = m && LATIN.get(m[1]);
+  const latin = m && (LATIN.get(m[1]) ?? designationLatin(m[1]));
   if (!latin) return name;
-  const [, , greek, number, kind, suffix] = m;
-  const base = greek ? `${latin} ${GREEK_LATIN[GREEK_ZH.indexOf(greek)]}-${number}` : latin;
-  return kind === '星系' && !suffix ? t('name.system', { name: base }) : base + suffix;
+  const [, , kind, suffix] = m;
+  return kind === '星系' && !suffix ? t('name.system', { name: latin }) : latin + suffix;
 }
 
 /** A world, star, system or place name in the player's language. */

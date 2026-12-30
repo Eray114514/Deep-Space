@@ -36,5 +36,5 @@ Planet types (map.type): 繁茂 Lush · 海洋 Ocean · 荒漠 Desert · 冰封 
 Climate bands (map.temp): 极端高温 Extreme heat · 炎热 Hot · 温和 Temperate ·
 寒冷 Cold · 严寒 Frigid.
 
-Names of places and bodies use the Latin spellings in `src/names.js`
+Names of places and bodies use the Latin spellings in `src/celestial-names.js`
 (瑞亚 = Rhea, 居里 = Curie). Song titles stay as released.

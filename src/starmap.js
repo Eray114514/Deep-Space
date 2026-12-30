@@ -48,8 +48,8 @@ function overviewMix(distance) {
 }
 
 function physicalStarClass(star) {
-  const code = star.spectralClass?.[0] || 'G';
-  return { code, label: 'OBAFGKMD'.includes(code) ? t(`map.starClass.${code}`) : t('name.star'), temp: `${formatNumber(Math.round(star.temperatureK))} K` };
+  const code = star.spectralClass?.[0] || 'G', kind = star.spectralClass?.endsWith('III') ? 'III' : code;
+  return { code, label: 'OBAFGKMD'.includes(code) ? t(`map.starClass.${kind}`) : t('name.star'), temp: `${formatNumber(Math.round(star.temperatureK))} K` };
 }
 
 function distanceText(metres) {
@@ -136,7 +136,7 @@ function previewSystem(seed, star, currentSystem) {
   return {
     name: spec.name, properName: spec.properName, catalogId: spec.catalogId,
     systemId: spec.systemId, isHome: spec.isHome, isBlackHoleSystem: !!spec.isBlackHoleSystem,
-    star, stars: spec.stars, binaryOrbit: spec.binaryOrbit,
+    star, stars: spec.stars, binaryOrbit: spec.binaryOrbit, companion: spec.companion,
     bodies: allBodies.map((body, index) => ({
       ...body, index,
       parentSpec: body.parentId ? indexById.get(body.parentId) : -1,
@@ -1884,7 +1884,7 @@ export class StarMap {
 
     this.els.targetCode.textContent = `${preview.catalogId} // ${cls.code}-CLASS`;
     this.els.catalog.textContent = preview.isBlackHoleSystem ? t('map.gravityZone')
-      : preview.stars.length > 1 ? t('map.binary') : t('map.single');
+      : preview.companion ? t('map.triple') : preview.stars.length > 1 ? t('map.binary') : t('map.single');
     const siteLabel = civilizationLabel(star.civilizationTag);
     say(this.els.targetName, siteLabel ? `${localName(preview.properName)} · ${siteLabel}` : localName(preview.properName));
     this.els.classBox.textContent = cls.code;

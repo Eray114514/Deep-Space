@@ -69,7 +69,14 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
       assert.deepEqual(body[key], orig[key]);
     }
     assert.equal(body.orbit.semiMajorAU, orig.orbit.semiMajorAU);
-    close(body.orbit.renderRadius / body.orbit.periodHours, orig.orbit.renderRadius / orig.orbit.periodHours);
+    if (!body.isMoon) close(body.orbit.renderRadius / body.orbit.periodHours, orig.orbit.renderRadius / orig.orbit.periodHours);
+    else {
+      // no faster than a landing can keep up with, nor than its planet would hold it
+      const speed = 2 * Math.PI * body.orbit.renderRadius / (body.orbit.periodHours * 3600);
+      assert.ok(speed > 100 && speed < 401, `${systemId} ${body.bodyId}: ${speed.toFixed(0)} m/s`);
+      const inner = scaled.bodies.find(b => b.parentId === body.parentId);
+      assert.ok(body.orbit.periodHours >= inner.orbit.periodHours - 1e-9, 'the farther moon takes the longer');
+    }
     if (body.tidallyLocked && body.orbit.renderRadius !== orig.orbit.renderRadius) {
       assert.equal(body.rotationPeriodHours, body.orbit.periodHours);
     }
@@ -251,7 +258,7 @@ for (const report of [giantsFirst, live, repacked]) {
 }
 assert.ok(repacked.beyondLegacyLight.length > 0);
 assert.ok(repacked.interSystem.pairs > giantsFirst.interSystem.pairs);
-for (const k of Object.keys(current.maxSpeed)) close(live.maxSpeed[k].mps, current.maxSpeed[k].mps);
+for (const k of Object.keys(current.maxSpeed)) if (k !== 'moon') close(live.maxSpeed[k].mps, current.maxSpeed[k].mps);
 assert.equal(live.transits.length, 2);
 for (const trip of live.transits) {
   const original = current.transits.find(t => t.id === trip.id);

@@ -809,6 +809,7 @@ export default {
     'star.K': 'Orange dwarf',
     'star.M': 'Red dwarf',
     'star.D': 'White dwarf',
+    'star.III': 'Red giant',
 
     'gas.N2': 'Nitrogen',
     'gas.O2': 'Oxygen',
@@ -871,6 +872,7 @@ export default {
     'reading.remaining': 'left',
     'reading.flightTime': 'trip',
     'reading.binary': 'Binary · {star}',
+    'reading.triple': 'Triple · {star}',
     'reading.planets': { one: 'planet', other: 'planets' },
 
     'prompt.depart': '[G] Engage',
@@ -1328,6 +1330,7 @@ export default {
     'map.starClass.K': 'Orange dwarf',
     'map.starClass.M': 'Red dwarf',
     'map.starClass.D': 'White dwarf',
+    'map.starClass.III': 'Red giant',
     'map.site.hero-city-world': 'Core city world',
     'map.site.hero-floating-city': 'Floating city',
     'map.site.ring-station': 'Ring station',
@@ -1406,6 +1409,7 @@ export default {
     'map.holeTemp': 'Event horizon · Relativistic target',
     'map.gravityZone': 'Gravity observation zone',
     'map.binary': 'Binary system',
+    'map.triple': 'Triple system',
     'map.single': 'Single-star system',
     'map.faction': 'Human Frontier Commonwealth',
     'map.registered': '{site} · Registered beacon',

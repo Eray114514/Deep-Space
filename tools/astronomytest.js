@@ -5,7 +5,7 @@ import {
   BodyFrame, CelestialClock, eclipseFraction, generateBlackHoleSystemSpec,
   generateStellarSpec, generateSystemSpec, orbitalPosition, orientationAt,
 } from '../src/astronomy.js';
-import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { buildGalaxyCatalog, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 
 const galaxy = getGalaxyConfig();
@@ -62,7 +62,8 @@ for (const record of catalog.nearestSystems(homeRecord.positionCells, 121)) {
   const spec = generateSystemSpec(galaxy.seed, record);
   assert(!catalogues.has(spec.catalogId), `duplicate catalogue ID ${spec.catalogId}`);
   catalogues.add(spec.catalogId);
-  assert.deepEqual(spec.formation, record.formation);
+  assert.deepEqual({ ...spec.formation, ageGyr: 0 }, { ...record.formation, ageGyr: 0 });
+  assert(spec.formation.ageGyr <= record.formation.ageGyr);
   const primaries = spec.bodies.filter((body) => !body.isMoon);
   for (let i = 1; i < primaries.length; i++) {
     const innerApo = primaries[i - 1].orbit.semiMajorAU * (1 + primaries[i - 1].orbit.eccentricity);
@@ -124,5 +125,34 @@ clock.update(60); assert.equal(clock.hours, 1); clock.frozen = true; clock.updat
 const observer = new THREE.Vector3(), star = new THREE.Vector3(10, 0, 0);
 assert(eclipseFraction(observer, star, 1, [{ position: new THREE.Vector3(5, 0, 0), radius: 1 }]) < 0.01);
 assert(eclipseFraction(observer, star, 1, [{ position: new THREE.Vector3(5, 5, 0), radius: 1 }]) > 0.99);
+
+// ---- the whole sky of them: every star fits its age, and what goes round it keeps to its laws
+{
+  const names = new Set(), kinds = { D: 0, III: 0 }; let triples = 0, locked = 0, living = 0, back = 0;
+  for (const record of buildGalaxyCatalog(galaxy.seed)) {
+    const spec = generateSystemSpec(galaxy.seed, record), of = record.id, home = record.id === '0,0,0';
+    assert(!names.has(spec.name), `${of}: ${spec.name} twice`); names.add(spec.name);
+    assert(!/\d{3}/.test(spec.name), `${of}: ${spec.name}`);
+    assert(spec.stars.every((s, i) => !i || s.luminositySolar <= spec.stars[0].luminositySolar), `${of}: A is the brighter`);
+    for (const s of spec.stars) {
+      const old = s.spectralClass[0] === 'D' ? 'D' : s.spectralClass.endsWith('III') ? 'III' : null;
+      if (old) kinds[old]++; else if (!home) assert(spec.formation.ageGyr <= 10 * s.massSolar / s.luminositySolar + 1e-3, `${of}: ${s.spectralClass} outlived itself`);
+    }
+    if (spec.binaryOrbit) assert(spec.binaryOrbit.renderRadius * (1 - spec.binaryOrbit.eccentricity) > 1.35 * (spec.stars[0].radiusRender + spec.stars[1].radiusRender), `${of}: the two touch`);
+    if (spec.companion) {
+      triples++; assert(spec.stars.length === 2 && spec.companion.semiMajorAU > 100 * spec.binaryOrbit.semiMajorAU, `${of}: the third keeps off`);
+      assert(Math.abs(Math.hypot(...spec.companion.direction) - 1) < 1e-9);
+    }
+    const mass = spec.stars.reduce((sum, s) => sum + s.massSolar, 0);
+    for (const b of spec.bodies) {
+      if (b.isMoon) { assert(b.tidallyLocked, `${of} ${b.bodyId}`); if (b.orbit.inclination > Math.PI / 2) back++; continue; }
+      if (!home && b.landable && b.orbit.semiMajorAU < 0.3 * Math.cbrt(mass)) assert(b.tidallyLocked, `${of} ${b.bodyId}: so near it turns one face to the star`);
+      if (b.tidallyLocked) { locked++; assert(b.axialTilt === 0 && b.rotationPeriodHours === b.orbit.periodHours, `${of} ${b.bodyId}`); }
+    }
+    if (spec.bodies.some((b) => b.type === 'lush' || b.type === 'ocean')) { living++; assert(home || /^[FGKM]/.test(spec.stars[0].spectralClass) && !spec.stars[0].spectralClass.endsWith('III'), `${of}: life round a ${spec.stars[0].spectralClass}`); }
+  }
+  assert(living > 200 && living < 420 && triples > 40 && kinds.D > 40 && kinds.III > 4 && back > 100, JSON.stringify({ living, triples, kinds, back }));
+  console.log(`${names.size} systems: ${living} with a living world, ${triples} triple, ${kinds.D} white dwarfs, ${kinds.III} red giants, ${locked} locked worlds, ${back} moons going backwards`);
+}
 
 console.log(`PASS: ${catalogues.size} finite systems, formation, rings, orbits, clock, frames and eclipses are valid.`);

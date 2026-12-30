@@ -2,7 +2,8 @@ import { classifySurface } from './surface-climate.js';
 import { evolveSystem } from './planet-evolution.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
-import { generateCelestialNames, ROMAN } from './names.js';
+import { generateCelestialNames, letterBodies, ROMAN } from './names.js';
+import { rankFromHome } from './galaxy-layout.js';
 import { seedPlanetRadius, seedMoonRadius, SEED_ORBIT_CAP } from './universe-scale.js';
 
 export const GENERATION_VERSION = 3;
@@ -70,6 +71,49 @@ function makeStar(rand, index, systemName, home = false, formation = null) {
   };
 }
 
+// Billions of years a star burns hydrogen for.
+const mainSequenceGyr = (star) => 10 * star.massSolar / star.luminositySolar;
+// A star swells for the last tenth or so of its life.
+const SWOLLEN = 1.16;
+
+// The draw gives a mass and the region an age. A star that has burnt out by
+// then is what is left of it: for a short while a red giant, afterwards a white
+// dwarf cooling down. (One so heavy that it lives for a few hundred million
+// years only is taken as young instead: see settledAge.)
+function grownOld(star, ageGyr, paired, rand) {
+  const life = mainSequenceGyr(star), swell = rand(), cool = rand();
+  if (star.spectralClass[0] === 'D' || !(ageGyr > life)) return star;
+  if (!paired && ageGyr < life * SWOLLEN) {
+    const luminositySolar = 24 * Math.pow(6, swell), temperatureK = lerp(4700, 3700, swell);
+    return { ...star, spectralClass: `${temperatureK > 3900 ? 'K' : 'M'}${Math.floor(cool * 5)}III`, luminositySolar, temperatureK,
+      radiusSolar: Math.sqrt(luminositySolar) * (5772 / temperatureK) ** 2, radiusRender: lerp(5.8e7, 7e7, swell), color: temperatureK > 3900 ? 0xffb878 : 0xff9b70 };
+  }
+  const massSolar = Math.min(1.1, 0.48 + 0.09 * star.massSolar + 0.06 * swell), temperatureK = clamp(23000 / (1 + 0.62 * (ageGyr - life)), 5600, 21000);
+  const radiusSolar = 0.0127 * Math.cbrt(0.6 / massSolar), hot = temperatureK / 5772;
+  return { ...star, spectralClass: `DA${clamp(Math.round(50400 / temperatureK), 2, 9)}`, massSolar, temperatureK, radiusSolar,
+    luminositySolar: radiusSolar ** 2 * hot ** 4, radiusRender: 4.8e6 + cool * 2.4e6, color: temperatureK > 9000 ? 0xdde8ff : 0xfff6ea };
+}
+
+// Where a star too heavy to grow old still shines, its system is young.
+function settledAge(stars, ageGyr, rand) {
+  const u = rand(), lives = stars.filter((star) => star.massSolar > 2.3).map(mainSequenceGyr);
+  return lives.length ? Math.min(ageGyr, Math.min(...lives) * (0.2 + 0.6 * u)) : ageGyr;
+}
+
+// Three stars live together only where two are close and the third keeps far
+// off: thousands of astronomical units, tens of thousands of years a round. From
+// any world of the pair it is the brightest star of the night, always in one place.
+function distantThird(stars, systemName, ageGyr, rand) {
+  if (rand() > 0.32) return null;
+  const least = Math.min(...stars.map((star) => star.massSolar)), massSolar = Math.min(0.8, 0.12 + Math.max(0, least - 0.12) * rand() ** 1.4);
+  const temperatureK = lerp(2900, 5150, smoothstep(0.1, 0.85, massSolar)), luminositySolar = Math.max(0.0015, Math.pow(massSolar, massSolar < 0.43 ? 2.3 : 4));
+  const semiMajorAU = 900 * Math.pow(12, rand()), y = rand() * 2 - 1, turn = rand() * TAU, flat = Math.sqrt(1 - y * y);
+  return { starId: 'star-2', displayName: `${systemName} C`, component: 'C', spectralClass: `${temperatureK < 3900 ? 'M' : 'K'}${Math.floor(rand() * 9)}V`,
+    massSolar, temperatureK, luminositySolar, radiusSolar: Math.max(0.12, Math.pow(massSolar, 0.8)), color: temperatureK < 3900 ? 0xff9b70 : 0xffc88a, ageGyr,
+    semiMajorAU, periodYears: Math.sqrt(semiMajorAU ** 3 / (massSolar + stars.reduce((sum, star) => sum + star.massSolar, 0))),
+    direction: [flat * Math.cos(turn), y, flat * Math.sin(turn)] };
+}
+
 function solveKepler(mean, eccentricity) {
   let e = mean;
   for (let i = 0; i < 6; i++) e -= (e - eccentricity * Math.sin(e) - mean) / (1 - eccentricity * Math.cos(e));
@@ -126,32 +170,69 @@ function accretionSlot(k, rand, home, au, snowLine) {
 
 export function generateStellarSpec(seed, starCell, systemName = '') {
   const id = typeof starCell === 'string' ? starCell : starCell.id;
-  const formation = typeof starCell === 'object' ? starCell.formation || null : null;
+  let formation = typeof starCell === 'object' ? starCell.formation || null : null;
   const isHome = id === '0,0,0';
   const rand = makeRng(`${seed}:stellar:v${GENERATION_VERSION}:${id}`);
   const primary = makeStar(rand, 0, systemName, isHome, formation);
   const metalBonus = clamp((formation?.metallicity || 0) * 0.08, -0.08, 0.08);
   const binaryChance = isHome ? 0.34 : Math.min(0.68, 0.18 + primary.massSolar * 0.15 + metalBonus);
-  const stars = [primary];
+  let stars = [primary];
   if (rand() < binaryChance) stars.push(makeStar(rand, 1, systemName, false, formation));
-  if (stars.length === 2) primary.displayName = `${systemName} A`;
+  const born = { mass: stars.reduce((sum, star) => sum + star.massSolar, 0), luminosity: stars.reduce((sum, star) => sum + star.luminositySolar, 0) };
+  const later = makeRng(`${seed}:stellar-age:v1:${id}`);
+  // (home was looked at and chosen as it is)
+  if (!isHome && formation) {
+    const ageGyr = settledAge(stars, formation.ageGyr, later);
+    if (ageGyr !== formation.ageGyr) formation = { ...formation, ageGyr: Number(ageGyr.toFixed(3)) };
+    stars = stars.map((star) => grownOld(star, ageGyr, stars.length > 1, later)).sort((a, b) => b.luminositySolar - a.luminositySolar);
+  }
+  stars.forEach((star, i) => {
+    star.starId = `star-${i}`; star.component = String.fromCharCode(65 + i);
+    star.displayName = stars.length === 1 ? `${systemName}星` : `${systemName} ${star.component}`;
+  });
   const totalMass = stars.reduce((sum, star) => sum + star.massSolar, 0);
   const totalLuminosity = stars.reduce((sum, star) => sum + star.luminositySolar, 0);
   const binarySemiMajorAU = stars.length === 2 ? 0.025 + rand() * 0.085 : 0;
   const binaryEccentricity = stars.length === 2 ? rand() * 0.28 : 0;
-  const minBinaryRender = stars.length === 2
-    ? (stars[0].radiusRender + stars[1].radiusRender) * 2.35
-    : 0;
+  const touching = stars.length === 2 ? stars[0].radiusRender + stars[1].radiusRender : 0;
+  // The room the pair sweeps out, which the innermost world keeps clear of.
+  const pairReach = stars.length === 2 ? Math.max(touching * 2.35, 5.2e7 + rand() * 7.2e7) : 0;
+  // Stars are drawn many times nearer than they are, and so are their planets:
+  // two of them stand as far apart in the sky as they would, short of touching.
+  const apart = stars.length === 2 ? 215 * binarySemiMajorAU / (stars[0].radiusSolar + stars[1].radiusSolar) : 0;
   const binaryOrbit = stars.length === 2 ? {
     semiMajorAU: binarySemiMajorAU,
-    renderRadius: Math.max(minBinaryRender, 5.2e7 + rand() * 7.2e7),
+    renderRadius: Math.min(pairReach, touching * Math.max(1.4 / (1 - binaryEccentricity), Math.min(4, 0.45 * apart))),
     periodHours: Math.sqrt(Math.pow(binarySemiMajorAU, 3) / totalMass) * 365.25 * 24,
     eccentricity: binaryEccentricity,
     inclination: (rand() - 0.5) * 0.28,
     ascendingNode: rand() * TAU,
     phase: rand(),
   } : null;
-  return { stars, binaryOrbit, totalMass, totalLuminosity, binarySemiMajorAU, binaryEccentricity, formation };
+  const companion = !isHome && stars.length === 2 ? distantThird(stars, systemName, formation?.ageGyr ?? 5, makeRng(`${seed}:stellar-third:v1:${id}`)) : null;
+  return { stars, binaryOrbit, companion, pairReach, born, totalMass, totalLuminosity, binarySemiMajorAU, binaryEccentricity, formation };
+}
+
+// Around a star like the sun a world is locked to it within about four tenths
+// of the earth's distance, and a red dwarf holds its whole temperate zone.
+const lockedWithinAU = (massSolar) => 0.4 * Math.cbrt(massSolar);
+
+// How often a system with a fit star and time enough bears anything at all.
+const LIFE = 0.36, LIVELY = 16;
+function bearsLife(seed, id, stellar) {
+  const roll = makeRng(`${seed}:life:v1:${id}`)(), [star] = stellar.stars, rank = rankFromHome(seed, id);
+  if (rank === Infinity) return true; // (a system put together by hand)
+  const fit = 'FGKM'.includes(star.spectralClass[0]) && !star.spectralClass.endsWith('III') && (stellar.formation?.ageGyr ?? 5) > 1;
+  return fit && (rank < LIVELY || roll < LIFE);
+}
+
+// The same rock and the same air where nothing ever came alive: the water was
+// lost to space, or lies about as brine under a sky no plant has cleaned.
+function barrenTwin(body) {
+  const rand = makeRng(body.seed + ':lifeless:1'), f = body.formation;
+  if (rand() < 0.3 && f.retention > .45) f.volatileDraw = .8 + .2 * rand();
+  else f.waterInventory *= .1 + .1 * rand();
+  return classifySurface(body, false);
 }
 
 // Preserve catalogue draws for ring/atmosphere identity. Surface inventories
@@ -403,11 +484,12 @@ export function generateSystemSpec(seed, starCell) {
   const names = generateCelestialNames(seed, starCell, bodyCount, preliminaryMoonCount);
   const baseName = names.system.zh;
   const stellar = generateStellarSpec(seed, starCell, baseName);
-  const { stars, binaryOrbit, totalMass, totalLuminosity, binarySemiMajorAU, binaryEccentricity } = stellar;
+  const { stars, binaryOrbit, companion, pairReach, born, totalMass, totalLuminosity, binarySemiMajorAU, binaryEccentricity } = stellar;
   const starCount = stars.length;
 
   const bodies = [];
-  const snowLine = 2.7 * Math.sqrt(totalLuminosity);
+  // The planets came together under the star as it was when it was new.
+  const snowLine = 2.7 * Math.sqrt(born.luminosity);
   // The guaranteed home world is physically placed in the system's
   // insolation-scaled habitable zone; its lush label is no longer an override
   // pasted onto a scorching inner orbit.
@@ -417,23 +499,25 @@ export function generateSystemSpec(seed, starCell) {
   const innerOrbitFloor = Math.max(
     3.4e8,
     stars[0].radiusRender * 18.5,
-    binaryOrbit ? binaryOrbit.renderRadius * 3.1 : 0,
+    pairReach * 3.1,
   );
   let moonNameIndex = 0;
   for (let i = 0; i < bodyCount; i++) {
     au *= i === 0 ? 1 : 1.42 + rand() * 0.34;
     const equilibriumK = 278 * Math.pow(totalLuminosity, 0.25) / Math.sqrt(au);
-    const slot = accretionSlot(equilibriumK, rand, isHome && i === 0, au, snowLine);
+    const birthK = 278 * Math.pow(born.luminosity, 0.25) / Math.sqrt(au);
+    const slot = accretionSlot(birthK, rand, isHome && i === 0, au, snowLine);
     const type = slot.envelope ?? 'solid';
     const giant = !!slot.envelope;
     const seedBody = `${seed}:p:${id}:${i}`;
     const bodyRand = makeRng(seedBody);
     const radius = seedPlanetRadius(type, bodyRand());
     const periodHours = Math.sqrt(Math.pow(au, 3) / Math.max(totalMass, 0.08)) * 365.25 * 24;
-    const tidallyLocked = isHome && i === 0
-      ? false
-      : au < 0.12 * Math.sqrt(totalMass) || (!giant && rand() < 0.04);
-    const rotationPeriodHours = tidallyLocked ? periodHours : giant ? 8 + rand() * 10 : 11 + rand() * 61;
+    // (these draws were made for another rule, and what comes after counts on them)
+    const near = au < 0.12 * Math.sqrt(born.mass), lot = (isHome && i === 0) || near || giant ? 1 : rand();
+    const spin = near || lot < 0.04 ? makeRng(seedBody + ':spin:1')() : rand();
+    const tidallyLocked = near || (!giant && !isHome && au < lockedWithinAU(totalMass));
+    const rotationPeriodHours = tidallyLocked ? periodHours : giant ? 8 + spin * 10 : 11 + spin * 61;
     const bodyId = `planet-${i}`;
     const orbit = {
       semiMajorAU: au,
@@ -455,7 +539,8 @@ export function generateSystemSpec(seed, starCell) {
       name: n.displayName, properName: n.zh, latinName: n.latin, nameSourceCategory: n.sourceCategory,
       catalogName: `${baseName}${starCount === 2 ? ' (AB)' : ''} ${String.fromCharCode(98 + i)}`,
       type, isMoon: false, radius, orbitIndex: i, orbit,
-      equilibriumK, axialTilt: giant ? rand() * 0.18 : rand() * 0.72,
+      // (what holds a world to one face also sets it upright)
+      equilibriumK, axialTilt: (giant ? 0.18 : 0.72) * rand() * (tidallyLocked ? 0 : 1),
       atmosphere: atmosphereFor(type, bodyRand),
       rotationPeriodHours, rotationPhase: rand(), tidallyLocked,
       massEarth,
@@ -472,7 +557,7 @@ export function generateSystemSpec(seed, starCell) {
       const moonOrbitRadius = radius * (3.2 + m * 1.55 + rand() * 1.15);
       const moonPeriod = 34 + Math.pow(moonOrbitRadius / Math.max(radius, 1), 1.5) * 9;
       const mn = names.moons[moonNameIndex++ % names.moons.length];
-      const volatileDraw = equilibriumK < 215 ? 1 : rand();
+      const volatileDraw = birthK < 215 ? 1 : rand();
       const moonType = 'solid';
       const moonMassEarth = 0.01 + rand() * 0.12;
       const moonFormation = deriveFormationProfile({
@@ -499,20 +584,25 @@ export function generateSystemSpec(seed, starCell) {
     }
   }
   const inventory = evolveSystem(bodies, stellar, diskMass, snowLine);
+  const alive = isHome || bearsLife(seed, id, stellar);
   for (const body of bodies) {
+    // A moon that was caught rather than born with its planet goes round the other way.
+    if (!isHome && body.formation.satelliteFormation === 'capture') body.orbit.inclination = Math.PI - body.orbit.inclination;
     if (body.landable) {
       body.type = classifySurface(body, isHome && body.bodyId === 'planet-0');
+      if (!alive && (body.type === 'lush' || body.type === 'ocean')) body.type = barrenTwin(body);
       body.atmosphere = atmosphereFor(body.type, makeRng(body.seed + ':gas:1'));
     }
     attachPlanetaryEnvironment(body);
   }
+  letterBodies(names.system, bodies);
   return {
     inventory,
     generationVersion: GENERATION_VERSION, systemId: id,
     name: names.system.displayName, properName: baseName, latinName: names.system.latin,
     nameSourceCategory: names.system.sourceCategory,
-    catalogId: names.system.catalogId, isHome, stars, binaryOrbit, bodies,
-    compactObjects: [], formation: systemFormation, diskMass,
+    catalogId: names.system.catalogId, isHome, stars, binaryOrbit, companion, bodies,
+    compactObjects: [], formation: stellar.formation, diskMass,
     habitableZoneAU: [0.95 * Math.sqrt(totalLuminosity), 1.67 * Math.sqrt(totalLuminosity)], snowLineAU: snowLine,
   };
 }

@@ -2,11 +2,36 @@ import { download } from './binary-asset.js';
 import * as THREE from 'three';
 import { releaseAfterUpload } from './release-pixels.js';
 import { makeRng } from './rng.js';
-import { eclipseFraction, seenStarRadius } from './astronomy.js';
+import { eclipseFraction, generateStellarSpec, seenStarRadius } from './astronomy.js';
 import { clamp, smoothstep } from './noise.js';
 import { buildStarflowGeometry } from './starflow.js';
 import { HOME_SYSTEM_ID } from './galaxy-layout.js';
 import { projectStarlight, stellarDisc } from './galactic-light.js';
+
+// The stars of the sky stand in space, the same ones for every system: those
+// near by shift against the rest from one to the next, and the figures made of
+// distant bright ones hold for many systems around. Kept in cubes of the
+// catalogue's cells, each with its own stream, so any place can be asked for:
+// small cubes of ordinary stars close by, and wide ones of the few that are
+// seen from right across the galaxy, which most of the bright ones are.
+const ALL_SKY = 14500;
+const LAYERS = [{ cube: 2.6, reach: 10, each: 6, gain: 1 }, { cube: 13, reach: 10, each: 6, gain: 260 }];
+function fieldAround(seed, [cx, cy, cz]) {
+  const found = [];
+  for (const { cube, reach, each, gain } of LAYERS) {
+    const ix = Math.floor(cx / cube), iy = Math.floor(cy / cube), iz = Math.floor(cz / cube), far = (reach * cube) ** 2;
+    for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) for (let k = -reach; k <= reach; k++) {
+      if (i * i + j * j + k * k > (reach + 1) ** 2) continue;
+      const rand = makeRng(`${seed}:field:${cube}:${ix + i},${iy + j},${iz + k}`);
+      for (let n = 0; n < each; n++) {
+        const x = (ix + i + rand()) * cube - cx, y = (iy + j + rand()) * cube - cy, z = (iz + k + rand()) * cube - cz;
+        const d = x * x + y * y + z * z, bright = gain * (rand() + 2e-3) ** -1.5, warm = rand();
+        if (d < far && d > .01) found.push({ x, y, z, d, warm, seen: bright / d });
+      }
+    }
+  }
+  return found.sort((a, b) => b.seen - a.seen).slice(0, ALL_SKY);
+}
 
 // Foreground points stay independent from the diffuse light so that they
 // follow the same lens and transit effects as the navigable catalogue.
@@ -16,16 +41,13 @@ export function galacticStars(seed, star) {
   const altitude = home ? 0 : y;
   const discWeight = 1 - smoothstep(2, 10, Math.abs(altitude));
   const tilt = lon => -Math.atan2(altitude, Math.max(14, -x * Math.cos(lon) - z * Math.sin(lon)));
-  const rand = makeRng(seed + (home ? ':home:stars' : ':sky:' + star.id));
   // The all-sky population can add two lens wings per point. Stars
   // in the thin layer and clusters never reach that brightness.
-  const capacity = 14500 * 3 + 12500 + 95 * 61;
+  const capacity = (ALL_SKY + 1) * 3 + 12500 + 95 * 61;
   const positions = new Float32Array(3 * capacity), colors = new Float32Array(3 * capacity);
   const sizes = new Float32Array(capacity), alphas = new Float32Array(capacity);
   let count = 0;
-  function addStar(lon, lat, flux) {
-    const r = Math.cos(lat), x = r * Math.cos(lon), y = Math.sin(lat), z = r * Math.sin(lon);
-    const t = rand() - .56;
+  function addPoint(x, y, z, flux, t) {
     function point(size, light) {
       const i = count * 3;
       positions[i] = x;
@@ -43,22 +65,32 @@ export function galacticStars(seed, star) {
     if (flux > .56) point(5 + flux, .024 * flux);
     if (flux > 1.45) point(13 + flux, .0032 * flux);
   }
-  for (let i = 0; i < 14500; i++) {
-    const lon = rand() * 2 * Math.PI, lat = Math.asin(rand() * 2 - 1);
-    addStar(lon, lat, .022 / (.045 + rand()) ** 1.58);
-  }
+  // By rank, so that a crowded place and an empty one have skies as bright.
+  const field = fieldAround(seed, star.positionCells);
+  field.forEach((s, i) => {
+    const near = 1 / Math.sqrt(s.d);
+    addPoint(s.x * near, s.y * near, s.z * near, .022 / (.045 + (i + .5) / field.length) ** 1.58, s.warm - .56);
+  });
+  // The third star of a system, if it has one: far off, but brighter than all of these.
+  const third = generateStellarSpec(seed, star).companion;
+  if (third) addPoint(...third.direction, 4.2 + 2 * smoothstep(.002, .3, third.luminositySolar), third.temperatureK < 3900 ? .4 : .22);
+  // The rest is too far away to look different from anywhere in the disc: one
+  // stream for the whole galaxy, only leaned over with the height above it.
+  const rand = makeRng(seed + ':sky:band');
+  const addStar = (lon, lat, flux) => { const r = Math.cos(lat); addPoint(r * Math.cos(lon), Math.sin(lat), r * Math.sin(lon), flux, rand() - .56); };
   // The thinner, more distant population has a much fainter bright limit.
   for (let i = 0; i < 12500 * discWeight; i++) {
     const lon = rand() * 2 * Math.PI;
     const lat = (rand() + rand() + rand() - 1.5) * .36;
     addStar(lon, lat + tilt(lon), .016 / (.083 + rand()) ** 1.35);
   }
+  const clusters = makeRng(seed + ':sky:clusters');
   for (let i = 0; i < 95 * discWeight; i++) {
-    const lon = rand() * 2 * Math.PI, lat = (rand() - rand()) * .46 + tilt(lon);
-    const radius = .008 + .045 * rand(), count = 10 + Math.floor(52 * rand());
-    for (let j = 0; j < count; j++) {
-      const a = rand() * 2 * Math.PI, d = radius * rand() ** 1.3;
-      addStar(lon + d * Math.cos(a), lat + d * Math.sin(a), .017 + .32 * rand() ** 5);
+    const lon = clusters() * 2 * Math.PI, lat = (clusters() - clusters()) * .46 + tilt(lon);
+    const radius = .008 + .045 * clusters(), members = 10 + Math.floor(52 * clusters());
+    for (let j = 0; j < members; j++) {
+      const a = clusters() * 2 * Math.PI, d = radius * clusters() ** 1.3;
+      addStar(lon + d * Math.cos(a), lat + d * Math.sin(a), .017 + .32 * clusters() ** 5);
     }
   }
   return buildStarflowGeometry(positions.subarray(0, 3 * count), {

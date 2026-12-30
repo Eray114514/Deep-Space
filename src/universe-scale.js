@@ -148,6 +148,16 @@ function moveOrbit(body, radius, preserveSpeed) {
   orbit.renderRadius = radius;
 }
 
+// A moon goes round as fast as the weight of its planet asks for at the distance
+// it is drawn at, which on these small worlds takes a day or two. The clock runs
+// sixty times too fast, though, and a landing has to keep up with the ground: hence the limit.
+const MOON_SPEED = 400; // m/s
+function moonPeriodHours(orbitRadius, planet) {
+  const density = giantFactor(planet.type) > 1 ? 1300 : 5000;
+  const free = Math.sqrt(3 * Math.PI / (6.6743e-11 * density) * (orbitRadius / planet.radius) ** 3);
+  return Math.max(free, 2 * Math.PI * orbitRadius / MOON_SPEED) / 3600;
+}
+
 export function projectSystemScale(spec, profile) {
   // Isolated material previews can supply a body without an ephemeris.
   if (!profile || spec.isBlackHoleSystem || !spec.stars?.length) return spec;
@@ -180,7 +190,8 @@ export function projectSystemScale(spec, profile) {
       if (moon.parentId !== planet.bodyId) continue;
       const orbit = moon.orbit;
       moveOrbit(moon, Math.max(orbit.renderRadius * radialScale,
-        (extent + clearance + moon.radius) / (1 - orbit.eccentricity)), profile.preserveSpeed);
+        (extent + clearance + moon.radius) / (1 - orbit.eccentricity)), false);
+      if (profile.preserveSpeed) orbit.periodHours = moon.rotationPeriodHours = moonPeriodHours(orbit.renderRadius, planet);
       extent = Math.max(extent, orbit.renderRadius * (1 + orbit.eccentricity) + moon.radius);
     }
     // Keep ownership throughout a trip from the outer moons to the

@@ -1,51 +1,24 @@
-// Deterministic Chinese-localised astronomical names.
-// Public proper names are readable; catalogue designations remain canonical.
+// What the systems, planets and moons are called. The names themselves are in
+// celestial-names.js; this hands them out over the whole catalogue at once, so
+// that no two systems share one and none needs a number behind it.
 
+import { generateStellarSpec } from './astronomy.js';
+import { buildGalaxyCatalog, HOME_SYSTEM_ID, outwardFromHome } from './galaxy-layout.js';
 import { makeRng, strHash32 } from './rng.js';
+import { CONSTELLATIONS, GREEK, HOME_NAMES, MOON_NAMES, STAR_NAMES, SYSTEM_NAMES, WORLD_THEMES } from './celestial-names.js';
 
-const SYSTEM_NAMES = [
-  ['奥林匹斯', 'Olympus'], ['南门', 'Nanmen'], ['阿尔戈斯', 'Argos'], ['卡西尼', 'Cassini'],
-  ['开普勒', 'Kepler'], ['伽利略', 'Galileo'], ['哥白尼', 'Copernicus'], ['第谷', 'Tycho'],
-  ['哈雷', 'Halley'], ['赫歇尔', 'Herschel'], ['拉格朗日', 'Lagrange'], ['麦哲伦', 'Magellan'],
-  ['欧罗巴', 'Europa'], ['亚特拉斯', 'Atlas'], ['阿波罗', 'Apollo'], ['阿尔忒弥斯', 'Artemis'],
-  ['赫利俄斯', 'Helios'], ['塞勒涅', 'Selene'], ['俄刻阿诺斯', 'Oceanus'], ['忒提斯', 'Tethys'],
-  ['安塔瑞斯', 'Antares'], ['阿尔泰尔', 'Altair'], ['织女', 'Vega'], ['轩辕', 'Xuanyuan'],
-  ['天狼', 'Sirius'], ['猎户', 'Orion'], ['天鹅', 'Cygnus'], ['仙女', 'Andromeda'],
-  ['英仙', 'Perseus'], ['半人马', 'Centaurus'], ['武仙', 'Hercules'], ['天琴', 'Lyra'],
-  ['帕洛马', 'Palomar'], ['阿雷西博', 'Arecibo'], ['格林尼治', 'Greenwich'], ['冒纳凯阿', 'Mauna Kea'],
-  ['维拉', 'Vera'], ['钱德拉', 'Chandra'], ['哈勃', 'Hubble'], ['旅行者', 'Voyager'],
-  ['先锋', 'Pioneer'], ['水手', 'Mariner'], ['曙光', 'Dawn'], ['朱诺', 'Juno'],
-  ['麦克斯韦', 'Maxwell'], ['法拉第', 'Faraday'], ['牛顿', 'Newton'], ['欧拉', 'Euler'],
-  ['高斯', 'Gauss'], ['惠更斯', 'Huygens'], ['罗默', 'Romer'], ['布拉赫', 'Brahe'],
-  ['阿蒙森', 'Amundsen'], ['沙克尔顿', 'Shackleton'], ['库克', 'Cook'], ['梅卡托', 'Mercator'],
-  ['塔斯曼', 'Tasman'], ['富兰克林', 'Franklin'], ['达尔文', 'Darwin'], ['洪堡', 'Humboldt'],
-];
-
-const BODY_NAMES = [
-  ['杰米森', 'Jamison'], ['新亚特兰蒂斯', 'New Atlantis'], ['阿基拉', 'Akila'], ['庞特斯', 'Pontus'],
-  ['伊萨卡', 'Ithaca'], ['德尔斐', 'Delphi'], ['罗德斯', 'Rhodes'], ['塞浦路斯', 'Cyprus'],
-  ['阿卡迪亚', 'Arcadia'], ['伊庇鲁斯', 'Epirus'], ['卡拉布里亚', 'Calabria'], ['萨莫斯', 'Samos'],
-  ['塔尔西斯', 'Tharsis'], ['乌托邦', 'Utopia'], ['埃律西昂', 'Elysium'], ['阿卡迪亚平原', 'Arcadia Planitia'],
-  ['阿蒙森', 'Amundsen'], ['罗斯', 'Ross'], ['威德尔', 'Weddell'], ['恩德比', 'Enderby'],
-  ['巴芬', 'Baffin'], ['班克斯', 'Banks'], ['富兰克林', 'Franklin'], ['埃尔斯米尔', 'Ellesmere'],
-  ['卡戎', 'Charon'], ['米玛斯', 'Mimas'], ['恩克拉多斯', 'Enceladus'], ['狄俄涅', 'Dione'],
-  ['瑞亚', 'Rhea'], ['伊阿珀托斯', 'Iapetus'], ['阿玛尔忒亚', 'Amalthea'], ['希玛利亚', 'Himalia'],
-  ['奈里德', 'Nereid'], ['普罗透斯', 'Proteus'], ['拉里萨', 'Larissa'], ['伽拉忒亚', 'Galatea'],
-  ['塞德娜', 'Sedna'], ['奥尔库斯', 'Orcus'], ['夸欧尔', 'Quaoar'], ['瓦鲁纳', 'Varuna'],
-  ['居里', 'Curie'], ['麦哲伦', 'Magellan'], ['费米', 'Fermi'], ['薛定谔', 'Schrodinger'],
-  ['玻尔', 'Bohr'], ['开尔文', 'Kelvin'], ['焦耳', 'Joule'], ['赫兹', 'Hertz'],
-  ['欧几里得', 'Euclid'], ['阿贝尔', 'Abel'], ['诺特', 'Noether'], ['黎曼', 'Riemann'],
-  ['特斯拉', 'Tesla'], ['伏打', 'Volta'], ['安培', 'Ampere'], ['卢瑟福', 'Rutherford'],
-  ['香农', 'Shannon'], ['图灵', 'Turing'], ['巴贝奇', 'Babbage'], ['洛夫莱斯', 'Lovelace'],
-  ['巴塔哥尼亚', 'Patagonia'], ['安纳托利亚', 'Anatolia'], ['撒哈拉', 'Sahara'], ['卡拉哈里', 'Kalahari'],
-  ['勘察者', 'Surveyor'], ['领航员', 'Navigator'], ['信使', 'Messenger'], ['远征者', 'Expedition'],
-];
-
-const GREEK_ZH = ['阿尔法', '贝塔', '伽马', '德尔塔', '艾普西隆', '泽塔', '伊塔', '西塔'];
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 const LEGACY_ONSET = ['ka', 've', 'ro', 'na', 'mi', 'la', 'so', 'da', 'he', 'io'];
+// Around home every star has a proper name. Farther out most go by the letter
+// of their constellation, as they do in any real catalogue.
+const NEAR = 60, WORLDS = 9;
 
 function pick(rand, arr) { return arr[Math.floor(rand() * arr.length) % arr.length]; }
+function shuffled(items, rand) {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
 
 // Retained for random universe seed generation; it is never shown as a body name.
 export function makeWord(rand, minSyl = 2, maxSyl = 3) {
@@ -78,49 +51,83 @@ export function catalogueId(starCell) {
   return `AF J${hh}${mm}${sign}${dd}${dm}-${suffix}`;
 }
 
+// (the first two letters mostly belong to stars that have names)
+function designations(rand) {
+  return shuffled(CONSTELLATIONS.flatMap(([zh, latin]) => GREEK.slice(2).map(([letter, name]) => [zh + letter, `${name} ${latin}`, 'catalogue'])), rand);
+}
+
+let register = null;
+// Outward from home: which name each system has, and out of which family its
+// worlds are named. A family comes round again only after all the others.
+function registerFor(seed) {
+  if (register?.seed === seed) return register;
+  const rand = makeRng(`${seed}:names:v3`), order = outwardFromHome(seed).slice(1);
+  const proper = shuffled(SYSTEM_NAMES, rand), lettered = designations(rand), systems = new Map();
+  const taken = WORLD_THEMES.map(() => 0);
+  // The famous stars first, each to one that is of its kind.
+  const famous = new Map(), records = new Map(buildGalaxyCatalog(seed).map((record) => [record.id, record]));
+  const waiting = Object.fromEntries(Object.entries(STAR_NAMES).map(([kind, names]) => [kind, [...names]]));
+  for (const id of order) {
+    const code = generateStellarSpec(seed, records.get(id)).stars[0].spectralClass, names = waiting[code.endsWith('III') ? 'III' : code[0]];
+    // (red dwarfs are so many that theirs would all lie next door)
+    if (names?.length && (code[0] !== 'M' || code.endsWith('III') || rand() < 0.3)) famous.set(id, names.shift());
+  }
+  let round = [];
+  for (const [i, id] of order.entries()) {
+    const own = famous.get(id), share = proper.length / (order.length - i);
+    const named = !own && proper.length > 0 && (i < NEAR || rand() < share);
+    if (!round.length) round = shuffled(WORLD_THEMES.keys(), rand);
+    const theme = round.pop(), family = WORLD_THEMES[theme], from = taken[theme];
+    taken[theme] += WORLDS;
+    systems.set(id, { name: own ?? (named ? proper.pop() : lettered.pop()), worlds: Array.from({ length: WORLDS }, (_, k) => family[(from + k) % family.length]) });
+  }
+  return register = { seed, systems };
+}
+
+function entryFor(seed, id) {
+  if (id === HOME_SYSTEM_ID) return { name: HOME_NAMES.system, worlds: HOME_NAMES.bodies };
+  const known = registerFor(seed).systems.get(id);
+  if (known) return known;
+  // (a star outside the catalogue, as the tests and the world lab make them)
+  const rand = makeRng(`${seed}:names:v3:${id}`);
+  return { name: designations(rand)[0], worlds: shuffled(pick(rand, WORLD_THEMES), rand) };
+}
+
+const named = ([zh, latin, category], displayName, appliesTo) => ({
+  zh, latin, displayName, appliesTo, sourceCategory: category === 'catalogue' ? '恒星星座命名' : '神话、天文、航天与地理',
+});
+
+/** The names of one system. `system.proper`: it has a name of its own, not a letter. */
 export function generateCelestialNames(seed, starCell, bodyCount, moonCount = 0) {
   const id = typeof starCell === 'string' ? starCell : starCell.id;
-  const rand = makeRng(`${seed}:names:v2:${id}`);
-  const systemBase = pick(rand, SYSTEM_NAMES);
-  // Survey-style qualifiers keep the currently reachable map free of alias
-  // collisions without inventing fantasy syllables. The home system keeps a
-  // clean proper name; remote aliases read like real observing programmes.
-  const nameHash = strHash32(`${seed}:proper-name:${id}`);
-  const qualifier = id === '0,0,0'
-    ? ''
-    : ` ${GREEK_ZH[nameHash % GREEK_ZH.length]}-${String(1000 + ((nameHash >>> 4) % 9000)).padStart(4, '0')}`;
-  const system = {
-    zh: `${systemBase[0]}${qualifier}`,
-    latin: systemBase[1],
-    sourceCategory: systemBase[2] || '真实地理、航海与科学史',
-    appliesTo: ['system', 'star'],
-    displayName: `${systemBase[0]}${qualifier}星系`,
-    catalogId: catalogueId(id),
-  };
-  const used = new Set([systemBase[0]]);
-  const takeBody = (index, moon = false) => {
-    let item;
-    for (let tries = 0; tries < BODY_NAMES.length; tries++) {
-      item = BODY_NAMES[(Math.floor(rand() * BODY_NAMES.length) + index + tries) % BODY_NAMES.length];
-      if (!used.has(item[0])) break;
-    }
-    used.add(item[0]);
-    return {
-      zh: item[0], latin: item[1],
-      sourceCategory: item[2] || '真实地理、航海与科学史',
-      appliesTo: moon ? ['moon'] : ['planet', 'moon'],
-      displayName: moon ? item[0] : `${item[0]}星`,
-    };
-  };
-  const bodies = Array.from({ length: bodyCount }, (_, i) => takeBody(i, false));
-  const moons = Array.from({ length: moonCount }, (_, i) => takeBody(bodyCount + i, true));
+  const { name, worlds } = entryFor(seed, id), home = id === HOME_SYSTEM_ID;
+  const system = { ...named(name, `${name[0]}星系`, ['system', 'star']), proper: name[2] !== 'catalogue', catalogId: catalogueId(id) };
+  const bodies = Array.from({ length: bodyCount }, (_, i) => { const it = worlds[i % worlds.length]; return named(it, `${it[0]}星`, ['planet', 'moon']); });
+  if (!moonCount) return { system, bodies, moons: [] };
+  const pool = shuffled(MOON_NAMES, makeRng(`${seed}:names:v3:moons:${id}`)).filter(([zh]) => zh !== name[0]);
+  if (home) pool.unshift(...HOME_NAMES.moons);
+  const moons = Array.from({ length: moonCount }, (_, i) => { const it = pool[i % pool.length]; return named(it, it[0], ['moon']); });
   return { system, bodies, moons };
 }
 
-// Compatibility wrappers for older callers; new systems should use generateSystemSpec.
-export function systemName(rand) { return `${pick(rand, SYSTEM_NAMES)[0]}星系`; }
-export function planetName(rand, _sysName, _index) { return `${pick(rand, BODY_NAMES)[0]}星`; }
-export function moonName(rand) { return pick(rand, BODY_NAMES)[0]; }
+/**
+ * Around a star that goes by its letter only the worlds one could live on have
+ * been given names. The others are lettered after the star, their moons numbered.
+ */
+export function letterBodies(system, bodies) {
+  if (system.proper) return;
+  const living = (body) => body.type === 'lush' || body.type === 'ocean';
+  const letter = (body, zh, latin) => Object.assign(body, { name: zh, properName: zh, latinName: latin, nameSourceCategory: system.sourceCategory });
+  for (const body of bodies) {
+    if (body.isMoon) continue;
+    const mark = ` ${String.fromCharCode(98 + body.orbitIndex)}`;
+    if (!living(body)) letter(body, system.zh + mark, system.latin + mark);
+    bodies.filter((moon) => moon.parentId === body.bodyId).forEach((moon, i) => {
+      const number = ` ${ROMAN[i] || i + 1}`;
+      moon.catalogName = body.properName + number;
+      if (!living(moon)) letter(moon, body.properName + number, body.latinName + number);
+    });
+  }
+}
+
 export { ROMAN };
-// For src/i18n/names.js, which renders these names in the other languages.
-export { SYSTEM_NAMES, BODY_NAMES, GREEK_ZH };

@@ -22,7 +22,9 @@ for (const [n, name] of [HOME_SYSTEM_ID, 'MW-0700', 'MW-0010', 'MW-0177', 'MW-04
     for (const kind of ['sunrise', 'sunset']) {
       const hour = sky.horizon(id, up, kind, from), way = kind === 'sunrise' ? 1 : -1, high = (h) => sky.sun(id, h).dot(up) * way, day = Math.min(sky.day(id, from), sky.year(id));
       if (hour === null) { never++; for (let h = from; h < from + sky.year(id); h += sky.year(id) / 400) assert.ok(Math.abs(up.y) > .2 || day >= sky.year(id) * .98, `${of}: no ${kind} all year`); continue; }
-      rises++; assert.ok(hour > from && high(hour - .02 * day) < 0 && high(hour + .02 * day) > 0 && Math.abs(high(hour)) < 1e-3, `${of}: ${kind}`);
+      // (or, of two suns nearly alike, the one that is brightest from here has just become the other)
+      const sunAt = (h) => sky.sunOf(sky.at(id, h), h);
+      rises++; assert.ok(hour > from && high(hour - .02 * day) < 0 && high(hour + .02 * day) > 0 && (Math.abs(high(hour)) < 1e-3 || sunAt(hour - 1e-3) !== sunAt(hour + 1e-3)), `${of}: ${kind}`);
     }
     // ---- the eclipse is one, and none that is as good was passed over
     const next = finish(sky.eclipse(id, up, from)), { here } = next;

@@ -809,6 +809,7 @@ export default {
     'star.K': '橙矮星',
     'star.M': '红矮星',
     'star.D': '白矮星',
+    'star.III': '红巨星',
 
     'gas.N2': '氮',
     'gas.O2': '氧',
@@ -871,6 +872,7 @@ export default {
     'reading.remaining': '剩余',
     'reading.flightTime': '航程',
     'reading.binary': '双星 {star}',
+    'reading.triple': '三星 {star}',
     'reading.planets': '颗行星',
 
     'prompt.depart': '[G] 出发',
@@ -1328,6 +1330,7 @@ export default {
     'map.starClass.K': '橙矮星',
     'map.starClass.M': '红矮星',
     'map.starClass.D': '白矮星',
+    'map.starClass.III': '红巨星',
     'map.site.hero-city-world': '核心城市世界',
     'map.site.hero-floating-city': '浮空城市',
     'map.site.ring-station': '环形空间站',
@@ -1406,6 +1409,7 @@ export default {
     'map.holeTemp': '事件视界 · 相对论观测目标',
     'map.gravityZone': '引力观测区',
     'map.binary': '双星系统',
+    'map.triple': '三星系统',
     'map.single': '单星系统',
     'map.faction': '人类边疆共同体',
     'map.registered': '{site} · 已登记文明航标',
