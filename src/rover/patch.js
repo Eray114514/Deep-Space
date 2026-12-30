@@ -5,11 +5,11 @@
 import * as THREE from 'three';
 import { topAt } from '../rock-surface.js';
 import { groundUnder } from '../tread-ground.js';
-import { WHEEL_SINKS, snowSink } from '../snow-depth.js';
+import { WHEEL_SINKS, snowHeld, snowSink } from '../snow-depth.js';
 import { SNAP } from '../vegetation/tree-strikes.js';
 import { ShipContact } from './ship-contact.js';
 
-const CELL = .25, SIDE = 64, MASK = SIDE - 1;     // heights are kept for sixteen metres about it
+const CELL = .25, SIDE = 64;                       // heights are kept for sixteen metres about it
 export const RELAY = 40;                          // how far it may go before the frame is laid again
 const REACH = [13, 15], SHARE = 8;                // crossings each way of the car that follow the drawn land, and frames to a round of them
 const HOLD = { snow: .62, dust: .86, wet: .72, dry: .92, rock: 1 };
@@ -31,15 +31,15 @@ const _d = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3
 
 export class GroundPatch {
   /** rocks: RockField, trees: the far flora with its field, struck: what became of trees that were hit. */
-  constructor({ rocks = null, trees = null, struck = null } = {}) {
-    Object.assign(this, { rocks, flora: trees, struck });
+  constructor({ rocks = null, trees = null, struck = null, side = SIDE } = {}) {
+    Object.assign(this, { rocks, flora: trees, struck, side, mask: side - 1 });
     this.origin = new THREE.Vector3();             // planet-local
     this.turn = new THREE.Quaternion();            // patch axes in the planet's
     this.back = new THREE.Quaternion();
-    this.keys = new Int32Array(SIDE * SIDE * 2).fill(0x7fffffff);
-    this.high = new Float64Array(SIDE * SIDE);
-    this.drawn = new Float64Array(SIDE * SIDE);     // how far over it the land is drawn there
-    this.bed = new Uint8Array(SIDE * SIDE);          // under a river: what is drawn there is not looked at
+    this.keys = new Int32Array(side * side * 2).fill(0x7fffffff);
+    this.high = new Float64Array(side * side);
+    this.drawn = new Float64Array(side * side);     // how far over it the land is drawn there
+    this.bed = new Uint8Array(side * side);          // under a river: what is drawn there is not looked at
     this.turnOf = 0;
     this.lift = 0; this.lifting = 0;                 // how far the whole of it is raised to land that is still drawn roughly, and how fast
     this.heaved = 0;                                 // how far that has just moved all of it: it is the picture that moves, and whoever stands there goes with it
@@ -82,7 +82,7 @@ export class GroundPatch {
 
   /** The bare land, on the crossing (ix, iz) of the net. */
   node(ix, iz) {
-    const k = ((iz & MASK) * SIDE + (ix & MASK)), { keys } = this;
+    const { keys, side, mask } = this, k = (iz & mask) * side + (ix & mask);
     if (keys[2 * k] !== ix || keys[2 * k + 1] !== iz) {
       keys[2 * k] = ix; keys[2 * k + 1] = iz;
       this.high[k] = this.land(ix * CELL, iz * CELL);
@@ -112,10 +112,10 @@ export class GroundPatch {
    */
   follow(x, z, look = false, dt = 0) {
     let off = 0, about = 0, sum = 0, most = -Infinity;
-    const ci = Math.round(x / CELL), cj = Math.round(z / CELL), wide = 2 * REACH[0] + 1, all = wide * (2 * REACH[1] + 1), { keys } = this;
+    const ci = Math.round(x / CELL), cj = Math.round(z / CELL), wide = 2 * REACH[0] + 1, all = wide * (2 * REACH[1] + 1), { keys, side, mask } = this;
     this.turnOf = (this.turnOf + 1) % SHARE;
     for (let n = this.turnOf; n < all; n += SHARE) {
-      const ix = ci - REACH[0] + n % wide, iz = cj - REACH[1] + Math.floor(n / wide), k = (iz & MASK) * SIDE + (ix & MASK);
+      const ix = ci - REACH[0] + n % wide, iz = cj - REACH[1] + Math.floor(n / wide), k = (iz & mask) * side + (ix & mask);
       if (this.bed[k] || keys[2 * k] !== ix || keys[2 * k + 1] !== iz) continue;
       const near = Math.abs(ix * CELL - x) < 3.4 && Math.abs(iz * CELL - z) < 3.4;
       if (look && !near) continue;
@@ -164,13 +164,7 @@ export class GroundPatch {
     const u = x / CELL, v = z / CELL, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
     const n00 = this.node(i, j), n10 = this.node(i + 1, j), n01 = this.node(i, j + 1), n11 = this.node(i + 1, j + 1);
     let h = (n00 + (n10 - n00) * a) * (1 - b) + (n01 + (n11 - n01) * a) * b + this.lift - this.soft;
-    for (const s of this.stones) {
-      const dx = x - s.x, dz = z - s.z;
-      if (dx * dx + dz * dz > s.reach) continue;
-      _v.set(dx, h - s.y, dz).applyQuaternion(s.into);
-      const top = skin(s.grid, _v.x / s.wide, _v.z / s.wide) * s.tall - _v.y;
-      if (top > 0 && top < 9) h += top;
-    }
+    for (const s of this.stones) { const top = this.stone(s, x, z, h); if (top > 0 && top < 9) h += top; }
     let limbs = 0;
     for (const l of this.logs) {
       const dx = x - l.x, dz = z - l.z, t = Math.min(l.long, Math.max(0, dx * l.dx + dz * l.dz)), ex = dx - t * l.dx, ez = dz - t * l.dz, r = l.r * (1.05 - .62 * t / l.long) * l.down, d = ex * ex + ez * ez;
@@ -193,6 +187,17 @@ export class GroundPatch {
     }
     return h;
   }
+
+  /** How far the top of a stone is over height h there. */
+  stone(s, x, z, h) {
+    const dx = x - s.x, dz = z - s.z;
+    if (dx * dx + dz * dz > s.reach) return -Infinity;
+    _v.set(dx, h - s.y, dz).applyQuaternion(s.into);
+    return skin(s.grid, _v.x / s.wide, _v.z / s.wide) * s.tall - _v.y;
+  }
+
+  /** How far what rides here goes into snow a boot sinks `whole` in. */
+  sinks(whole) { return whole * WHEEL_SINKS; }
 
   water(x, z) { return this.level + this.waterTilt.x * (x - this.asked.x) + this.waterTilt.z * (z - this.asked.z); }
   grip() { return this.hold; }
@@ -232,10 +237,12 @@ export class GroundPatch {
     this.sea(at);
     this.stems(at);
     this.trunks.age = 40;
-    const under = groundUnder(planet, _d.copy(at).normalize()), g = under.ground;
+    const under = groundUnder(planet, _d.copy(at).normalize()); let g = under.ground;
+    // (what has shed its snow is rock)
+    if (g === 'snow' && snowHeld(planet, _d, Math.hypot(this.bare(x + 1, z) - this.bare(x - 1, z), this.bare(x, z + 1) - this.bare(x, z - 1)) / 2) < .12) g = null;
     this.kind = g === 'snow' ? 'snow' : g === 'dust' ? 'dust' : typeof g === 'number' && g > .5 ? 'wet' : g == null ? 'rock' : 'dry';
     this.under = g;
-    const sinks = g === 'snow' ? WHEEL_SINKS * snowSink(planet, _d, planet.height(_d, planet.fullMaxFreq)) : 0;
+    const sinks = g === 'snow' ? this.sinks(snowSink(planet, _d, planet.height(_d, planet.fullMaxFreq))) : 0;
     if (!(this.softTo >= 0)) this.soft = sinks;
     this.softTo = sinks;
     this.rise = under.rise;

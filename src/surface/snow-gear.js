@@ -1,7 +1,7 @@
 // PTARMIGAN: what is worn on snow. A board with two seats for the boots and two
 // small engines in its split tail, a pair of skis with one engine each, their
-// poles, and the snow an edge throws up. Not in the game yet: nothing imports
-// this but tools/rover-lab.page.js.
+// poles, and the snow an edge throws up. The board and its spray are ridden in
+// surface/board/; skis and poles are seen in tools/rover-lab.page.js alone.
 //
 // Pieces come from assets/rover/slope.glb (tools/blender/rover/slope.py): nose
 // to -Z, the base of what lies flat at y = 0.
@@ -74,38 +74,40 @@ export class Skis extends Machine {
  */
 export class EdgeSpray {
   constructor(scene) {
-    this.sheet = new WheelDust(scene, { count: 420, kind: 'spray' }); this.powder = new WheelDust(scene, { count: 160, kind: 'snow' }); this.grain = new WheelDust(scene, { count: 1100, kind: 'grain' });
+    this.sheet = new WheelDust(scene, { count: 420, kind: 'spray' }); this.powder = new WheelDust(scene, { count: 160, kind: 'snow' }); this.grain = new WheelDust(scene, { count: 1800, kind: 'grain' });
     this.sheet.colour.setRGB(.97, .98, 1); this.powder.colour.setRGB(.94, .96, .99); this.grain.colour.setRGB(1.25, 1.25, 1.25);
     this.due = [0, 0, 0];
   }
 
   /**
    * from, to: the ends of the edge that is in the snow; velocity: of the board;
-   * out: along the snow, away from the turn; press: 0..1, how hard it is pushed sideways.
+   * out: along the snow, away from the turn; press: 0..1, how hard it is pushed sideways; skid: 0..1, how
+   * much of its way it lies across: what it shoves before it then keeps up with it, and is not left in the air behind.
    */
-  update(dt, { from, to, velocity, out, up, press }, patch, light, gravity) {
-    const { sheet, powder, grain } = this, fast = velocity.length(), slip = clamp(press, 0, 1), rate = slip * smoothstep(fast, 1.5, 14);
-    this.due[0] += dt * rate * 620; this.due[1] += dt * rate * 70; this.due[2] += dt * rate * 1050;
+  update(dt, { from, to, velocity, out, up, press, skid = 0 }, patch, light, gravity) {
+    const { sheet, powder, grain } = this, fast = velocity.length(), slip = clamp(press, 0, 1), rate = slip * smoothstep(fast, 1.5, 14), steep = Math.max(up.y, .3), rise = { x: -up.x / steep, z: -up.z / steep };
+    this.due[0] += dt * rate * lerp(620, 760, skid); this.due[1] += dt * rate * lerp(70, 30, skid); this.due[2] += dt * rate * 1700;
     while (this.due[0] >= 1) {
       this.due[0]--;
       const u = Math.sqrt(sheet.random()), hard = (.55 + .45 * u) * (.65 + .5 * sheet.random());      // most of it from behind the back foot
       _a.lerpVectors(from, to, u).addScaledVector(out, .02);
-      _b.copy(velocity).multiplyScalar(lerp(.30, .52, sheet.random())).addScaledVector(out, hard * (1.2 + .26 * fast) * slip).addScaledVector(up, hard * (.9 + .16 * fast) * slip);
-      sheet.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, .5 + .5 * slip, .45 + .5 * sheet.random() * slip);
+      _b.copy(velocity).multiplyScalar(lerp(lerp(.30, .62, skid), lerp(.52, 1.02, skid), sheet.random())).addScaledVector(out, hard * (1.2 + lerp(.26, .15, skid) * fast) * slip).addScaledVector(up, hard * (.9 + lerp(.16, .20, skid) * fast) * slip);
+      _b.addScaledVector(_c.subVectors(to, from).normalize(), (sheet.random() - .5) * skid * (1.5 + .26 * fast));
+      sheet.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, (.5 + .5 * slip) * lerp(1, .85, skid), (.45 + .5 * sheet.random() * slip) * lerp(1, .70, skid));
     }
     while (this.due[1] >= 1) {
       this.due[1]--;
       _a.lerpVectors(from, to, .5 + .5 * powder.random()).addScaledVector(out, .3 + .5 * powder.random()).addScaledVector(up, .15);
-      _b.copy(velocity).multiplyScalar(.22).addScaledVector(out, 1.6 * powder.random()).addScaledVector(up, .4);
-      powder.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, .34 * slip, .8);
+      _b.copy(velocity).multiplyScalar(lerp(.22, .60, skid)).addScaledVector(out, 1.6 * powder.random()).addScaledVector(up, .4);
+      powder.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, lerp(.34, .20, skid) * slip, lerp(.8, .50, skid));
     }
     while (this.due[2] >= 1) {
       this.due[2]--;
       const u = Math.sqrt(grain.random()), hard = .5 + 1.0 * grain.random() ** 1.6;
       _a.lerpVectors(from, to, u).addScaledVector(out, .03);
-      _b.copy(velocity).multiplyScalar(lerp(.35, .66, grain.random())).addScaledVector(out, hard * (1.5 + .30 * fast) * slip).addScaledVector(up, hard * (1.1 + .20 * fast) * slip * (.6 + .6 * grain.random()));
-      grain.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, 1.2, .4 + 1.5 * grain.random() ** 3);
+      _b.copy(velocity).multiplyScalar(lerp(lerp(.35, .86, skid), lerp(.66, 1.10, skid), grain.random())).addScaledVector(_c.subVectors(to, from).normalize(), (grain.random() - .5) * skid * (1.4 + .24 * fast)).addScaledVector(out, hard * (1.5 + lerp(.30, .17, skid) * fast) * slip).addScaledVector(up, hard * (1.1 + lerp(.20, .24, skid) * fast) * slip * (.6 + .6 * grain.random()));
+      grain.puff(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, 1.1, .22 + .62 * grain.random() ** 4);
     }
-    for (const d of [sheet, powder, grain]) d.update(dt, null, patch, light, gravity);
+    for (const d of [sheet, powder, grain]) { d.rise = rise; d.update(dt, null, patch, light, gravity); }
   }
 }

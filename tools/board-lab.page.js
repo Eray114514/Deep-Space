@@ -296,7 +296,7 @@ function gear(dt) {
   _c.addScaledVector(ride.normal, -_c.dot(ride.normal)).normalize().lerp(ride.travel, .75 * skid).normalize();
   if (ride.hit && !gear.hit) { gear.puff = clamp(ride.hit / 7, .3, 1.4); } gear.hit = ride.hit;
   gear.puff = max(0, (gear.puff || 0) - dt * 5);
-  spray.update(dt, { from: _a, to: _b, velocity: ride.vel, out: _c, up: ride.normal, press: clamp(press + (ride.grounded ? gear.puff : 0), 0, 1) }, patch, light, ride.gravity);
+  spray.update(dt, { from: _a, to: _b, velocity: ride.vel, out: _c, up: ride.normal, press: clamp(press + (ride.grounded ? gear.puff : 0), 0, 1), skid }, patch, light, ride.gravity);
 }
 
 // The eye behind, or in the helmet ---------------------------------------------------

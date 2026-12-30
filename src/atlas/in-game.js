@@ -14,6 +14,7 @@ import { t } from '../i18n/index.js';
 const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000;
 // How near is there: a place that was only pointed at on a globe is not looked for to the metre,
 // and from the air it is reached when it lies before one. [with a name, without], in metres.
+const RUNS_EVERY = 500;       // metres from one look for a run down the snow to the next
 const THERE = { ground: [600, 1000], air: [3000, 5000] }, LOOK_GOAL = 0.4;
 /** away: metres over the ground to where one is bound, from: what they were when it was picked. */
 export const reached = ({ away, high, foot, named, from = Infinity }) => Math.hypot(away, high) < Math.min(THERE[foot ? 'ground' : 'air'][named ? 0 : 1], Math.max(80, from * 0.4));
@@ -44,7 +45,7 @@ export class WristInGame {
       bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: placeName(c.kind) }) : t('wrist.unbound')); },
       radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
       do: {
-        map: () => g.starMap(), photo: () => { this.then = g.photo; }, ship: () => g.callShip(), rover: () => g.callRover(), wait: (kind) => g.wait(kind),
+        map: () => g.starMap(), photo: () => { this.then = g.photo; }, ship: () => g.callShip(), gear: (id) => g.callGear(id), wait: (kind) => g.wait(kind),
         radio: (id) => {
           const { radio } = g;
           if (id === 'list') { this.suitRadio = true; return g.radioPanel(); }
@@ -109,7 +110,7 @@ export class WristInGame {
   /** Where the traveller, the ship and the rover are, for the star map: { key, self, facing, ship, rover }, or null. */
   standing() {
     const at = this.g.standing(); if (!at) return null;
-    const { wrist } = this.g, beside = at.foot ? { ship: wrist.ship().dir, rover: wrist.rover().dir } : null;
+    const { wrist } = this.g, beside = at.foot ? { ship: wrist.ship().dir, rover: wrist.gear(false).find(({ id }) => id === 'rover')?.dir } : null;
     return { key: wrist.key(at.planet), self: at.up, facing: at.facing, ...beside };
   }
 
@@ -140,11 +141,13 @@ export class WristInGame {
     this.charts.of(key, planet, true, true);        // (so that a map opened here is there at once)
     if (high > LOW || this.quiet > 0) return;
     const spot = { x: up.x, y: up.y, z: up.z };
-    this.charts.ask(key, planet, spot, ({ falls, place }) => {
+    const run = foot && !(this.ran?.key === key && angleTo(this.ran.at, spot) * planet.R < RUNS_EVERY);
+    if (this.charts.ask(key, planet, spot, ({ falls, place, run }) => {
       const near = falls && { x: falls.dir[0], y: falls.dir[1], z: falls.dir[2] };
       if (near && falls.high > FALLS_HIGH && angleTo(near, spot) * planet.R < FALLS_FROM && this.#met(key, { kind: 'falls', figure: falls.high }, near)) return;
-      if (place) this.#met(key, place, spot);
-    });
+      if (place && this.#met(key, place, spot)) return;
+      if (run) this.#met(key, { kind: 'slope', figure: run.long }, run.dir);
+    }, run) && run) this.ran = { key, at: spot };
   }
 
   #met(key, place, dir) {

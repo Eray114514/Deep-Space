@@ -97,6 +97,21 @@ export const PAD_ACTIONS = {
   ],
 };
 
+// What is ridden has buttons of its own, which are not rebound: named after what a hand expects of it.
+export const PAD_RIDES = {
+  board: [
+    ['jump', 'Space', 'A'],
+    ['jets', 'ShiftLeft', 'RT'],
+    ['brake', 'KeyS', 'LT'],
+    ['off', 'KeyF', 'B'],
+    ['top', 'KeyR', 'X'],
+    ['view', 'KeyV', 'Y'],
+    ['map', 'KeyM', 'VIEW'],
+    ['wheel', WHEEL, 'LB'],
+  ],
+};
+export const padTable = (context) => PAD_ACTIONS[context] ?? PAD_RIDES[context] ?? null;
+
 // Whole-layout presets. "standard": A is confirm and interact everywhere,
 // Y (the top button) jumps. "classic": A jumps, X interacts and, with
 // nothing to interact with, reloads.
@@ -119,7 +134,7 @@ export function presetOf(bindings) {
   return 'custom';
 }
 export function defaultPadLayout(context) {
-  return Object.fromEntries(PAD_ACTIONS[context].map(([action, , button]) => [action, button]));
+  return Object.fromEntries(padTable(context).map(([action, , button]) => [action, button]));
 }
 
 // The saved layout is a diff from the defaults: { 'flight.pulse': 'RS', ... }.
@@ -163,7 +178,7 @@ const ALIASES = {
   foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
 };
 export function buttonForCode(code, context, bindings) {
-  const table = PAD_ACTIONS[context];
+  const table = padTable(context);
   if (!table) return null;
   const want = ALIASES[context]?.[code] ?? code;
   const row = table.find(([, c]) => c === want);

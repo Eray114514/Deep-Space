@@ -215,7 +215,7 @@ export class FirstPersonBody {
   }
 
   update(dt, {
-    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, loose = null, armLayer = null,
+    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, mount = null, loose = null, armLayer = null,
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
@@ -255,11 +255,11 @@ export class FirstPersonBody {
     this._soak(dt || 0, water, swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0);
     this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
-    this.motion = { held, seat, pitch, lookYaw, dive, loose, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
+    this.motion = { held, seat, pitch, lookYaw, dive, mount, loose, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
     // the seat's back has the place of the pack
     // Seen from within, the head and the arms a tool is drawn with are shadow only.
     const armed = !external && (held || foregroundArms);
-    this.upper.visible = external || !framed;
+    this.upper.visible = external || !framed || !!mount;
     this.upper.layers.set(external ? this._layer : BODY_SHADE_LAYER);
     this.pack.visible = sit < .5;
     this.arms.visible = !armed || !framed;
@@ -324,6 +324,16 @@ export class FirstPersonBody {
       turned(pose.headQ, -clamp(pitch * .7, -.8, .6), clamp(-lookYaw, -1.1, 1.1));
       this._lay(yaw, _a.set(0, 0, 0));
       this.footShade.update(this.gait.boots, this.rig.at.ankle, 0, 0);
+      return;
+    }
+
+    // On something that is ridden: whoever steers it says how the body stands.
+    if (mount) {
+      this.facing = 0;
+      pose.copy(mount.pose);
+      this._lay(0, _a.set(0, 0, 0));
+      this.footShade.update(this.gait.boots, this.rig.at.ankle, 0, 0);
+      this._live = false; this.airTime = this.wAir = this.wReach = this.wCrouch = this.wSlide = this.drop = this.dropVel = 0;
       return;
     }
 

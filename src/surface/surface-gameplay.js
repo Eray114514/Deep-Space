@@ -1230,9 +1230,18 @@ export class SurfaceGameplay {
     clouded = 0,
     sprinting = false,
     rover = null,
+    mount = null,
     wrist = null,
   } = {}) {
     this.fpBody.light.flightDeck = 0;
+    if (mount) {
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.castShadow = true;
+      this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment || null, envMapIntensity: radiance?.environmentIntensity ?? 1, clouded, ...this._landAbout(planet, walkCtl.posLocal, 4) });
+      this.fpBody.update(paused ? 0 : dt, { state: 'walk', external: external || mount.outside, mount, frameSpace: 'mount', frameQuat: mount.frameQuat, frameOrigin: mount.frameOrigin, localPos: [0, 0, 0] });
+      this.fpBodyMode = 'mount';
+      return;
+    }
     if (rover) {
       this.fpBody.setLayer(WORLD_LAYER);
       this.fpBody.castShadow = true;

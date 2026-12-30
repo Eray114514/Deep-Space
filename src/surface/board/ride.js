@@ -1,6 +1,6 @@
 // A board on snow, and in the air: what it does under whoever rides it.
 // Metres and seconds, y up; the board's nose to -Z, its base at its origin.
-// Knows nothing of pictures. Not in the game yet: tools/board-lab.html rides it.
+// Knows nothing of pictures: run.js has it in the game, tools/board-lab.html by itself.
 import * as THREE from 'three';
 
 const { clamp, lerp, smoothstep, damp } = THREE.MathUtils;
@@ -40,9 +40,12 @@ export const HOLDS = [null, { toes: .42, nose: 0, aside: .62 }, { toes: .36, nos
 const LONG = new V(0, 0, 1), _flat = { toes: 0, nose: 0, aside: 0 };
 
 export class Ride {
-  /** height(x, z): the snow. */
-  constructor({ height, gravity = 9.8 }) {
-    this.height = height; this.gravity = gravity;
+  /** height(x, z): the snow; ahead(x, z): the same some way off, where it need not be told so finely. */
+  constructor({ height, ahead = height, gravity = 9.8 }) {
+    this.height = height; this.ahead = ahead; this.gravity = gravity;
+    this.parked = false;              // nobody stands on it
+    this.rough = 0;                   // how little of what is under it is snow
+    this.hung = 0;                    // 1: it is off the ground on the feet of somebody on a line
     this.pos = new V(); this.vel = new V(); this.nose = new V(0, 0, -1); this.normal = new V(0, 1, 0);
     this.turn = new Q();              // of the board
     this.at = new V();                // where it is seen: held up on the edge it stands on
@@ -61,14 +64,21 @@ export class Ride {
     this.way = 1;                     // -1: riding tail first
     this.slip = 0; this.speed = 0; this.edge = 0; this.press = 0; this.grounded = true; this.air = 0;
     this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0; this.kept = 0; this.last = 0; this.tilt = [0, 0, 0];
-    this.stand = BOARD.stand; this.wound = 0; this.back = 0; this.rate = 0;
+    this.stand = BOARD.stand; this.prop = 0; this.wound = 0; this.back = 0; this.rate = 0;
     this.down = 0; this.hit = 0; this.brakeSide = -1; this.brake = 0; this.steer = 0; this.tuck = 0; this.left = 9; this.squeeze = 1; this.skid = 0; this.events.length = 0;
     this.#stand();
   }
 
+  /** Told in another frame from now on: what `place` and `way` do to a place and a direction, and `turn` to a turning. */
+  carry(place, way, turn) {
+    for (const p of [this.pos, this.at, this.mass]) if (p) place(p);
+    for (const v of [this.vel, this.nose, this.normal, this.up, this.travel, this.meets]) if (v) way(v);
+    this.turn.premultiply(turn); this.base.premultiply(turn);
+    if (this.under) this.under.premultiply(turn).multiply(_q.copy(turn).invert());
+  }
+
   /** The lie of the snow under a board, which bridges what is shorter than itself. */
-  level(x, z, out, e = .42) {
-    const h = this.height;
+  level(x, z, out, e = .42, h = this.height) {
     return out.set(h(x - e, z) - h(x + e, z), 2 * e, h(x, z - e) - h(x, z + e)).normalize();
   }
   #flat(v) { return v.addScaledVector(this.normal, -v.dot(this.normal)).normalize(); }
@@ -107,7 +117,7 @@ export class Ride {
   /** Whether the snow falls away under it by more than legs can follow, were it left to itself. */
   #clears() {
     const { pos, vel, gravity: G } = this, over = (t) => pos.y + vel.y * t - G * t * t / 2 - this.height(pos.x + vel.x * t, pos.z + vel.z * t);
-    return over(.12) > .03 && over(.34) > .20;
+    return over(.12) > .05 && over(.34) > .48;
   }
 
   #ride(dt, input) {
@@ -115,6 +125,16 @@ export class Ride {
     this.air = 0;
     // what is under it
     this.level(pos.x, pos.z, n);
+    // Stood still across the hill, or held there, its edge does not give at all
+    const lies = !this.down && vel.lengthSq() < .16 && !input.tuck && !this.jet && !input.crouch && !this.held && abs(this.steer) < .12 && ((input.brake || 0) > .5 || this.parked || abs(nose.y) < .16);
+    const upright = this.parked ? 0 : 1 - smoothstep(vel.length(), .4, 2.6), aside = _a.crossVectors(nose, n).multiplyScalar(this.way);
+    this.prop = damp(this.prop, upright * clamp(atan2(aside.y, n.y), -.62, .62) * (1 - smoothstep(abs(nose.y), .10, .34)), 5, dt);
+    if (lies) {
+      vel.multiplyScalar(exp(-dt * 16)); if (vel.lengthSq() < 1e-4) vel.set(0, 0, 0);
+      this.#flat(nose); travel.copy(nose).multiplyScalar(this.way); this.slip = damp(this.slip, 0, 6, dt); this.tuck = damp(this.tuck, 0, 5, dt); this.brake = damp(this.brake, 0, 6, dt);
+      this.press = this.skid = this.rate = 0; this.load = max(0, this.load - dt * 5); this.wound = 0; this.back = damp(this.back, 0, 9, dt); this.lean.to(0, dt); this.squeeze = damp(this.squeeze, 1, 9, dt);
+      pos.addScaledVector(vel, dt); pos.y = this.height(pos.x, pos.z); this.#stand(this.lean.x); return;
+    }
     // over a lip it goes on the way it was going. Legs that are drawn up give it all they have there, let go or not
     const rising = vel.dot(n);
     if (rising > .04 && !this.down && this.#clears()) { const wound = this.held ? max(this.wound, .3) : 0, pop = this.held ? 2.1 + 2.7 * wound : .5; vel.addScaledVector(n, pop); pos.addScaledVector(vel, dt); this.held = false; this.#leave(this.wound ? pop : 0, wound); return; }
@@ -146,25 +166,34 @@ export class Ride {
     const rate = clamp(N * BITE * tan(clamp(lean, -1.1, 1.1)) / max(speed, 3.4), -2.5, 2.5) * (1 - .35 * brake) * smoothstep(speed, .2, 2.4);
     vel.applyAxisAngle(n, -rate * dt);
     // an edge holds against the hill, but a flat board seeks the way down
-    vel.addScaledVector(right, -across * (1 - GRIP.hold * smoothstep(speed, .5, 4)) * dt * (1 - .6 * brake));
+    // (hardly moving it stands on that edge, and goes where it points)
+    const idle = (1 - smoothstep(speed, .6, 3)) * free * (1 - smoothstep(brake, .15, .4));
+    vel.addScaledVector(right, -across * (1 - GRIP.hold * smoothstep(speed, .5, 4)) * (1 - .92 * idle) * dt * (1 - .6 * brake));
     speed = vel.length(); if (speed > .25) travel.copy(vel).divideScalar(speed);
 
     // how far across its own way it lies: a little in any turn, all of it to stop
     const wantSlip = this.steer * (.05 + .30 * abs(this.steer) ** 2.2 * (1 - .45 * smoothstep(speed, 12, 26))) * free + this.brakeSide * brake * 1.38;
     if (!this.down) this.slip = damp(this.slip, wantSlip, brake > .1 ? 5.2 : 5.6, dt);
     if (speed > .25) {
-      nose.copy(travel).applyAxisAngle(n, -this.slip).multiplyScalar(this.way);
+      const to = _b.copy(travel).applyAxisAngle(n, -this.slip).multiplyScalar(this.way);
+      if (idle > 0) nose.applyAxisAngle(n, atan2(_c.crossVectors(nose, to).dot(n), nose.dot(to)) * (1 - exp(-dt * lerp(1.5, 300, (1 - idle) ** 3)))); else nose.copy(to);
     }
-    // stood still, or nearly, it is turned about by hand and foot
-    const idle = (1 - smoothstep(speed, .6, 3)) * free;
-    if (idle > 0 && brake < .3) { nose.applyAxisAngle(n, -this.steer * 1.9 * idle * dt); vel.lerp(_b.copy(nose).multiplyScalar(this.way * speed), idle * .5); }
+    // stood still, or nearly, it is turned about by hand and foot; and leaning on it lets it come round to the way down
+    if (idle > 0) {
+      const down = _b.set(-n.x * n.y, 1 - n.y * n.y, -n.z * n.y).multiplyScalar(-this.way), seeks = down.length() > .03 ? atan2(_c.crossVectors(nose, down).dot(n), nose.dot(down)) : 0;
+      nose.applyAxisAngle(n, (-this.steer * 1.9 + clamp(seeks, -1, 1) * 1.5 * this.tuck * (1 - abs(this.steer))) * idle * dt); this.#flat(nose);
+      const on = vel.dot(nose); vel.lerp(_b.copy(nose).multiplyScalar(on), 1 - exp(-dt * 14 * idle));
+      if (on * this.way < -.15) this.way = -this.way;
+      speed = vel.length(); if (speed > .25) travel.copy(vel).divideScalar(speed);
+    }
     this.#flat(nose);
 
-    const side = abs(sin(this.slip)), glide = GRIP.glide * N + lerp(GRIP.air, GRIP.tucked, this.tuck) * speed * speed + side * side * GRIP.scrub * N * (1 - .75 * this.swing) + .018 * abs(rate) * speed;
+    // (and the slower it slides across, the deeper the edge gets in)
+    const side = abs(sin(this.slip)), glide = GRIP.glide * N + lerp(GRIP.air, GRIP.tucked, this.tuck) * speed * speed + side * side * (GRIP.scrub + .32 * brake * (1 - smoothstep(speed, 4, 13))) * N * (1 - .75 * this.swing) + .018 * abs(rate) * speed;
     const stop = brake > .5 && speed < 1.2 ? 1 : 0;
     vel.addScaledVector(travel, (stop ? 0 : along) * dt);
     speed = vel.length();
-    vel.multiplyScalar(max(0, 1 - glide * dt / max(speed, .05)));
+    vel.multiplyScalar(max(0, 1 - (glide + this.rough * (3.2 + .22 * speed)) * dt / max(speed, .05)));
     if (stop) vel.multiplyScalar(exp(-dt * 9));
     // on the flat a push is wanted: the engines in the tail, or a little of them to get away
     const nudge = input.tuck && speed < 3.2 && !this.down ? 2.6 * (1 - speed / 3.2) : 0;
@@ -195,8 +224,18 @@ export class Ride {
     if (on) { pos.y = ground; if (away < 0) vel.addScaledVector(_n, -away); }
   }
 
+  /** Something stands in the way, toward (x, z): it goes no farther, and fast it is thrown down. How fast that was. */
+  strike(x, z, deep = 0, hard = 5) {
+    const { pos, vel, mass } = this, into = vel.x * x + vel.z * z; pos.x -= x * deep; pos.z -= z * deep; if (mass) { mass.x -= x * deep; mass.z -= z * deep; }
+    if (into <= 0) return 0;
+    const over = this.grounded ? 1.22 : 1.35; vel.x -= x * into * over; vel.z -= z * into * over; if (this.grounded) vel.addScaledVector(this.normal, -vel.dot(this.normal));
+    if (into > hard && this.grounded && !this.down) { this.events.push({ kind: 'fall', struck: true, impact: into, air: 0, turns: 0, over: 0, grab: 0, speed: this.speed }); this.down = 1.7; vel.multiplyScalar(.55); }
+    this.speed = vel.length(); return into;
+  }
+
   /** The board over the snow at a lean, and the body over the board. */
   #stand(lean = 0) {
+    lean += this.prop;                // (upright on a hillside, and not square to it)
     const { normal: n, nose, turn, up, way } = this, right = _c.crossVectors(this.travel, n);
     up.copy(n).addScaledVector(right, tan(clamp(lean, -1.15, 1.15))).addScaledVector(this.travel, -this.back).normalize();
     // the edge it stands on: the inner one of a turn, the hinder one of a slide
@@ -273,7 +312,7 @@ export class Ride {
     this.round += this.spin * dt; this.tipped += this.flip * dt; this.spun += this.spin * dt; this.flipped = this.tipped;
 
     // under it all it is brought round to lie as the snow will
-    _a.copy(mass).addScaledVector(vel, min(left, 1.2)); this.level(_a.x, _a.z, _n, .7);
+    _a.copy(mass).addScaledVector(vel, min(left, 1.2)); this.level(_a.x, _a.z, _n, .7, left > .3 ? this.ahead : this.height);
     const ahead = _c.set(vel.x, 0, vel.z); if (ahead.lengthSq() < .04) ahead.set(0, 0, -1).applyQuaternion(this.base).setY(0);
     ahead.addScaledVector(_n, -ahead.dot(_n)).normalize();
     _r.setFromRotationMatrix(_m.makeBasis(_a.crossVectors(ahead, _n).normalize(), _n, _b.copy(ahead).negate()));
@@ -308,10 +347,10 @@ export class Ride {
 
   /** Seconds till the snow, as things are now. */
   #until() {
-    const { mass, vel, gravity: G } = this, h = .06; let y = mass.y - this.stand, v = vel.y, fuel = this.jet ? this.fuel - PACK.keeps : 0, gap = y - this.height(mass.x, mass.z);
+    const { mass, vel, gravity: G } = this, h = .06; let y = mass.y - this.stand, v = vel.y, fuel = this.jet ? this.fuel - PACK.keeps : 0, gap = y - this.ahead(mass.x, mass.z);
     for (let t = h; t < 3; t += h) {
       v += ((fuel > 0 ? this.#bears(v) : 0) - G) * h; fuel -= h / PACK.aloft; y += v * h;
-      const now = y - this.height(mass.x + vel.x * t, mass.z + vel.z * t);
+      const now = y - this.ahead(mass.x + vel.x * t, mass.z + vel.z * t);
       if (now < 0) return max(.02, t + h * now / max(gap - now, 1e-4)); gap = now;
     }
     return 3;

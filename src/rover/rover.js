@@ -36,8 +36,9 @@ const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 
 
 /** Where a script plays: a frame on the ground of a planet that nobody lays anew. */
 class Pad {
-  constructor(patch) { this.planet = patch.planet; this.origin = patch.origin.clone(); this.turn = patch.turn.clone(); this.base = patch.base; }
+  constructor(patch) { this.planet = patch.planet; this.origin = patch.origin.clone(); this.turn = patch.turn.clone(); this.back = this.turn.clone().invert(); this.base = patch.base; }
   toLocal(p, out) { return out.copy(p).applyQuaternion(this.turn).add(this.origin); }
+  toPatch(local, out) { return out.copy(local).sub(this.origin).applyQuaternion(this.back); }
 }
 
 export class MotorPool {
@@ -108,7 +109,27 @@ export class MotorPool {
   get aboard() { return this.ride.aboard; }
   /** There is dust in the air, or fire. */
   get stirring() { return !!this.wash?.active || !!this.flight; }
-  get planet() { return this.where === 'orbit' && !this.flight ? null : this.patch.planet; }
+  get planet() { return this.where !== 'orbit' ? this.patch.planet : this.flight ? this.flight.pad.planet : null; }
+  /** Whether the hoist has nothing to do, and may be lent. */
+  get free() { return this.ready && !this.flight && this.errand !== 'clear' && this.where !== 'slung'; }
+  /** The ground as it lies under a patch now, for work over it. */
+  pad(patch) { return new Pad(patch); }
+  /**
+   * The hoist does something for somebody else: job = { pad, g, seen, fly(dt, flight, pose), done() }. fly says where it is
+   * from frame to frame, in the axes of the pad, with the end of its line (pose.hook) and what hangs there (pose.ends).
+   */
+  lend(job) {
+    if (!this.free) return null;
+    const { pad, g, seen = null } = job;
+    this.flight = { kind: 'job', t: 0, pad, g, way: this.#way(pad, seen), job };
+    this.pose.hook = this.pose.ends = null;
+    this.#stir(pad);
+    return this.flight;
+  }
+  /** And called off in the middle of that. */
+  drops() { const { flight } = this; if (flight?.kind !== 'job') return; this.flight = null; this.pose.hook = this.pose.ends = null; this.wash.stop(); flight.then?.(); }
+  /** What was lent comes down over another place than it began at. */
+  stirs(pad) { if (this.flight?.kind === 'job') this.#stir(pad); }
   /** Metres from a planet-local place to the machine. */
   distanceTo(planet, local) { return this.where === 'ground' && this.patch.planet === planet ? this.stand.local.distanceTo(local) : Infinity; }
 
@@ -327,6 +348,7 @@ export class MotorPool {
   }
 
   drop() {
+    if (this.#later(() => this.drop())) return;
     const { target, patch, chassis } = this;
     if (!this.#clearLoad(target.planet, target.local, target.ahead)) {
       if (this.flight) this.flight.again = false;
@@ -349,8 +371,12 @@ export class MotorPool {
     this.#stir(pad);
   }
 
+  // What it does for others it does to the end first
+  #later(then) { if (this.flight?.kind !== 'job') return false; this.flight.then = then; return true; }
+
   /** Comes for it where it stands; again: and sets it down at the target after that. */
   fetch(again) {
+    if (this.#later(() => this.fetch(again))) return;
     const { patch, chassis } = this;
     // With the ship staying put, first roll out from under any overhang.
     // On departure the ship is already gone by the time the lines tighten.
@@ -378,10 +404,11 @@ export class MotorPool {
   }
 
   #stir(pad) {
+    this.stirred = pad.origin;
     this.wash.stop();
     this.wash.begin(pad.planet, pad.origin, _a.set(0, 0, -1).applyQuaternion(pad.turn));
     // four rocket motors ten metres up get down to the soil between dry tufts, as the ship's cold lift does not
-    if (this.wash.kind === 'grass' && this.patch.kind !== 'wet') this.wash.flow.reset('soil');
+    if (this.wash.kind === 'grass' && (pad.kind ?? this.patch.kind) !== 'wet') this.wash.flow.reset('soil');
     this.wash.flow.push = 0;
   }
 
@@ -406,6 +433,11 @@ export class MotorPool {
     const { flight, chassis, patch, pose } = this;
     if (!flight) return;
     const { kind, pad } = flight, before = flight.t;
+    if (kind === 'job') {
+      flight.job.fly(dt, flight, pose);
+      if (pose.over) { this.flight = null; pose.hook = pose.ends = null; flight.job.done?.(); flight.then?.(); }
+      return;
+    }
     // nobody has four tonnes let down on them
     const under = this.walk.active && this.walk.planet === pad.planet && !this.aboard ? _a.copy(this.walk.posLocal).sub(pad.origin).applyQuaternion(_q.copy(pad.turn).invert()) : null;
     const waits = kind === 'down' && flight.t > FALL + .2 && flight.t < FALL + 1.2 && under && Math.abs(under.x) < 2.9 && Math.abs(under.z) < 4.4;
@@ -733,7 +765,7 @@ export class MotorPool {
     car.root.visible = this.where !== 'orbit';
     hoist.root.visible = !!flight;
     if (!car.root.visible && !flight) { this.#dark(); this.plumes?.update(dt, null, 0, 0, 0); this.shade?.drape(null, null); this.dust.update(dt, null, patch, light, 9); this.wash?.active && this.#blow(dt, ctx, null); return; }
-    const planet = patch.planet;
+    const planet = flight ? flight.pad.planet : patch.planet;
     if (car.root.visible) {
       planet.localPositionToWorld(this.stand.local, car.root.position).sub(nav.pos);
       car.root.quaternion.copy(planet.frameOrientation).multiply(this.stand.quat);
@@ -778,7 +810,9 @@ export class MotorPool {
       hoist.setDetail(hoist.root.position.length() / Math.max(.25, ctx.zoom ?? 1));
       hoist.setLegs(0);
       _m.copy(hoist.root.matrixWorld).invert();
-      hoist.reel(pose.held && this.where === (flight.kind === 'down' ? 'slung' : this.where) ? _m2.multiplyMatrices(_m, car.root.matrixWorld) : null, pose.slack);
+      const job = flight.kind === 'job';
+      hoist.sling(job && pose.hook ? this.#within(pose.hook, _hook) : null, job && pose.ends ? pose.ends.map((p, i) => this.#within(p, _ends[i])) : null);
+      hoist.reel(!job && pose.held && this.where === (flight.kind === 'down' ? 'slung' : this.where) ? _m2.multiplyMatrices(_m, car.root.matrixWorld) : null, job ? 0 : pose.slack);
       const u = hoist.uniforms, blink = (this.time * 1.1) % 1 < .12 ? 1 : 0;
       u.uDust.value.set(.35, .32, .28, .22); u.uWet.value = ctx.rain;
       u.uUp.value.copy(car.root.visible ? car.uniforms.uUp.value : UP);
@@ -793,8 +827,15 @@ export class MotorPool {
     const shade = this.shade.drape(this.scene, this.where === 'ground' && car.root.position.length() < 160 ? chassis : null, patch, light);
     if (shade) this.#place(shade, patch, _a.set(0, 0, 0), _q.identity(), nav);
     this.dust.update(dt, this.where === 'ground' ? chassis : null, patch, light, chassis.gravity);
-    if (this.wash.active) this.#blow(dt, ctx, flight ? { lift: pose.thrust * .2, height: pose.height + 2, touched: false } : null);
+    if (this.wash.active) {
+      // (over the hill and far from where its wash was laid out it stirs nothing there)
+      let off = 0; if (flight?.kind === 'job') { flight.pad.toLocal(pose.hoist.position, _a).sub(this.stirred); _c.copy(this.stirred).normalize(); off = _a.addScaledVector(_c, -_a.dot(_c)).length(); }
+      this.#blow(dt, ctx, flight ? { lift: pose.thrust * .2 * (1 - smoothstep(off, 12, 40)), height: pose.height + 2, touched: false } : null);
+    }
   }
+
+  /** A place over the pad, in the hoist's own axes. */
+  #within(p, out) { const { position, quaternion } = this.pose.hoist; return out.copy(p).sub(position).applyQuaternion(_q.copy(quaternion).invert()); }
 
   #blow(dt, ctx, script) {
     const { hoist } = this;
@@ -808,7 +849,7 @@ export class MotorPool {
     for (const l of this.lamps.burn) {
       const beat = 1 + .05 * Math.sin(this.time * 29 + l.side * 2) + .035 * Math.sin(this.time * 47 + l.side);
       l.visible = near && push > .04;
-      l.intensity = push ** 1.4 * beat * lerp(3, 4.6, night);
+      l.intensity = push ** 1.4 * beat * lerp(.2, 4.6, night);      // (by day it hardly shows, even in the shade of a hill)
       l.position.set(l.side * 3.6, -1.1 - .9 * push, 0).applyQuaternion(root.quaternion).add(root.position);
       l.updateMatrixWorld(true);
     }
@@ -853,7 +894,7 @@ export class MotorPool {
     const { chassis, flight, pose, sound, ride } = this;
     const here = this.where !== 'orbit', inside = this.aboard && (ride.view === 'cab' || ride.stage !== 'drive');
     if (here) sound.place(_a.copy(this.car.root.position).applyQuaternion(_q.copy(ctx.nav.quat).invert()), ctx.air, inside);
-    const winding = flight && this.where === 'slung' && flight.t > (flight.kind === 'down' ? FALL + .8 : LIFTED) && flight.t < (flight.kind === 'down' ? HANDOVER : LIFTED + 3.2) ? 1 : 0;
+    const winding = flight && flight.kind !== 'job' && this.where === 'slung' && flight.t > (flight.kind === 'down' ? FALL + .8 : LIFTED) && flight.t < (flight.kind === 'down' ? HANDOVER : LIFTED + 3.2) ? 1 : 0;
     sound.update(dt, { chassis: here ? chassis : null, ground: this.patch.kind, winch: winding, quiet: ctx.paused });
     const shutAt = ride.stage === 'drive' && !ride.closed && ride.door < .02;
     if (shutAt) { ride.closed = true; sound.once('rover_shut', .7); } else if (ride.stage !== 'drive') ride.closed = false;
@@ -892,5 +933,5 @@ export class MotorPool {
     return this.aboard || this.door() ? '' : null;
   }
 }
-const _hp = new V(), _nobody = new THREE.Object3D();
+const _hp = new V(), _hook = new V(), _ends = [new V(), new V()], _nobody = new THREE.Object3D();
 export { AXLES, RADIUS, TRACK };

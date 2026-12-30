@@ -1,0 +1,113 @@
+// A board on a real hill, from asking for it to sending it back: node tools/boardruntest.js [-v]
+// Nothing is drawn. The hoist is a stand-in that flies what it is given; everything else is the game's.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
+const { Planet } = await import('../src/planet.js');
+const { canonicalHomeBody } = await import('./canonical-planet-fixture.js');
+const { WalkControls, keys } = await import('../src/controls.js');
+const { BoardRun, trickWords } = await import('../src/surface/board/run.js');
+const { ACROSS } = await import('../src/surface/board/stance.js');
+const { Outings } = await import('../src/surface/outings.js');
+const { runFrom } = await import('../src/atlas/slopes.js');
+
+const V = THREE.Vector3, loud = process.argv.includes('-v'), say = (...a) => loud && console.log(...a);
+const { spec, tuning } = canonicalHomeBody(), planet = new Planet({ ...spec, tuning, posUniv: new V(), deferRoots: true });
+globalThis.document ??= { addEventListener() {}, createElement: () => ({ getContext: () => null, style: {} }), body: { classList: { contains: () => false } } };
+const walk = new WalkControls({ addEventListener() {}, requestPointerLock() {} });
+
+class Hoist {
+  constructor() { this.ready = true; this.where = 'orbit'; this.flight = null; this.pose = { hoist: { position: new V(), quaternion: new THREE.Quaternion() }, thrust: 0, speed: 0, paid: 0, carries: false, winds: 0, height: 0, over: false }; this.jobs = []; }
+  get free() { return !this.flight && !this.taken; }
+  pad(patch) { const p = { planet: patch.planet, origin: patch.origin.clone(), turn: patch.turn.clone(), base: patch.base }; p.back = p.turn.clone().invert(); p.toLocal = (a, out) => out.copy(a).applyQuaternion(p.turn).add(p.origin); p.toPatch = (a, out) => out.copy(a).sub(p.origin).applyQuaternion(p.back); return p; }
+  lend(job) { if (!this.free) return null; this.pose.over = false; this.jobs.push(job); return this.flight = { kind: 'job', t: 0, pad: job.pad, g: job.g, way: { from: { x: .6, z: -.8 }, off: { x: -.8, z: -.6 }, high: 1, at: 0 }, job }; }
+  drops() { this.flight = null; }
+  stirs() {}
+  load() { return Promise.resolve(); }
+  update(dt) { const { flight } = this; if (!flight) return; flight.job.fly(dt, flight, this.pose); if (this.pose.over) { this.flight = null; flight.job.done(); } }
+}
+const heard = [], sfx = { play: (name) => heard.push(name), loop() {}, prewarm() {} }, audio = { sfx, cue: (name) => heard.push(name) };
+const pool = new Hoist(), nav = { pos: new V() }, laid = [];
+const tracks = { setPlanet() {}, rut: (r) => { laid.push({ ...r, from: r.from.clone(), way: r.way.clone() }); return r.mark ?? { n: laid.length }; } };
+const BEST = new V(.157467, -.896439, -.414248).normalize();
+const board = new BoardRun({ scene: { add() {} }, walk, audio, pool, ship: () => null, slopes: () => [BEST], cut: () => heard.push('cut'), tracks });
+const part = () => ({ position: new V(), quaternion: new THREE.Quaternion() });
+const seats = [[], []];
+board.board = { root: Object.assign(new THREE.Object3D(), {}), nozzles: [], setDetail() {}, setEnvironment() {}, seat: (k, s) => seats[k].push(s.open), aim() {}, uniforms: { uDust: { value: new THREE.Vector4() }, uWet: { value: 0 }, uUp: { value: new V() }, uLampHigh: { value: new THREE.Vector4() }, uGlowA: { value: new V() }, uGlowC: { value: new V() } } };
+const spraying = []; board.spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update: (dt, s) => spraying.push(s.press) }; board.fire = []; board.ready = true; void part;
+
+const DT = 1 / 60, ctx = { state: 'walk', paused: false, nav, night: 0, air: 1, rain: 0, environment: null, intensity: 1, zoom: 1, light: null, front: false };
+const outings = new Outings(); outings.add('board', board, { keys: 'board', about: () => ({}), call: () => board.call() });
+const eyeAt = new V(), eyeQ = new THREE.Quaternion(), seen = { step: 0, turn: 0 }; let first = true, clock = 0;
+const hold = (...codes) => { for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft']) keys[c] = codes.includes(c); };
+function frame(each) {
+  clock += DT; if (!outings.carry(DT, keys, true)) walk.update(DT); pool.update(DT); board.update(DT, ctx); outings.tell();
+  // the eye never jumps: how far off the way it was going, and how far it turned
+  const speed = eyeAt.distanceTo(walk.posLocal) / DT, turn = eyeQ.angleTo(walk.quat); if (!first && !each?.jumps) { const off = Math.abs(speed - (seen.speed ?? speed)); if (off > seen.step) { seen.step = off; seen.when = `${board.stage} ${board.t.toFixed(2)}`; } if (turn > seen.turn) { seen.turn = turn; seen.turned = `${board.stage} ${board.t.toFixed(2)}`; } }
+  seen.speed = first ? undefined : speed; first = false; eyeAt.copy(walk.posLocal); eyeQ.copy(walk.quat);
+  assert.ok(Number.isFinite(walk.posLocal.x + walk.quat.x), 'the eye is somewhere');
+}
+const until = (what, most, name, each) => { const from = clock; while (!what()) { frame(); each?.(); assert.ok(clock - from < most, `${name}: not within ${most} s`); } say(name.padEnd(28), (clock - from).toFixed(1) + ' s', 'eye', seen.step.toFixed(2), seen.when, 'turned', (seen.turn * 57.3).toFixed(1), seen.turned); const was = { ...seen, took: clock - from }; seen.step = seen.turn = 0; return was; };
+
+// ---- where there is no snow, and where the snow lies level --------------------------------
+const stand = (dir, way = new V(.3, .2, .9)) => { const d = dir.clone().normalize(); walk.enter(planet, d.clone().multiplyScalar(walk.eyeRadiusAt(planet, d)), way); };
+stand(new V(.12398, -.681896, -.720865)); assert.equal(board.about().why, 'board.no.snow'); board.call(); assert.equal(board.where, 'orbit'); assert.equal(board.hint((k) => k), 'board.no.snow');
+
+// ---- brought ---------------------------------------------------------------------------------
+const run = runFrom(planet, BEST); assert.ok(run.long > 1500 && run.drop > 400, 'the hill is there');
+stand(BEST); for (let i = 0; i < 40; i++) frame(); board.seen = null; first = true;
+assert.ok(board.about().can, 'a hill to ride down: ' + board.about().why); pool.taken = true; board.call(); assert.equal(board.due, 'bring'); assert.equal(board.hint((k) => k), 'board.busy'); for (let i = 0; i < 20; i++) frame(); assert.equal(board.where, 'orbit'); pool.taken = false; frame(); assert.equal(board.where, 'slung');
+const far = board.distance(); assert.ok(far > 7 && far < 26, `set down ${far.toFixed(1)} m off`);
+let low = Infinity; until(() => board.where === 'snow', 20, 'brought', () => { const { ride, ground } = board; low = Math.min(low, ride.at.y - ground.height(ride.at.x, ride.at.z)); });
+assert.ok(low > -.05, `never in the snow: ${low.toFixed(3)}`); until(() => !pool.flight, 20, 'and it is gone'); assert.equal(board.where, 'snow');
+assert.equal(board.use(), false, 'too far to step on'); assert.ok(outings.clearForShip(planet, BEST.clone().multiplyScalar(planet.surfaceRadius(BEST) + 400)));
+
+// ---- stepped on, from both sides --------------------------------------------------------------
+const beside = (back, along = 0) => { const at = new V(along, 0, back).applyQuaternion(board.ride.turn.clone().multiply(ACROSS)).add(board.ride.at), dir = board.ground.toLocal(at, new V()).normalize(); stand(dir); first = true; };
+for (const [back, along] of [[1.4, .3], [-1.3, .2], [.2, 1.7]]) {
+  beside(back, along); assert.ok(board.near(), `at hand: ${board.distance().toFixed(2)} m, ${board.where} ${board.stage} ${!!board.work}`); assert.equal(board.prompt((k) => k), 'board.promptOn'); assert.ok(outings.use()); assert.equal(board.stage, 'walk'); assert.equal(outings.aboard, false);
+  until(() => board.stage === 'on', 6, `walked round (${back})`); assert.ok(!keys.KeyW, 'their keys are their own again');
+  const on = until(() => board.stage === 'ride', 3, 'stepped on'); assert.ok(on.step < 6 && on.turn < .12, `smoothly: ${on.step.toFixed(2)} m/s ${on.when}, ${(on.turn * 57.3).toFixed(1)} deg ${on.turned}`); assert.ok(outings.aboard);
+  assert.ok(seats[0].at(-1) < .01 && seats[1].at(-1) < .01, 'buckled');
+  for (let i = 0; i < 90; i++) frame(); assert.ok(board.ride.speed < .1, 'it waits for who rides'); assert.ok(!board.eye.within, 'seen from behind');
+  assert.ok(outings.use()); const off = until(() => !board.stage, 3, 'stepped off'); assert.ok(off.step < 6 && off.turn < .13, `smoothly: ${off.step.toFixed(2)} m/s ${off.when}, ${(off.turn * 57.3).toFixed(1)} deg ${off.turned}`);
+  assert.ok(board.distance() < REACHED(), 'beside it'); for (let i = 0; i < 20; i++) frame();
+}
+function REACHED() { return 2.4; }
+
+// ---- ridden ----------------------------------------------------------------------------------
+beside(1); outings.use(); until(() => board.stage === 'ride', 9, 'on again'); const top = walk.posLocal.length(); laid.length = 0;
+let most = 0, airs = 0, falls = 0, shown = new Set(), edge = 0; const went = clock; seen.step = seen.turn = 0;
+while (clock - went < 32) {
+  const t = clock - went, { ride } = board, lean = Math.sin(t * 1.25), want = new V(); ride.level(ride.pos.x, ride.pos.z, want, 8); const down = Math.atan2(-want.x, -want.z), head = Math.atan2(-ride.travel.x, -ride.travel.z), off = Math.atan2(Math.sin(head - down), Math.cos(head - down)) - .7 * lean;
+  hold(...(t < 5 ? ['KeyW'] : []), ...(ride.grounded && Math.abs(off) > .12 ? [off > 0 ? 'KeyD' : 'KeyA'] : []), ...(t % 6 > 4.6 && t % 6 < 5.6 ? ['Space'] : [])); frame();
+  most = Math.max(most, ride.speed); if (!ride.grounded) airs += DT; edge = Math.max(edge, spraying.at(-1)); if (board.trick?.fell) falls = 1; const words = board.hint((k, v) => (v ? trick(k, v) : k)); if (words) shown.add(words);
+}
+function trick(k, v) { return `${k} ${v.what ?? ''} ${v.seconds ?? ''}`; }
+say('ridden: most', most.toFixed(1), 'm/s; in the air', airs.toFixed(1), 's; down', (top - walk.posLocal.length()).toFixed(0), 'm; eye', seen.step.toFixed(2), seen.when, 'turned', (seen.turn * 57.3).toFixed(1), seen.turned, [...shown].slice(0, 6));
+assert.ok(most > 12, 'it goes'); assert.ok(edge > .3, 'snow flies'); assert.ok(shown.has('board.hintGo') && shown.has('board.hintAir')); assert.ok(seen.turn < .30, `the eye turned by ${(seen.turn * 57.3).toFixed(1)} deg in a frame`);
+assert.ok(laid.length > 40, 'it leaves its mark'); { const newest = laid.at(-1).from; assert.ok(newest.distanceTo(board.ground.toLocal(board.ride.pos, new V())) < 40, 'and where it went'); assert.ok(new Set(laid.map((r) => r.wide)).size > 1, 'thin and broad'); }
+assert.equal(trickWords((k, v) => (v ? `${k}:${v.what ?? v.n ?? ''}` : k), { over: 1, turns: 360, grab: 2, air: 1.4 }), 'board.trick:board.backflip:1 · 360 · board.grab');
+
+// ---- lifted to the top ---------------------------------------------------------------------------
+hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 14, 'stopped'); hold(); const bottom = walk.posLocal.length();
+assert.ok(board.haul()); seen.step = seen.turn = 0; until(() => board.stage === 'haul', 8, 'it comes'); assert.equal(outings.use(), true, 'no stepping off in the air');
+let least = Infinity, held = 0, fast = 0, sway = 0;
+const up = until(() => board.stage === 'ride', 110, 'lifted', () => {
+  const { ride, ground, work } = board; held = Math.max(held, board.holds ?? 0); fast = Math.max(fast, ride.speed);
+  if (work && work.t > work.when.taut + 1 && work.t < work.when.there) { const at = ground.toLocal(ride.at, new V()), d = at.clone().normalize(); least = Math.min(least, at.length() - planet.surfaceRadius(d)); sway = Math.max(sway, board.swing.up.angleTo(new V(0, 1, 0))); }
+});
+say('lifted: over the ground', least.toFixed(1), 'fastest', fast.toFixed(0), 'sway', (sway * 57.3).toFixed(0), 'hand', held.toFixed(2));
+assert.ok(least > .8, `over the ground: ${least.toFixed(2)} m`); assert.ok(held > .95, 'a hand on the line'); assert.ok(sway < .8); assert.ok(up.turn < .14, `the eye turned by ${(up.turn * 57.3).toFixed(1)} deg, ${up.turned}`); assert.ok(up.step < 9, `the eye jumped by ${up.step.toFixed(1)} m/s, ${up.when}`);
+assert.ok(walk.posLocal.length() > bottom + 60 && walk.posLocal.clone().normalize().angleTo(BEST) * planet.R < 90, 'at the top'); for (let i = 0; i < 120; i++) frame(); assert.ok(board.ride.speed < 1, 'and it waits there'); assert.ok(board.ride.grounded);
+until(() => !pool.flight, 20, 'the hoist goes'); assert.equal(board.stage, 'ride'); say('at the top', (walk.posLocal.clone().normalize().angleTo(BEST) * planet.R).toFixed(1), 'm from the best,', (planet.surfaceRadius(BEST) - board.ground.toLocal(board.ride.pos, new V()).length()).toFixed(1), 'm under it'); assert.ok(board.haul()); assert.equal(board.due, null, 'it is the top');
+
+// ---- and back up, in the blink of an eye
+hold('KeyW'); for (let i = 0; i < 1100; i++) { frame(); } hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 14, 'down again'); hold();
+assert.ok(board.haul()); until(() => board.stage === 'haul', 8, 'it comes'); until(() => board.mayJump, 20, 'may be skipped'); hold('Space'); let dark = 0; const quick = until(() => board.stage === 'ride', 14, 'skipped', () => { hold(); dark = Math.max(dark, board.black); }); assert.ok(heard.includes('cut') && dark > .98 && quick.took < 12); for (let i = 0; i < 90; i++) frame(); assert.equal(board.black, 0, 'light again');
+
+// ---- sent back: left lying, it is fetched -----------------------------------------------------
+until(() => !pool.flight, 20, 'the hoist goes'); assert.ok(outings.use()); until(() => !board.stage, 4, 'off'); stand(board.ground.toLocal(new V(0, 0, 70), new V())); first = true;
+until(() => board.where === 'orbit', 40, 'fetched'); assert.equal(pool.jobs.length, 4); assert.equal(board.spot(planet), null); assert.equal(outings.aboard, false);
+console.log('board run: ok');
+process.exit(0);

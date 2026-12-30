@@ -8,7 +8,7 @@ import { raisedAt, snowShare } from './raised.js';
 const MANY = 220;
 const { clamp, smoothstep } = THREE.MathUtils;
 // how much there is of it, how big a puff gets, how long it hangs, how fast it rises
-const KINDS = { sand: [1, 2.6, 3.4, .5], soil: [.7, 2.2, 2.8, .45], snow: [1.3, 2.3, 2.5, .3], regolith: [.8, .9, 1.7, 0], grass: [.10, 1.2, 1.4, .3], wood: [.16, 1.3, 1.5, .3], rock: [.16, 1.4, 1.8, .4], water: [.9, .95, .85, 0], spray: [1, 1.0, 1.15, 0], grain: [1, .075, 1.0, 0] };
+const KINDS = { sand: [1, 2.6, 3.4, .5], soil: [.7, 2.2, 2.8, .45], snow: [1.3, 2.3, 2.5, .3], regolith: [.8, .9, 1.7, 0], grass: [.10, 1.2, 1.4, .3], wood: [.16, 1.3, 1.5, .3], rock: [.16, 1.4, 1.8, .4], water: [.9, .95, .85, 0], spray: [1, 1.0, 1.15, 0], grain: [1, .060, 1.0, 0] };
 
 export class WheelDust {
   constructor(scene, { count = MANY, kind = 'soil' } = {}) {
@@ -17,7 +17,7 @@ export class WheelDust {
     this.speed = new Float32Array(count * 3); this.age = new Float32Array(count); this.life = new Float32Array(count); this.grown = new Float32Array(count); this.floor = new Float32Array(count); this.dense = new Float32Array(count); this.fall = new Float32Array(count);
     this.next = 0; this.due = new Float32Array(6); this.live = 0; this.seed = 0x1b7f3a; this.kind = kind; this.colour = new THREE.Color(.3, .24, .18);
     this.under = Array.from({ length: 6 }, () => ({ at: new THREE.Vector3(), kind, soil: new THREE.Color(), white: null, cover: 0 })); this.turn = 0; this.planet = null;
-    this.open = 1; this.ray = 0; this.clear = 1;
+    this.open = 1; this.ray = 0; this.clear = 1; this.rise = null;      // how the ground climbs along x and z, for what is thrown down a hill
   }
 
   random() { let s = this.seed; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (this.seed = s >>> 0) / 4294967296; }
@@ -91,6 +91,7 @@ export class WheelDust {
       if (this.fall[n]) this.speed[j + 1] -= gravity * dt; else this.speed[j + 1] += (.28 - this.speed[j + 1]) * Math.min(1, dt * .8);
       if (air) this.speed[j] += dt * .35;                    // what wind there is
       for (let c = 0; c < 3; c++) this.at[k + c] += this.speed[j + c] * dt;
+      if (this.rise) this.floor[n] += (this.rise.x * this.speed[j] + this.rise.z * this.speed[j + 2]) * dt;
       const small = Math.min(.16, this.grown[n] * .6); this.at[k + 3] = small + (this.grown[n] - small) * (1 - (1 - u) ** 2.4);
       this.at[k + 1] = Math.max(this.at[k + 1], this.floor[n] + this.at[k + 3] * .28);
       this.look[k] = this.dense[n] * smoothstep(u, 0, .06) * (1 - u) ** 1.5 * (.30 + .5 / (1 + this.at[k + 3]));

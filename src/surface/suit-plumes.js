@@ -23,15 +23,15 @@ export class SuitPlumes {
     return this.nozzles;
   }
 
-  /** root: the body as it stands this frame, or null; power 0..1.5; air: density; night 0..1; over: how high the eye, which is the middle of the scene, is over the ground; up: which way that is. */
+  /** root: the body as it stands this frame, or null; power 0..1.5, or { back } where the legs' are shut; air: density; night 0..1; over: how high the eye, which is the middle of the scene, is over the ground; up: which way that is. */
   update(dt, root, power, air, night, over, up, layer = 0) {
-    const nozzles = root && power > 0.01 ? this.#find(root) : null;
+    const back = power.back ?? power, only = power.back !== undefined; power = back; const nozzles = root && power > 0.01 ? this.#find(root) : null;
     if (!nozzles) { if (this.flames) for (const f of this.flames) f.update(dt, null, 0, 0, 0); return; }
     this.flames ??= NOZZLES.map((_, k) => new Plumes(this.scene, [[0, 0, 0]], { scale: nozzles[k].radius ? nozzles[k].radius / HOIST : SIZE[k], seed: k + 5, name: 'suit-plume', quick: 24 }));
     nozzles.forEach((n, k) => {
       n.updateWorldMatrix(true, false); n.matrixWorld.decompose(this.at.position, this.at.quaternion, _s); this.at.quaternion.multiply(TURN);
       const down = Math.max(0.15, -_p.set(0, -1, 0).applyQuaternion(this.at.quaternion).dot(up));
-      this.flames[k].update(dt, this.at, power * SHARE[k], air, night, Math.max(0.02, (over + this.at.position.dot(up)) / down), layer);
+      this.flames[k].update(dt, only && k > 1 ? null : this.at, power * SHARE[k], air, night, Math.max(0.02, (over + this.at.position.dot(up)) / down), layer);
     });
   }
 }

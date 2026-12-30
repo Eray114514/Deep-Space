@@ -262,7 +262,7 @@ const _tilt = new THREE.Quaternion(), _turn = new THREE.Quaternion(), _axis = ne
 
 // ---- the hoist ---------------------------------------------------------------
 export { DOCK };
-const CABLE = .017;
+const CABLE = .017, LINE_WIDE = .011, STRAP_WIDE = .008;
 const LIFTS = [[.845, 2.565, -1.02], [.885, 2.322, 2.18]];  // eyes on the rover's roof
 const EYES = [[.845, .13, -1.60], [.885, .13, 1.60]];       // where the lines leave the hoist
 const POD = [3.35, .95, 3.15], LEG = [2.45, .60, 2.95], BRACE = [1.72, .545, 2.70], ANKLE = 3.365, STROKE = .92, GRIP = -1.02;
@@ -296,8 +296,25 @@ export class Stork extends Machine {
       this.root.add(mesh);
       return mesh;
     });
+    // one line down the middle, for what is lighter than a car, and the two straps of a board under it
+    this.eye = this.part('hook', { whole: true });
+    this.thin = [LINE_WIDE, STRAP_WIDE, STRAP_WIDE].map((wide) => { const mesh = new THREE.Mesh(line, this.materials.body); mesh.castShadow = true; mesh.userData.wide = wide / CABLE; this.root.add(mesh); return mesh; });
     this.setLegs(0);
     this.reel(null);
+    this.sling(null);
+  }
+
+  #draw(mesh, from, to, less = 0, thick = 1) {
+    const length = _pin.copy(to).sub(from).length(), wide = Math.max(thick, (this.far || 0) * .0008 / CABLE);
+    mesh.position.copy(from); mesh.scale.set(wide, Math.max(.01, length - less), wide); mesh.quaternion.setFromUnitVectors(DOWN, _pin.divideScalar(Math.max(length, 1e-6)));
+  }
+
+  /** The line in the middle: its hook hangs at `at`, in the hoist's own axes, and what hangs on that by two straps at `ends`. Null: it is stowed. */
+  sling(at, ends = null) {
+    this.eye.visible = !!at; this.thin.forEach((mesh, k) => { mesh.visible = !!at && (k === 0 || !!ends); });
+    if (!at) return;
+    this.eye.position.copy(at); this.#draw(this.thin[0], _axis.set(0, .10, 0), at, .24, this.thin[0].userData.wide); this.eye.quaternion.copy(this.thin[0].quaternion);
+    if (ends) ends.forEach((end, k) => this.#draw(this.thin[k + 1], at, end, 0, this.thin[k + 1].userData.wide));
   }
 
   /** down: 0 folded along the booms, 1 standing on them. */

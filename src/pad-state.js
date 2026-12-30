@@ -19,6 +19,8 @@ export const pad = {
   // lift (left stick up), roll (+ = left) and strafe (+ = right). Written
   // with steer.at, so it goes stale with it.
   axes: { throttle: 0, lift: 0, roll: 0, strafe: 0, at: -1 },
+  // What is ridden on a walk and has a layout of its own (PAD_RIDES), or null.
+  riding: null,
   // Simulation rate while the quick wheel is open (1 = normal).
   timeScale: 1,
   wheelOpen: false,

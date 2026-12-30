@@ -27,7 +27,7 @@
 import { gamePrefs } from './game-prefs.js';
 import { currentLookContext, injectButton, injectKey, injectLook } from './input-remap.js';
 import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
-import { ANALOG_ACTIONS, BUTTON_INDEX as I, PAD_ACTIONS, SWAP, WHEEL, familyOf, padLayout } from './pad-bindings.js';
+import { ANALOG_ACTIONS, BUTTON_INDEX as I, SWAP, WHEEL, familyOf, padLayout, padTable } from './pad-bindings.js';
 import { pad } from './pad-state.js';
 import { closeWheel, holdRing, openWheel, padToast, wheelIsOpen, wheelPoint, wheelTurnPage } from './pad-ui.js';
 import { aimAssistPull, aimAssistScale } from './aim-assist.js';
@@ -158,7 +158,7 @@ function resolveContext() {
   if (scope) return panelSurface(scope) ? 'panel' : 'menu';
   if (pad.surfaces.photo?.active) return 'photo';
   if (document.body.classList.contains('cinematic-bars')) return 'cinematic';
-  return currentLookContext() === 'walk' ? 'foot' : 'flight';
+  return currentLookContext() === 'walk' ? (pad.riding ?? 'foot') : 'flight';
 }
 function anyModalOverMap() {
   return [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(visible);
@@ -602,7 +602,7 @@ function playFrame(s, dt, now, ctx) {
   }
 
   let aiming = false;
-  for (const [action, code] of PAD_ACTIONS[ctx]) {
+  for (const [action, code] of padTable(ctx)) {
     if (action === 'map' || code === WHEEL || ANALOG_ACTIONS.has(ctx + '.' + action)) continue;
     const i = btn(action);
     let down = s.pressed[i] && !wheeling;
@@ -692,7 +692,7 @@ function playFrame(s, dt, now, ctx) {
     lookBoost = 0;
   } else {
     pad.steer.at = -1;
-    const walk = ctx === 'foot';
+    const walk = ctx !== 'flight';
     let scale = prefs.gamepadLook / 100;
     if (aiming) scale *= prefs.padAimScale / 100;
     scale *= aimAssistScale(walk, aiming);
@@ -818,7 +818,7 @@ function frame(now) {
     }
     context = ctx;
     pad.context = ctx;
-    if (ctx === 'flight' || ctx === 'foot') setPromptContext(ctx);
+    if (padTable(ctx)) setPromptContext(ctx);
     document.body.classList.toggle('pad-menu', ctx === 'menu' || ctx === 'map' || ctx === 'photo' || ctx === 'panel');
   }
 
@@ -874,7 +874,7 @@ function installDeviceSwitching() {
     if (e.gamepad.index === activeIndex) activeIndex = -1;
     releaseAll();
     // Unplugged mid-play: pause, so the ship does not fly on unattended.
-    if (!activePad() && inputDevice() === 'pad' && (context === 'flight' || context === 'foot')) {
+    if (!activePad() && inputDevice() === 'pad' && padTable(context)) {
       tap('Escape');
       padToast(t('pad.disconnected'), 9000);
       context = '';

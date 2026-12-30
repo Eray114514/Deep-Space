@@ -7,6 +7,7 @@ import { HoloScene, GLOBE, TABLE } from './holo-scene.js';
 import { BEND, SHEET, WristView } from './wrist-view.js';
 import { angleTo, FIRST } from './places.js';
 import { compass } from './chart-tiles.js';
+import { hardness, runFrom } from './slopes.js';
 import { clock, daylight, distanceFigure, groundName } from '../hud-readings.js';
 import { t } from '../i18n/index.js';
 
@@ -112,7 +113,7 @@ export class WristMap {
   }
 
   /** Bound for what is chosen; or no longer bound. */
-  course() { if (this.wanted) this.#do(this.#choice() && this.chosen !== 'ship' && this.chosen !== 'rover' ? 'act:go' : 'act:drop'); }
+  course() { if (this.wanted) this.#do(this.#choice() && this.#choice().dir && !this.#craft(this.chosen) ? 'act:go' : 'act:drop'); }
 
   /** With a free cursor: a place of the window, each from -1 to 1. */
   aim(nx, ny) {
@@ -147,11 +148,12 @@ export class WristMap {
     const { game } = this, [sort, id] = what.split(':'); this.game.cue('press'); this.model = null;
     if (sort === 'tile') {
       if (id === 'map' || id === 'photo') { this.close(); return game.do[id](); }
-      if (id === 'radio' || id === 'wait') { this.mode = this.mode === id ? null : id; return; }
-      if (id === 'ship' || id === 'rover') { if (game.do[id]() !== false) this.close(); return; }
+      if (id === 'radio' || id === 'wait' || id === 'gear') { this.mode = this.mode === id ? null : id; return; }
+      if (id === 'ship') { if (game.do[id]() !== false) this.close(); return; }
     }
     if (sort === 'row') {
       if (this.mode === 'radio') { if (id === 'list') this.close(); return game.do.radio(id); }
+      if (this.mode === 'gear') { if (game.do.gear(id) !== false) this.close(); return; }
       if (this.mode === 'wait') { if (game.do.wait(id) !== false) this.close(); return; }
     }
     if (sort === 'act') {
@@ -165,17 +167,26 @@ export class WristMap {
 
   // ---- what it shows ---------------------------------------------------------------
 
+  // What stands on this world and is the traveller's: the ship, and what has been sent down
+  #craft(id) {
+    if (id === 'ship') { const at = this.game.ship(); return at?.dir ? { dir: at.dir, sort: 'craft', label: t('wrist.ship') } : null; }
+    const at = this.game.gear(false).find((one) => one.id === id && one.dir); return at ? { dir: at.dir, sort: 'craft', label: at.name } : null;
+  }
+
   // The place that is chosen: { kind, figure, dir, sort }
   #choice() {
     if (this.chosen === 'spot') return { dir: this.spot, kind: null, figure: null, sort: 'spot' };
     if (this.chosen === 'goal') { const dir = this.places.goalOn(this.key); return dir && { dir, kind: this.places.goal.kind, figure: null, sort: 'goal' }; }
-    if (this.chosen === 'ship' || this.chosen === 'rover') { const at = this.game[this.chosen](); return at?.dir ? { dir: at.dir, sort: this.chosen } : null; }
-    return this.chosen === 'self' ? null : this.places.of(this.key).find((p) => p.id === this.chosen) ?? null;
+    return this.chosen === 'self' ? null : this.places.of(this.key).find((p) => p.id === this.chosen) ?? this.#craft(this.chosen);
   }
 
-  #facts(dir, here, { self = false } = {}) {
+  // How the run at a place goes: slid down once, and kept
+  #run({ id, dir }) { const key = `${this.key}|${id}`; if (this.slid?.key !== key) this.slid = { key, run: runFrom(this.planet, dir) }; return this.slid.run; }
+
+  #facts(dir, here, { self = false, run = null } = {}) {
     const { planet, game } = this, hour = hourAt(dir, planet.sunDirLocal), facts = [];
     if (!self) { const { metres, way } = wayTo(here, dir, planet.R); facts.push({ label: t('wrist.distance'), value: `${inWords(metres)} · ${t('way.' + way)}` }); }
+    if (run) facts.push({ label: t('wrist.drop'), value: `${Math.round(run.drop)} m · ${t('wrist.run.' + ['easy', 'middling', 'steep'][hardness(run)])}` });
     facts.push({ label: t('wrist.localTime'), value: clock(hour) });
     const air = game.weather(dir); if (air) facts.push({ label: t('wrist.weather'), value: air });
     return facts;
@@ -186,13 +197,14 @@ export class WristMap {
     if (mode === 'radio') { const r = game.radio(); return { eyebrow: t('wrist.radio'), title: r.on ? r.title : t('wrist.radioOff'),
       rows: r.on ? [{ id: 'next', label: t('wrist.next') }, { id: 'prev', label: t('wrist.previous') }, { id: 'list', label: t('wrist.allTracks') }, { id: 'power', label: t('wrist.turnOff') }] : [{ id: 'power', label: t('wrist.turnOn') }, { id: 'list', label: t('wrist.allTracks') }] }; }
     if (mode === 'wait') return { eyebrow: t('wrist.now', { time: clock(hourAt(here, planet.sunDirLocal)) }), title: t('wrist.waitUntil'), rows: ['sunrise', 'sunset', 'eclipse'].map((id) => ({ id, label: t('warp.' + id) })) };
+    if (mode === 'gear') return { eyebrow: t('wrist.gear'), title: t('wrist.gearSend'), rows: game.gear(true).map(({ id, label, note, can }) => ({ id, label, note, dim: !can })) };
     const c = this.#choice(), dir = c?.dir ?? here, h = planet.height(dir, min(planet.fullMaxFreq ?? 4096, 4096)), over = h - (planet.hasLiquid ? planet.seaLevel : 0);
     const country = groundName(planet, dir, h) ?? game.kind(planet);
     if (!c) return { eyebrow: t('wrist.youAreHere'), title: country, figure: String(Math.round(over)), unit: 'm', facts: this.#facts(dir, here, { self: true }), actions: [...(this.places.goal ? [{ id: 'drop', label: t('wrist.unsetGoal') }] : []), { id: 'keep', label: t(this.places.isKept(this.key, here) ? 'wrist.kept' : 'wrist.keep'), on: this.places.isKept(this.key, here) }] };
-    if (c.sort === 'ship' || c.sort === 'rover') return { eyebrow: t('wrist.yours'), title: t(c.sort === 'ship' ? 'wrist.ship' : 'wrist.rover'), facts: this.#facts(dir, here), actions: [{ id: 'back', label: t('wrist.backToMe') }] };
+    if (c.sort === 'craft') return { eyebrow: t('wrist.yours'), title: c.label, facts: this.#facts(dir, here), actions: [{ id: 'back', label: t('wrist.backToMe') }] };
     const bound = this.places.goalOn(this.key), going = !!bound && angleTo(bound, dir) < 2e-4, kept = this.places.isKept(this.key, dir);
     const eyebrow = c.sort === 'first' ? t('wrist.sight') : c.sort === 'met' ? t('wrist.met') : c.sort === 'kept' ? t('wrist.keptPlace') : c.sort === 'goal' ? t('wrist.goal') : whereabouts(dir);
-    return { eyebrow, title: c.kind ? placeName(c.kind) : country, figure: c.figure ? String(Math.round(c.figure)) : over > 0 ? String(Math.round(over)) : null, unit: c.figure || over > 0 ? 'm' : null, facts: this.#facts(dir, here),
+    return { eyebrow, title: c.kind ? placeName(c.kind) : country, figure: c.figure ? String(Math.round(c.figure)) : over > 0 ? String(Math.round(over)) : null, unit: c.figure || over > 0 ? 'm' : null, facts: this.#facts(dir, here, { run: c.kind === 'slope' ? this.#run(c) : null }),
       actions: [{ id: 'go', label: t(going ? 'wrist.unsetGoal' : 'wrist.setGoal'), main: true, on: going }, { id: 'keep', label: t(kept ? 'wrist.kept' : 'wrist.keep'), on: kept }] };
   }
 
@@ -204,7 +216,7 @@ export class WristMap {
   }
 
   #compose(here) {
-    const { game, planet, places, key } = this, sun = planet.sunDirLocal, hour = hourAt(here, sun), ship = game.ship(), rover = game.rover(), radio = game.radio();
+    const { game, planet, places, key } = this, sun = planet.sunDirLocal, hour = hourAt(here, sun), ship = game.ship(), gear = game.gear(false), radio = game.radio(), out = gear.find((one) => one.dir) ?? null;
     const { rise, set } = daylight(new Vector3(here.x, here.y, here.z), sun), day = hour > rise && hour < set, height = (d) => planet.height(d, 512), marks = [];
     const bound = places.goalOn(key);
     for (const p of places.of(key)) {
@@ -213,7 +225,7 @@ export class WristMap {
     }
     if (this.chosen === 'spot' && this.spot) marks.push({ id: 'spot', kind: 'pick', dir: this.spot, height: max(0, height(this.spot)), chosen: true });
     if (bound) marks.push({ id: 'goal', kind: 'goal', dir: bound, height: max(0, height(bound)), warm: true, always: true, label: places.goal.kind ? placeName(places.goal.kind) : t('wrist.goal'), chosen: this.chosen === 'goal' });
-    for (const [id, at] of [['ship', ship], ['rover', rover]]) if (at?.dir) marks.push({ id, kind: 'craft', dir: at.dir, height: max(0, height(at.dir)), label: t('wrist.' + id), chosen: this.chosen === id });
+    for (const at of [{ id: 'ship', name: t('wrist.ship'), dir: ship?.dir }, ...gear]) if (at.dir) marks.push({ id: at.id, kind: 'craft', dir: at.dir, height: max(0, height(at.dir)), label: at.name, chosen: this.chosen === at.id });
     marks.push({ id: 'self', kind: 'self', dir: here, height: max(0, height(here)), label: t('wrist.youAreHere'), always: true, way: null });
     return {
       name: game.name(planet), kind: game.kind(planet), clock: clock(hour), clockName: t('wrist.localTime'), where: whereabouts(here), marks, card: this.#card(here), list: this.#list(here, marks),
@@ -222,7 +234,7 @@ export class WristMap {
         { id: 'map', icon: 'map', label: t('wrist.starMap') }, { id: 'photo', icon: 'photo', label: t('menu.photo') },
         { id: 'radio', icon: 'radio', label: t('wrist.radio'), note: radio.on ? radio.title : t('wrist.off'), on: this.mode === 'radio' },
         { id: 'wait', icon: 'wait', label: t('wrist.wait'), note: t(day ? 'wrist.sunsetAt' : 'wrist.sunriseAt', { time: clock(day ? set : rise) }), on: this.mode === 'wait' },
-        { id: 'ship', icon: 'ship', label: t('wrist.callShip'), note: ship?.note, dim: !ship?.can }, { id: 'rover', icon: 'rover', label: t('wrist.callRover'), note: rover?.note, dim: !rover?.can },
+        { id: 'ship', icon: 'ship', label: t('wrist.callShip'), note: ship?.note, dim: !ship?.can }, { id: 'gear', icon: 'gear', label: t('wrist.gear'), note: out ? `${out.name} · ${out.note}` : t('wrist.inOrbit'), on: this.mode === 'gear' },
       ],
       hint: this.game.hints(),
     };

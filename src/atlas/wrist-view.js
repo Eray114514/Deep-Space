@@ -13,7 +13,7 @@ const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGH
 // The sheet: how it bends, half its width, and from the middle of the globe the lines
 // it hangs between and the row at its foot, in metres.
 export const BEND = 1.9, SHEET = { half: 0.31, top: 0.122, foot: -0.124, row: -0.1455 };
-const SIDE = 185, INNER = 125, MOST_FACTS = 3;    // a column at the side, and where it begins
+const SIDE = 185, INNER = 125, MOST_FACTS = 4;    // a column at the side, and where it begins
 const hud = (weight, size) => `${weight} ${size}px "Barlow Semi Condensed", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif`;
 const { min, max, PI, round } = Math;
 const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -30,6 +30,8 @@ const ICONS = {
   photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
   radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
   wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },
+  // a crate on two slings under a hook
+  gear(c) { c.rect(4, 13.4, 16, 7.6); c.moveTo(4, 13.4); c.lineTo(12, 6.4); c.lineTo(20, 13.4); c.moveTo(12, 6.4); c.lineTo(12, 5.2); c.arc(12, 3.6, 1.6, PI / 2, -PI * 0.9, true); c.moveTo(9.4, 17.2); c.lineTo(14.6, 17.2); },
 };
 
 export class WristView {
@@ -142,6 +144,16 @@ export class WristView {
     this.scene.plate({ ...this.#on(x, y, 4 * heat), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, chosen ? 1.0 : 1.9), hit: id });
   }
 
+  // Something that is had for the asking, with how it stands under its name
+  #row(row, { slot, x, y, w, hot, dt }) {
+    const h = 29, id = 'row:' + row.id, heat = this.#heat(id, hot, dt), chosen = hot && !row.dim, faint = 'rgba(214,226,234,.46)';
+    const uv = this.#piece(slot, w, h, `${row.label}|${row.note}|${chosen}|${row.dim ? 1 : 0}`, (c) => {
+      this.#glass(c, w, h, { chosen, corner: 2 }); this.#text(c, row.label, 7, 12.4, 8.6, { weight: 600, colour: chosen ? INK : row.dim ? faint : WHITE, most: w - 14 });
+      this.#text(c, row.note, 7, 22.8, 6.8, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 14 });
+    });
+    this.scene.plate({ ...this.#on(x, y, 4 * heat), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, chosen ? 1.0 : 1.9), hit: id });
+  }
+
   // On the right: what is chosen, or what may be chosen from
   #card(card, hot, dt) {
     const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, h = head + (facts.length ? facts.length * 13.6 + 6 : 2), top = SHEET.top * 1e3 - 9;
@@ -154,7 +166,8 @@ export class WristView {
       facts.forEach(({ label, value }, i) => { const y = head + 9.6 + i * 13.6; this.#text(c, label, 0.5, y, 7.2, { colour: DIM }); this.#text(c, value, w - 0.5, y, 8.2, { weight: 600, align: 'right', most: w - 46 }); });
     });
     this.scene.plate({ ...this.#on(x, top - all / 2), w: w / 1e3, h: all / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9), hit: 'card' });
-    rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: 'row' + i, x, y: top - h - 12 - i * 22, w, dt, hot: hot === 'row:' + row.id, on: row.on }));
+    if (rows[0]?.note) rows.forEach((row, i) => this.#row(row, { slot: 'gear' + i, x, y: top - h - 17 - i * 32, w, dt, hot: hot === 'row:' + row.id }));
+    else rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: 'row' + i, x, y: top - h - 12 - i * 22, w, dt, hot: hot === 'row:' + row.id, on: row.on }));
     const list = card.actions ?? [], each = list.length ? (w - (list.length - 1) * 4) / list.length : 0;
     list.forEach((a, i) => this.#button('act:' + a.id, a.label, { slot: 'act' + i + (list.length > 1 ? '' : 'wide'), x: INNER + each / 2 + i * (each + 4), y: top - h - 13 - rows.length * 22, w: each, dt, main: a.main, hot: hot === 'act:' + a.id, on: a.on }));
   }

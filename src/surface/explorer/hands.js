@@ -107,7 +107,7 @@ export class Hands {
 
   /** Before the bones are laid: where each hand has to be. */
   hold(body, pose, origin, yaw) {
-    const { motion, external, wSeat } = body, { held, dive, loose, seat, pitch, reach, release } = motion;
+    const { motion, external, wSeat } = body, { held, dive, mount, loose, seat, pitch, reach, release } = motion;
     const base = _base.setFromAxisAngle(Y, yaw), at = body._localPos;
     for (const g of this.grips) { g.w = 0; g.much = 0; }
     if (this.current) this.current.root.visible = false;
@@ -205,6 +205,14 @@ export class Hands {
         g.shape = seat.grips ? POSES.wheel : i ? POSES.stick : POSES.bar;
         g.much = wSeat * (seat.grips ? smoothstep(grasp, 0, .7) : i ? 1 - off : reach);
       }
+    }
+    if (mount) {
+      // (the pose brings the hand there; this shuts it, on the edge of a board or on a line overhead)
+      for (let i = 0; i < 2; i++) {
+        const g = this.grips[i], line = i === 0 ? mount.line : 0;
+        g.shape = line > mount.grip[i] ? POSES.handle : POSES.edge; g.much = Math.max(line, mount.grip[i]);
+      }
+      return;
     }
     if (dive) {
       for (let i = 0; i < 2; i++) {

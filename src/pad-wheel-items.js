@@ -38,6 +38,11 @@ function weaponPage() {
 }
 
 export function wheelPages(ctx) {
+  if (ctx === pad.riding) {
+    return [{ title: t('wheel.actions'), items: [
+      key(t('wheel.recall'), 'KeyT'), key(t('menu.starMap'), 'KeyM'), key(t('menu.photo'), 'KeyP'), key(t('wheel.view'), 'KeyV'), key(t('wheel.hideHud'), 'KeyH'), key(t('wheel.resetView'), 'Backspace'),
+    ] }];
+  }
   if (ctx === 'foot') {
     return [
       weaponPage(),

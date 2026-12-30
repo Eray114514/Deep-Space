@@ -26,7 +26,7 @@ function outbound(t, way, out) {
 }
 
 /** The attitude that makes this way through the air, and what it asks of the engines. */
-function ride(path, t, way, g, out, ease = 1) {
+export function ride(path, t, way, g, out, ease = 1) {
   const h = .32;                                  // it answers its helm in a third of a second
   path(t - h, way, _a); path(t, way, _b); path(t + h, way, _c);
   _up.copy(_a).add(_c).addScaledVector(_b, -2).divideScalar(h * h).addScaledVector(UP, Math.max(g, 3));

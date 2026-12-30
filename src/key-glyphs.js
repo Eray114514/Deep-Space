@@ -6,7 +6,7 @@
 
 import { boundCode, keyLabel } from './input-remap.js';
 import { gamePrefs } from './game-prefs.js';
-import { buttonForCode, buttonLabel, buttonShape, LMB, RMB, WHEEL, WHEEL_CODES } from './pad-bindings.js';
+import { buttonForCode, buttonLabel, buttonShape, LMB, RMB, WHEEL, WHEEL_CODES, padTable } from './pad-bindings.js';
 import { pad } from './pad-state.js';
 import { t } from './i18n/index.js';
 
@@ -52,7 +52,7 @@ export function keyText(code) {
 // The context the prompts describe changed (ship <-> on foot).
 let promptContext = 'flight';
 export function setPromptContext(context) {
-  if (context !== 'flight' && context !== 'foot') return;
+  if (!padTable(context)) return;
   if (context === promptContext) return;
   promptContext = context;
   if (device === 'pad') notify();
@@ -130,7 +130,7 @@ function padFor(code) {
   if (context !== 'flight' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code)) return padGlyph(null, { stick: 'L' });
   // A code with no button of its own in this context is reached through
   // the quick wheel, when the wheel offers it.
-  const play = context === 'foot' ? 'foot' : 'flight';
+  const play = padTable(context) ? context : 'flight';
   const button = buttonForCode(code, play, bindings)
     ?? (WHEEL_CODES.has(code) ? buttonForCode(WHEEL, play, bindings) : null);
   return button ? padGlyph(button) : null;
