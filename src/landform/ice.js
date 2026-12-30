@@ -5,6 +5,7 @@
 import { hash3, locate } from './lattice.js';
 import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
+import { Chasms } from './chasms.js';
 import { F, bitten, flank } from './flank.js';
 import { grain } from './grain.js';
 import { Pile } from './pile.js';
@@ -71,7 +72,7 @@ export class Ice {
     this.joints = new Float64Array(108); this.salt = salt;
     this.lead = place3(rng); this.hollow = o.basin > 0 ? facing(rng) : place3(rng); this.vent = place3(rng, 0.62); this.lobes = [rng() * 6.2832, rng() * 6.2832, rng() * 6.2832];
     for (let i = 0; i < o.chains * 7; i++) rng();   // (the valleys below stay where they were)
-    this.rifts = new Float64Array(o.rifts * STRIDE); for (let w = 0; w < this.rifts.length; w += STRIDE) this.rift(this.rifts, w, place3(rng, 0.7), rng);
+    this.rifts = new Float64Array(o.rifts * STRIDE); for (let w = 0; w < this.rifts.length; w += STRIDE) this.rift(this.rifts, w, place3(rng, 0.7), rng); this.chasms = o.rifts > 0 ? new Chasms({ seed, R, rifts: this.rifts, per: STRIDE, deepAt: HIGH }) : null;
     this.torn = new Float64Array(o.stripes * STRIDE); for (let w = 0, i = 0; w < this.torn.length; w += STRIDE, i++) this.stripe(this.torn, w, i, rng);
     this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.veil = 1; this.pale = 0; this.debris = 0; this.hue = 0;
     this.edge = this.quantile((x, y, z) => this.renewal(x, y, z), 1 - o.renewed);
@@ -147,32 +148,10 @@ export class Ice {
     return p;
   }
 
-  // A valley hundreds of kilometres long between walls that broke away in steps.
+  // The line of a valley hundreds of kilometres long (chasms.js).
   rift(a, w, p, rng) {
     turned(a, w + ALONG, p, 0.5 * (rng() - 0.5) + (rng() < 0.5 ? 0 : 0.5)); a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = 0.28 + 0.34 * rng(); a[w + HALF] = (0.6 + 0.6 * rng()) * 30000 / this.R; a[w + BEND] = (rng() - 0.5) * 1.2; a[w + KEY] = Math.floor(rng() * 1e9);
     a[w + HIGH] = this.options.riftDeep * (0.7 + 0.5 * rng()); a[w + EDGE] = a[w + HALF] * 1.8;
-  }
-
-  // Metres down into such a valley; how much of its wall stands bare goes to `cliff`.
-  riftAt(x, y, z, see) {
-    let deep = 0; this.cliff = 0; const a = this.rifts;
-    for (let w = 0; w < a.length; w += STRIDE) {
-      Q[PX] = x; Q[PY] = y; Q[PZ] = z; if (!meets(a, w)) continue; if (x * a[w] + y * a[w + 1] + z * a[w + 2] < 0) continue;
-      const half = a[w + HALF], u = Q[U], s = u / a[w + LONG], key = a[w + KEY], run = u / half, taper = Math.sqrt(Math.max(0, 1 - s * s)); if (taper < 0.05) continue;
-      const v = Q[V] + half * 0.55 * grain(run * 0.32, 0.5, key), side = v < 0 ? 0 : 91, k1 = admit(2.4 / half, see);
-      let q = Math.abs(v) / (half * (0.35 + 0.65 * taper)); if (q > 1.5) continue;
-      const wall = smooth(0, 0.3, q); q += wall * (0.16 * grain(run * 0.9, side + 1.5, key) + 0.10 * k1 * grain(run * 2.7, side + 2.5, key + 1));
-      // the whole wall has slumped and gullied, and the cliff at its head again in its own measure
-      const foot = 0.42, head = 0.16, long = foot * half, wallKey = key + 2 + side, headKey = key + 5 + side; if (q < 1.4) q -= wall * foot * (bitten(run / foot, wallKey, see * long) + 2 * head * bitten(run / (foot * head), headKey, see * long * head));
-      const t = (1 - q) / foot; if (t <= 0) continue; const D = a[w + HIGH] * Math.min(1, 1.5 * (taper - 0.05));
-      // a scarp with a sharp brink, a bench, a second scarp and the long slope of what has fallen
-      const fall = 0.40 * (1 - Math.max(0, 1 - t / 0.10) ** 1.9) + 0.06 * smooth(0.1, 0.34, t) + 0.24 * smooth(0.34, 0.45, t) + 0.30 * (1 - Math.exp(-4.2 * Math.max(0, t - 0.45)));
-      let d = D * fall; if (t < 0.12) { const on = admit(this.R / 60, see); if (on > 0) { const l = d / 95 + 0.4 * grain(run * 3, 3.5, key + 6), i = Math.floor(l), hard = unit(hash3(i, key, 29)); d += on * smooth(0, 0.012, t) * (1 - smooth(0.09, 0.12, t)) * 95 * 0.6 * hard * (smooth(0.36, 0.64, l - i) - (l - i)); } }   // (in beds)
-      if (t < 1) { flank(run / foot, 1 - t, wallKey, see * long); d -= F.rise * Math.min(long * this.R, 0.9 * D); }
-      if (t < head) { flank(run / (foot * head), 1 - t / head, headKey, see * long * head, 0, 2.5); d -= F.rise * Math.min(long * head * this.R, 0.7 * D); }
-      if (d > deep) { deep = d; this.cliff = Math.max(1 - smooth(0.10, 0.16, t), smooth(0.33, 0.35, t) * (1 - smooth(0.45, 0.5, t))) * smooth(0, 0.02, t); this.floor = smooth(0.8, 1.6, t); }
-    }
-    return deep;
   }
 
   // Cracks side by side at the pole, each gaping between two banks.
@@ -533,7 +512,7 @@ export class Ice {
     if (fine > 0) top[top.length - 1] += fine *
       (1.8 * this.nA.noise(x * frost, y * frost, z * frost) + (o.drifts > 0 ? 0.3 : 0.8) * admit(frost * 4, see) * this.nB.noise(x * frost * 4, y * frost * 4, z * frost * 4));
     if (o.drifts > 0 && see > R0(this.R, 90)) top[top.length - 1] += this.driftAt(at, see);
-    const crags = this.ranges ? this.massifAt(x, y, z, see) : 0, crown = this.ranges ? this.ranges.rise : 0, lift = this.ranges ? this.foot : 0, split = o.rifts > 0 ? this.riftAt(x, y, z, see) : 0, cap = this.capAt(x, y, z, see), crack = o.stripes > 0 ? this.stripeAt(x, y, z, see) : 0;
+    const crags = this.ranges ? this.massifAt(x, y, z, see) : 0, crown = this.ranges ? this.ranges.rise : 0, lift = this.ranges ? this.foot : 0, chasms = this.chasms, split = chasms ? chasms.at(x, y, z, see) : 0, cap = this.capAt(x, y, z, see), crack = o.stripes > 0 ? this.stripeAt(x, y, z, see) : 0;
     const broad = this.swellAt(x, y, z) + 380 * lift * Math.sqrt(lift) + cap; let h = broad, white = 1, dug = 0;
     if (this.scars) {
       const mark = this.mark; if (out) for (let k = 0; k < top.length; k++) dug -= top[k];
@@ -575,7 +554,7 @@ export class Ice {
       }
       if (this.tongues) { out.rock = Math.max(rock, 0.85 * this.debris); out.blue = clamp(out.blue + 0.7 * this.river * (1 - this.debris)); }
       if (this.pale > 0) { out.stain = mix(out.stain, 0.42 * this.layer, this.pale); out.blue = mix(out.blue, 0.30 * this.layer, this.pale); out.old *= 1 - this.pale; out.shade = mix(out.shade, 1.12, this.pale); }
-      if (split > 0) { out.blue = clamp(out.blue + 0.4 * this.cliff); out.stain = clamp(out.stain * (1 - 0.6 * this.cliff) + 0.35 * this.floor * o.stain); }
+      if (split > 0) { out.blue = clamp(out.blue + 0.62 * chasms.cliff); out.stain = clamp(out.stain * (1 - 0.6 * chasms.cliff) + 0.35 * chasms.floor * o.stain); }
       if (this.hue > 0 && o.stripes > 0) { out.blue = Math.max(out.blue, this.hue); out.stain *= 1 - this.hue; }
       if (o.frost > 0) { const cold = o.frost * smooth(0.62, 0.86, Math.abs(y) + 0.12 * this.nA.noise(x * 4, y * 4, z * 4) + 0.05 * this.nB.noise(x * 21, y * 21, z * 21)); out.old *= 1 - 0.8 * cold; out.stain *= 1 - 0.6 * cold; out.shade *= 1 + 0.10 * cold; }
     }
