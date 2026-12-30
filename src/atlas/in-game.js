@@ -11,14 +11,19 @@ import { buttonLabel } from '../pad-bindings.js';
 import { tutorialHintsEnabled } from '../game-prefs.js';
 import { t } from '../i18n/index.js';
 
-const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000, THERE = 450;
+const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000;
+// How near is there: a place that was only pointed at on a globe is not looked for to the metre,
+// and from the air it is reached when it lies before one. [with a name, without], in metres.
+const THERE = { ground: [600, 1000], air: [3000, 5000] }, LOOK_GOAL = 0.4;
+/** away: metres over the ground to where one is bound, from: what they were when it was picked. */
+export const reached = ({ away, high, foot, named, from = Infinity }) => Math.hypot(away, high) < Math.min(THERE[foot ? 'ground' : 'air'][named ? 0 : 1], Math.max(80, from * 0.4));
 const _dir = new Vector3(), _place = new Vector3();
 
 export class WristInGame {
   constructor(g, { camera, canvas }) {
     this.g = g; this.places = g.places; this.charts = g.charts;
     this.map = new WristMap({ camera, charts: this.charts, places: this.places, game: this.#answers() });
-    this.look = LOOK_ABOUT; this.quiet = 0; this.offered = null; this.then = null; this.suitRadio = false; this.esc = false;
+    this.look = LOOK_ABOUT; this.near = 0; this.quiet = 0; this.offered = null; this.then = null; this.suitRadio = false; this.esc = false;
     this.#listen(canvas);
     registerPadSurface('wrist', {
       up: () => this.map.wanted, press: (on) => (on ? this.map.down() : this.map.up()), close: () => this.map.close(), nearer: (n) => this.map.nearer(n),
@@ -101,11 +106,11 @@ export class WristInGame {
     this.#places(real);
   }
 
-  /** Where the traveller, the ship and the rover are, for the star map: { key, self, ship, rover }, or null. */
+  /** Where the traveller, the ship and the rover are, for the star map: { key, self, facing, ship, rover }, or null. */
   standing() {
     const at = this.g.standing(); if (!at) return null;
     const { wrist } = this.g, beside = at.foot ? { ship: wrist.ship().dir, rover: wrist.rover().dir } : null;
-    return { key: wrist.key(at.planet), self: at.up, ...beside };
+    return { key: wrist.key(at.planet), self: at.up, facing: at.facing, ...beside };
   }
 
   /** Bound for a place, or for none. flown: the drive has been given the course already. */
@@ -117,18 +122,22 @@ export class WristInGame {
   // ---- places ------------------------------------------------------------------------
 
   #places(dt) {
-    this.quiet -= dt; if ((this.look -= dt) > 0) return;
+    this.quiet -= dt; this.look -= dt; const { places } = this;
+    if (this.look > 0 && (!places.goal || (this.near -= dt) > 0)) return;
     const at = this.g.where(); if (!at) return;
-    this.look = LOOK_ABOUT;
-    const { planet, up, high, foot, flying } = at, key = this.g.wrist.key(planet), { places } = this;
-    if (foot) { places.visit(key); this.charts.of(key, planet, true, true); }
-    const goal = places.goalOn(key);
+    this.near = LOOK_GOAL;
+    const { planet, up, high, foot, flying } = at, key = this.g.wrist.key(planet), goal = places.goalOn(key);
     if (goal) {
       const away = angleTo(goal, up) * planet.R;
-      if (away < THERE && high < 900) { const { kind } = places.goal; places.setGoal(null); this.g.say(() => t('wrist.arrived', { name: placeName(kind) })); this.quiet = QUIET; }
+      if (this.set !== places.goal) { this.set = places.goal; this.from = away; }      // (set from close by, it is not reached at once)
+      if (reached({ away, high, foot, named: !!places.goal.kind, from: this.from })) { const { kind } = places.goal; places.setGoal(null); this.g.say(() => t('wrist.arrived', { name: placeName(kind) })); this.quiet = QUIET; }
       // Under way again: the drive is given the course that was set on the wrist, once.
       else if (flying && away > FAR && this.offered !== places.goal) { this.offered = places.goal; this.g.course(planet, goal, placeName(places.goal.kind)); }
     }
+    if (this.look > 0) return;
+    this.look = LOOK_ABOUT;
+    if (foot) places.visit(key);
+    this.charts.of(key, planet, true, true);        // (so that a map opened here is there at once)
     if (high > LOW || this.quiet > 0) return;
     const spot = { x: up.x, y: up.y, z: up.z };
     this.charts.ask(key, planet, spot, ({ falls, place }) => {

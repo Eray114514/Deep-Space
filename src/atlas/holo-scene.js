@@ -4,7 +4,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { compass } from './chart-tiles.js';
 
-export const KIND = { ink: 0, ring: 1, line: 2, spot: 3, beam: 4, lozenge: 5, ticks: 6 };
+export const KIND = { ink: 0, ring: 1, line: 2, spot: 3, beam: 4, lozenge: 5, ticks: 6, arrow: 7, sight: 8 };
 export const GLOBE = 0.096, TABLE = 0.118;     // radius of the globe, and of the table of land it opens into
 const STRIDE = 20, MOST = 220, NONE = [0, 0, 0, 0], WHITE = [1, 1, 1, 1];
 const { min, max, sin, cos, tan, sqrt, hypot } = Math;
@@ -85,6 +85,12 @@ export class HoloScene {
     this.#push(kind, at, u, v, uv, tint, extra);
     if (hit) this.hits.push({ hit, at: at.clone(), u, v });
     return at;
+  }
+
+  /** A flat thing facing the reader with its top towards (x, y), as wide and as high as 2 s. */
+  pointing(kind, on, x, y, s, tint, extra = 0) {
+    const l = hypot(x, y) || 1, a = x / l * s, b = y / l * s;
+    this.#push(kind, on, new Vector3().copy(this.x).multiplyScalar(b).addScaledVector(this.y, -a), new Vector3().copy(this.x).multiplyScalar(a).addScaledVector(this.y, b), NONE, tint, extra);
   }
 
   /** A line between two places seen from the eye, so many metres wide. */

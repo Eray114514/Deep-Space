@@ -3275,6 +3275,15 @@ function clearFlightInput() {
   walkCtl.hSpeed.set(0, 0, 0);
 }
 
+// The world whose air the ship is in, or whose ground it stands on: a map opened aboard is of
+// that world. On foot the wrist has the map of it, and this one is of the galaxy.
+function worldAbout() {
+  if (!['space', 'landed', 'shipwalk'].includes(state)) return null;
+  const planet = state === 'space' ? nearest : ship.parkedPlanet || nearest;
+  if (!planet?.bodyId || planet.isBlackHole || nearestAlt >= Math.max(planet.atmoHeight || 0, planet.R * .02)) return null;
+  return { bodyId: planet.bodyId, dir: wristMap.standing()?.up ?? null };
+}
+
 function openStarMap() {
   if (pendingRoute || departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
   if (radioUI.isOpen) radioUI.close({ restoreInput: false });
@@ -3284,7 +3293,7 @@ function openStarMap() {
   spaceCtl.enabled = false;
   audio.setPaused(true);
   ui.setCrosshair(false);
-  starMap.open();
+  starMap.open(worldAbout());
   // Turning onto a route can bring an unseen departure port into view.
   // Prime its already-loaded shell while the map covers the flight camera.
   prewarmHomePort(currentPort());
@@ -7049,6 +7058,7 @@ const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
 
 // ---- the map on the wrist, and the marks on it (src/atlas/) ----------------------
 const wristHere = new THREE.Vector3(), wristFacing = new THREE.Vector3(), wristSide = new THREE.Vector3(), wristUp = new THREE.Vector3();
+const _wristTurn = new THREE.Quaternion();
 const besideMe = (local) => ({ dir: local.clone().normalize() });
 const wristMap = new WristInGame({
   charts: worldCharts, places: worldPlaces,
@@ -7063,7 +7073,8 @@ const wristMap = new WristInGame({
   standing() {
     const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : nearest;
     if (!loadingCleared || !planet || planet.isGasGiant || planet.isBlackHole || !foot && !(nearestAlt < planet.R)) return null;
-    return { planet, foot, up: planet.worldPositionToLocal(nav.pos, new THREE.Vector3()).normalize() };
+    const up = planet.worldPositionToLocal(nav.pos, new THREE.Vector3()).normalize(), facing = new THREE.Vector3(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(_wristTurn.copy(planet.frameOrientation).invert());
+    return { planet, foot, up, facing: facing.projectOnPlane(up).normalize() };
   },
   where() {
     const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : nearest;

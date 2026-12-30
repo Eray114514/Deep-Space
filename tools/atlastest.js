@@ -4,6 +4,7 @@ import { Places, angleTo } from '../src/atlas/places.js';
 import { hourAt, wayTo, whereabouts } from '../src/atlas/wrist.js';
 import { HoloScene } from '../src/atlas/holo-scene.js';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { reached } from '../src/atlas/in-game.js';
 import { KINDS } from '../src/atlas/notable.js';
 import { compass, sheetDirection, faceDirection, faceOf } from '../src/atlas/chart-tiles.js';
 import zh from '../src/i18n/zh-CN.js';
@@ -79,4 +80,10 @@ for (let face = 0; face < 6; face++) {
   const d = {}, back = {}; faceDirection(face, 0.4, -0.7, d); faceOf(d, back);
   assert.ok(back.face === face && Math.abs(back.s - 0.4) < 1e-9 && Math.abs(back.t + 0.7) < 1e-9, 'a face of the globe is read where it was written');
 }
+// Where one is bound is reached without a search for it, and not where it has only just been picked
+const there = (away, high, foot, named, from) => reached({ away, high, foot, named, from });
+assert.ok(there(4000, 1500, false, false) && there(2500, 900, false, true), 'from the air a place is reached when it lies before one');
+assert.ok(there(800, 0, true, false) && !there(1400, 0, true, false) && there(500, 0, true, true), 'on foot a point on a globe is reached within a kilometre');
+assert.ok(!there(3000, 9000, false, false) && !there(9000, 200, false, false), 'it is not reached from far above, nor from far off');
+assert.ok(!there(700, 0, true, false, 720) && there(250, 0, true, false, 720) && !there(300, 0, true, false, 310), 'one picked close by is walked to first');
 console.log('atlas ok');

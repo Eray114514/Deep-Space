@@ -169,9 +169,11 @@ export class WristView {
       const up = at.clone().addScaledVector(scene.table[1], 0.35 * 0.012).addScaledVector(scene.table[2], 0.012).addScaledVector(scene.z, 0.004);
       const tint = m.warm ? CREAM_LIGHT : CYAN_LIGHT, bright = (m.warm ? 1.15 : 1.0) * (1 + 0.7 * heat);
       const flat = (kind, s, gain, extra) => scene.plate({ on: up, w: s, h: s, kind, extra, tint: [tint[0] * gain, tint[1] * gain, tint[2] * gain, seen] });
-      if (m.kind === 'self') { // a cone of sight, a dot and a slow ring
-        const beat = (scene.seconds * 0.55) % 1; flat(KIND.ring, 0.008 + 0.018 * beat, bright * 0.8 * (1 - beat), 0.94); flat(KIND.lozenge, 0.0085, bright * 1.3, 1);
-        if (m.way) { const q = scene.placeOf(m.way, m.height ?? 0).clone().sub(at).normalize(); scene.line(up.clone().addScaledVector(q, 0.006), up.clone().addScaledVector(q, 0.017), 0.0016, [...CREAM_LIGHT, seen], 0.1); }
+      if (m.kind === 'self') { // nothing else looks like it: a white arrow the way one faces, what one has before one, and slow rings
+        const q = m.way ? scene.placeOf(m.way, m.height ?? 0).sub(at) : scene.table[1], x = q.dot(scene.x), y = q.dot(scene.y);
+        for (const late of [0, 0.5]) { const beat = (scene.seconds * 0.42 + late) % 1; flat(KIND.ring, 0.016 + 0.036 * beat, 1.5 * (1 - beat) ** 1.5, 0.93); }
+        scene.pointing(KIND.sight, up, x, y, 0.028, [0.55, 0.6, 0.66, seen]);
+        scene.pointing(KIND.arrow, up, x, y, 0.0088 * (1 + 0.15 * heat), [2.3, 2.35, 2.4, seen]);
       } else {
         scene.line(at, up, 0.0006, [...tint, 0.7 * seen]);
         flat(KIND.lozenge, size * (1 + 0.5 * heat) * (m.small ? 0.72 : 1), bright, m.kind === 'place' ? 0 : 1);

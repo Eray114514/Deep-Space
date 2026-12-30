@@ -954,8 +954,11 @@ export class StarMap {
     }
   }
 
+  // Opened on the world one is on, it is left from there as well.
+  get toGalaxy() { return this.mode === 'system' && !this.direct; }
+
   goBack() {
-    if (this.mode === 'system') this.setMode('galaxy');
+    if (this.toGalaxy) this.setMode('galaxy');
     else this.onRequestClose?.();
   }
 
@@ -968,10 +971,12 @@ export class StarMap {
     if (suspendSysview) this.sysview?.suspend();
   }
 
-  open() {
+  /** at: { bodyId, dir }, the world one is in the air of: the map opens on it, turned to where one is. */
+  open(at = null) {
     if (this.isOpen) return;
     if (!this.ensureRenderer()) return;
     this.isOpen = true;
+    this.direct = !!at;
     this._clearTransition({ suspendSysview: true });
     this.root.classList.remove('hidden');
     this.root.classList.add('sm-opening');
@@ -991,12 +996,13 @@ export class StarMap {
     this.onBodySelect(null);
     this.updateRail();
     this.updateHints();
-    this.els.loading.classList.add('done');
+    this.els.loading.classList.toggle('done', !at);
     this.resize();
     this.buildGalaxy(true);
     this.selectStar(this.selectedStar, false);
     this.clock.start();
     this.animate();
+    if (at) { this.enterSystem(at); return; }
     // Start compilation after the galaxy has painted. Keep the 3D preview
     // out of the game's startup path, including the home dossier.
     requestAnimationFrame(() => {
@@ -1061,6 +1067,7 @@ export class StarMap {
   setMode(mode) {
     if (mode === 'system') { this.enterSystem(); return; }
     if (this.mode === 'galaxy') return;
+    this.direct = false;
     const focusStar = this.selectedStar || this.getUniverse().system.star;
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const hadSystemScene = (this.sysview?.world?.children?.length || 0) > 0;
@@ -1104,20 +1111,20 @@ export class StarMap {
     }
   }
 
-  async enterSystem() {
+  async enterSystem(at = null) {
     if (this.mode === 'system' || !this.selectedStar) return;
     const selectedStar = this.selectedStar;
     const starPos = this.globalPositionById?.get(selectedStar.id)?.clone() || this.controls.target.clone();
     const fromTarget = this.controls.target.clone();
     const fromDist = Math.max(GALAXY_MIN_DISTANCE * 0.6, this.camera.position.distanceTo(fromTarget));
-    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = !!at || typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._clearTransition({ suspendSysview: false });
     this.mode = 'system';
     this.els.hoverMark.hidden = true;
     this._lastHoverStar = null;
     this.root.classList.remove('mode-galaxy');
     this.root.classList.add('mode-system');
-    playMapSound('ui_click');
+    if (!at) playMapSound('ui_click');
     if (!reduced) {
       this.controls.enabled = false;
       this.root.classList.add('sm-transitioning-in');
@@ -1160,8 +1167,10 @@ export class StarMap {
     sysview.prewarm();
     sysview.buildSystem(preview, this.getTime());
     this.updateSystemPanel(preview);
-    this.onBodySelect(null);
+    const world = at && preview.bodies.find((body) => body.bodyId === at.bodyId) || null;
+    this.onBodySelect(world);
     this.resize();
+    if (world) sysview.settle(at.dir);
     sysview.frame(0);
     if (!reduced) sysview.beginIntro();
     if (this._viewTransition?.kind === 'to-system') {
@@ -1172,9 +1181,9 @@ export class StarMap {
   }
 
   updateRail() {
-    say(this.els.railLabel, this.mode === 'system' ? t('map.backGalaxy') : t('map.backCockpit'));
+    say(this.els.railLabel, this.toGalaxy ? t('map.backGalaxy') : t('map.backCockpit'));
     delete this.els.back.dataset.i18nAria;
-    this.els.back.setAttribute('aria-label', this.mode === 'system' ? t('map.backGalaxy') : t('map.backFlight'));
+    this.els.back.setAttribute('aria-label', this.toGalaxy ? t('map.backGalaxy') : t('map.backFlight'));
     for (const tab of this.root.querySelectorAll('[data-sm-tab]')) {
       const active = tab.dataset.smTab === this.mode;
       tab.classList.toggle('active', active);
@@ -1195,7 +1204,7 @@ export class StarMap {
     const hints = this.mode === 'system'
       ? [[t('map.hint.rotateDrag'), 'LMB'], ...(this.sysview?.selected?.globe ? [[t('map.hint.pickPlace'), 'LMB']] : []), [t('map.hint.zoom'), '↕'], [t('map.hint.nextPlanet'), '← →'],
         [this.selectedStar?.id === this.getUniverse().system.star.id ? t('map.lock') : t('map.lockStar'), 'X'],
-        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), 'V'], [t('map.hint.overview'), 'Q'], [t('map.hint.toGalaxy'), 'Esc']]
+        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), 'V'], [t('map.hint.overview'), 'Q'], [t(this.toGalaxy ? 'map.hint.toGalaxy' : 'map.hint.back'), 'Esc']]
       : [[t('map.hint.clickStar'), 'LMB'], [t('map.hint.dragMap'), 'LMB'], [t('map.hint.wheelZoom'), '↕'], [t('map.hint.reset'), 'Q'], [t('map.hint.back'), 'Esc']];
     this.els.controls.replaceChildren();
     for (const [label, key] of hints) {
@@ -2052,7 +2061,7 @@ export class StarMap {
   // The marks of the world that is looked at: the same as on the wrist's map of it.
   marksHere() {
     const key = this.worldKey(), marks = key && this.places ? this.places.of(key).map((p) => ({ ...p, name: placeName(p.kind) })) : [], here = this.getHere?.(), goal = this.places?.goalOn(key);
-    if (here?.key === key) for (const sort of ['self', 'ship', 'rover']) if (here[sort]) marks.push({ id: sort, sort, kind: sort, name: t(sort === 'self' ? 'wrist.youAreHere' : `wrist.${sort}`), dir: here[sort] });
+    if (here?.key === key) for (const sort of ['self', 'ship', 'rover']) if (here[sort]) marks.push({ id: sort, sort, kind: sort, name: t(sort === 'self' ? 'wrist.youAreHere' : `wrist.${sort}`), dir: here[sort], way: sort === 'self' ? here.facing : null });
     const there = goal && marks.find((m) => angleBetween(m.dir, goal) < 1e-3); if (there) there.sort = 'goal';
     else if (goal) marks.push({ id: 'goal', sort: 'goal', kind: this.places.goal.kind, name: placeName(this.places.goal.kind), dir: goal });
     if (this.place?.id === 'spot') marks.push({ ...this.place, name: t('place.spot') });
@@ -2083,7 +2092,7 @@ export class StarMap {
       if (chart.found) this.places.begin(key, chart.found); else this.charts?.survey(chart, [], SIGHTS);
     }
     const marks = solid ? this.marksHere() : [], sun = record?.body === body && solid ? this.sysview.sunOver() : null, looking = solid && this.places?.needsSurvey(key);
-    const drawn = JSON.stringify([key, looking, this.place?.id, marks.map((m) => [m.id, m.sort, m.dir.x])]); if (drawn === this.sightsDrawn) return;
+    const drawn = JSON.stringify([key, looking, this.place?.id, marks.map((m) => [m.id, m.sort, m.dir.x, m.way?.x])]); if (drawn === this.sightsDrawn) return;
     if (!this.sightsDrawn) this.updateHints();
     this.sightsDrawn = drawn; this.sysview?.setMarks(marks.map((m) => ({ ...m, on: m.id === this.place?.id })));
     const rows = solid ? marks.filter((m) => !['spot', 'self', 'rover', 'ship'].includes(m.id)).map((m) => ({ id: m.id, sort: m.sort, name: m.name, on: m.id === this.place?.id,
@@ -2340,7 +2349,7 @@ export class StarMap {
     const hints = this.mode === 'system'
       ? [[t('map.hint.point'), stick('L')], [t('map.hint.select'), g('A')], [here ? t('map.lock') : t('map.lockStar'), g('Y')],
         [t('map.hint.rotate'), stick('R')], [t('map.hint.zoom'), g('LT') + g('RT')],
-        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), g('RS')], [t('map.hint.overview'), g('LB')], [t('map.hint.toGalaxy'), g('B')]]
+        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), g('RS')], [t('map.hint.overview'), g('LB')], [t(this.toGalaxy ? 'map.hint.toGalaxy' : 'map.hint.back'), g('B')]]
       : [[t('map.hint.pickAtReticle'), g('A')], [t('map.hint.moveMap'), stick('L')], [t('map.hint.zoom'), g('LT') + g('RT')],
         [t('map.hint.reset'), g('LB')], [t('map.hint.back'), g('B')]];
     this.els.controls.replaceChildren();

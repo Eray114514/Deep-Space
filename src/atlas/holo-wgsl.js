@@ -183,7 +183,8 @@ fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43
 `;
 
 // Flat things, each a rectangle in space. What `kind` is: 0 a piece of the drawn
-// sheet, 1 a ring, 2 a line, 3 a spot of light, 4 the beam, 5 a lozenge, 6 a ring of ticks
+// sheet, 1 a ring, 2 a line, 3 a spot of light, 4 the beam, 5 a lozenge, 6 a ring of ticks,
+// 7 the arrow that stands for the reader, 8 what they have before them
 export const quadWGSL = sceneWGSL + /* wgsl */`
 struct Quad { at: vec4f, u: vec4f, v: vec4f, uv: vec4f, tint: vec4f }
 @group(0) @binding(3) var<storage, read> quads: array<Quad>;
@@ -238,6 +239,14 @@ fn ink(uv: vec2f) -> vec4f {
     case 5: {
       let s = abs(in.p.x) + abs(in.p.y); let ps = max(fwidth(s), 1e-5); let body = 1.0 - smoothstep(0.62 - ps, 0.62, s); let line = smoothstep(0.78 - ps, 0.78, s) * (1.0 - smoothstep(0.98 - ps, 0.98, s));
       let a = max(body, line * q.u.w); c = vec4f(q.tint.rgb * a, a * 0.85) * q.tint.a;
+    }
+    case 7: { // a notched arrowhead, dark round its edge so that it stands off any land
+      let x = abs(in.p.x); let side = dot(vec2f(x, in.p.y - 0.92), vec2f(0.931, 0.365)); let foot = dot(vec2f(x, in.p.y + 0.42), vec2f(-0.447, -0.894));
+      let d = max(side, foot); let pd = max(fwidth(d), 1e-5); let whole = 1.0 - smoothstep(-pd, 0.0, d); let body = 1.0 - smoothstep(-0.13 - pd, -0.13, d);
+      c = vec4f(q.tint.rgb * body, whole * 0.94) * q.tint.a;
+    }
+    case 8: {
+      let off = abs(atan2(in.p.x, in.p.y)); let a = (1.0 - smoothstep(0.34, 0.62, off)) * pow(max(1.0 - r, 0.0), 1.2) * smoothstep(0.04, 0.16, r); c = vec4f(q.tint.rgb * a, a * 0.25) * q.tint.a;
     }
     default: {
       let turn = atan2(in.p.y, in.p.x) / 6.2831853 + 0.5; let n = q.u.w; let k = turn * n; let long = select(0.965, 0.93, fract(round(k) / 6.0) < 0.01);

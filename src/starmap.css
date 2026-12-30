@@ -407,7 +407,13 @@ button.sight:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .11); 
 .sight.is-met i { margin-left: 1.5px; }
 .is-kept i { border-radius: 0; transform: rotate(45deg); }
 .is-goal i, .is-spot i { border-radius: 0; transform: rotate(45deg); background: currentColor; }
-.is-self i { width: 11px; height: 11px; background: currentColor; box-shadow: 0 0 0 3px rgba(236, 232, 212, .28); }
+/* Oneself is no place: an arrow the way one faces, and rings going out from it. */
+.placeMark.is-self i { position: relative; width: 20px; height: 20px; margin-left: -8px; border: 0; border-radius: 0; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px rgba(0, 0, 0, .85)); }
+.is-self i::before { content: ''; position: absolute; inset: 0; background: #fff; clip-path: polygon(50% 0, 92% 100%, 50% 76%, 8% 100%); transform: rotate(var(--turn, 0rad)); }
+.is-self i::after { content: ''; position: absolute; inset: -4px; border: 1.5px solid #fff; border-radius: 50%; opacity: 0; animation: self-here 2.4s linear infinite; }
+.placeMark.is-self span { padding: 3px 7px; background: rgba(11, 13, 15, .78); color: #fff; font-weight: 700; }
+@keyframes self-here { from { transform: scale(.5); opacity: .95; } to { transform: scale(2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .is-self i::after { animation: none; opacity: .55; } }
 .is-ship i, .is-rover i { width: 0; height: 0; border: 5px solid transparent; border-bottom: 9px solid currentColor; border-top: 0; border-radius: 0; }
 .placeMark {
   position: absolute; left: -7px; top: -11px; height: 22px; display: flex; align-items: center; gap: 7px; padding: 0 4px; margin: 0;
@@ -415,8 +421,9 @@ button.sight:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .11); 
   text-shadow: 0 0 3px rgba(0, 0, 0, .95), 0 1px 7px rgba(0, 0, 0, .8); will-change: transform, opacity;
 }
 .placeMark i { flex: none; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)); }
-.placeMark:is(.is-self, .is-ship, .is-rover, .is-goal, .is-on) { color: var(--ship-cream, #ece8d4); }
+.placeMark:is(.is-ship, .is-rover, .is-goal, .is-on) { color: var(--ship-cream, #ece8d4); }
 .placeMark.is-bare span { display: none; }
+.placeMark.is-left span { position: absolute; right: calc(100% + 4px); }
 .placeMark:hover { color: #fff; }
 .placeMark.is-bare:hover { z-index: 2; }
 .placeMark.is-bare:hover span { display: inline; }

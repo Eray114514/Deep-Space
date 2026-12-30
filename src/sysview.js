@@ -649,6 +649,13 @@ export class SystemView {
       toElevation: this._elevation(Math.asin(THREE.MathUtils.clamp(w.y, -1, 1))), toDistance: Math.min(this._cameraTween?.toDistance ?? this.cameraDistance, s.radius * radii), duration: 0.7 });
   }
 
+  /** Before the selected world from the first, with only the last of the way to it still to come. */
+  settle(dir = null) {
+    if (dir) this.lookTo(dir, Infinity);
+    const { toTarget, toAzimuth, toElevation, toDistance } = this._cameraTween ?? {}; if (!toTarget) return;
+    this.tweenCamera({ fromTarget: toTarget, toTarget, fromAzimuth: toAzimuth - 0.16, toAzimuth, fromElevation: toElevation, toElevation, fromDistance: toDistance * 1.3, toDistance, duration: 0.8 });
+  }
+
   /** The marks on the selected globe: { id, dir, name, sort, on }. */
   setMarks(marks) {
     for (const m of this.marks) m.el.remove();
@@ -1227,7 +1234,7 @@ export class SystemView {
         this.charts.look(chart, way(8), THREE.MathUtils.clamp(wide, 0.03, 1.1), [128, 288, 576, 896], { tall: THREE.MathUtils.clamp(1.3 / aspect, 0.5, 1), frame: { east: way(0), north: way(4) },
           wide: THREE.MathUtils.clamp(1.15 * this.viewport.x * this.renderer.getPixelRatio(), 1024, 3072) });
       }
-      record.globe.frame(chart, record.mesh, { near, clouds: (record.mesh.material.userData.clouds ?? 0) * (1 - THREE.MathUtils.smoothstep(share, 0.34, 0.75)) * (chosen ? 0.8 : 1),
+      record.globe.frame(chart, record.mesh, { near, read: chosen ? 0.62 : 0, clouds: (record.mesh.material.userData.clouds ?? 0) * (1 - THREE.MathUtils.smoothstep(share, 0.34, 0.75)) * (chosen ? 0.8 : 1),
         camera: this.camera, pixel: 2 * Math.tan(CHART_FOV * Math.PI / 360) / (this.viewport.y * this.renderer.getPixelRatio()) }, dt);
     }
   }
@@ -1455,11 +1462,19 @@ export class SystemView {
       const facing = _spot.dot(eye.clone().sub(s.group.position).normalize()) * near - 1;     // above the horizon where it is more than none
       _spot.multiplyScalar(s.radius * (1 + (s.globe?.material.uniforms.uTop.value ?? 0) * 0.5)).add(s.group.position).applyMatrix4(this.camera.matrixWorldInverse);
       const x = w / 2 - _spot.x * px / _spot.z, y = h / 2 + _spot.y * px / _spot.z, seen = THREE.MathUtils.clamp(facing / 0.12, 0, 1) * (x > 8 && x < w - 8 && y > 8 && y < h - 8 ? 1 : 0);
-      const wide = 26 + m.name.length * (isChinese() ? 14 : 7.5), box = { left: x - 10, right: x + wide, top: y - 11, bottom: y + 11 };
-      const free = !taken.some((b) => Math.min(b.right, box.right) > Math.max(b.left, box.left) && Math.min(b.bottom, box.bottom) > Math.max(b.top, box.top));
+      const wide = 26 + m.name.length * (isChinese() ? 14 : 7.5), right = { left: x - 10, right: x + wide, top: y - 11, bottom: y + 11 };
+      const open = (box) => !taken.some((b) => Math.min(b.right, box.right) > Math.max(b.left, box.left) && Math.min(b.bottom, box.bottom) > Math.max(b.top, box.top));
+      // one's own name is always there, and before the mark where there is no room behind it
+      const left = { ...right, left: x - wide, right: x + 10 }, turned = m.sort === 'self' && !open(right), box = turned ? left : right, free = turned || open(right);
+      m.el.classList.toggle('is-left', turned);
       if (seen && (free || m.on)) taken.push(box);
       m.el.classList.toggle('is-bare', !free && !m.on);
       m.el.style.opacity = seen.toFixed(2); m.el.style.pointerEvents = seen > 0.4 ? 'auto' : 'none'; m.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+      if (m.way) { // the way one faces, as it lies on the globe from here
+        _spot.set(m.dir.x + m.way.x * 0.02, m.dir.y + m.way.y * 0.02, m.dir.z + m.way.z * 0.02).normalize().applyQuaternion(turn)
+          .multiplyScalar(s.radius * (1 + (s.globe?.material.uniforms.uTop.value ?? 0) * 0.5)).add(s.group.position).applyMatrix4(this.camera.matrixWorldInverse);
+        m.el.style.setProperty('--turn', `${Math.atan2(w / 2 - _spot.x * px / _spot.z - x, y - h / 2 - _spot.y * px / _spot.z).toFixed(3)}rad`);
+      }
     }
   }
 

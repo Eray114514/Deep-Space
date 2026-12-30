@@ -214,7 +214,7 @@ export class WristMap {
     if (this.chosen === 'spot' && this.spot) marks.push({ id: 'spot', kind: 'pick', dir: this.spot, height: max(0, height(this.spot)), chosen: true });
     if (bound) marks.push({ id: 'goal', kind: 'goal', dir: bound, height: max(0, height(bound)), warm: true, always: true, label: places.goal.kind ? placeName(places.goal.kind) : t('wrist.goal'), chosen: this.chosen === 'goal' });
     for (const [id, at] of [['ship', ship], ['rover', rover]]) if (at?.dir) marks.push({ id, kind: 'craft', dir: at.dir, height: max(0, height(at.dir)), label: t('wrist.' + id), chosen: this.chosen === id });
-    marks.push({ id: 'self', kind: 'self', dir: here, height: max(0, height(here)), warm: true, way: null });
+    marks.push({ id: 'self', kind: 'self', dir: here, height: max(0, height(here)), label: t('wrist.youAreHere'), always: true, way: null });
     return {
       name: game.name(planet), kind: game.kind(planet), clock: clock(hour), clockName: t('wrist.localTime'), where: whereabouts(here), marks, card: this.#card(here), list: this.#list(here, marks),
       day: this.mode === 'wait' ? { hour, rise, set, to: this.hot === 'row:sunrise' ? rise : this.hot === 'row:sunset' ? set : null } : null,
