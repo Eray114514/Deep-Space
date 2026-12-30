@@ -51,17 +51,19 @@ export function check(name, make, { step = 0.05, budget = 130, coarse = 0.3 } = 
     assert.ok(rms <= before * 1.02 + 0.01, `${name}: detail does not converge`); before = rms;
   }
 
-  // cost, measured against one noise sample so that a busy machine does not matter
+  // cost, measured against one noise sample. A busy machine may slow one of the two and not the other,
+  // so both are taken in turn again before the ground is called too dear.
   const noise = new TerrainSimplex(makeRng('cost')),
     best = (run, n) => { let b = Infinity; for (let i = 0; i < 9; i++) { const a = performance.now(); run(); b = Math.min(b, (performance.now() - a) * 1000 / n); } return b; };
-  let sink = 0; const one = best(() => { for (let i = 0; i < 1e5; i++) sink += noise.noise(i * 0.013, i * 0.007, i * 0.003); }, 1e5), see = 0.4 * land.R / 1.5;
-  let cost = 0; const spots = points.slice(0, 12);
-  const v = 1.5 / land.R;
-  for (const c of spots) cost += best(() => {
-    for (let j = 0; j < 33; j++) for (let i = 0; i < 33; i++) {
-      const x = c[0] + i * v, y = c[1] + j * v, q = 1 / Math.sqrt(x * x + y * y + c[2] * c[2]); sink += land.sample(x * q, y * q, c[2] * q, see);
-    }
-  }, 1089) / spots.length;
+  let sink = 0, one = 0, cost = 0; const see = 0.4 * land.R / 1.5, spots = points.slice(0, 12), v = 1.5 / land.R;
+  for (let round = 0; round < 6 && (!round || cost >= budget * one); round++) {
+    cost = 0; one = best(() => { for (let i = 0; i < 1e5; i++) sink += noise.noise(i * 0.013, i * 0.007, i * 0.003); }, 1e5);
+    for (const c of spots) cost += best(() => {
+      for (let j = 0; j < 33; j++) for (let i = 0; i < 33; i++) {
+        const x = c[0] + i * v, y = c[1] + j * v, q = 1 / Math.sqrt(x * x + y * y + c[2] * c[2]); sink += land.sample(x * q, y * q, c[2] * q, see);
+      }
+    }, 1089) / spots.length;
+  }
   assert.ok(sink === sink && cost < budget * one, `${name}: ${cost.toFixed(1)} us is ${(cost / one).toFixed(0)} noise samples`);
   console.log(`${name}: ok, built in ${build.toFixed(0)} ms, ${cost.toFixed(2)} us a sample (${(cost / one).toFixed(0)} noise samples of ${(one * 1000).toFixed(0)} ns)`);
   return land;
