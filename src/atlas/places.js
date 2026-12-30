@@ -10,6 +10,7 @@ export const FIRST = 5;       // how many a world begins with
 const PICKED = { [`${HOME_SYSTEM_ID}/planet-0`]: [
   ['falls', null, 0.15436, -0.62703, 0.76355], ['flowers', null, 0.25672, 0.35341, -0.89954], ['marsh', null, 0.56967, 0.28110, -0.77231],
   ['peak', null, 0.0117, -0.75426, 0.65647], ['cliff', null, -0.01817, -0.76954, 0.63834], ['meadow', null, 0.33174, -0.34536, -0.87788],
+  ['slope', 2800, 0.157467, -0.896439, -0.414248], ['slope', 1248, 0.226756, 0.939109, 0.258179],
 ] };
 
 const unit = ([x, y, z]) => { const k = 1 / Math.hypot(x, y, z); return { x: x * k, y: y * k, z: z * k }; };
@@ -27,14 +28,15 @@ export class Places {
   #save() { try { this.store?.setItem(KEY, JSON.stringify({ worlds: this.worlds, goal: this.goal })); } catch { /* private mode */ } }
 
   // { first: [...], met: [...], kept: [...], been: true }, each [kind, figure, x, y, z]
-  #world(key) { return this.worlds[key] ??= { ...(PICKED[key] && { first: PICKED[key] }) }; }
+  #world(key) { const w = this.worlds[key] ??= {}; if (PICKED[key]) w.first = PICKED[key]; return w; }
 
-  /** Still without its first few places. */
-  needsSurvey(key) { return !this.#world(key).first; }
+  /** Still without its first few places, or looked over before runs were looked for. */
+  needsSurvey(key) { const w = this.#world(key); return !PICKED[key] && !(w.first && w.runs); }
 
   begin(key, found) {
-    const w = this.#world(key); if (w.first) return;
-    w.first = found.map(({ kind, figure, dir }) => [kind, figure ? Math.round(figure) : null, ...dir.map(short)]); this.#save();
+    const w = this.#world(key); if (!this.needsSurvey(key)) return;
+    const marks = found.map(({ kind, figure, dir }) => [kind, figure ? Math.round(figure) : null, ...dir.map(short)]);
+    w.first = w.first ? [...w.first, ...marks.filter(([kind]) => kind === 'slope')] : marks; w.runs = 1; this.#save();
   }
 
   /** Every mark on a world: { id, kind, figure, dir, sort: 'first' | 'met' | 'kept' }. */
@@ -57,6 +59,9 @@ export class Places {
     if (i >= 0) kept.splice(i, 1); else kept.push([kind, figure == null ? null : Math.round(figure), short(dir.x), short(dir.y), short(dir.z)]);
     this.#save(); return i < 0;
   }
+
+  /** Directions of the runs that are known there. */
+  runs(key) { const w = this.#world(key); return ['first', 'met', 'kept'].flatMap((sort) => (w[sort] ?? []).filter(([kind]) => kind === 'slope').map(([, , ...d]) => unit(d))); }
 
   isKept(key, dir) { return (this.#world(key).kept ?? []).some(([, , ...d]) => angleTo(unit(d), dir) < 2e-4); }
 

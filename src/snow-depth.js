@@ -15,5 +15,16 @@ export function snowSink(planet, dir, h) {
   const k = planet.R / 5.5, packed = planet.nD ? 0.5 + 0.5 * planet.nD.noise(dir.x * k, dir.y * k, dir.z * k) : 0.5;
   return THIN * smoothstep(0.35, 0.5, lies) + (WHOLE - THIN) * smoothstep(0.50, 0.92, lies) * (0.74 + 0.40 * packed);
 }
+/**
+ * How much of its snow a slope of a living world keeps, 0..1; tilt: what it rises by a metre.
+ * As drawn (landCover in land-cover-wgsl.js): the steep faces have shed theirs and are bare rock.
+ */
+export function snowHeld(planet, dir, tilt) {
+  if (!planet.landform || planet.bare || tilt < 0.2) return 1;
+  const N = (x, y, z) => planet.fieldAt(x, y, z), { R } = planet, x = dir.x * R, y = dir.y * R, z = dir.z * R, at = (k, o) => N(x * k + o, y * k + o, z * k + o);
+  const a = at(0.00041, 5.3), b = N(y * 0.0027 + a * 1.6, z * 0.0027 + a * 1.6, x * 0.0027 + a * 1.6), c = N(z * 0.017 + b * 1.3, x * 0.017 + b * 1.3, y * 0.017 + b * 1.3), d = at(0.094, c * 1.1);
+  const steep = tilt + 0.5 * (d - 0.5) + 0.4 * (c - 0.5) + 0.3 * (b - 0.5); if (steep < 0.44) return 1;
+  return 1 - 0.96 * smoothstep(0.80, 1.34, steep + 0.30 * Math.min(Math.max(planet.groundAt(dir).crease, -0.8), 1.2));
+}
 /** The part of that a wheel sinks, whose weight is on a wider and longer patch. */
 export const WHEEL_SINKS = 0.62;

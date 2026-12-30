@@ -4,8 +4,10 @@
 import { smoothstep } from '../noise.js';
 import { fallsOfNode, nodesAbout } from '../landform/fall-places.js';
 import { faceDirection } from './chart-tiles.js';
+import { runFrom, snowy, worth } from './slopes.js';
 
 export const KINDS = ['falls', 'peak', 'rainforest', 'marsh', 'flowers', 'dunes', 'icecap', 'basin', 'canyon', 'cliff', 'river'];
+const RUNS = 2, RUN_LOOKS = 420;       // how many runs down the snow a world begins with, beside the rest, and how often one is tried for
 
 const about = (d, metres, turn, R, out) => {
   // a step of so many metres over the ground, that way
@@ -70,11 +72,11 @@ export function fallsNear(field, dir, cells = 1) {
 const apart = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.x * b.x + a.y * b.y + a.z * b.z)));
 
 /**
- * A few places to begin with. `keep` are directions already marked, `most` how many are wanted.
+ * A few places to begin with, and a run or two down the snow where there are any. `keep` are directions already marked, `most` how many are wanted.
  * Returns [{ kind, figure, dir: [x, y, z] }]. `rest()` is called now and then, and may say stop.
  */
 export function* survey(field, { keep = [], most = 5 } = {}) {
-  const best = new Map(), n = 96, d = { x: 0, y: 0, z: 0 }, live = field.landform && field.type !== 'toxic', see = 0.4 * field.R / 9000;
+  const best = new Map(), n = 96, d = { x: 0, y: 0, z: 0 }, live = field.landform && field.type !== 'toxic', see = 0.4 * field.R / 9000, close = field.R / 60; let looks = 0;
   const offer = (kind, score, figure, dir) => {
     if (Math.abs(dir.y) > 0.86 && kind !== 'icecap') score *= 0.4;
     const list = best.get(kind) ?? best.set(kind, []).get(kind);
@@ -88,6 +90,11 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
       const found = placeAt(field, d, see); if (found) offer(found.kind, found.score, found.figure, d);
       if (live && (i + 2 * j) % 5 === 0 && Math.abs(d.y) < 0.86 && field.height(d, 60) > 60 && field.landMoisture(d, 60) > 0) {
         const [fall] = fallsNear(field, d, 1); if (fall) offer('falls', fall.high, fall.high, { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] });
+      }
+      if (looks < RUN_LOOKS && (i + 3 * j + 2 * face) % 7 === 0 && Math.abs(d.y) < 0.988) {
+        const h = field.height(d, close); if (!snowy(field, d, h)) continue;
+        const tilt = Math.hypot(h - field.height(about(d, 60, 0, field.R, _q), close), h - field.height(about(d, 60, Math.PI / 2, field.R, _q), close)) / 60;
+        if (tilt > 0.15 && tilt < 0.6) { looks++; const run = runFrom(field, d), score = worth(run); if (score > 0) offer('slope', score, run.long, d); }
       }
     }
     yield;
@@ -109,6 +116,9 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
     if (chosen.length >= most) break;
     const pick = (best.get(kind) ?? []).find((p) => !p.used && taken.every((t) => apart(t, p.dir) > 0.16));
     if (pick) { pick.used = true; taken.push(pick.dir); chosen.push({ kind, figure: pick.figure, dir: [pick.dir.x, pick.dir.y, pick.dir.z] }); }
+  }
+  for (const pick of best.get('slope') ?? []) if (chosen.filter(({ kind }) => kind === 'slope').length < RUNS && taken.every((t) => apart(t, pick.dir) > 0.02)) {
+    taken.push(pick.dir); chosen.push({ kind: 'slope', figure: pick.figure, dir: [pick.dir.x, pick.dir.y, pick.dir.z] });
   }
   return chosen;
 }

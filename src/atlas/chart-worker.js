@@ -2,6 +2,7 @@
 import { TerrainHeightField } from '../terrain-height-field.js';
 import { fillFace, fillSheet } from './chart-tiles.js';
 import { fallsNear, notable, survey } from './notable.js';
+import { runNear } from './slopes.js';
 
 const pump = new MessageChannel(), waiting = [], worlds = new Map();
 let resume = null, busy = false, sheet = 0;
@@ -40,7 +41,7 @@ async function fulfil(job) {
       if (made) self.postMessage({ kind: 'sheet', key, serial: job.serial, ...made }, [made.height.buffer, made.colour.buffer]);
     }
   } else if (job.kind === 'here') {
-    self.postMessage({ kind: 'here', key, falls: fallsNear(field, job.dir)[0] ?? null, place: notable(field, job.dir) });
+    self.postMessage({ kind: 'here', key, falls: fallsNear(field, job.dir)[0] ?? null, place: notable(field, job.dir), run: job.run ? runNear(field, job.dir) : null });
   } else if (job.kind === 'survey') {
     const walk = survey(field, job); let step;
     while (!(step = walk.next()).done) await pause(3);

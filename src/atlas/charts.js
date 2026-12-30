@@ -69,12 +69,12 @@ export class Charts {
     if (any) { this.serial++; for (const { worker } of this.hands) worker.postMessage({ kind: 'sheet', key: but.key, serial: this.serial, sizes: [] }); }
   }
 
-  /** What there is where one stands, told later: then({ falls, place }). One question at a time. */
-  ask(key, planet, { x, y, z }, then) {
-    if (this.asking?.key && performance.now() - this.asking.at < 8000) return;
+  /** What there is where one stands, told later: then({ falls, place, run }); run only when it is asked for. One question at a time. */
+  ask(key, planet, { x, y, z }, then, run = false) {
+    if (this.asking?.key && performance.now() - this.asking.at < 8000) return false;
     const chart = this.worlds.get(key) ?? this.of(key, planet, false); chart.source = planet; const { used } = this, hand = this.#hand(0); this.used = used ?? 0;
-    if (!this.#hold(chart, hand)) return;
-    this.asking = { key, then, at: performance.now() }; hand.worker.postMessage({ kind: 'here', key, dir: { x, y, z } });
+    if (!this.#hold(chart, hand)) return false;
+    this.asking = { key, then, at: performance.now() }; hand.worker.postMessage({ kind: 'here', key, dir: { x, y, z }, run }); return true;
   }
 
   /** The places worth a mark on a world, once: chart.found. keep: those already marked. */

@@ -74,7 +74,7 @@ for (const centre of [unit(0.3, 0.2, 0.9), unit(0, 1, 0.001), unit(-1, 0, 0)]) {
 // ---- every kind has a name in both languages
 for (const table of [zh, en]) {
   const words = table.messages ?? table;
-  for (const kind of [...KINDS, 'meadow', 'spot']) assert.ok(words['place.' + kind], 'place.' + kind);
+  for (const kind of [...KINDS, 'meadow', 'slope', 'spot']) assert.ok(words['place.' + kind], 'place.' + kind);
 }
 for (let face = 0; face < 6; face++) {
   const d = {}, back = {}; faceDirection(face, 0.4, -0.7, d); faceOf(d, back);
