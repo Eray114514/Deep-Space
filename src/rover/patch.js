@@ -42,6 +42,7 @@ export class GroundPatch {
     this.bed = new Uint8Array(SIDE * SIDE);          // under a river: what is drawn there is not looked at
     this.turnOf = 0;
     this.lift = 0; this.lifting = 0;                 // how far the whole of it is raised to land that is still drawn roughly, and how fast
+    this.heaved = 0;                                 // how far that has just moved all of it: it is the picture that moves, and whoever stands there goes with it
     this.soft = 0; this.softTo = NaN;                // how far wheels go into snow here
     this.trunks = [];
     this.shipContact = new ShipContact();
@@ -134,12 +135,15 @@ export class GroundPatch {
    */
   #raise(to, dt) {
     if (dt > 0 && this.softTo >= 0) this.soft += (this.softTo - this.soft) * (1 - Math.exp(-3 * dt));
+    this.heaved = 0;
+    const was = this.lift;
     if (!(dt > 0) || !to && Math.abs(this.lift) < 1e-3) { if (dt > 0) this.lift = this.lifting = 0; return; }
     for (let left = Math.min(dt, .2); left > 1e-6; left -= 1 / 60) {
       const t = Math.min(left, 1 / 60);
       this.lifting += (90 * (to - this.lift) - 19 * this.lifting) * t;
       this.lift += this.lifting * t;
     }
+    this.heaved = this.lift - was;
   }
 
   land(x, z) {

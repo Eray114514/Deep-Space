@@ -112,6 +112,32 @@ for (const [deg, grip] of [[20, .62], [28, .62], [31, .72], [33, .86], [33, 1]])
   assert.ok(c.lean < .2 && Math.abs(c.position.y) < .15, `lands: ${c.lean} ${c.position.y}`);
   log('ledge of 3 m', 'in the air', air.toFixed(1), 's, hit', c.takeHit().toFixed(1));
 }
+// Over a rise on worlds that pull less: she may fly, but not for ever, comes down on her wheels and stays there.
+// [gravity, height and length of the rise, speed, longest hop in seconds, highest in metres]
+for (const [gravity, tall, long, fast, hop, up] of [
+  [1.6, .3, 3, 20, .05, .5], [1.6, .6, 6, 12, .6, 1], [1.6, 1, 10, 20, 2.2, 3.4], [1.6, 2, 24, 20, 2.3, 4.5],
+  [3.7, .3, 3, 20, .05, .5], [3.7, 1, 10, 12, .8, 1.4], [3.7, 1, 10, 20, 1.6, 2.7], [3.7, 2, 24, 20, 1.8, 3.8],
+  [9.81, 1, 10, 20, .8, 2.1], [14, 1, 10, 20, .6, 1.6],
+]) {
+  const rise = (z) => { const u = (-z - 60) / long; return u > 0 && u < 1 ? tall * .5 * (1 - Math.cos(2 * Math.PI * u)) : 0; };
+  const c = g(make((x, z) => rise(z)), gravity);
+  c.settle(0, 0, 0); c.velocity.set(0, 0, -fast);
+  let now = 0, longest = 0, high = 0, lands = 0, lean = 0;
+  run(c, 12, { boost: true }, (k) => {
+    k.input.throttle = k.speed < fast ? .8 : 0;
+    if (k.grounded) { if (now > .1) lands++; now = 0; } else longest = Math.max(longest, now += 1 / 60);
+    high = Math.max(high, k.position.y - Math.max(rise(k.position.z), rise(k.position.z - 2.2), rise(k.position.z + 2.2)));
+    lean = Math.max(lean, k.lean);
+  });
+  log(`rise of ${tall} m, g ${gravity}`, `at ${fast} m/s: ${longest.toFixed(2)} s in the air, ${high.toFixed(1)} m up, came down ${lands} times, leaned ${(lean * 57.3).toFixed(0)} deg`);
+  assert.ok(longest < hop && high < up, `flies ${longest} s, ${high} m`);
+  assert.ok(lands < 2 && lean < .75 && c.grounded === 6, `lands once and level: ${lands}, ${lean}`);
+}
+{ // in the air the pedals tip her nose and the wheel turns her
+  const fly = (input) => { const c = g(make((x, z) => (z < 0 ? -40 : 0)), 1.6); c.place(new Vector3(0, 0, -20), new Quaternion()); run(c, 1.6, input); const nose = new Vector3(0, 0, -1).applyQuaternion(c.quaternion); assert.ok(!c.grounded); return nose; };
+  const none = fly({}), back = fly({ throttle: -1 }), right = fly({ steer: 1 });
+  assert.ok(back.y > none.y + .12 && right.x > .4, `answers in the air: ${back.y - none.y} ${right.x}`);
+}
 { // deep water: it floats level and paddles
   const c = g(make((x, z) => (z < -8 ? Math.max(-4, (z + 8) * .3) : 0), { water: () => -.4 }), 3.14);
   c.settle(0, 0, 0);
@@ -138,7 +164,7 @@ for (const [deg, grip] of [[20, .62], [28, .62], [31, .72], [33, .86], [33, 1]])
   const t = performance.now(); run(c, 10, { throttle: 1, steer: .2 });
   log('cost', ((performance.now() - t) / 600 * 1000).toFixed(0), 'us a frame');
 }
-for (const fps of [60, 12]) { // on to land that is still drawn roughly, over a metre too high, and split under the car
+for (const [fps, gravity] of [[60, 9.81], [12, 9.81], [60, 1.6]]) { // on to land that is still drawn roughly, over a metre too high, and split under the car
   const R = 6000, seen = { rough: true, at: -14 };
   const planet = { R, fullMaxFreq: 1, height: () => 0, surfaceRadius: () => R };
   const patch = new GroundPatch();
@@ -149,15 +175,17 @@ for (const fps of [60, 12]) { // on to land that is still drawn roughly, over a 
     return R + (rough ? 1.4 : 0);
   } };
   patch.lay(planet, new Vector3(0, R, 0), new Vector3(0, 0, -1));
-  const c = g(new Chassis(patch), 9.81);
+  const c = g(new Chassis(patch), gravity);
   c.settle(0, 0, 0);
-  let under = 0, jolt = 0;
+  let under = 0, jolt = 0, flew = 0;
   const bend = () => Math.sqrt(R * R - c.position.z ** 2) - R;
   const drive = (seconds) => { for (let t = 0; t < seconds; t += 1 / fps) {
     patch.follow(c.position.x, c.position.z, false, 1 / fps);
+    c.position.y += patch.heaved;
     c.input.throttle = 1; c.input.steer = 0; c.input.brake = 0; c.input.hand = false; const v = c.speed; c.update(1 / fps);
     const drawn = bend() + (seen.rough && c.position.z < seen.at ? 1.4 : 0);
     if (drawn - c.position.y > .5) under += 1 / fps;
+    if (!c.grounded) flew += 1 / fps;
     jolt = Math.max(jolt, v - c.speed);
   } };
   drive(5);
@@ -167,7 +195,8 @@ for (const fps of [60, 12]) { // on to land that is still drawn roughly, over a 
   seen.rough = false;
   drive(3);
   assert.ok(Math.abs(c.position.y - bend()) < .3 && c.lean < .3, `and comes down again: ${c.position.y}`);
-  log(`rough land at ${fps} fps`, 'in it for', under.toFixed(2), 's, lost', jolt.toFixed(1), 'm/s');
+  assert.ok(flew < .1, `the picture does not throw her: ${flew} s`);
+  log(`rough land at ${fps} fps`, `g ${gravity}`, 'in it for', under.toFixed(2), 's, lost', jolt.toFixed(1), 'm/s');
 }
 // into the trees: [height, radius of the stem, speed, what becomes of it]
 for (const [height, trunkRadius, fast, kinds, keeps] of [

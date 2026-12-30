@@ -17,11 +17,17 @@ export const STEER = .56;                   // most a front wheel turns
 export const MASS = 4200;
 const COM = new Vector3(0, .92, AXLES.reduce((a, b) => a + b) / 3);
 const HALF = new Vector3(1.62, .95, 3.2);   // plan of the hull, for trunks and walls
+const CALM = 1.1;
 const LEANS = .75;                          // metres she pushes a stem before it goes over by itself
 const INERTIA = new Vector3(MASS * .92, MASS * 1.35, MASS * .50); // pitch, yaw, roll
 const STEP = 1 / 240;
 const PIVOT = AXLES[1];                     // turns about a point level with the fixed axle, so nothing scrubs
 const ANGLES = [-1.22, -.92, -.62, -.31, 0, .31, .62, .92, 1.22].map((a) => [Math.sin(a), Math.cos(a), a]);
+const EARTH = 9.81;
+const TURNS = [2, 6], DAMPS = [1.1, 3.4];    // how hard she rights herself in the air, 1/s2 and 1/s: where she weighs all of it, and where little
+// Where little pulls her down every rise would throw her for seconds: the gas of the two bottles in her bed is
+// let off upwards while she rolls and flies, and makes up this share of the weight she has not got
+const HOLDS = .55, ALOFT = .75;             // on the ground; and of that, off it
 const WALL = .34;                           // a rise this far past the bump stop cannot be rolled over
 // where the hull itself can touch: belly, nose, tail, sills and roof
 const HULL = [
@@ -47,6 +53,9 @@ export class Chassis {
     this.velocity = new Vector3();           // of the centre of mass
     this.spin = new Vector3();               // world
     this.gravity = 9.81;
+    this.press = 0;                          // what holds her down besides, m/s2
+    this.aloft = 0;                          // seconds since a wheel last touched
+    this.facing = new Vector3(0, 1, 0);      // of the ground she is about to come down on
     this.up = new Vector3(0, 1, 0);          // in the patch: leans a little away from where it was laid
     this.input = { throttle: 0, steer: 0, brake: 0, hand: true, boost: false };
     this.steer = 0;                          // where the wheels have got to, -1..1
@@ -72,6 +81,7 @@ export class Chassis {
     this.velocity.set(0, 0, 0);
     this.spin.set(0, 0, 0);
     this.spare = 0;
+    this.press = 0; this.aloft = 0; this.facing.set(0, 1, 0);
     this.asleep = false;
     for (const w of this.wheels) { w.q = 0; w.rate = 0; w.omega = 0; }
   }
@@ -114,16 +124,24 @@ export class Chassis {
     const ahead = -vel.dot(Z);
     this.speed = ahead;
     const v = Math.abs(ahead);
+    // how much of the earth's pull is missing: with all of it there she rides on springs alone
+    const light = clamp(1 - g / EARTH, 0, 1), flies = !this.grounded;
+    this.aloft = flies ? this.aloft + dt : 0;
+    const rolls = input.hand && v < 1 ? 0 : Math.max(smooth(.3, 3, v), Math.abs(input.throttle));
+    const want = Y.dot(up) > .5 && !this.afloat && this.wading < .4 ? HOLDS * EARTH * light * (flies ? ALOFT : rolls) : 0;
+    this.press += (want - this.press) * Math.min(1, dt * 9);
+    _force.addScaledVector(Y, -MASS * this.press);
+    const heavy = g + this.press;            // what the springs and the lugs feel
 
     // steering: the tighter the turn, the slower it has to be taken
     // the ground gives less hold the lighter the machine is on it: the claws and the drive's own control make some of that up
-    const hold = Math.min(2.4, (9.81 / Math.max(g, .6)) ** .62);
-    const sideways = .98 * hold * this.bite * g;       // what the ground can give in a turn
+    const hold = Math.min(2.4, (EARTH / Math.max(heavy, .6)) ** .62);
+    const sideways = .98 * hold * this.bite * heavy;       // what the ground can give in a turn
     const wish = clamp(input.steer, -1, 1) * Math.min(1, sideways * 6.4 / Math.max(vel.lengthSq(), .01));
     this.steer += clamp(wish - this.steer, -dt * (3.4 - 1.9 * smooth(4, 22, v)), dt * (3.4 - 1.9 * smooth(4, 22, v)));
     const bend = this.steer / 6.4;           // one over the radius; right is positive
 
-    const share = MASS / 6, rest = share * g;
+    const share = MASS / 6, rest = share * heavy;
     const top = input.boost ? 36 : 25;
     let throttle = clamp(input.throttle, -1, 1);
     let brake = clamp(input.brake, 0, 1);
@@ -186,10 +204,15 @@ export class Chassis {
       }
       load++;
       const sag = w.q / .19, squeeze = Math.max(0, w.q) / .075;
-      const damp = 2 * share * Math.sqrt(g / .19) * (w.rate > 0 ? .46 : .62);
+      const firm = 2 * share * Math.sqrt(heavy / .19), damp = firm * (w.rate > 0 ? .46 : .62);
+      // The lighter she is, the more the struts look to the hull and not to the wheel: they stiffen
+      // under it as it comes down and let go of it as it rises, or a stone would send her up
+      _r.copy(_c).sub(com);
+      const sinks = -_v.copy(vel).add(_a.crossVectors(spin, _r)).dot(Y);
+      const calm = light * firm * CALM * clamp(sinks, -3, 6);
       // past the stop the hull is lifted as fast as the ground comes at it
-      const stop = Math.max(0, need - BUMP);
-      const strut = Math.max(0, rest * (1 + sag + .55 * squeeze * squeeze) + damp * clamp(w.rate, -3, 4.5) + Math.min(stop, .25) * 420000 * (share / 700));
+      const stop = Math.max(0, need - BUMP), back = sinks < 0 ? 1 - .75 * light : 1;
+      const strut = Math.max(0, rest * (1 + sag + .55 * squeeze * squeeze) + damp * clamp(w.rate, -3, 4.5) + calm + Math.min(stop, .25) * 420000 * (share / 700) * back);
       if (stop > .02) this.hit = Math.max(this.hit, Math.max(0, w.rate) * .5);
       // which way the ground faces there
       const at = Math.sin(tilt), base = Math.cos(tilt);
@@ -228,15 +251,19 @@ export class Chassis {
       w.omega += (roll * (input.hand && v > 1 ? .1 : 1) - w.omega) * Math.min(1, dt * 26);
       w.turn += w.omega * dt;
     }
+    // (the struts take the blow of coming down, but it is to be heard)
+    if (load && this.aloft > .25) this.hit = Math.max(this.hit, -.55 * vel.dot(Y));
     this.grounded = load;
     if (load) this.bite = bite / load;
     this.lost = load ? short / load : 1;
 
     // the hull on the ground
+    let lies = 0;
     for (const [x, y, z, rub] of HULL) {
       _p.set(x, y, z).applyQuaternion(q).add(pos);
       const deep = ground.height(_p.x, _p.z) - _p.y;
       if (!(deep > 0)) continue;
+      lies++;
       _r.copy(_p).sub(com);
       _v.copy(vel).add(_a.crossVectors(spin, _r));
       const e = .22, sx = (ground.height(_p.x + e, _p.z) - ground.height(_p.x - e, _p.z)) / (2 * e), sz = (ground.height(_p.x, _p.z + e) - ground.height(_p.x, _p.z - e)) / (2 * e);
@@ -244,7 +271,7 @@ export class Chassis {
       const wall = deep > .5 && deep > -_v.y * .1 + .4;
       if (wall) _n.copy(com).sub(_p).setY(0).normalize();
       else _n.set(-clamp(sx, -3, 3), 1, -clamp(sz, -3, 3)).normalize();
-      const into = -_v.dot(_n), press = wall ? clamp((into + .35) * 26000, 0, 200000) : clamp(Math.min(deep * _n.y, .3) * 260000 + into * 15000, 0, 180000);
+      const into = -_v.dot(_n), press = wall ? clamp((into + .35) * 26000, 0, 200000) : clamp(Math.min(deep * _n.y, .3) * 260000 * (into < 0 ? 1 - .65 * light : 1) + into * 15000, 0, 180000);
       if (into > .8) this.hit = Math.max(this.hit, into);
       _a.copy(_n).multiplyScalar(press);
       _v.addScaledVector(_n, into);
@@ -344,9 +371,9 @@ export class Chassis {
       const slide = v > 3 ? Math.atan2(vel.dot(X), Math.max(1, v)) : 0;
       _torque.addScaledVector(Y, clamp(-bend * ahead - 1.5 * clamp(slide, -.6, .6) - spin.dot(Y), -1.1, 1.1) * INERTIA.y * 3.2 * Math.min(1, load / 5));
     } else if (!load && !this.afloat) {
-      _a.crossVectors(Y, up);
-      _torque.addScaledVector(_a, MASS * 1.1).addScaledVector(spin, -MASS * .55);
-      _torque.addScaledVector(X, -throttle * MASS * .35).addScaledVector(Y, -input.steer * MASS * .55);
+      // (once she is over, or lies on something, the motors are not strong enough for it: the hoist has to come)
+      if (lies || Y.dot(up) < 0) _torque.addScaledVector(_a.crossVectors(Y, up), MASS * 1.1).addScaledVector(spin, -MASS * .55);
+      else this.level(dt, X, Y, Z, throttle);
     }
     _force.addScaledVector(vel, -MASS * (.0022 * vel.length()));
 
@@ -362,6 +389,33 @@ export class Chassis {
     if (turn > 1e-9) q.premultiply(_q.setFromAxisAngle(_a.copy(spin).normalize(), turn)).normalize();
     pos.copy(com).sub(_a.copy(COM).applyQuaternion(q));
     if (down) this.load = down;
+  }
+
+  /**
+   * Off the ground the six motors turn her against their wheels: the belly to the land she will come down on,
+   * the nose up or down with the pedals and round with the wheel.
+   */
+  level(dt, X, Y, Z, throttle) {
+    const { ground, input, up, facing, position: pos, velocity: vel, spin } = this, heavy = this.gravity + this.press;
+    this.looks = (this.looks ?? 0) - dt;
+    if (this.looks <= 0) {
+      this.looks = .08;
+      const here = ground.height(pos.x, pos.z), sinks = vel.dot(up), far = clamp((sinks + Math.sqrt(sinks * sinks + 2 * heavy * Math.max(0, pos.y - here))) / heavy, 0, 1.6);
+      const x = pos.x + vel.x * far, z = pos.z + vel.z * far, e = 1.6;
+      facing.set((ground.height(x - e, z) - ground.height(x + e, z)) / (2 * e), 1, (ground.height(x, z - e) - ground.height(x, z + e)) / (2 * e));
+      const steep = Math.hypot(facing.x, facing.z); if (steep > .7) { facing.x *= .7 / steep; facing.z *= .7 / steep; }
+      facing.normalize();
+    }
+    const k = smooth(0, .5, 1 - this.gravity / EARTH), turns = TURNS[0] + (TURNS[1] - TURNS[0]) * k, damps = DAMPS[0] + (DAMPS[1] - DAMPS[0]) * k;
+    // (a hop is over before the driver could mean anything by it)
+    const means = smooth(.15, .5, this.aloft);
+    _a.copy(up).lerp(facing, .75).addScaledVector(Z, (throttle < 0 ? -.30 * throttle : -.07 * throttle) * means).normalize();
+    _n.crossVectors(Y, _a);
+    const off = Math.asin(clamp(_n.length(), 0, 1)); if (Y.dot(_a) < 0) _n.setLength(Math.PI / 2); else if (off > 1e-6) _n.setLength(off);
+    _p.copy(X).multiplyScalar((_n.dot(X) * turns - spin.dot(X) * damps) * INERTIA.x)
+      .addScaledVector(Z, (_n.dot(Z) * turns - spin.dot(Z) * damps) * INERTIA.z)
+      .addScaledVector(Y, (-input.steer * .8 * means - spin.dot(Y)) * 1.6 * INERTIA.y);
+    _torque.add(_p);
   }
 
   push(at, force) {

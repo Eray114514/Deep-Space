@@ -473,6 +473,8 @@ export class MotorPool {
       chassis.disturbed = true;
     }
     patch.gather(p.x, p.y, p.z, ship, dt);
+    // (pushed up by its wheels instead it would leave the ground by metres where little pulls it down)
+    p.y += patch.heaved;
     if (this.errand) {
       if (this.target.planet !== patch.planet) this.errand = null;
       else {
@@ -856,7 +858,7 @@ export class MotorPool {
       const to = _d.copy(ship.local).sub(stand.local), side = _a.crossVectors(nose, up).normalize();
       home = { distance: to.length(), bearing: Math.atan2(to.dot(side), to.dot(nose)) };
     }
-    const each = MASS * chassis.gravity / 6, { input } = chassis;
+    const each = MASS * (chassis.gravity + chassis.press) / 6, { input } = chassis;
     displays.update(dt, {
       radio: ctx.radio?.powerOn ? ctx.radio : null,
       speed: chassis.speed, gear: input.hand && Math.abs(chassis.speed) < .5 ? 'P' : chassis.speed < -.3 || input.throttle < 0 ? 'R' : 'D', mode: chassis.afloat ? 'FLOAT' : input.boost ? 'SPRINT' : 'TRAVERSE', clock: ctx.clock?.() ?? '--:--',
