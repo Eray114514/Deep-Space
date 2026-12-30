@@ -131,42 +131,11 @@ def lab_bulkhead(k, s):
     k.label('28 VDC',.019,(s*2.214,1.202,5.616),right,up,'decalLight')
 
 
-def cabin_selector(k):
-    """Rotary day/night selector, pivoting ±0.3 rad about the wall normal."""
-    from .cockpit_avionics import fluted
-    right, up, out = (1,0,0), (0,1,0), (0,0,1)
-    x, y = -1.14, 1.235
-    # Full-depth back box on the door jamb, gasket and removable faceplate.
-    k.box('panelDark',(.185,.273,.114),(x,1.27,5.603),bevel=.014,seg=4)
-    k.box('rubber',(.200,.286,.012),(x,1.27,5.665),bevel=.005,seg=4)
-    k.box('metal',(.197,.283,.015),(x,1.27,5.677),bevel=.006,seg=4)
-    k.box('metalDark',(.184,.270,.009),(x,1.27,5.688),bevel=.004,seg=4)
-    for sign in (-1,1):
-        for dy in (-.117,.117):
-            k.bolt((x+sign*.076,1.27+dy,5.689),out,.005)
-        a = sign * .3
-        k.box('decalLight',(.003,.012,.0015),
-              (x-math.sin(a)*.065,y+math.cos(a)*.065,5.693),
-              rot=Matrix.Rotation(a,3,'Z'),bevel=.0005)
-        k.label('DAY' if sign > 0 else 'NIGHT',.012,(x-sign*.037,1.321,5.6895),right,up,'decalLight')
-    k.label('CABIN',.024,(x,1.368,5.6895),right,up,'decalLight')
-    k.box('metal',(.146,.002,.0015),(x,1.345,5.693),bevel=.0005)
-    k.rev('metal',[(.052,0),(.052,.006),(.049,.009),(.042,.009),(.042,0)],(x,y,5.692),out,64)
-    k.rev('rubber',[(0,0),(.043,0),(.043,.010),(.038,.012),(0,.012)],(x,y,5.692),out,64)
-    k.begin('light-switch',(x,y,5.703))
-    fluted(k,'metalDark',(x,y,5.703),out,.037,.028,40,depth=.055)
-    k.rev('metal',[(0,0),(.031,0),(.031,.002),(.029,.004),(0,.004)],(x,y,5.730),out,64)
-    k.rev('panelDark',[(0,0),(.027,0),(.026,.002),(0,.002)],(x,y,5.7335),out,64)
-    k.box('btnAmber',(.004,.018,.0018),(x,y+.020,5.736),bevel=.0007)
-    k.end()
-
-
 def fitted_cabin(k):
     # The berth and the rest of the habitation deck are in habitation_fitout.py.
     # The pocket door between habitation and field bay (doors.py).
     from .doors import pocket_door
     pocket_door(k)
-    cabin_selector(k)
     for s,tag in [(-1,'port'),(1,'stbd')]:
         lab_bulkhead(k,s)
         # Locker bins and closing leaves stay below the worktop.

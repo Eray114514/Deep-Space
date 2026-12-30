@@ -20,7 +20,7 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 |---|---|
 | `halcyon/isobath.py` | Hull stations, swept wings, lift cartridges, radiators, landing gear and hinged belly ramp |
 | `halcyon/lift_nozzle.py` | Lift nozzle: housing, burners, turning vanes and lip. Its measures are read again by the flame, `src/halcyon/ship/lift-shape.js`: change both |
-| `halcyon/doors.py` | Pressure door between the living quarters and the field bay: stepped leaves, lock, surround, the header with its display (`sign-door-*`) and the wall switch |
+| `halcyon/doors.py` | Pressure door between the living quarters and the field bay: stepped leaves, lock, surround, the header with its display (`sign-door-*`), the door's wall switch and the selector of the cabin lights |
 | `halcyon/ventral.py` | Conformal keel panels, survey optics, lift slides and landing bay surrounds |
 | `halcyon/expedition_decks.py` | Flight deck, raised habitation deck and lower field bay |
 | `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |

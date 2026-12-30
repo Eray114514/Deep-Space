@@ -47,6 +47,7 @@ const VIEWS = {
   leaf: { eye: [.55, 1.62, 3.9], aim: [.18, 1.42, 5.4], fov: 40, cabin: 1 },
   bay: { eye: [.2, 1.62, 8.5], aim: [0, 1.32, 5.4], fov: 52, cabin: 1 },
   leafbay: { eye: [-.5, 1.62, 6.9], aim: [-.1, 1.4, 5.4], fov: 40, cabin: 1 },
+  lamps: { eye: [-1.12, 1.62, 6.75], aim: [-1.05, 1.36, 5.5], fov: 50, cabin: 1 },   // the lights' selector beside it
 };
 const STATES = {
   off: { parked: 1 }, idle: {}, hover: { hover: 1 },

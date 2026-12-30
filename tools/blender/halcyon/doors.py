@@ -574,6 +574,36 @@ def _control(k):
         _screw(k, x, y + sy, face, f, r=.0045)
 
 
+def _lamp_control(k):
+    """The selector of the cabin lights on the bay side. It stands in the strip of
+    wall between the jamb (1.03) and the instrument panel (1.19), clear of both, and
+    is of a pattern with the door's switch. The game turns `light-switch` by .65."""
+    from .cockpit_avionics import fluted
+    f, x, y, wall = 1, -1.1105, 1.330, .105     # wall: its depth from the centre plane
+    z, out = wall + .030, (0, 0, 1)
+    _plate(k, 'metalDark', _rect(x - .058, x + .058, y - .150, y + .150), wall - .01, z + .020, f, 'lamp-control', chamfer=(.010, .008))
+    _plate(k, 'rubber', _rect(x - .044, x + .044, y - .136, y + .136), z + .016, z + .0225, f, 'lamp-control', r=.012, chamfer=(.002, .002))
+    _plate(k, 'panelDark', _rect(x - .0415, x + .0415, y - .1335, y + .1335), z + .020, z + .0250, f, 'lamp-control', r=.010, chamfer=(.003, .002))
+    ky, face = y - .046, DOOR_Z + z + .0250
+    k.rev('metalDark', [(.0345, .0246), (.0345, .0275), (.0325, .0290), (.0305, .0290), (.0290, .0235), (0, .0235)], (x, ky, DOOR_Z + z), out, 48, 'lamp-control-seat')
+    for sign, word in ((1, 'DAY'), (-1, 'NIGHT')):
+        a = sign * .65
+        k.box('decalLight', (.0022, .0075, .0008), (x - sin(a) * .0415, ky + cos(a) * .0415, face + .0003), rot=Matrix.Rotation(a, 3, 'Z'), bevel=0, name='lamp-control-mark')
+        _print(k, word, .0078, x - sign * .0215, ky + .0440, face, f, align='CENTER', track=1.05)
+    _print(k, 'CABIN', .0140, x - .031, y + .087, face, f)
+    _print(k, 'LIGHTS', .0095, x - .0305, y + .067, face, f, track=1.15)
+    _plate(k, 'lampGuide', _rect(x - .0200, x + .0200, y + .0400, y + .0425), z + .0240, z + .0256, f, 'lamp-control-light', r=.001, chamfer=(.0003, .0003))
+    for sy in (-.119, .119):
+        _screw(k, x, y + sy, face, f, r=.0045)
+    base = DOOR_Z + z + .0235
+    k.begin('light-switch', (x, ky, base))
+    fluted(k, 'metalDark', (x, ky, base), out, .0255, .025, 32, depth=.055)
+    k.rev('metal', [(0, 0), (.0212, 0), (.0212, .0016), (.0198, .0030), (0, .0030)], (x, ky, base + .0244), out, 48)
+    k.rev('panelDark', [(0, 0), (.0184, 0), (.0176, .0014), (0, .0014)], (x, ky, base + .0272), out, 48)
+    k.box('btnAmber', (.0030, .0125, .0014), (x, ky + .0110, base + .0289), bevel=.0005)
+    k.end()
+
+
 def pocket_door(k):
     for s, tag in ((-1, 'port'), (1, 'stbd')):
         k.begin('door-2-' + tag, (s * LEAF_W / 2, 0, DOOR_Z))
@@ -601,3 +631,4 @@ def pocket_door(k):
         up = Vector((0, 1, f * tilt)).normalized()
         _sign(k, 'sign-door-' + ('hab' if f < 0 else 'bay'), at, (f, 0, 0), up, *size)
     _control(k)
+    _lamp_control(k)

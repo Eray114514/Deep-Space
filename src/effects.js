@@ -938,7 +938,7 @@ export class Ship {
    */
   get interactables() {
     return this._interactables ??= [
-      { id: 'lights', x: -1.14, y: 1.235, z: 5.736, faceZ: 1, reach: 1.55,
+      { id: 'lights', x: -1.11, y: 1.284, z: 5.58, faceZ: 1, reach: 1.55,
         prompt: () => this.cabinNight ? t('cabin.lightsOn') : t('cabin.lightsNight'),
         act: () => this.toggleCabinLights() },
       ...[[-1,'port'],[1,'stbd']].map(([sign,side]) => ({
@@ -1035,7 +1035,7 @@ export class Ship {
       }
       this.int.hook.rotation.set(h.x, 0, h.z);
     }
-    if (this.int.lightSwitch) this.int.lightSwitch.rotation.z = THREE.MathUtils.lerp(-0.3, 0.3, this.cabinLightT);
+    if (this.int.lightSwitch) this.int.lightSwitch.rotation.z = THREE.MathUtils.lerp(-0.65, 0.65, this.cabinLightT);
     // locker doors swing outward into the aisle on their outer hinges (leaf 0 at z=6.39, leaf 1 at z=8.49)
     for (const leaf of this.int.lockers || []) {
       const group = this.lockerOpen?.[leaf.userData.side > 0 ? 'stbd' : 'port'] ? 1 : 0;
