@@ -3493,14 +3493,14 @@ override fromOrbit: bool = false;
   } }
   if (gIce > 0.003) {
     // Black where it froze still and clear, white where it holds air or has melted once; and broken all through (ice-wgsl.js)
-    let far_ = length(scanChart); let within = (1.0 - smoothstep(0.012, 0.050, size)) * (1.0 - smoothstep(22.0, 48.0, far_)); var ice = IceInside(0.0, 0.0, 0.0, 0.0); var cloudy = 0.25;
+    let far_ = length(scanChart); let within = (1.0 - smoothstep(0.012, 0.050, size)) * (1.0 - smoothstep(22.0, 48.0, far_)); var ice = IceInside(0.0, 0.0, 0.0, 0.0, 0.0, 0.0); var cloudy = 0.25;
     if (!fromOrbit) {
       let upward = normalize(vLocalPos) * U.uScanFrame; let look = scanChart / max(far_, 1e-3); let bent = (look - upward * dot(look, upward)).xy / 1.31; let run = bent / sqrt(max(1.0 - dot(bent, bent), 0.05)); let chart = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy;
       cloudy = iceCloudy(chart, U.uScanTile[0].xy, run, size); if (within > 0.0) { ice = iceInside(plot, chart, U.uScanTile[0].xy, run, scanDx.xy, scanDy.xy, size); }
     }
     var tone = mix(mix(vec3f(0.030, 0.066, 0.078), vec3f(0.007, 0.028, 0.035), within), vec3f(0.42, 0.52, 0.56), 0.015 + 0.72 * cloudy);
     // (what stands in it is white, and the greener the more ice there is over it)
-    tone = mix(tone, vec3f(0.62, 0.72, 0.75) * mix(vec3f(1.0), vec3f(0.36, 0.80, 0.86), saturate(1.6 * ice.low)), within * ice.veil * (1.0 - 0.6 * cloudy)); tone += vec3f(0.52, 0.62, 0.65) * (within * ice.gas * (1.0 - 0.7 * cloudy)); tone = mix(tone, vec3f(0.74, 0.82, 0.85), 0.85 * within * ice.line);
+    tone = mix(tone, vec3f(0.62, 0.72, 0.75) * mix(vec3f(1.0), vec3f(0.36, 0.80, 0.86), saturate(1.6 * ice.low)), within * ice.veil * (1.0 - 0.6 * cloudy)); tone += vec3f(0.022, 0.036, 0.040) * (within * ice.haze); tone = mix(tone, vec3f(0.60, 0.70, 0.73) * mix(vec3f(1.0), vec3f(0.22, 0.52, 0.60), 1.0 - exp(-ice.sunk / 0.07)), within * ice.gas * (1.0 - 0.7 * cloudy)); tone = mix(tone, vec3f(0.74, 0.82, 0.85), 0.85 * within * ice.line);
     diffuseColor = vec4f(mix(diffuseColor.rgb, tone, smoothstep(0.0, 0.9, gIce)), diffuseColor.a); roughnessFactor = mix(roughnessFactor, 0.11 + 0.28 * cloudy + 0.25 * within * ice.line, gIce);
     let up = normalize(vLocalPos); normal = normalize(mix(normal, normalize((up + U.uScanFrame * vec3f(0.03 * (terrainField(plot * 1.3) - 0.5), 0.03 * (terrainField(plot * 1.3 + 9.0) - 0.5), 0.0)) * U.uTerrainViewToLocal), gIce));   // (nothing of what the ground is like under it)
     gSnowSpark *= 1.0 - gIce; gSnowW *= 1.0 - gIce;

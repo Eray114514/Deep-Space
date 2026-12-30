@@ -32,6 +32,12 @@ fn iceGrain(s: Spot, salt: u32) -> vec3f {
   let f = s.at; let w = f * f * (3.0 - 2.0 * f); let d = 6.0 * f * (1.0 - f); let a = sandChance(s.cell, salt).x; let b = sandChance(s.cell + vec2i(1, 0), salt).x; let c = sandChance(s.cell + vec2i(0, 1), salt).x; let e = sandChance(s.cell + vec2i(1, 1), salt).x;
   return vec3f(mix(mix(a, b, w.x), mix(c, e, w.x), w.y), mix(b - a, e - c, w.y) * d.x, mix(c - a, e - b, w.x) * d.y);
 }
+// How such clouds rise, across a cell. (Heights on a lattice are level along its lines, and in a low light that is a grid.)
+fn iceRough(s: Spot, salt: u32) -> vec2f {
+  let f = s.at; let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let v = 30.0 * f * f * (1.0 - f) * (1.0 - f); let ga = sandChance(s.cell, salt).xy - 0.5; let gb = sandChance(s.cell + vec2i(1, 0), salt).xy - 0.5; let gc = sandChance(s.cell + vec2i(0, 1), salt).xy - 0.5; let gd = sandChance(s.cell + vec2i(1, 1), salt).xy - 0.5;
+  let a = dot(ga, f); let b = dot(gb, f - vec2f(1.0, 0.0)); let c = dot(gc, f - vec2f(0.0, 1.0)); let d = dot(gd, f - 1.0);
+  return 2.0 * (mix(mix(ga, gb, w.x), mix(gc, gd, w.x), w.y) + v * vec2f(mix(b - a, d - c, w.y), mix(c - a, d - b, w.x)));
+}
 fn iceMist(s: Spot, salt: u32) -> f32 { return iceMurk(s.cell, s.at, -1, salt); }
 // One layer of the air that hangs in the ice: the larger its clouds the deeper it lies. (Written out where
 // it is used and not looped over, so that each is made for its own size.)
@@ -112,10 +118,10 @@ fn iceGround(q: IceIn) -> IceOut {
     // refracted, one looks more steeply down than one stands
     let bent = eye.xy / 1.31; let down = bent / sqrt(max(1.0 - dot(bent, bent), 0.05)); var gape = 0.0; var walls = vec3f(0.0); var lip = 0.0;
     // ---- healed cracks (ice-cracks-wgsl.js): old and broad ones many paces apart, down to hairs a foot apart, and more of them where it was strained
-    var sheets = IceSheets(0.0, 0.0, 0.0); let m = array<vec2i, 4>(vec2i(3, 1), vec2i(-2, 5), vec2i(-1, 3), vec2i(5, -2)); let kk = array<i32, 4>(6, 5, 2, 1);
+    var sheets = IceSheets(0.0, 0.0, 0.0); let m = array<vec2i, 4>(vec2i(3, 1), vec2i(-2, 5), vec2i(-1, 3), vec2i(5, -2)); let kk = array<i32, 4>(6, 5, 2, 1); let wide = array<f32, 4>(20.238577, 5.942251, 1.264911, 0.371391); let way = array<vec2f, 4>(vec2f(0.948683, 0.316228), vec2f(-0.371391, 0.928477), vec2f(-0.316228, 0.948683), vec2f(0.928477, -0.371391));
     for (var i = 0; i < 4; i++) {
-      let mm = m[i]; let across = exp2(f32(kk[i])) / length(vec2f(mm)) * texel; let show = iceShows(across * select(0.05, 0.08, i > 1), foot); if (show <= 0.0) { continue; }
-      let s = iceSpot(g, mm, vec2i(kk[i], kk[i] + 3), vec2f(warp.x * 0.7 + warp.y * 0.3, warp.y * 2.0) * exp2(f32(kk[i]) * 0.5)); let n = vec2f(mm) / length(vec2f(mm));
+      let mm = m[i]; let across = wide[i] * texel; let show = iceShows(across * select(0.05, 0.08, i > 1), foot); if (show <= 0.0) { continue; }
+      let s = iceSpot(g, mm, vec2i(kk[i], kk[i] + 3), vec2f(warp.x * 0.7 + warp.y * 0.3, warp.y * 2.0) * array<f32, 4>(8.0, 5.656854, 2.0, 1.414214)[i]); let n = way[i];
       let strained = smoothstep(0.30, 0.72, select(bend.x, bend2.x, i > 2)); let had = sheets; let far_ = iceSheets(s.cell, s.at, -1, vec2f(across, 8.0 * across), vec2f(dot(down, n), dot(down, vec2f(-n.y, n.x))), min(0.55 * across, 3.6), mix(0.30, array<f32, 4>(0.90, 0.88, 0.72, 0.42)[i], strained), max(0.75 * (abs(dot(spanX, n)) + abs(dot(spanY, n))), 0.3 * foot), 800u + 8u * u32(i) + 64u * u32(g.face), sheets);
       sheets = IceSheets(mix(had.line, far_.line, show), mix(had.veil, far_.veil, show), far_.low);
     }
@@ -137,21 +143,19 @@ fn iceGround(q: IceIn) -> IceOut {
       for (var i = 0; i < 9; i++) { let o = vec2i(i % 3 - 1, i / 3 - 1); let h = sandChance(s.cell + o, here + 60u); let d = s.at - vec2f(o) - 0.15 - 0.7 * h.xy; let l = dot(d, d) * (0.8 + 0.5 * h.z); if (l < best) { next_ = best; best = l; to = d; } else if (l < next_) { next_ = l; } }
       hard += to * (0.09 * cup * smoothstep(0.40, 0.85, bend.x) * smoothstep(0.0, 0.16, next_ - best));
     }
-    let pocked = iceShows(0.035, foot); if (pocked > 0.0) { hard += iceGrain(spot(g, vec2i(-5), vec2f(0.0)), here + 61u).yz * (0.020 * pocked); }
+    let pocked = iceShows(0.035, foot); if (pocked > 0.0) { let r = iceRough(iceSpot(g, vec2i(2, 1), vec2i(-4), vec2f(0.0)), here + 61u); hard += vec2f(2.0 * r.x - r.y, r.x + 2.0 * r.y) * (0.010 * pocked); }
     white += 0.22 * lip;
     // how clear it is, layer under layer: clouds of air hang in it at half a pace and at two, and slide under what is above them
     var cloud = 0.0; let into = IceSee(down / texel, foot, texel, here + 40u);
     cloud += 0.42 * iceHaze(g, vec2i(2, 1), 5, into, cloud); cloud += 0.42 * iceHaze(g, vec2i(3, -2), 4, into, cloud); cloud += 0.36 * iceHaze(g, vec2i(1, 4), 2, into, cloud);
-    cloud += 0.26 * iceHaze(g, vec2i(-3, 4), 1, into, cloud); cloud += 0.24 * iceHaze(g, vec2i(5, 2), -1, into, cloud); cloud += 0.24 * iceHaze(g, vec2i(2, -3), -4, into, cloud);
+    let wisp = iceHaze(g, vec2i(-3, 4), 1, into, cloud); cloud += 0.26 * wisp; let shred = iceHaze(g, vec2i(5, 2), -1, into, cloud); cloud += 0.24 * shred; cloud += 0.24 * iceHaze(g, vec2i(2, -3), -4, into, cloud);
     let pure = saturate(0.11 + 0.36 * blue - 0.62 * (white - 0.20) + 0.62 * cloud + 0.09 * (1.0 - iceShows(8.0 * texel, foot)));   // (from afar the clear and the clouded run together, and that is bluer than the middle of the two)
     clear = mix(mix(milk, thickBlue, smoothstep(0.02, 0.70, pure)), abyss, smoothstep(0.56, 0.95, pure) * 0.80);
-    // gas in it, for as long as one can be told from the next: a mist of beads where it is half clear, and piles of flat ones where it froze from below
-    let near = iceShows(0.010, foot);
-    if (near > 0.0) {
-      let mist = smoothstep(0.02, 0.16, cloud) * (1.0 - smoothstep(0.55, 0.8, pure)); var beads = 0.0;
-      if (mist > 0.0) { for (var i = 0; i < 2; i++) { let mm = select(vec2i(2, 1), vec2i(1, -3), i == 1); let n = down * ((0.015 + 0.06 * f32(i)) / texel); let t = iceSpot(g, mm, vec2i(-5, -5), vec2f(n.x * f32(mm.x) + n.y * f32(mm.y), n.y * f32(mm.x) - n.x * f32(mm.y))); let h = sandChance(t.cell, 882u + u32(i)); if (h.x > 0.55 * mist) { continue; } let r = 0.04 + 0.20 * h.w * h.w * h.w; let d = length(t.at - 0.28 - 0.44 * h.yz); beads = max(beads, (1.0 - smoothstep(r, r + 0.10, d)) * (0.35 + 0.5 * fract(h.x * 91.0))); } }
-      clear += vec3f(0.34, 0.39, 0.41) * beads * near;
-      let b = iceSpot(g, vec2i(2, 1), vec2i(-2, -2), vec2f(0.0)); let turned = vec2f(down.x * 2.0 + down.y, down.y * 2.0 - down.x) / 2.236; clear += vec3f(0.46, 0.54, 0.57) * near * iceBubbles(b.cell, b.at, -1, 0.25 / 2.236 * texel, turned, 0.75 * smoothstep(0.62, 0.80, bend2.x) * smoothstep(0.42, 0.60, pure), foot, 860u);
+    // gas in it (ice-cracks-wgsl.js), where one can look some way in
+    let near = 1.0 - smoothstep(0.020, 0.060, foot); let rich = 1.45 * near * smoothstep(0.33, 0.50, bend2.x) * smoothstep(0.04, 0.22, pure);
+    if (rich >= 0.06) {
+      let look = vec2f(dot(ray, q.chartX), dot(ray, q.chartY)) / 1.31; let gas = iceGas(q.at, q.tile, look / sqrt(max(1.0 - dot(look, look), 0.05)), vec2f(wisp, shred), rich, foot, 860u);
+      clear = mix(clear, milk, 0.30 * gas.haze); clear = mix(clear, mix(vec3f(0.97, 1.0, 1.0), thickBlue * vec3f(1.15, 1.45, 1.55), 1.0 - exp(-gas.low / 0.07)), gas.seen);
     }
     clear = mix(clear, vec3f(0.74, 0.84, 0.88) * mix(vec3f(1.0), vec3f(0.42, 0.82, 0.95), saturate(0.75 * sheets.low)), sheets.veil); clear = mix(clear, vec3f(0.84, 0.90, 0.93), sheets.line * 0.85); clear = mix(clear, q.first, max(stain * 0.75, 0.6 * ash));
     clear = mix(clear, walls, gape); sky = mix(1.0, 0.75, gape * bare); rough = mix(mix(0.10, 0.32, 1.0 - pure), 0.9, gape); glow = clear * (0.30 * (1.0 - gape) * bare);
