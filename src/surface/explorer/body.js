@@ -18,6 +18,7 @@ const V = THREE.Vector3, Q = THREE.Quaternion;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const Y = new V(0, 1, 0), X = new V(1, 0, 0);
 const CROUCH_EYE = 1.08;
+const LOWEST = 1.45;             // radians below level that a walker can look
 const EYE = .125;                 // the eyes are this far ahead of the helmet's ball
 // Behind the breastplate and round the shoulders the suit is open, where the
 // collar and the caps are that nobody sees of themselves (from the ribs).
@@ -123,6 +124,7 @@ export class FirstPersonBody {
     this.fallSpeed = 0;
     this.back = EYE;
     this.behind = 0;
+    this.over = { way: null, left: 0, frame: new THREE.Matrix4(), was: new Pose(), from: new Pose() };
     this.lean = this.bank = 0;
     this.down = 0;
     this.raise = this.rise = this.sway = 0;
@@ -244,7 +246,7 @@ export class FirstPersonBody {
       && !(inCockpit && !seat) && !skydiving && !scoped;
     if (!shown) {
       this.root.visible = false;
-      this._live = false;
+      this._live = false; this.over.way = null; this.over.left = 0;
       this.wSeat = 0;
       if (this.wrist.awake) this.wrist.reset(this);
       return;
@@ -331,6 +333,7 @@ export class FirstPersonBody {
     if (mount) {
       this.facing = 0;
       pose.copy(mount.pose);
+      this._goOver('mount', 0, _a.set(0, 0, 0), step);
       this._lay(0, _a.set(0, 0, 0));
       this.footShade.update(this.gait.boots, this.rig.at.ankle, 0, 0);
       this._live = false; this.airTime = this.wAir = this.wReach = this.wCrouch = this.wSlide = this.drop = this.dropVel = 0;
@@ -427,7 +430,9 @@ export class FirstPersonBody {
     this.phase = g.phase;
     this.wMove = g.moving;
     this.wSprint = g.run;
-    const down = external ? 0 : smoothstep(-pitch, .35, 1.25);
+    // (as for one who looks at their feet, always: did the hips go back only then, the legs would
+    // swing after them, and a boot come off the ground, each time the head goes down)
+    const down = external ? 0 : 1;
     this.down += (down - this.down) * ease(12, step);
 
     this.stands = !flying && !isSlide && this.wSwim < .5;
@@ -463,7 +468,7 @@ export class FirstPersonBody {
       pose.mix(o, this.wSwim);
     }
     if (this._raising) this.wrist.posture(pose, this);
-    if (!external && sit <= 0) this._outOfSight(pose, step, eye, pitch, fov);
+    if (!external && sit <= 0) this._outOfSight(pose, step, eye, fov); else this._stood = false;
     if (sit > 0) {
       // Up out of the chair: the body goes over the feet, then straightens
       this._seat(seat, pitch);
@@ -474,12 +479,15 @@ export class FirstPersonBody {
       for (const p of [o.pelvis, ...o.ankle]) p.applyQuaternion(_q).add(_b);
       for (const p of o.knee) p.applyQuaternion(_q);
       for (const r of [o.pelvisQ, o.headQ, ...o.foot]) r.premultiply(_q);
-      const lift = smoothstep(sit, 0, 1);
-      const fold = Math.sin(Math.PI * lift) * .42;
+      const rises = Number.isFinite(seat.rise), lift = rises ? sit : smoothstep(sit, 0, 1);
+      const fold = rises ? 0 : Math.sin(Math.PI * lift) * .42;
       pose.mix(o, lift);
       if (fold > .01) pose.waistQ.multiply(_q.setFromAxisAngle(X, -fold));
     }
-    this._lay(yaw, _a.subVectors(this._root, this._localPos));
+    _a.subVectors(this._root, this._localPos);
+    // (out of a chair one is free to go before one stands quite straight)
+    if (sit > 0 && !Number.isFinite(seat.rise)) this.over.way = null; else this._goOver(sit > 0 ? 'seat' : 'walk', yaw, _a, step);
+    this._lay(yaw, _a);
     this.footShade.update(g.boots, this.rig.at.ankle, this._localPos.y, (1 - this.wSwim) * (1 - sit) * (1 - .7 * this.wSlide));
   }
 
@@ -590,7 +598,7 @@ export class FirstPersonBody {
     let back = EYE + this._spineAhead(pose);
     if (!external) { this._underEye(pose, eye, this.down); back = EYE + .13; }
     back = clamp(back, .08, .55);
-    this.back += (lerp(EYE + .10 * run, back, Math.max(k, .5)) - this.back) * (this._live ? ease(5, dt) : 1);
+    this.back += (lerp(EYE + .10 * run, back, Math.max(k, .5)) + (external ? 0 : this.behind) - this.back) * (this._live ? ease(5, dt) : 1);
 
     // Head: on what is looked at, with a little of the body in it
     chestTurn(pose, _chest);
@@ -656,28 +664,45 @@ export class FirstPersonBody {
     pose.pelvis.z = -this.back + .115 + .10 * down - _b.z;
   }
 
-  // The body keeps far enough behind the eye that the lower edge of the
-  // picture, once past straight down, does not come to where the suit is open.
-  _outOfSight(pose, dt, eye, pitch, fov) {
+  // The body keeps far enough behind the eye that the lower edge of the picture,
+  // looking at the feet and so past straight down, does not come to where the suit is
+  // open; whichever way it looks now, or the body would lurch as the head goes down.
+  _outOfSight(pose, dt, eye, fov) {
     spine(pose, _b);
     chestTurn(pose, _q);
     _c.subVectors(REST.head, REST.chest).applyQuaternion(_q);
-    const past = clamp(-pitch + (fov / 2 + 4) * Math.PI / 180 - Math.PI / 2, 0, .8), tan = Math.tan(past);
+    const past = clamp(LOWEST + (fov / 2 + 4) * Math.PI / 180 - Math.PI / 2, 0, .8), tan = Math.tan(past);
     let need = 0;
     for (const p of OPEN) {
       _a.copy(p).applyQuaternion(_q).add(_b).sub(_c).add(pose.pelvis);
       need = Math.max(need, Math.max(0, eye - _a.y) * tan - (_a.z + this.back));
     }
     need = past > 0 ? Math.min(need, .45) : 0;
-    this.behind += (need - this.behind) * (need > this.behind ? 1 : ease(6, dt));
+    this.behind += (need - this.behind) * (this._stood ? ease(5, dt) : 1); this._stood = true;
     pose.pelvis.z += this.behind;
   }
 
   _seat(seat, pitch = 0) {
     const o = this.other;
-    seated(o, seat, (Number.isFinite(seat.floorY) ? seat.floorY : seat.pivot[1] ?? seat.pivot.y) - (seat.pivot[1] ?? seat.pivot.y), this.time, _chest);
+    seated(o, seat, (Number.isFinite(seat.floorY) ? seat.floorY : seat.pivot[1] ?? seat.pivot.y) - (seat.pivot[1] ?? seat.pivot.y), this.time, _chest, !this.external);
     turned(o.headQ, -clamp(pitch * .7, -.7, .5), clamp(-this.motion.lookYaw, -1.2, 1.2));
-    for (let i = 0; i < 2; i++) hangArm(o, i, { raise: .5, out: .2, bend: 1.1, inward: .1, roll: 1.2, curl: .2 }, _q.identity(), _chest);
+    const up = smoothstep(Number(seat.rise) || 0, .45, .95);   // (let go of the chair the arms come forward past the hips)
+    for (let i = 0; i < 2; i++) hangArm(o, i, { raise: lerp(.5, .24, up), out: .2, bend: lerp(1.1, .52, up), inward: .1, roll: lerp(1.2, .5, up), curl: lerp(.2, .42, up) }, _q.identity(), _chest);
+  }
+
+  // From a walker to somebody who rides, and back, the body is told by another: what it was
+  // the frame before is let go of in a moment, or its limbs would jump.
+  _goOver(way, yaw, origin, dt) {
+    const o = this.over, frame = _m.compose(_c.copy(origin), _q.setFromAxisAngle(Y, yaw), ONE).premultiply(_n.compose(this.root.position, this.root.quaternion, ONE));
+    if (o.way && o.way !== way) {
+      _n.copy(frame).invert().multiply(o.frame).decompose(_b, _r, _c); o.left = _b.length() < 1.2 ? GOES : 0;
+      const { was } = o; for (const p of [was.pelvis, ...was.ankle]) p.applyQuaternion(_r).add(_b);
+      for (const q of [was.pelvisQ, was.headQ, ...was.foot]) q.premultiply(_r); for (const k of was.knee) k.applyQuaternion(_r);
+      o.from.copy(was);
+    }
+    o.way = way; o.frame.copy(frame);
+    if (o.left > 0) { o.left -= dt; const k = 1 - Math.max(0, o.left) / GOES; this.pose.mix(o.from, 1 - k * k * (3 - 2 * k)); }
+    o.was.copy(this.pose);
   }
 
   _lay(yaw, origin) {
@@ -707,4 +732,5 @@ blank.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(12), 4)
 blank.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(12).fill(64), 4, true));
 blank.setIndex([0, 1, 2]);
 
+const GOES = .42, ONE = new V(1, 1, 1), _m = new THREE.Matrix4(), _n = new THREE.Matrix4();     // seconds from one way to the other
 const _turns = [0, 0, 0], _a = new V(), _b = new V(), _c = new V(), _q = new Q(), _r = new Q(), _chest = new Q(), _level = new Q(), _hips = [new V(), new V()];

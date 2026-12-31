@@ -52,6 +52,7 @@ export function wheelPages(ctx) {
           key(t('wheel.recall'), 'KeyT'),
           key(t('wheel.rover'), 'KeyY'),
           key(t('wheel.hatch'), 'KeyE'),
+          key(t('wheel.lamp'), 'KeyL'),
           key(t('menu.starMap'), 'KeyM'),
           key(t('menu.radio'), 'KeyN'),
           key(t('wheel.radioNext'), 'BracketRight'),

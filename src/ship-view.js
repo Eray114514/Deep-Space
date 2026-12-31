@@ -19,6 +19,7 @@ import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 import { aroundParked, comeDown, liftOverGround, swingAround, turnTo } from './landing-camera.js';
+import { SEAT_FREE, seatClearAt, seatPace, seatReach, seatRiseAt, seatSlideAt, seatTurnAt, seatedEye, SEAT_PHASE, SEAT_SLIDE } from './seat-move.js';
 import { t } from './i18n/index.js';
 
 // Ship-local height the ramp of a floating hull lowers to (the gear plane).
@@ -26,23 +27,14 @@ const FLOAT_RAMP_FLOOR_Y = -2.26;
 export { CHASE_MOUNT_Y, CHASE_MOUNT_Z };
 
 const clamp = THREE.MathUtils.clamp;
-const smoothstep = THREE.MathUtils.smoothstep;
+const { lerp, smoothstep } = THREE.MathUtils;
 const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 const TWO_PI = Math.PI * 2;
 const wrapAnglePi = (a) => ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
-/** seconds the sit / stand camera move takes */
-const SEAT_MOVE = 4.6;
-/* Leaving the seat, as fractions of SEAT_MOVE (sitting down runs it backwards):
-   the seat runs aft on its rails, turns to face the cabin, the pilot stands,
-   then steps clear. effects.js drives the seat model from the same marks. */
-export const SEAT_PHASE = { slide: 0.24, turn: 0.56, rise: 0.80 };
-export const SEAT_SLIDE = 0.48;
-export const seatSlideAt = (phase) => smootherstep01(clamp(phase / SEAT_PHASE.slide, 0, 1));
-export const seatTurnAt = (phase) => smootherstep01(clamp((phase - SEAT_PHASE.slide) / (SEAT_PHASE.turn - SEAT_PHASE.slide), 0, 1));
 // A port approach flies itself but the pilot stays in the chair. Recall and
 // orbital standby run while walking or skydiving, with an empty flight deck.
 export function pilotAtControls(state, shipwalk) {
-  return !shipwalk && (state === 'space' || state === 'flyto' || state === 'warp'
+  return !shipwalk && (state === 'space' || state === 'warp'
     || state === 'landing' || state === 'landed' || state === 'takeoff');
 }
 /** eye height while standing/walking, matched to WalkControls.eyeHeight (1.7 m) */
@@ -113,8 +105,8 @@ export const CHASE_CAMERA_CONFIG = {
   boostPullBack: .85,
   entryPullBack: 6.5,         // room round her for the fire of an entry
   boostKickPullBack: .95,
-  throttlePullBack: .54,
-  brakePushIn: .88,
+  throttlePullBack: .3,
+  brakePushIn: .3,
   strafeOffset: .73,
   offsetResponse: 4.1,
 };
@@ -175,7 +167,7 @@ export function doorLets(way, z0, x, z) {
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
-const _v4 = new THREE.Vector3();
+const _v4 = new THREE.Vector3(), _before = new THREE.Vector3(), _eye = { ahead: 0, up: 0, pitch: 0 };
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _levelUp = new THREE.Vector3();
 const _levelAxis = new THREE.Vector3();
@@ -360,6 +352,11 @@ export class ShipView {
 
     /* sit / stand camera move: seatT reaches 1 when it is over */
     this.seatT = 1;
+    // the head as it was at the start of it (pitch, yaw, roll), where it was turned since, and how long the way there takes
+    this.seatHead = new THREE.Vector3();
+    this.seatLook = { yaw: 0, pitch: 0 };
+    this.seatReach = 1;
+    this.nod = 0;                  // of the head bent to get up, while it is lifted again
     this.seatArrived = null;       // 'walk' | 'cockpit'
     this.seatFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
     this.seatTo = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
@@ -441,7 +438,7 @@ export class ShipView {
         }
       }
       if (document.pointerLockElement === dom) {
-        if (this.shipwalk && this.seatT >= 1) {
+        if (this.shipwalk) {
           this.lookOnDeck(e.movementX, e.movementY);
         } else if (this.freeLookActive()) {
           this.applyFreeLookDelta(e.movementX, e.movementY);
@@ -576,6 +573,13 @@ export class ShipView {
 
   lookOnDeck(dx, dy) {
     const scale = 0.0024 * this.fpLookScale();
+    if (this.seatT < 1) {
+      // Getting up or sitting down the head is still one's own, as far as it goes round on the shoulders.
+      const { seatLook: look } = this;
+      look.yaw = clamp(look.yaw - dx * scale, -1.25, 1.25);
+      look.pitch = clamp(look.pitch - dy * scale, -.75, .95);
+      return;
+    }
     this.walkYaw -= dx * scale;
     this.walkPitch = clamp(this.walkPitch - dy * scale, -1.45, 1.45);
   }
@@ -886,7 +890,7 @@ export class ShipView {
     if (this.shipwalk) return false;
     if (!landed && !this.isCockpit()) return false;
     const seatZ = this.def.dims?.seatZ ?? -7.35;
-    const x = 0.0, z = seatZ + 1.46;
+    const x = 0.0, z = seatZ + 1.14;
     const fromChase = this.viewMode === 'chase';
     if (landed && this.ship.parkedPosUniv) {
       this.anchorPos.copy(this.ship.parkedPosUniv);
@@ -902,12 +906,12 @@ export class ShipView {
     this.shipwalk = true;
     this.walkPos.set(x, 0, z);
     this.walkYaw = Math.PI;
-    this.walkPitch = -0.05;
-    this.rollCarry = 0;
+    this.walkPitch = -0.04;
+    this.rollCarry = this.nod = 0;
     this.eyeOffset = 0;
     this.pendingSurfaceExit = false;
-    this.beginSeatMove(nav, this.walkPose(x, z, Math.PI, -0.05), 'walk');
-    if (fromChase) this.seatFrom = this.seatedPose();
+    this.beginSeatMove(nav, this.walkPose(x, z, Math.PI, -0.04), 'walk');
+    if (fromChase) { this.seatFrom = this.seatedPose(); this.seatHead.set(0, 0, 0); }
     return true;
   }
 
@@ -1068,6 +1072,7 @@ export class ShipView {
    * the player commits — and only the camera is interpolated.
    */
   beginSeatMove(nav, to, arrived) {
+    const sitting = arrived === 'cockpit';
     this.walkVelocity.set(0, 0, 0);
     this.running = false;
     this.stepPhase = 0;
@@ -1076,40 +1081,68 @@ export class ShipView {
     this.seatTo = to;
     this.seatArrived = arrived;
     this.seatT = 0;
+    // Which way the head was: that is let go of, and what is looked at meanwhile is kept
+    this.seatHead.set(this.walkPitch + this.nod, this.walkYaw, this.rollCarry);
+    if (!sitting) { _e.setFromQuaternion(this.seatFrom.q, 'YXZ'); this.seatHead.set(_e.x, _e.y, _e.z); }
+    this.seatLook.yaw = this.seatLook.pitch = 0;
+    const { x, z } = this.seatFrom.p, before = this.beforeSeat(_v);
+    this.seatReach = seatReach(Math.hypot(x - before.x, z - before.z), wrapAnglePi(Math.PI - this.seatHead.y));
   }
 
+  /** How far out of the chair: 0 at the controls, 1 standing where one was or will be. */
+  seatPhase() { return this.seatArrived === 'walk' ? this.seatT : 1 - this.seatT; }
+
+  /** Where the eye of whoever stands before the chair, turned round to face the cabin, is. */
+  beforeSeat(out) {
+    const eye = seatedEye(SEAT_PHASE.rise, 0, 0, true, _eye);
+    return out.set(0, this.def.dims.seatY + eye.up, this.seatColumn() + SEAT_SLIDE + eye.ahead);
+  }
+
+  seatColumn() { return this.ship.int?.cockpit?.seat?.userData?.drivingZ ?? -7.10; }
+
   evalSeatMove(outP, outQ) {
-    const exiting = this.seatArrived === 'walk';
-    const phase = exiting ? this.seatT : 1 - this.seatT;
-    const eye = exiting ? this.seatFrom : this.seatTo;
-    const aisle = exiting ? this.seatTo : this.seatFrom;
-    // The camera is a person in the seat, not a dolly: it rides the seat aft,
-    // is carried round with it about the turntable, then stands up out of it -
-    // weight forward over the feet first, head dipping, then up - and steps
-    // clear. Sitting down is the same motion run backwards.
-    const slide = seatSlideAt(phase);
-    const turn = seatTurnAt(phase);
-    const rise = smootherstep01(clamp((phase - SEAT_PHASE.turn) / (SEAT_PHASE.rise - SEAT_PHASE.turn), 0, 1));
-    const step = smootherstep01(clamp((phase - SEAT_PHASE.rise) / (1 - SEAT_PHASE.rise), 0, 1));
-    const pivotZ = this.ship.int?.cockpit?.seat?.userData?.drivingZ ?? -7.10;
-    const angle = Math.PI * turn;
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const rx = eye.p.x, rz = eye.p.z - pivotZ;
-    outP.set(rx * c + rz * s, eye.p.y, pivotZ + slide * SEAT_SLIDE - rx * s + rz * c);
-    // standing: the hips come forward off the cushion before the head goes up
-    const lean = Math.sin(Math.PI * rise);
-    const lift = smootherstep01(clamp((rise - 0.18) / 0.82, 0, 1));
-    outP.z += 0.30 * smootherstep01(clamp(rise / 0.7, 0, 1));
-    outP.y += (aisle.p.y - eye.p.y) * lift - 0.045 * lean;
-    outQ.setFromAxisAngle(_v4.set(0, 1, 0), angle).multiply(eye.q);
-    outQ.multiply(_qt.setFromAxisAngle(_v4.set(1, 0, 0), -0.24 * lean));
-    if (rise > 0 && this.hasSurfaceGravity()) {
-      this.walkLevelQuat(_levelQ);
-      _qt.identity().slerp(_levelQ, rise);
-      outQ.premultiply(_qt).normalize();
+    const leaving = this.seatArrived === 'walk', phase = this.seatPhase();
+    const { seatHead: head, seatLook: look } = this, rise = seatRiseAt(phase), clear = seatClearAt(phase);
+    let yaw, pitch, roll, level;
+    if (clear > 0) {
+      // On the way there: round whatever of the chair is between, and the back turned to it
+      const from = this.seatFrom.p, to = this.beforeSeat(_v4), near = smootherstep01(1 - clear), far = 1 - near;
+      const side = (from.x < 0 ? -1 : 1) * Math.max(Math.abs(from.x), from.z < to.z - .1 ? .85 : 0), bend = 2 * far * near;
+      outP.set(far * far * from.x + bend * side * .7, lerp(from.y, to.y, near), far * far * from.z + bend * Math.max(from.z, to.z + .12) + near * near * to.z);
+      yaw = head.y + wrapAnglePi(Math.PI - head.y) * near;
+      pitch = lerp(head.x, seatedEye(phase, 0, 0, false, _eye).pitch, near) - .30 * Math.sin(Math.PI * near);
+      roll = head.z * far;
+      level = 1;
+    } else {
+      // In it one rides it back and is carried round with it, and then gets up out of it
+      const at = leaving ? this.seatFrom.p : this.seatTo.p, column = this.seatColumn(), { seatY } = this.def.dims;
+      const eye = seatedEye(phase, column - at.z, at.y - seatY, leaving, _eye), slide = seatSlideAt(phase), angle = Math.PI * seatTurnAt(phase);
+      const aside = at.x * (1 - slide), kept = leaving ? 1 - smootherstep01(clamp(phase / (SEAT_PHASE.slide * 1.3), 0, 1)) : 0;
+      outP.set(aside * Math.cos(angle) - eye.ahead * Math.sin(angle), seatY + eye.up, column + slide * SEAT_SLIDE - aside * Math.sin(angle) - eye.ahead * Math.cos(angle));
+      yaw = angle + head.y * kept; pitch = eye.pitch + head.x * kept; roll = head.z * kept;
+      level = smoothstep(rise, 0, SEAT_FREE);
     }
-    outP.lerp(aisle.p, step);
-    outQ.slerp(aisle.q, step);
+    outQ.setFromEuler(_e.set(clamp(pitch + look.pitch, -1.4, 1.2), yaw + look.yaw, roll, 'YXZ'));
+    if (level > 0 && this.hasSurfaceGravity()) {
+      this.walkLevelQuat(_levelQ);
+      outQ.premultiply(_qt.identity().slerp(_levelQ, level)).normalize();
+    }
+  }
+
+  /**
+   * On the feet and out of the chair: whoever wants to walk already does, from where the head
+   * is and as fast as it went; what is left of getting up is let go of on the way.
+   */
+  outOfSeat(eye, before, dt) {
+    const { x, y, z } = eye, own = -.04 + this.seatLook.pitch;
+    this.walkPos.set(x, 0, z);
+    this.eyeOffset = y - SHIP_WALK_EYE_HEIGHT - this.rampFloorY(z, x);
+    this.walkYaw = Math.PI + this.seatLook.yaw;
+    this.walkPitch = clamp(own, -1.45, 1.45);
+    this.nod = seatedEye(this.seatPhase(), 0, 0, true, _eye).pitch + this.seatLook.pitch - this.walkPitch;
+    this.rollCarry = 0;
+    this.walkVelocity.set(0, 0, dt > 1e-4 ? clamp((z - before.z) / dt, 0, .8) : 0);
+    this.seatT = 1;
   }
 
   /** Boarding hands over a parked anchor and a spawn stance inside the hold. */
@@ -1122,7 +1155,7 @@ export class ShipView {
     this.walkPos.set(x, 0, z);
     this.walkYaw = yaw;
     this.walkPitch = pitch;
-    this.rollCarry = 0;
+    this.rollCarry = this.nod = 0;
     this.eyeOffset = 0;
     this.walkVelocity.set(0, 0, 0);
     this.running = false;
@@ -1142,6 +1175,7 @@ export class ShipView {
     this.walkYaw = yaw;
     this.walkPitch = pitch;
     this.rollCarry = roll;
+    this.nod = 0;
     this.eyeOffset = eyeOffset;
     this.walkVelocity.set(velocity?.x || 0, 0, velocity?.z || 0);
     this.running = running;
@@ -1258,18 +1292,18 @@ export class ShipView {
 
     /* --- the sit / stand move: input locked for its duration ------------- */
     if (this.seatT < 1) {
-      this.seatT = Math.min(1, this.seatT + dt / SEAT_MOVE);
+      const leaving = this.seatArrived === 'walk', before = _before;
+      this.evalSeatMove(before, _q);
+      this.seatT = Math.min(1, this.seatT + dt * seatPace(this.seatPhase(), leaving, this.seatReach));
+      const up = leaving ? seatRiseAt(this.seatT) : 0, done = leaving ? up >= 1 || (up >= SEAT_FREE && movementIntent(keys).moving) : this.seatT >= 1;
+      if (done && leaving) this.seatT = Math.min(this.seatT, SEAT_PHASE.rise);
       this.evalSeatMove(_v, _q);
-      if (this.seatT >= 1) {
-        if (this.seatArrived === 'walk') {
-          this.walkPos.set(this.seatTo.p.x, 0, this.seatTo.p.z);
-          this.walkLevelQuat(_levelQ, { landed, planet }).invert().multiply(this.seatTo.q).normalize();
-          _e.setFromQuaternion(_levelQ, 'YXZ');
-          this.walkYaw = _e.y;
-          this.walkPitch = _e.x;
-          this.rollCarry = _e.z;
-        } else {
+      if (done) {
+        if (leaving) this.outOfSeat(_v, before, dt);
+        else {
+          const { yaw, pitch } = this.seatLook;
           this.releaseToCockpit();
+          this.freeYaw = yaw; this.freePitch = pitch; this.returnTime = 0;
           if (this.helm) {
             copyFlightPose(nav, this.helm);
             this.helm = null;
@@ -1291,6 +1325,7 @@ export class ShipView {
       this.walk(dt, landed);
       this.rollCarry = damp(this.rollCarry, 0, 10, dt);
       this.eyeOffset = damp(this.eyeOffset, 0, 8, dt);
+      this.nod = damp(this.nod, 0, 4.5, dt);
     }
 
     const p = this.walkPos;
@@ -1304,7 +1339,7 @@ export class ShipView {
     const crouch = plant * (1 - drive);
     _v.set(p.x, SHIP_WALK_EYE_HEIGHT + rampY + this.eyeOffset - .17 * crouch + .065 * drive, p.z);
     this.walkLevelQuat(_levelQ, { landed, planet });
-    _q.setFromEuler(_e.set(this.walkPitch - .13 * crouch + .035 * drive, this.walkYaw, this.rollCarry, 'YXZ'));
+    _q.setFromEuler(_e.set(this.walkPitch + this.nod - .13 * crouch + .035 * drive, this.walkYaw, this.rollCarry, 'YXZ'));
     _q.premultiply(_levelQ).normalize();
     nav.pos.copy(this.anchorPos).add(_v.applyQuaternion(this.anchorQuat));
     nav.quat.copy(this.anchorQuat).multiply(_q);
@@ -1398,14 +1433,17 @@ export class ShipView {
       && this.freePitch <= FREE_LOOK_CONFIG.cockpitPitchMax + 1e-4;
     let lookY = (this.freeYaw - this.angVel.y * .029) * blendWeight;
     let lookX = (this.freePitch - this.angVel.x * .022) * blendWeight;
+    // What the ship does to whoever sits in her (ship-weight.js).
+    const { weight } = this.ship, felt = weight && gamePrefs.get().game.cameraShake ? blendWeight / Math.max(1, this._fpZoom) : 0;
+    if (felt) camera.position.add(_v.set(weight.headX.x, weight.headY.x, weight.headZ.x).multiplyScalar(felt).applyQuaternion(camera.quaternion));
     if (inEnvelope) {
       lookY = clamp(lookY, -FREE_LOOK_CONFIG.cockpitYawMax, FREE_LOOK_CONFIG.cockpitYawMax);
       lookX = clamp(lookX, cockpitPitchMin(lookY), FREE_LOOK_CONFIG.cockpitPitchMax);
     }
     _e.set(
-      lookX + gust * (Math.sin(this.t * 6.7) + 0.3 * Math.sin(this.t * 39)) + Math.sin(this.t * 21) * shake * .39,
+      lookX + (felt && weight.nod.x * felt) + gust * (Math.sin(this.t * 6.7) + 0.3 * Math.sin(this.t * 39)) + Math.sin(this.t * 21) * shake * .39,
       lookY + Math.sin(this.t * 28) * shake * .29,
-      -this.angVel.z * .028 * blendWeight + gust * Math.sin(this.t * 4.3),
+      (felt && weight.tilt.x * felt) - this.angVel.z * .028 * blendWeight + gust * Math.sin(this.t * 4.3),
       'YXZ',
     );
     _q.setFromEuler(_e);
@@ -1623,7 +1661,7 @@ export class ShipView {
         } else {
           const p = this.walkPos;
           _v.set(p.x, SHIP_WALK_EYE_HEIGHT + this.rampFloorY(p.z) + this.eyeOffset, p.z);
-          _q.setFromEuler(_e.set(this.walkPitch, this.walkYaw, this.rollCarry, 'YXZ'));
+          _q.setFromEuler(_e.set(this.walkPitch + this.nod, this.walkYaw, this.rollCarry, 'YXZ'));
         }
       } else {
         const D = this.def.dims;
@@ -1655,8 +1693,7 @@ export class ShipView {
     const COCKPIT_FOV = 4;
     if (this.shipwalk) {
       if (this.seatT < 1) {
-        const blend = this.seatArrived === 'walk' ? this.seatT : 1 - this.seatT;
-        return COCKPIT_FOV * (1 - blend);
+        return COCKPIT_FOV * (1 - smoothstep(this.seatPhase(), 0, SEAT_PHASE.turn + (SEAT_PHASE.rise - SEAT_PHASE.turn) * SEAT_FREE));
       }
       return 0;
     }

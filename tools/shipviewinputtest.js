@@ -60,7 +60,7 @@ const controls = new SpaceControls(canvas, nav);
 const view = new ShipView({ def: { rooms: [], blocks: [] } }, camera);
 // The control seat and the camera are independent. In particular a recall
 // also plays a landing animation, with the player still on foot.
-for (const state of ['space', 'flyto', 'warp', 'landing', 'landed', 'takeoff']) {
+for (const state of ['space', 'warp', 'landing', 'landed', 'takeoff']) {
   assert.ok(pilotAtControls(state, false), state + ' keeps the pilot');
   assert.ok(!pilotAtControls(state, true), 'the aisle owns the one body during a seat transfer');
 }

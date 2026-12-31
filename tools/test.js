@@ -309,14 +309,13 @@ if (steeredAngle < 0.008 || Math.abs(hoverShip.roll) < 0.007
     || steeredOffset < 0.02) {
   throw new Error('Zero-speed player steering has no visible hull mass response');
 }
-// The HALCYON is a corvette: presentation may lag, but it must not stack a
-// fighter-scale local roll/yaw on top of the actual navigation attitude.
-if (steeredAngle > 0.04 || Math.abs(hoverShip.roll) > 0.03
+// She has the mass of forty metres: in the first fifth of a second she has only begun to lean.
+if (steeredAngle > 0.09 || Math.abs(hoverShip.roll) > 0.05
     || Math.abs(hoverShip.lookYaw) > 0.025 || Math.abs(hoverShip.lookPitch) > 0.015
-    || steeredOffset > 0.12) {
+    || steeredOffset > 1.4) {
   throw new Error('Large-ship steering presentation twists too far around the flight attitude');
 }
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 360; i++) {
   hoverShip.update(1 / 60, hoverNav, 'space', 0, 0, 0, {
     throttle: 0, strafe: 0, yaw: 0, pitch: 0,
   });

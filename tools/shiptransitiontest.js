@@ -11,6 +11,7 @@ const label = process.env.TRANSITION_CAPTURE || 'current';
 const { server, port } = await startServer(0);
 const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+page.setDefaultTimeout(150000);   // (a slow machine draws few frames in that)
 const errors = [];
 page.on('pageerror', err => errors.push(err.message));
 page.on('console', message => {
@@ -43,7 +44,7 @@ function checkDescent(frames) {
   assert.ok(sink(touch) < 1.8, `it is set down at walking speed (${sink(touch).toFixed(2)} m/s)`);
   assert.ok(Math.max(...descent.map(f => f.strut[1])) - Math.min(...descent.map(f => f.strut[1])) > 0.15, 'the struts travel under the load');
   assert.ok(Math.max(...descent.map(f => f.nose)) > 4, 'it noses up to brake');
-  return { seconds: took, touchdownSink: sink(touch), maxNose: Math.max(...descent.map(f => f.nose)) };
+  return { seconds: took, wall: last.wall - first.wall, touchdownSink: sink(touch), maxNose: Math.max(...descent.map(f => f.nose)) };
 }
 
 function launchBoundary(frames, after = 0) {
@@ -87,7 +88,10 @@ try {
     const planet = NMS._planet(0);
     const frames = window.shipTransitionFrames = [];
     const V = NMS._THREE.Vector3, above = (p) => p.length() - Math.max(planet.surfaceRadius(p.clone().normalize()), planet.hasLiquid ? planet.seaRadius : 0);
+    // Seconds of the game, which never moves on by more than a tenth in one frame.
+    let clock = 0, before = performance.now();
     function record() {
+      const now = performance.now(); clock += Math.min(.1, (now - before) / 1000); before = now;
       const pose = shipView.captureShipLocalCamera();
       const pos = planet.worldPositionToLocal(nav.pos.clone().add(camera.position));
       const hull = planet.worldPositionToLocal(nav.pos.clone().add(ship.group.position));
@@ -98,7 +102,7 @@ try {
         foreground: ship.foregroundOnly, sun: ship.sun.visible,
         lightError: ship.sun.target.position.distanceTo(ship.group.position),
         camera: pose.p.toArray(), facing: pose.q.toArray(), pos: pos.toArray(),
-        time: performance.now() / 1000, height: above(hull), cameraHeight: above(pos), strut: [...(ship.gearOffsets || [0, 0, 0])],
+        time: clock, wall: now / 1000, height: above(hull), cameraHeight: above(pos), strut: [...(ship.gearOffsets || [0, 0, 0])],
         clearance: Math.min(...corners.map(c => above(new V(...c).applyQuaternion(turn).add(hull)))),
         nose: Math.asin(new V(0, 0, -1).applyQuaternion(turn).dot(hull.clone().normalize())) * 180 / Math.PI,
       });
@@ -109,7 +113,8 @@ try {
   await page.keyboard.press('KeyL');
   await page.waitForFunction(() => NMS.state === 'landing' && NMS._internals.ship.parkAmt >= 0.50);
   await page.screenshot({ path: join(out, `${label}-01-approach.png`) });
-  await page.waitForFunction(() => NMS.state === 'landing' && NMS._internals.ship.parkAmt >= 0.68);
+  // Taking the picture can outlast the rest of the descent; the frames recorded above are what is checked.
+  await page.waitForFunction(() => NMS.state === 'landed' || NMS._internals.ship.parkAmt >= 0.68);
   await page.screenshot({ path: join(out, `${label}-02-descent.png`) });
   await page.waitForFunction(() => NMS.state === 'landed');
   assert.equal(await page.evaluate(() => NMS._internals.ship.hoverMode), null, 'the fixture must touch down');
@@ -119,7 +124,7 @@ try {
   await page.screenshot({ path: join(out, `${label}-02b-landed.png`) });
   await page.keyboard.press('Space');
   await page.waitForFunction(inTakeoff);
-  await page.waitForFunction(() => NMS.state === 'takeoff' && NMS._internals.ship.parkAmt < 0.2);
+  await page.waitForFunction(() => NMS.state === 'space' || NMS._internals.ship.parkAmt < 0.2);
   await page.screenshot({ path: join(out, `${label}-03-liftoff.png`) });
   await page.waitForFunction(inFlight);
   await page.screenshot({ path: join(out, `${label}-04-flight.png`) });

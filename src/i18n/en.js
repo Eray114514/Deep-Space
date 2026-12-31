@@ -78,6 +78,8 @@ export default {
     'walk.shipComing': 'Ship on its way',
     'walk.boardRamp': 'Board by the rear ramp',
     'walk.drawWeapon': 'Draw weapon',
+    'walk.lampOn': 'Headlamp on',
+    'walk.lampOff': 'Headlamp off',
 
     'place.spot': 'This spot',
     'place.falls': 'Waterfall',
@@ -726,7 +728,7 @@ export default {
     'keys.KeyE': 'Roll right / Rear hatch',
     'keys.KeyX': 'Full stop',
     'keys.KeyG': 'Cruise, engage course / Draw or holster',
-    'keys.KeyL': 'Auto land (Shift: hover)',
+    'keys.KeyL': 'Auto land (Shift: hover); headlamp on foot',
     'keys.KeyZ': 'Hold to free look',
     'keys.KeyV': 'Change view',
     'keys.KeyF': 'Interact / Stand / Sit',
@@ -750,6 +752,7 @@ export default {
     'wheel.recall': 'Recall ship',
     'wheel.rover': 'Call the rover',
     'wheel.hatch': 'Hatch',
+    'wheel.lamp': 'Headlamp',
     'wheel.radioNext': 'Next track',
     'wheel.hideHud': 'Hide HUD',
     'wheel.resetView': 'Reset view',
@@ -1052,7 +1055,6 @@ export default {
     'hint.approach': 'Auto approach…',
     'hint.hovering': 'Settling into a hover…',
     'hint.settling': 'Setting down…',
-    'hint.approachAbort': 'Auto approach… <b>Esc</b> Abort',
     'hint.landingCockpit': 'Landing in first person… <b>RMB</b> Look around',
     'hint.landing': 'Auto landing…',
     'hint.walk': '<b>WASD</b> Move · <b>Space</b> Jump, again or hold in the air for jets · <b>WHEEL</b> Zoom · <b>G</b> Draw / Holster weapon',
@@ -1073,8 +1075,6 @@ export default {
     'course.pressG': '<b>G</b> Depart',
     'course.locked': 'Course locked · {name}　{action}',
 
-    'port.blocked': 'Route blocked · Move clear of the structures, then navigate from the star map',
-    'port.abortKey': '<b>Esc</b> Abort',
     'port.preparing': 'Preparing berth',
     'port.docking': 'Auto docking',
 

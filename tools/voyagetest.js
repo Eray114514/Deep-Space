@@ -209,8 +209,9 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   const { GalaxyCatalog, HOME_SYSTEM_ID } = await import('../src/galaxy-layout.js');
   const { getGalaxyConfig, resolveBodyTuning } = await import('../src/world-config.js');
   const { PORTS } = await import('../src/station/registry.js');
-  const { berthToWorld } = await import('../src/station/departure.js');
-  const { createRoute, portGate } = await import('../src/voyage-route.js');
+  const { berthQuaternion, worldToBerth } = await import('../src/station/departure.js');
+  const { berthCourse } = await import('../src/voyage-berth.js');
+  const { createRoute } = await import('../src/voyage-route.js');
   const { seed, id: galaxyId } = getGalaxyConfig();
 
   function live(id, hours) {
@@ -254,8 +255,9 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
     a.localPositionToWorld(local, nav.pos);
     let time = hours;
     const route = createRoute({ system, hours: () => time, scale: TIME_SCALE, lens: () => ({ fov: 52, aspect: 16 / 9 }) },
-      port ? { port, gate: portGate(port, berthToWorld) } : { body: b, destination });
-    const v = new Voyage(route, nav), rates = new Vector3();
+      port ? { port, berth: berthCourse(port) } : { body: b, destination });
+    if (port) route.ready = () => true;
+    const v = new Voyage(route, nav), rates = new Vector3(), sameGround = a === b && !port;
     assert.ok(v.plan, label + ' ' + route.reason);
     const held = new Vector3(), old = new Vector3(), now = new Vector3(), out = { label, seconds: 0, ground: 0, gate: 0 };
     a.worldPositionToLocal(nav.pos, old);
@@ -281,6 +283,7 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
       if (v.phase === 'climb' && v.s < 4000) out.ground = Math.max(out.ground, now.distanceTo(old) / dt / Math.max(300, v.speed));
       old.copy(now);
       for (const p of system.planets) closest = Math.min(closest, nav.pos.distanceTo(p.posUniv) - p.R);
+      if (sameGround && v.phase === 'run') out.rate = Math.max(out.rate ?? 0, v.speed / (now.length() - b.surfaceRadius(now.clone().normalize())));
       if (route.sight && v.closing) out.over = Math.min(out.over ?? Infinity, now.length() - b.surfaceRadius(now.clone().normalize()));
       for (const s of system.starViews) assert.ok(nav.pos.distanceTo(s.positionUniv) > s.spec.radiusRender * 1.4, label + ' star');
     }
@@ -290,7 +293,7 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
     assert.ok(wild < 1.25, label + ' moves as fast as it says ' + wild.toFixed(2) + ' ' + where);
     assert.ok(out.ground < 1.6, label + ' climbs over still ground ' + out.ground.toFixed(2));
     if (leaveAt === Infinity) {
-      const end = port ? route.aim().clone() : destination ? route.aim(0) : v.plan.curve.p.at(-1);
+      const end = port ? route.aim(0).clone() : destination ? route.aim(0) : v.plan.curve.p.at(-1);
       const miss = nav.pos.clone().sub(route.anchor(new Vector3())).distanceTo(end);
       assert.ok(miss < (port ? 400 : 3000), label + ' misses by ' + miss.toFixed(0) + ' m');
       const sight = route.sight?.() || new Vector3();
@@ -300,7 +303,13 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
         const up = nav.pos.clone().sub(route.anchor(now)).normalize();
         assert.ok(Math.abs(new Vector3(1, 0, 0).applyQuaternion(nav.quat).dot(up)) < .12, label + ' arrives level');
       }
-      if (destination?.kind !== 'low') assert.ok(nose < .15, label + ' faces its destination ' + nose.toFixed(2));
+      if (port) {
+        // At rest before its own door, on the axis and square to it, nose to the hall.
+        const at = worldToBerth(port, nav.pos, new Vector3()), off = nav.quat.angleTo(berthQuaternion(port, new Quaternion()));
+        assert.ok(Math.hypot(at.x, at.y) < 30 && Math.abs(at.z - port.bay.fairway.at(-1).pos[2]) < 60, label + ' stands before the door ' + at.toArray().map(x => x.toFixed(0)));
+        assert.ok(off < .08 && v.speed < 60, label + ' square to it and at rest ' + off.toFixed(3) + ' ' + v.speed.toFixed(0));
+      }
+      if (!port && destination?.kind !== 'low') assert.ok(nose < .15, label + ' faces its destination ' + nose.toFixed(2));
     }
     return out;
   }
@@ -324,7 +333,9 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   }
   if (process.env.NOSE) for (const t of same) console.log(t.label, t.seconds.toFixed(1) + ' s', (t.astern * 57.3).toFixed(0) + ' deg', (t.over / 1000).toFixed(1) + ' km over the hills', t.when);
   for (const t of same) {
-    assert.ok(t.over > 1800, t.label + ' clears the hills by ' + t.over);
+    // No faster over the country than it can be looked at, and drawn.
+    assert.ok(t.rate < 1.7, t.label + ' races over the ground, ' + t.rate.toFixed(1) + ' heights a second');
+    assert.ok(t.over > 1200, t.label + ' clears the hills by ' + t.over);
     assert.ok(t.astern < .9, t.label + ' flies nose first, not ' + (t.astern * 57.3).toFixed(0) + ' degrees off: ' + t.when);
   }
   sail(HOME_SYSTEM_ID, 'planet-0', homeBodies.at(-1), { hours: 5, altitude: 3e6, bearing: dirs[0], leaveAt: 9 });

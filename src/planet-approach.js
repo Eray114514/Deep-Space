@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { orbitalPosition } from './astronomy.js';
 import { frameGiantArrival, outerRadius } from './universe-scale.js';
 
 // Distances in this module are in metres, relative to the moving target.
@@ -24,13 +25,22 @@ export function approachObstacles(system, target, leadHours, home = null) {
     const motion = center.distanceTo(future);
     obstacles.push({ center: center.lerp(future, .5), radius: radius + motion * .5 });
   }
-  for (const star of system.starViews) {
-    obstacles.push({ center: star.positionUniv.clone().sub(origin), radius: star.spec.radiusRender * 1.55 });
+  for (const [i, star] of system.starViews.entries()) {
+    obstacles.push({ center: star.positionUniv.clone().sub(origin), radius: star.spec.radiusRender * 1.55, star: i });
   }
   for (const port of system.ports) {
     obstacles.push({ center: port.posUniv.clone().sub(origin), radius: 30000 });
   }
   return obstacles;
+}
+
+/** Where star `i` of a system stands at another hour: two of them go round each other. */
+export function starAt(system, i, hours, out = new Vector3()) {
+  const { starViews: stars, universe } = system, { binaryOrbit } = system.spec || {};
+  out.copy(stars[i].positionUniv);
+  if (!binaryOrbit || stars.length !== 2) return out;
+  const share = (i ? 1 : -1) * stars[1 - i].spec.massSolar / (stars[0].spec.massSolar + stars[1].spec.massSolar);
+  return out.addScaledVector(orbitalPosition(binaryOrbit, hours, new Vector3()).sub(orbitalPosition(binaryOrbit, universe.timeHours, new Vector3())), share);
 }
 
 // Project the entire outer circle against each frustum side plane.

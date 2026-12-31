@@ -4,6 +4,8 @@
 //   node tools/voyage-shots.js --to planet-1 [--from 0] [--alt 2.5] [--every 1] [--at 3,3.2,9.5] [--left 3,2,1,.5]
 //     --at counts from the order, --left is the time still to go; the frame after arrival always follows
 //     --star MW-0002 [--body planet-0] goes to another star, --deep 0,.3,1 counts from the second gear
+//     --to CURIE-ZH goes to a berth; --over x,y,z,1200 starts that high over a place (a direction from the
+//     centre of --from), --place x,y,z goes to one
 //     [--dest low|coordinates] [--cockpit] [--hud] [--leave 8] [--fps 30] [--size 1280x720] [--out dir] [--look yaw]
 import { mkdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -13,6 +15,7 @@ import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.j
 
 const { values: a } = parseArgs({ options: {
   from: { type: 'string', default: '0' }, to: { type: 'string', default: 'planet-1' }, alt: { type: 'string', default: '2.5' },
+  over: { type: 'string' }, place: { type: 'string' },
   star: { type: 'string' }, body: { type: 'string' }, deep: { type: 'string' },
   every: { type: 'string', default: '1' }, at: { type: 'string' }, left: { type: 'string' }, dest: { type: 'string' }, cockpit: { type: 'boolean' },
   fps: { type: 'string', default: '30' }, hud: { type: 'boolean' }, leave: { type: 'string' }, size: { type: 'string', default: '1280x720' }, max: { type: 'string', default: '60' },
@@ -63,11 +66,20 @@ try {
     .catch(async () => console.log('still loading:', JSON.stringify(await page.evaluate(() => NMS.startupGates()))));
   if (!a.hud) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(([from, alt]) => NMS.teleport(from, alt, { horizon: true, pitch: -.1 }), [Number(a.from), Number(a.alt)]);
+  if (a.over) await page.evaluate(([from, [x, y, z, high]]) => {
+    const { nav, universe } = NMS._internals, planet = universe.system.planets[from], up = nav.pos.clone().set(x, y, z).normalize();
+    const at = up.clone().multiplyScalar(planet.surfaceRadius(up) + high), side = up.clone().set(-up.z, 0, up.x).normalize(), ahead = up.clone().cross(side);
+    planet.localPositionToWorld(at, nav.pos); nav.vel.set(0, 0, 0);
+    // (nose along the ground, belly down)
+    const m = nav.quat.clone().setFromUnitVectors(up.clone().set(0, 1, 0), up), nose = up.clone().set(0, 0, -1).applyQuaternion(m);
+    nav.quat.copy(planet.frameOrientation).multiply(m.premultiply(nav.quat.clone().setFromAxisAngle(up, Math.atan2(nose.clone().cross(ahead).dot(up), nose.dot(ahead)))));
+  }, [Number(a.from), a.over.split(',').map(Number)]);
   await page.waitForTimeout(6000);
   if (a.cockpit) { await page.evaluate(() => NMS.shipViewDebug.setViewMode('cockpit')); await page.waitForTimeout(1500); }
   if (a.eval) console.log(await page.evaluate(a.eval));
   await page.evaluate(() => __film.start());
   const dest = a.dest === 'low' ? { kind: 'low', label: '低轨' }
+    : a.place ? (([x, y, z]) => ({ kind: 'coordinates', label: '坐标', place: true, latitude: Math.asin(y / Math.hypot(x, y, z)) * 180 / Math.PI, longitude: Math.atan2(-z, x) * 180 / Math.PI }))(a.place.split(',').map(Number))
     : a.dest === 'coordinates' ? { kind: 'coordinates', label: '坐标', latitude: 21, longitude: -70 } : null;
   const gone = await page.evaluate(([to, d, star, body]) => (star ? NMS.flyToStar(star, body) : NMS.flyTo(/^\d+$/.test(to) ? Number(to) : to, d)) && !!NMS.voyage,
     [a.to, dest, a.star, a.body]);

@@ -13,6 +13,7 @@ import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
 import { SURFACE_WEAPONS } from '/src/surface-weapons.js';
 
 const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
+const { ShipView } = await import('/src/ship-view.js'), { SEAT_PHASE, SEAT_SLIDE, seatRiseAt, seatSlideAt, seatTurnAt } = await import('/src/seat-move.js');
 const { loadShipModel, assembleShip } = await import('/src/halcyon/ship/model.js'), { shipAmbient } = await import('/src/halcyon/ship/surfaces.js'), { HALCYON } = await import('/src/halcyon/ship/ships/halcyon.js');
 const { CUFF, DEVICE } = await import('/src/surface/explorer/rig.js');
 const { woodCharts } = await import('/src/vegetation/understorey-light.js');
@@ -160,24 +161,28 @@ const up = new THREE.Vector3(), east = new THREE.Vector3(), north = new THREE.Ve
 scene.userData.shadowLayers = new THREE.Layers(); scene.userData.shadowLayers.set(9);
 let extra = {}, scene0 = null, jump = null, tool = null;
 const tools = {};
-const still = new THREE.Quaternion(), nowhere = new THREE.Vector3(), chair = new THREE.Group();
-for (const [w, h, d, y, z] of [[.46, .10, .46, .47, -.12], [.46, .72, .10, .86, .17], [.18, .42, .18, .21, -.08]]) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x39424a, roughness: .8 }));
-  portStandardMaterial(m.material, true); m.position.set(0, y, z); m.castShadow = m.receiveShadow = true; chair.add(m);
-}
-chair.visible = false; scene.add(chair);
-const inBetween = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * t * (t * (t * 6 - 15) + 10); };
+const still = new THREE.Quaternion(), nowhere = new THREE.Vector3();
 // What the game hands the body when something other than walking has it.
 const SCENES = {
-  // out of the pilot's chair, as ship-view.js moves the eye: back, round, up, and clear
-  seat(t) {
-    const p = Math.min(1, Math.max(0, (t - 1) / 4.6)), slide = inBetween(p, 0, .24), turn = inBetween(p, .24, .56), rise = inBetween(p, .56, .80), clear = inBetween(p, .80, 1);
-    const a = Math.PI * turn, z = slide * .48, eye = [0, 1.22, .02], lean = Math.sin(Math.PI * rise);
-    const at = [eye[2] * Math.sin(a), eye[1] + (1.7 - eye[1]) * inBetween(rise, .18, 1) - .045 * lean, z + eye[2] * Math.cos(a) + .30 * inBetween(rise, 0, .7)];
-    at[2] += (1.35 - at[2]) * clear; at[0] *= 1 - clear;
-    chair.visible = true; chair.position.set(0, 0, z); chair.rotation.y = a;
-    return { state: 'shipwalk', frameQuat: still, frameOrigin: nowhere, localPos: rise <= .001 ? [0, 0, z] : [at[0], 0, at[2]], eyeHeight: Math.max(1.15, at[1]), yaw: a, pitch: -.24 * lean, forward: null, velocity: null, groundHeight: null, onGround: true,
-      seatPose: { pivot: [0, -.018, z], floorY: 0, yaw: a, slide, turn, rudder: 0, blend: 1 - rise } };
+  // out of the pilot's chair and into it: extra.up and extra.down are when (ship-view.js moves the eye, as in the game)
+  seat(t, dt) {
+    ship.int.group.visible = true; ship.ext.group.visible = !!extra.hull; ground.visible = false;
+    if (t <= dt * 1.01) { view = seatedView(); for (const p in nav) nav[p].set(0, 0, 0, 1); }
+    const { up: rises = 1, down = 1e9 } = extra, { seatY } = HALCYON.dims;
+    if (t >= rises && t - dt < rises) view.standUp(nav);
+    if (t >= down && t - dt < down) { nav.pos.copy(view.walkEye || nav.pos); view.interact(nav); }
+    // (the hull stands still here and the eye is what moves)
+    view.tick(dt, { nav, landed: false });
+    const eye = nav.pos.clone().sub(view.anchorPos), aboard = view.shipwalk, phase = aboard ? view.seatT < 1 ? view.seatPhase() : 1 : 0;
+    if (!aboard) { eye.set(0, HALCYON.dims.eyeY, HALCYON.dims.eyeZ); nav.quat.identity(); }
+    const { seat, stick, throttle } = ship.int.cockpit, slide = seatSlideAt(phase), turn = seatTurnAt(phase), rise = seatRiseAt(phase), column = seat.userData.drivingZ + slide * SEAT_SLIDE, near = phase <= SEAT_PHASE.rise;
+    seat.position.z = column; if (seat.userData.swivel) seat.userData.swivel.rotation.y = Math.PI * turn;
+    walker.posLocal.copy(eye); walker.posLocal.y += R; walker.quat.copy(nav.quat);
+    const way = new THREE.Euler().setFromQuaternion(nav.quat, 'YXZ'), up1 = seatY + .018, chair = { pivot: [0, seatY, column], yaw: Math.PI * turn, slide, turn, rise, eye: [eye.z - column, eye.y - seatY], rudder: 0, stick: stick?.quaternion, throttle, floorY: up1, blend: 1 - THREE.MathUtils.smoothstep(rise, .70, 1) };
+    const all = { frameQuat: still, frameOrigin: nowhere, forward: null, velocity: null, groundHeight: () => up1, swim: null, crouch: false, slide: false, onGround: true, up: null, pitch: way.x, lookYaw: 0 };
+    window.eyes?.push([+t.toFixed(3), +eye.x.toFixed(4), +eye.y.toFixed(4), +eye.z.toFixed(4), +way.x.toFixed(4), +way.y.toFixed(4), +phase.toFixed(3)]);
+    if (aboard && view.seatT >= 1) return { ...all, state: 'shipwalk', localPos: [eye.x, up1, eye.z], velocity: view.walkVelocity, eyeHeight: eye.y - up1, yaw: way.y };
+    return { ...all, state: aboard ? 'shipwalk' : 'seated', localPos: rise <= .001 ? [0, up1, column] : [eye.x, up1, eye.z], eyeHeight: Math.max(1.15, eye.y - up1), yaw: near ? chair.yaw : way.y, seatPose: chair };
   },
   // falling, opening at three seconds, a turn from eight to ten (all of a jump is in skydive-lab.mjs)
   dive(t, dt) {
@@ -229,7 +234,14 @@ const SCENES = {
   switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
   throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
 };
-let clock = 0, deck = null, ship = null;
+let clock = 0, deck = null, ship = null, view = null;
+const nav = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3() }, lens = new THREE.PerspectiveCamera(); lens.domElement = document.createElement('div');
+function seatedView() {
+  const v = new ShipView({ def: HALCYON, int: ship.int, ext: ship.ext, group: new THREE.Group(), interactables: [], lockerOpen: {}, parkAmt: 0 }, lens);
+  v.captureShipLocalCamera = (p, q) => { if (v.walkEye) { p.copy(v.walkEye); q.copy(nav.quat); } else { p.set(0, HALCYON.dims.eyeY, HALCYON.dims.eyeZ); q.identity(); } return { p, q }; };
+  v.viewMode = 'cockpit'; const tick = v.tick.bind(v); v.tick = (dt, c) => { tick(dt, c); v.walkEye = v.shipwalk ? nav.pos.clone().sub(v.anchorPos) : null; };
+  return v;
+}
 function step(dt) {
   walker.update(dt);
   clock += dt;
@@ -283,7 +295,7 @@ function showGhost(mode) {
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
 function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null, wrist = null } = {}) {
   raised = wrist;
-  scene0 = SCENES[play] || null; chair.visible = false; ground.visible = true; if (ship) ship.int.group.visible = ship.ext.group.visible = false; if (jump) jump.root.visible = false; for (const k in tools) tools[k].rig.visible = false; tool = null; camera.layers.set(0);
+  scene0 = SCENES[play] || null; ground.visible = true; if (ship) ship.int.group.visible = ship.ext.group.visible = false; if (jump) jump.root.visible = false; for (const k in tools) tools[k].rig.visible = false; tool = null; camera.layers.set(0);
   sea = level; extra = more; layGround(place);
   water.visible = level !== null; water.position.y = level ?? 0;
   for (const k in keys) keys[k] = false;
@@ -327,7 +339,7 @@ async function draw({ sunAt = .9, outdoors = false, light = 'clear', w = 640, h 
   const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
   if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
   const base = body.root.position;
-  const aboard = scene0 === SCENES.pilot;
+  const aboard = scene0 === SCENES.pilot || scene0 === SCENES.seat;
   body.light.flightDeck = aboard ? 1 : 0;
   if (aboard) {
     shipAmbient.uShipSunDirWorld.value.copy(sunDirection(L)); shipAmbient.uShipSunColor.value.setRGB(...L.sun);
@@ -422,7 +434,7 @@ async function draw({ sunAt = .9, outdoors = false, light = 'clear', w = 640, h 
 
 // One job: play the script and take a picture at each of `times`.
 window.play = async ({ start = {}, script = [[1, '']], times = [1], shot = {}, views = [{}] }) => {
-  if (start.scene === 'pilot' && !ship) {
+  if (/^(pilot|seat)$/.test(start.scene) && !ship) {
     ship = assembleShip(await loadShipModel(), HALCYON, null); ship.lit = new Set();
     scene.add(ship.ext.group, ship.int.group);
     for (const g of [ship.ext.group, ship.int.group]) g.traverse((o) => { if (o.isMesh) o.frustumCulled = false; for (const m of [o.material].flat()) if (m) ship.lit.add(m); });

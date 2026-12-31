@@ -78,6 +78,8 @@ export default {
     'walk.shipComing': '飞船正在飞来',
     'walk.boardRamp': '从尾舱登船',
     'walk.drawWeapon': '取出武器',
+    'walk.lampOn': '打开头灯',
+    'walk.lampOff': '关闭头灯',
 
     'place.spot': '此处',
     'place.falls': '瀑布',
@@ -726,7 +728,7 @@ export default {
     'keys.KeyE': '右滚转 / 开关尾舱门',
     'keys.KeyX': '制动至停',
     'keys.KeyG': '高速航行、前往航标 / 取出或收起武器',
-    'keys.KeyL': '自动着陆（Shift 定高悬停）',
+    'keys.KeyL': '自动着陆（Shift 定高悬停）；步行时开关头灯',
     'keys.KeyZ': '按住自由视角',
     'keys.KeyV': '切换视角',
     'keys.KeyF': '交互 / 起身 / 入座',
@@ -750,6 +752,7 @@ export default {
     'wheel.recall': '召回飞船',
     'wheel.rover': '呼叫全地形车',
     'wheel.hatch': '开关舱门',
+    'wheel.lamp': '头灯',
     'wheel.radioNext': '电台下一首',
     'wheel.hideHud': '隐藏界面',
     'wheel.resetView': '重置镜头',
@@ -1052,7 +1055,6 @@ export default {
     'hint.approach': '自动接近中…',
     'hint.hovering': '正在进入定高悬停…',
     'hint.settling': '正在平稳降落…',
-    'hint.approachAbort': '自动接近中… <b>Esc</b> 中止',
     'hint.landingCockpit': '第一人称着陆程序中… <b>RMB</b> 自由环视',
     'hint.landing': '自动着陆程序中…',
     'hint.walk': '<b>WASD</b> 移动 · <b>Space</b> 跳跃，空中再按或长按喷射升空 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器',
@@ -1073,8 +1075,6 @@ export default {
     'course.pressG': '<b>G</b> 出发',
     'course.locked': '航标已锁定 · {name}　{action}',
 
-    'port.blocked': '航路受阻 · 请先驶离附近构件，再打开星图导航',
-    'port.abortKey': '<b>Esc</b> 中止',
     'port.preparing': '正在准备泊位',
     'port.docking': '自动进港',
 

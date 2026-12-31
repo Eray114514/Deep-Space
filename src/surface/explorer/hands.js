@@ -165,6 +165,8 @@ export class Hands {
       // See command_seat.py. The stick and the keypad ride the rotating chair:
       // lift the wrist over the grip before the elbow comes back to the side.
       const off = smoothstep(seat.slide || 0, .06, .85), turn = _seat.setFromAxisAngle(Y, seat.yaw || 0);
+      // To get up both hands go to the arms of the chair, push, and let go of them on the way.
+      const push = Number.isFinite(seat.rise) ? smoothstep(seat.turn || 0, .40, .92) : 0, go = smoothstep(seat.rise || 0, .54, .76);
       for (let i = 0; i < 2; i++) {
         const s = i ? 1 : -1, g = this.grips[i]; let grasp = 0;
         _p.set(s * (i ? .365 : .333), i ? .827 : .773, i ? -.118 : -.11);
@@ -174,6 +176,12 @@ export class Hands {
         _p.z -= .145 * off;
         _p.applyQuaternion(turn).add(_a.fromArray(seat.pivot)).sub(at);
         _q.setFromEuler(_euler.set(-.12, 0, i ? -1.57 + smoothstep(seat.slide || 0, 0, .85) * 1.27 : .20, 'YXZ')).premultiply(turn);
+        if (push > 0) {
+          // (over the arm of it, and down on the pad)
+          _b.set(s * REST_ON[0], REST_ON[1] + .09 * Math.sin(Math.PI * push), REST_ON[2] - .05 * smoothstep(seat.rise, .20, .56)).applyQuaternion(turn).add(_a.fromArray(seat.pivot)).sub(at);
+          _p.lerp(_b, push);
+          handTurn(_r, _a.set(s * .10, -.16, -1).applyQuaternion(turn), _b.set(s * .20, 1, -.12).applyQuaternion(turn)); _q.slerp(_r, push);
+        }
         const throttle = !i && seat.throttle;
         const reach = throttle ? 1 - smoothstep(seat.slide || 0, 0, .30) : 0;
         if (reach > 0) {
@@ -199,7 +207,8 @@ export class Hands {
           }
           grasp = lerp(.10, seat.curl, smoothstep(hold, .72, 1));
         }
-        if (g.w > 0) { g.p.lerp(_p, wSeat); g.q.slerp(_q, wSeat); g.w = Math.max(g.w, wSeat); } else { g.p.copy(_p); g.q.copy(_q); g.w = wSeat; }
+        const held = wSeat * (1 - go);
+        if (g.w > 0) { g.p.lerp(_p, held); g.q.slerp(_q, held); g.w = Math.max(g.w, held); } else { g.p.copy(_p); g.q.copy(_q); g.w = held; }
         g.pole.set(.45 * s, seat.grips ? -1.1 : -.6, seat.grips ? .35 : 1).applyQuaternion(turn);
         pose.curl[i] = lerp(pose.curl[i], i || seat.grips ? .4 : .3, wSeat);
         g.shape = seat.grips ? POSES.wheel : i ? POSES.stick : POSES.bar;
@@ -284,5 +293,5 @@ export class Hands {
 
 const blank = new THREE.BufferGeometry();
 blank.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-const STICK = new V(.335, .735, -.2);
+const STICK = new V(.335, .735, -.2), REST_ON = [.332, .772, -.025];   // and where a wrist is with the hand on an arm of the chair
 const _a = new V(), _b = new V(), _p = new V(), _q = new Q(), _r = new Q(), _base = new Q(), _seat = new Q(), _m = new THREE.Matrix4(), _inverse = new THREE.Matrix4(), _euler = new THREE.Euler();

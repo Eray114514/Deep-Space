@@ -155,7 +155,7 @@ const WALKS = {
   board: { used: true, calls: { wrist: null, lift: { ...CALL.lift, far: 90 }, ship: { ...CALL.ship, far: 900 } } },
   ridden: { used: true, after: 30, calls: { wrist: null, lift: CALL.lift, ship: { ...CALL.ship, far: 900 } } },
   lifted: { used: true, after: 2, calls: { wrist: null, lift: CALL.lifted, ship: CALL.ship } },
-  dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
+  dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship, lamp: { key: 'L', say: said('打开头灯', 'Helmet lamp on') } }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
   gun: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: PISTOL, sights: {} },
   low: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, frags: 1, key: '' }, sights: {} },
   reload: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, load: .62, key: '' }, sights: { reloading: true } },

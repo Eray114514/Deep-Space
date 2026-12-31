@@ -21,7 +21,8 @@ import { SurveyK9, ColonistRig } from './k9-and-body.js';
 import { FirstPersonBody } from './explorer/body.js';
 import { stepDistance } from '../locomotion.js';
 import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER, SKYDIVE_RIG_LAYER } from '../render-layers.js';
-import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, pilotAtControls, seatSlideAt, seatTurnAt } from '../ship-view.js';
+import { SHIP_WALK_EYE_HEIGHT, pilotAtControls } from '../ship-view.js';
+import { SEAT_PHASE, SEAT_SLIDE, seatRiseAt, seatSlideAt, seatTurnAt } from '../seat-move.js';
 import { waterInteraction } from '../water-interaction.js';
 import { planetMeanAlbedo } from '../atmosphere-radiometry.js';
 import { webgpuPort } from '../webgpu/registry.js';
@@ -51,11 +52,6 @@ const _shipBodyPos = new THREE.Vector3();
 const _shipBodyVel = new THREE.Vector3();
 const _shipFootProbe = new THREE.Vector3();
 const _shipReachPos = new THREE.Vector3();
-
-const smootherstep01 = (t) => {
-  const x = THREE.MathUtils.clamp(t, 0, 1);
-  return x * x * x * (x * (x * 6 - 15) + 10);
-};
 
 function shipDeckFloorY(shipView, z) {
   const base = shipView.rampFloorY(z);
@@ -1423,14 +1419,15 @@ export class SurfaceGameplay {
       }
 
       if (!onPad && shipView.seatT < 1) {
-        const exiting = shipView.seatArrived === 'walk';
-        const phase = exiting ? shipView.seatT : 1 - shipView.seatT;
+        const phase = shipView.seatPhase();
         const slide = seatSlideAt(phase);
         const turn = seatTurnAt(phase);
-        const rise = smootherstep01(THREE.MathUtils.clamp((phase - SEAT_PHASE.turn) / (SEAT_PHASE.rise - SEAT_PHASE.turn), 0, 1));
+        const rise = seatRiseAt(phase);
         const seatZ = drivingZ + slide * SEAT_SLIDE;
         const seatYaw = Math.PI * turn;
-        const seatBlend = 1 - rise;
+        // The last of the way up, the first of the way down, is the walker's own
+        const seatBlend = 1 - THREE.MathUtils.smoothstep(rise, .70, 1);
+        const near = phase <= SEAT_PHASE.rise;
         this.fpBody.light.flightDeck = seatBlend;
 
         shipView.evalSeatMove(_seatCamP, _seatCamQ);
@@ -1447,7 +1444,8 @@ export class SurfaceGameplay {
           frameOrigin: ship.group.position,
           localPos: localFoot,
           eyeHeight: Math.max(1.15, _seatCamP.y - footFloorY),
-          yaw: _seatEuler.y,
+          yaw: near ? seatYaw : _seatEuler.y,
+          lookYaw: near ? -shipView.seatLook.yaw : 0,
           pitch: _seatEuler.x,
           onGround: true,
           groundHeight: (_lx, lz) => shipDeckFloorY(shipView, lz),
@@ -1456,6 +1454,8 @@ export class SurfaceGameplay {
             yaw: seatYaw,
             slide,
             turn,
+            rise,
+            eye: [_seatCamP.z - seatZ, _seatCamP.y - seatY],
             rudder: 0,
             stick: ship.int?.cockpit?.stick?.quaternion,
             throttle: ship.int?.cockpit?.throttle,

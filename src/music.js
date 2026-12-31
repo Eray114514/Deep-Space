@@ -197,7 +197,7 @@ export function pickTrack(snapshot = {}, memory = null) {
   } else if (memory) {
     memory.inGasGiantDive = inGasDive;
   }
-  if (inGasDive && (state === 'space' || state === 'flyto')) {
+  if (inGasDive && state === 'space') {
     return 'gas-giant-dive';
   }
 
@@ -258,7 +258,7 @@ export function pickTrack(snapshot = {}, memory = null) {
   }
 
   // 11. Low-altitude flight approach to civilization megastructures & orbital hubs
-  if (state === 'space' || state === 'flyto') {
+  if (state === 'space') {
     if (planetType === 'artificialHabitat' && civilizationDistance < 8500) {
       return 'floating-city';
     }
@@ -271,7 +271,7 @@ export function pickTrack(snapshot = {}, memory = null) {
   }
 
   // 12. Open space, interplanetary cruise, takeoff, airborne cabin walk & boarding
-  if (state === 'space' || state === 'flyto' || state === 'landing' || state === 'landed'
+  if (state === 'space' || state === 'landing' || state === 'landed'
     || state === 'shipwalk' || state === 'takeoff' || state === 'boarding') {
     return 'pool:cruise';
   }

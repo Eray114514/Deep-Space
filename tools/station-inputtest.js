@@ -66,9 +66,16 @@ try {
   await page.keyboard.press('g');
   await wait(() => NMS.voyage?.flying);
   // (a whole trip, in the game's own time: a slow machine takes minutes over it)
-  // (let go of the mouse on the very frame the approach begins: it is over in seconds)
-  await wait(() => NMS.state === 'flyto' && (document.exitPointerLock(), true), 300000);
-  await wait(() => NMS.state === 'space');
+  // (and with the mouse let go of on the last of it the game waits, and then goes on from there)
+  const goOn = async () => {
+    await wait(() => NMS.stats().paused);
+    assert.equal(await page.evaluate(() => !!NMS.voyage?.flying), true, 'a pause does not end the trip');
+    await page.locator('#resume-btn').click();
+    await wait(() => !NMS.stats().paused && document.pointerLockElement);
+  };
+  await wait(() => NMS.port('zh').posUniv.distanceTo(NMS._internals.nav.pos) < 2e5 && (document.exitPointerLock(), true), 300000);
+  await goOn();
+  await wait(() => NMS.state === 'space' && !NMS.voyage, 300000);
   assert.equal(hull, 1);
   assert.equal(downloads.get('/assets/zhenhai/hangar.glb'), 2);
   // A pilot flying in manually can retry without opening the map.
@@ -87,9 +94,10 @@ try {
   await page.evaluate(() => { NMS.stationView([0, 0, 9000], [0, 0, 0], 0, 'A01', 'tq'); });
   // The canvas owns the pointer here, so this one is on the drive key.
   await page.keyboard.press('g');
-  await wait(() => NMS.state === 'flyto');
+  await wait(() => NMS.voyage?.flying);
   await page.evaluate(() => document.exitPointerLock());
-  await wait(() => NMS.state === 'space' && !document.pointerLockElement);
+  await goOn();
+  await wait(() => NMS.state === 'space' && !NMS.voyage, 300000);
   assert.equal(await page.evaluate(() => NMS.stats().paused), false);
   assert.deepEqual(errors, []);
   console.log('PASS berth list at desktop sizes, browser lock release, D04 and A01 download retries');

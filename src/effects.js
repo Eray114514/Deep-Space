@@ -19,7 +19,9 @@ import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/i
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
 import { HALCYON, VACUUM_SWEEP_DEG } from './halcyon/ship/ships/halcyon.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
-import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './ship-view.js';
+import { ShipWeight } from './ship-weight.js';
+import { SEAT_SLIDE, seatSlideAt, seatTurnAt } from './seat-move.js';
 import { t } from './i18n/index.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
@@ -138,6 +140,9 @@ export class SkyDome {
     this.mesh.visible = alpha > 0.01;
   }
 }
+
+/** Thin air does not hang her on her jets. */
+const smoothAir = air => THREE.MathUtils.smoothstep(air, .05, .6);
 
 // ============================================================================
 // The ship: the HALCYON VII corvette flies just ahead of the camera whenever
@@ -1028,7 +1033,7 @@ export class Ship {
     if (this.int.hook) {
       const h = this.hookState ??= { x: 0, z: 0, vx: 0, vz: 0 };
       const tx = THREE.MathUtils.clamp(-(this.thrustPose ?? 0) * 0.35 + (this.lookPitch ?? 0) * 6, -0.5, 0.5);
-      const tz = THREE.MathUtils.clamp(this.roll * 2.2, -0.5, 0.5);
+      const tz = THREE.MathUtils.clamp(this.roll * .9, -0.5, 0.5);
       for (const [a, v, target] of [['x', 'vx', tx], ['z', 'vz', tz]]) {
         h[v] += ((target - h[a]) * 9.0 - h[v] * 0.6) * step;
         h[a] += h[v] * step;
@@ -1053,7 +1058,7 @@ export class Ship {
       lamp.traverse((object) => { if (object.isMesh) object.material.emissiveIntensity = 0.15 + t * 2.4; });
     }
     const moving = view && view.seatT < 1;
-    const exitPhase = moving ? (view.seatArrived === 'walk' ? view.seatT : 1 - view.seatT) : Number(walking);
+    const exitPhase = moving ? view.seatPhase() : Number(walking);
     // Empty, the seat stands at the back of its rails turned to face the cabin.
     const travel = seatSlideAt(exitPhase);
     const turn = seatTurnAt(exitPhase);
@@ -1136,7 +1141,7 @@ export class Ship {
     // so half-res volumetric/lite cloud history never composites over the
     // cockpit or open bay; main.js preserves scene depth on ForegroundPass
     // during exterior scripted surface manoeuvres so terrain still occludes.
-    const foregroundOnly = this.onFlightDeck || ['space', 'flyto', 'warp', 'takeoff'].includes(state)
+    const foregroundOnly = this.onFlightDeck || ['space', 'warp', 'takeoff'].includes(state)
       || (this.hoverMode === 'high' && ['landing', 'landed', 'shipwalk'].includes(state))
       || (state === 'shipwalk' && !this.parkedPosUniv)
       || this.eyeAboard
@@ -1151,20 +1156,19 @@ export class Ship {
     const yaw = flightInput?.yaw || 0;
     const pitch = flightInput?.pitch || 0;
     const throttleInput = flightInput?.throttle || 0;
-    const lateral = flightInput?.strafeCommand || 0;
-    const lift = flightInput?.liftCommand || 0;
     const air = THREE.MathUtils.clamp(this.airDensity || 0, 0, 1);
     const response = 1 - Math.exp(-dt * 5.4);
+    const weight = this.weight ??= new ShipWeight();
+    const flown = !scriptedHull && (state === 'space' || state === 'warp') && flightInput;
+    weight.update(dt, flown ? { yaw, pitch, push: flown.push || 0, speed, air: smoothAir(air),
+      strafe: flown.strafeCommand || 0, lift: flown.liftCommand || 0 } : undefined);
     this.lookYaw += (-yaw * .018 - this.lookYaw) * response;
     this.lookPitch += (-pitch * .014 - throttleInput * .005 - this.lookPitch) * response;
-    const bank = -yaw * (.049 + .096 * air) - lateral * .042;
-    this.roll += (bank - this.roll) * (1 - Math.exp(-dt * 4.3));
+    this.roll = weight.roll.x;
     const slipX = THREE.MathUtils.clamp(flightInput?.slipX || 0, -1, 1);
     const slipY = THREE.MathUtils.clamp(flightInput?.slipY || 0, -1, 1);
     this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0, -.62 * slipX, response);
-    this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0, -.42 * slipY - lift * .16, response);
-    this.brakePose = THREE.MathUtils.lerp(this.brakePose ?? 0,
-      throttleInput < 0 ? -throttleInput : 0, 1 - Math.exp(-dt * 5.0));
+    this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0, -.42 * slipY, response);
 
     // smQuat is now the passive frame anchor. All visible lag is a bounded
     // local offset below, so it cannot feed back into the navigation state.
@@ -1183,11 +1187,11 @@ export class Ship {
       this.flightFormationBlend = Math.min(1, this.flightFormationBlend + dt / this.formationTime);
       if (this.flightFormationBlend >= 1) this.formationTime = 0.48;
     }
-    _sv.copy(_sf).multiplyScalar(CHASE_MOUNT_Z + (this.thrustPose * 4.2 - this.brakePose * 2.1) * formation)
+    _sv.copy(_sf).multiplyScalar(CHASE_MOUNT_Z + (this.thrustPose * 1.4 + weight.run.x) * formation)
       .addScaledVector(_su, -CHASE_MOUNT_Y + (-this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp) * formation);
     _sr.set(1, 0, 0).applyQuaternion(nav.quat);
-    _sv.addScaledVector(_sr, (-this.lookYaw * 3.2 + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp) * formation)
-      .addScaledVector(_su, (this.lookPitch * 2.4 + this.slipOffsetY) * formation);
+    _sv.addScaledVector(_sr, (weight.side.x + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp) * formation)
+      .addScaledVector(_su, (weight.rise.x + this.slipOffsetY) * formation);
     // Start cinematic: slide in from off-screen until the offset decays to 0.
     if (this.introOffset) {
       _sv.addScaledVector(_sr, this.introOffset.x)
@@ -1195,8 +1199,8 @@ export class Ship {
         .addScaledVector(_sf, this.introOffset.z);
     }
     const formQuat = _sq2.copy(nav.quat)
-      .multiply(_sq.setFromAxisAngle(Y, this.lookYaw * formation))
-      .multiply(_sq.setFromAxisAngle(X, (this.lookPitch + this.thrustPose * .014 - this.brakePose * .009) * formation))
+      .multiply(_sq.setFromAxisAngle(Y, weight.yaw.x * formation))
+      .multiply(_sq.setFromAxisAngle(X, weight.pitch.x * formation))
       .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll * formation));
 
     if (scriptedHull) {
@@ -1251,7 +1255,7 @@ export class Ship {
       // live while the hull can actually move (flight states, the landing
       // descent, or an interior walk mid-flight); frozen + periodic refresh
       // once it is parked on a pad
-      const flying = ['space', 'flyto', 'warp', 'takeoff', 'landing'].includes(state)
+      const flying = ['space', 'warp', 'takeoff', 'landing'].includes(state)
         || (state === 'shipwalk' && !this.parkedPosUniv);
       if (this.sun.shadow.autoUpdate !== flying) {
         this.sun.shadow.autoUpdate = flying;

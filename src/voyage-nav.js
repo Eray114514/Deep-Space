@@ -15,7 +15,7 @@ const REFUSED = {
 const PHASES = {
   align: v => v.waiting ? t('voyage.waiting') : v.off > .25 ? t('voyage.align') : t('voyage.charging', { percent: Math.floor(100 * v.charge) }),
   climb: () => t('voyage.climb'),
-  run: v => v.held && v.hold < .7 ? t('voyage.waiting') : v.between ? t('voyage.interstellar') : v.closing ? t('voyage.closing') : t('voyage.cruising'),
+  run: v => v.goal?.port && v.released && !(v.held && v.hold < .7) ? t('port.docking') : v.held && v.hold < .7 ? t('voyage.waiting') : v.between ? t('voyage.interstellar') : v.closing ? t('voyage.closing') : t('voyage.cruising'),
   drop: () => t('voyage.drop'),
 };
 export const voyagePhase = voyage => PHASES[voyage.phase]?.(voyage) ?? '';
@@ -26,8 +26,8 @@ export function etaText(seconds) {
 }
 
 /**
- * game: { ctl, nav, world(), hint(text), prepare(goal), failed(goal), near(port),
- *         dock(port, velocity), cue(kind), arrived(goal), release(goal) }
+ * game: { ctl, nav, world(), hint(text), prepare(goal), failed(goal),
+ *         cue(kind), arrived(goal), release(goal) }
  */
 export class Navigator {
   constructor(game) {
@@ -81,11 +81,6 @@ export class Navigator {
   engage() {
     const { goal, game } = this, { ctl, nav } = game;
     if (!goal || ctl.voyage) return false;
-    if (goal.port && game.near(goal.port)) {
-      this.goal = null;
-      game.dock(goal.port, ctl.travelVelocity.clone());
-      return true;
-    }
     if (goal.star) game.prepare(goal);
     const voyage = new Voyage(createRoute(game.world(), goal), nav);
     if (!voyage.plan) return this.refuse(voyage.route.reason);
@@ -100,7 +95,7 @@ export class Navigator {
   /** Seconds the voyage to the locked destination would take from here, or null. */
   estimate() {
     const { goal, game } = this;
-    if (!goal || goal.star && !goal.far || goal.port && game.near(goal.port)) return null;
+    if (!goal || goal.star && !goal.far) return null;
     const plan = createRoute(game.world(), goal).plan(game.nav);
     return plan ? plan.seconds + VOYAGE.spool : null;
   }
@@ -117,8 +112,7 @@ export class Navigator {
     if (voyage.blocked) return void this.refuse(voyage.route.reason);
     if (!voyage.arrived) return void game.hint('');
     if (this.goal === voyage.goal) this.goal = null;
-    if (voyage.goal.port) game.dock(voyage.goal.port, voyage.axis.clone().multiplyScalar(voyage.speed));
-    else game.arrived(voyage.goal);
+    game.arrived(voyage.goal);
   }
 
   update(dt) {
@@ -143,9 +137,10 @@ export class Navigator {
       if (this.deep) game.cue('voyage-shift');
       else if (voyage.crossed) game.cue('voyage-ease');
     }
-    // Three sounds: the bow gathering, the jump, and letting go.
-    const lit = this.voyage;
-    const stage = !lit ? 0 : lit.released ? 3 : lit.phase === 'run' ? 2 : lit.phase !== 'drop' && lit.glow > .004 ? 1 : 0;
+    // Three sounds: the bow gathering, the jump, and letting go. A short way, below
+    // where the drive is lit, has none of them.
+    const v = this.voyage;
+    const stage = !v ? 0 : v.lit ? 2 : this.stage >= 2 ? 3 : v.phase !== 'drop' && !v.released && v.glow > .004 ? 1 : 0;
     if (stage !== this.stage) {
       if (stage) game.cue(['', 'voyage-charge', 'voyage-enter', 'voyage-exit'][stage]);
       this.stage = stage;

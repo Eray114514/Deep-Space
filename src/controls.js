@@ -12,7 +12,7 @@ import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
 import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
-import { snowSink } from './snow-depth.js';
+import { frozenOver, snowSink } from './snow-depth.js';
 import { JETS, SuitJets } from './surface/jets.js';
 
 export const keys = {};
@@ -75,6 +75,7 @@ const _padAxes = { throttle: 0, strafe: 0, lift: 0 };
 const initialVelocity = new THREE.Vector3();
 const localDrive = new THREE.Vector3();
 const drift = new THREE.Vector3();
+const _lean = new THREE.Vector3();
 
 // R/C and A/D are independent velocity servos. A released trim key
 // arrests only its own axis. A powered turn also takes out sideslip,
@@ -134,7 +135,7 @@ export const FLIGHT_FEEL_CONFIG = {
   stickReturn: 4.1,
   pitchMaxRate: 1.04, yawMaxRate: .89, rollMaxRate: 1.16,
   pitchAccel: 2.35, yawAccel: 2.05, rollAccel: 2.6,
-  atmoBankCoupling: .26,
+  bank: .25,                         // rad she is laid over in a full turn in air, see levelled()
   atmoAeroAlign: 2.8,
   boostKickDuration: .42,
   boostKickCooldown: .75,
@@ -155,20 +156,26 @@ function steerResponseCurve(v) {
   return v * (b + (1 - b) * x * (2 - x));
 }
 
+/** How far she lies over to the right, as the horizon has it. */
+function bankOf(quat, surfaceUp) {
+  _f.set(0, 0, -1).applyQuaternion(quat);
+  _u.set(0, 1, 0).applyQuaternion(quat);
+  _v.copy(surfaceUp).projectOnPlane(_f);
+  return _v.lengthSq() < 1e-8 ? 0 : Math.atan2(_f.dot(_v2.crossVectors(_v, _u)), _v.dot(_u));
+}
+
 // Fly-by-wire starship steering: mouse input requests a curved, weighted angular
-// rate (never snapping the quaternion directly), Q/E command deliberate roll, and
-// automatic banking is confined to aerodynamic flight.
-export function applyFlightSteering(quat, rates, steerX, steerY, dt,
-  rollInput = 0, atmosphereFactor = 0) {
+// rate (never snapping the quaternion directly), Q/E command deliberate roll.
+// Laid over by `bank` in air, she is pulled round so that the nose still goes
+// where the hand sends it, along the horizon and not down to one side of it.
+export function applyFlightSteering(quat, rates, steerX, steerY, dt, rollInput = 0, bank = 0) {
   const c = FLIGHT_FEEL_CONFIG;
-  const air = clamp(atmosphereFactor, 0, 1);
   const { x, y, z } = rates;
   rates.x = servo(x, -steerResponseCurve(steerY) * c.pitchMaxRate, c.pitchAccel, dt);
   rates.y = servo(y, -steerResponseCurve(steerX) * c.yawMaxRate, c.yawAccel, dt);
   rates.z = servo(z, rollInput * c.rollMaxRate, c.rollAccel, dt);
-  const yaw = (y + rates.y) * dt * .5;
-  _q.setFromEuler(_e.set((x + rates.x) * dt * .5, yaw,
-    (z + rates.z) * dt * .5 + yaw * air * c.atmoBankCoupling, 'XYZ'));
+  const up = (x + rates.x) * dt * .5, yaw = (y + rates.y) * dt * .5, cos = Math.cos(bank), sin = Math.sin(bank);
+  _q.setFromEuler(_e.set(up * cos - yaw * sin, up * sin + yaw * cos, (z + rates.z) * dt * .5, 'XYZ'));
   return quat.multiply(_q).normalize();
 }
 
@@ -327,7 +334,7 @@ export class SpaceControls {
     const h = dt / steps;
     const decay = held ? 1 : Math.exp(-c.stickReturn * h);
     const helm = (1 - .72 * this.fieldLoad) * (held ? 1 : Math.sqrt(decay));
-    const { quat } = this.nav;
+    const { quat } = this.nav, wind = this.nav.vel.length();
     for (let i = 0; i < steps; i++) {
       this.levelDelay = roll ? .55 : Math.max(0, this.levelDelay - h);
       let level = this.horizonAssist;
@@ -337,11 +344,16 @@ export class SpaceControls {
         _f.set(0, 0, -1).applyQuaternion(quat);
         level *= 1 - smoothstep(.83, .985, Math.abs(_f.dot(this.surfaceUp)));
         level *= 1 - smoothstep(0, .35, this.levelDelay);
-        if (level > 0) stabilizeHorizon(quat, this.surfaceUp,
-          1 - Math.exp(-h * 2.1 * level), .56 * h * level);
+        if (level > 0) {
+          // A turn in air is flown laid over, as deep as it is hard and as she is fast.
+          const turn = -this.angularVelocity.y / c.yawMaxRate, wing = this.atmosphereFactor * smoothstep(18, 190, wind);
+          _f.set(0, 0, -1).applyQuaternion(quat);
+          _lean.copy(this.surfaceUp).applyAxisAngle(_f, c.bank * wing * Math.sign(turn) * Math.abs(turn) ** 1.3);
+          stabilizeHorizon(quat, _lean, 1 - Math.exp(-h * 2.1 * level), .56 * h * level);
+        }
       }
-      applyFlightSteering(quat, this.angularVelocity, stick.x * helm, stick.y * helm,
-        h, roll, this.atmosphereFactor * level);
+      const bank = level > 0 ? clamp(bankOf(quat, this.surfaceUp), -.4, .4) * level * this.atmosphereFactor : 0;
+      applyFlightSteering(quat, this.angularVelocity, stick.x * helm, stick.y * helm, h, roll, bank);
       stick.x *= decay;
       stick.y *= decay;
     }
@@ -367,6 +379,7 @@ export class SpaceControls {
 
   resetDrive() {
     this.voyage = null;              // an autopilot flight in progress, see voyage.js
+    this.push = 0;                   // m/s² along the nose, under power or braking
     this.braking = false;
     this.cruise = false;
     this.charge = 0;
@@ -584,12 +597,15 @@ export class SpaceControls {
     const slowing = braking && voyage.speed < before;
     // The engines lift her clear and kick once at the jump. After that the drive
     // carries her: they only idle, and are out by the time she is caught.
-    this.boostLevel = phase === 'climb' ? .82 : phase === 'run' && !braking ? .9 * voyage.surge : 0;
+    // On a way over the ground they work on until she is over the top of it.
+    const uphill = voyage.plan.hop && voyage.plan.climbs ? .82 * (1 - voyage.rush) : 0;
+    this.boostLevel = phase === 'climb' ? .82 : phase === 'run' && !braking ? Math.max(.9 * voyage.surge, uphill) : 0;
     this.throttleInput = this.boostLevel > .02 ? this.boostLevel : slowing && voyage.speed < 2e4 ? -1 : 0;
     this.boostKick = voyage.surge;
+    this.push = slowing ? -110 * (1 - Math.exp(-voyage.speed / 60)) : phase === 'climb' ? 70 : 160 * voyage.surge;
     this.boosting = false;
     const air = this.atmosphereFactor * this.density;
-    const heat = .35 * smoothstep(.01, .38, air) * smoothstep(2200, 9000, voyage.speed);
+    const heat = (voyage.plan.hop || voyage.plan.place ? .62 : .35) * smoothstep(.01, .38, air) * smoothstep(2200, 9000, voyage.speed);
     this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 2.2));
     this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, voyage.speed) * (1 - this.heat);
     this.fieldLoad = 0;
@@ -619,7 +635,7 @@ export class SpaceControls {
       this.boostLevel = 0;
       this.liftInput = 0;
     }
-    this.throttleInput = 0;
+    this.throttleInput = this.push = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
     this.levelDelay = 0;
@@ -733,6 +749,7 @@ export class SpaceControls {
     // A held burn remains under load at top speed and on approach.
     localDrive.subVectors(nav.vel, before).applyQuaternion(_q.copy(nav.quat).invert())
       .multiplyScalar(1 / Math.max(elapsed, 1e-6));
+    this.push = -localDrive.z;
     this.throttleInput = clamp(-localDrive.z / (localDrive.z > 0 ? DRIVE.reverse : DRIVE.main), -1, 1);
     // Course corrections at speed have much more authority than trim.
     // Scale their jets to that authority, never to the low-speed A/D rating.
@@ -970,7 +987,8 @@ export class WalkControls {
     if (!this.buoyant || !planet?.landform || !planet.groundAt || !planet.hasLiquid) return 0;
     if (planet.liquid !== 'water' && planet.liquid !== 'toxic') return 0;
     const ground = planet.groundAt(dir, planet.fullMaxFreq);
-    return ground.rel < 0 && ground.h > planet.seaLevel ? -ground.rel : 0;
+    // (one that is frozen over is walked on)
+    return ground.rel < 0 && ground.h > planet.seaLevel && !frozenOver(planet, dir, ground.h) ? -ground.rel : 0;
   }
 
   // Eye radius for a person put down at `dir`: standing on the ground, or

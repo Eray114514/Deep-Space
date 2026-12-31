@@ -165,7 +165,9 @@ function target(goal) {
   if (goal.port) return { name: localName(goal.port.site.name), kind: t('reading.station'), facts: [{ value: goal.port.bay.id, unit: t('reading.berth') }] };
   if (goal.hole) return { name: localName(goal.hole.name), kind: worldKind({ type: 'blackHole' }), facts: [] };
   if (goal.body) {
-    const { body } = goal, place = goal.destination?.label;
+    const { body, destination: to } = goal, place = to?.label;
+    // A spot picked on the map is where they are going; the world is only which one it is on.
+    if (to?.place && place) return { name: place, kind: localName(body.name), on: localName(body.name), facts: [] };
     return { name: localName(body.name), kind: place || worldKind(body), facts: [gravityFigure(body.gravity), celsius(surfaceTemperatureK(body))] };
   }
   const { spec, bodyId } = goal, body = bodyId && spec.bodies.find(b => b.bodyId === bodyId);
@@ -188,12 +190,12 @@ export function coursePlace(goal, { distance, seconds = null }) {
 
 /** On the way. The line runs with the clock, not the distance: that goes in the last seconds. */
 export function voyagePlace(voyage, { distance = voyage.distance } = {}) {
-  const { goal, flying, plan } = voyage, { remaining } = voyage;
+  const { goal, flying, plan } = voyage, { remaining } = voyage, to = target(goal);
   voyage.total = Math.max(voyage.total || 0, flying ? remaining : 0);
   const leaving = voyage.phase === 'drop' || voyage.phase === 'done';
   return {
     key: goal.label, flying,
-    mid: { eyebrow: [voyagePhase(voyage)].filter(Boolean), name: target(goal).name,
+    mid: { eyebrow: [voyagePhase(voyage), to.on].filter(Boolean), name: to.name,
       figure: plan && !leaving ? { before: flying ? t('reading.remaining') : t('reading.flightTime'), ...timeFigure(remaining) } : undefined,
       line: { kind: 'route', progress: leaving ? 1 : flying && voyage.total ? clamp(1 - remaining / voyage.total, 0, 1) : 0 },
       facts: [distanceFigure(distance), speedFigure(voyage.shown)],

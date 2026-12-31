@@ -10,11 +10,12 @@ const { server, port } = await startServer(0);
 const browser = await launchTestBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  page.setDefaultTimeout(150000);   // (a slow machine draws few frames in that)
   const errors = [];
   const report = e => { errors.push(String(e)); console.error(String(e).slice(0, 400)); };
   page.on('pageerror', report);
   page.on('console', m => { if (m.type() === 'error') report(m.text()); });
-  const wait = predicate => page.waitForFunction(predicate, null, { timeout: 20000 });
+  const wait = predicate => page.waitForFunction(predicate);
   const shot = async name => {
     await page.waitForTimeout(700);
     await page.screenshot({path: out + '/' + name + '.png'});

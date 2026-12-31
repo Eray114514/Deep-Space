@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { seatHips } from '../../seat-move.js';
 import { REST } from './rig.js';
 
 // Ways of holding the body that feet on the ground do not settle: arms, a
@@ -7,6 +8,7 @@ import { REST } from './rig.js';
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const X = new V(1, 0, 0), Y = new V(0, 1, 0), Z = new V(0, 0, 1);
+const _hips = [0, 0];
 const _q = new Q(), _r = new Q(), _m = new THREE.Matrix4(), _a = new V(), _b = new V(), _c = new V(), _u = new V(), _f = new V(), _d = new V();
 
 /** Lean ahead by `x`, turn left by `y`, right shoulder up by `z`. */
@@ -156,7 +158,7 @@ export function sliding(pose, { aside, speed, time, eye, ground }, chest) {
 }
 
 /** In the pilot's chair. Places are the chair's: ahead of its pivot, over it. */
-export function seated(pose, seat, floor, time, chest) {
+export function seated(pose, seat, floor, time, chest, within = false) {
   const slide = clamp(Number(seat.slide) || 0, 0, 1), turn = clamp(Number(seat.turn) || 0, 0, 1), rudder = clamp(Number(seat.rudder) || 0, -1, 1);
   const breath = Math.sin(time * 1.45);
   // Reach across to the fixed port console from the hips. Let go before
@@ -180,6 +182,18 @@ export function seated(pose, seat, floor, time, chest) {
     }
     pose.knee[i].set(s * .11, .22, -1);
     pose.toe[i] = 0;
+  }
+  if (seat.rise > 0) {
+    // Up out of it: the hips stay on the cushion till the trunk has brought the weight over the
+    // feet, and then follow; the back reaches from them to where the head is.
+    const [ahead, up] = seatHips(seat.rise, _hips), w = smoothstep(seat.rise, 0, .24);
+    pose.pelvis.set(0, up, -ahead);
+    // (from inside, so much behind it that one does not look down into the suit)
+    const over = clamp(Math.atan2(seat.eye[0] - ahead - (within ? .30 : .10), seat.eye[1] - up), -.36, .8);
+    turned(pose.pelvisQ, lerp(-.27, .42 * over, w));
+    turned(pose.waistQ, lerp(-.05, .33 * over, w));
+    turned(pose.chestQ, .25 * over * w);
+    for (let i = 0; i < 2; i++) pose.knee[i].set((i ? .11 : -.11), lerp(.22, 0, w), -1);
   }
   chestTurn(pose, chest);
 }

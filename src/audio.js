@@ -652,7 +652,7 @@ export class FlightAudio {
     this.wake();
     const now = this.ctx.currentTime;
     const set = (param, value, tau = 0.08) => param.setTargetAtTime(value, now, tau);
-    const flight = state === 'space' || state === 'flyto' || state === 'takeoff'
+    const flight = state === 'space' || state === 'takeoff'
       || state === 'landing' || state === 'boarding';
     const speedK = clamp01(Math.log10(1 + Math.max(0, speed)) / 6.2);
     const boostK = boosting && state === 'space' ? 1 : 0;

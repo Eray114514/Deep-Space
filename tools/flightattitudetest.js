@@ -48,7 +48,7 @@ function replay(hz, pixels, seconds, speed = 1500, alternate = false) {
     const slipX = nav.vel.clone().applyQuaternion(nav.quat.clone().invert()).x / Math.max(140, ctl.speed*.55);
     ship.update(dt, nav, 'space', ctl.speed, 0, ctl.boostLevel, {
       yaw: ctl.lookInput.yaw, pitch: ctl.lookInput.pitch, angVelY: ang.y, slipX,
-      throttle: ctl.throttleInput, strafeCommand: ctl.strafeCommand, liftCommand: ctl.liftCommand,
+      push: ctl.push, throttle: ctl.throttleInput, strafeCommand: ctl.strafeCommand, liftCommand: ctl.liftCommand,
     });
     camera.position.setScalar(0);
     camera.quaternion.copy(nav.quat);
@@ -78,12 +78,32 @@ for (const hz of [30, 60, 120]) {
   assert.ok(tiny.roll < .05 && tiny.shift < .5 && tiny.offset === 0, 'trim moved the camera');
   assert.ok(jitter.roll < .05 && jitter.shift < .5 && Math.abs(jitter.yaw) < .02);
   assert.ok(turn.yaw > 17 && turn.yaw < 23 && turn.rate > 28, 'sweep lost steering authority');
-  assert.ok(turn.roll > .8 && turn.roll < 3 && turn.lag < 3.5 && turn.shift < 14);
+  // Forty metres of ship: a sweep lays her over and leaves the lens behind, a nudge does neither.
+  assert.ok(turn.roll > 3 && turn.roll < 9 && turn.lag < 3.5 && turn.shift < 45, `roll ${turn.roll}, lag ${turn.lag}, shift ${turn.shift}`);
   assert.ok(turn.backtrack < .01 && Math.abs(turn.yaw + left.yaw) < .001);
   reference ??= turn.yaw;
   assert.ok(Math.abs(turn.yaw - reference) < .05, 'frame-dependent steering');
   console.log(hz, 'Hz | 6px roll', tiny.roll.toFixed(3), 'deg | 600px yaw', turn.yaw.toFixed(2), 'deg');
 }
+
+// A hard turn in air is flown laid over, and the nose stays on the horizon it was sent along.
+ctl.clearTransientInput();
+nav.quat.identity();
+nav.vel.set(0, 0, -300);
+ctl.surfaceUp.set(0, 1, 0);
+ctl.horizonAssist = ctl.atmosphereFactor = 1;
+let bank = 0, drop = 0;
+for (let i = 0; i < 150; i++) {
+  ctl.steerInput.x = 1;
+  ctl.updateAttitude(1/60);
+  const seen = new Euler().setFromQuaternion(nav.quat, 'YXZ');
+  bank = Math.max(bank, -seen.z*deg);
+  drop = Math.max(drop, Math.abs(seen.x)*deg);
+}
+assert.ok(bank > 10 && bank < 18 && drop < .5, `banks ${bank}, nose off by ${drop}`);
+for (let i = 0; i < 300; i++) ctl.updateAttitude(1/60);
+assert.ok(Math.abs(new Euler().setFromQuaternion(nav.quat, 'YXZ').z) < .002, 'comes level again');
+nav.vel.setScalar(0);
 
 // Rolling in air remains under pilot authority. Once released, level
 // gradually without snapping when the projected horizon is undefined.
