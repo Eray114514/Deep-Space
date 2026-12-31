@@ -3,7 +3,7 @@ import { createWeatherSystem, packLows, samplePrecipitation, sampleWeather, samp
 import { sampleCloudColumn } from './cloud-environment.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from './weather-atlas.js';
 import { calibrateProductionCoverage } from './production-coverage.js';
-import { TIME_SCALE } from '../astronomy.js';
+import { WEATHER_SCALE, skyHoursAt } from '../world-clock.js';
 import { stormStrength, surfaceWind } from '../weather/wind.js';
 
 // Real-time cloud drift relative to the physical wind speed (16 m/s -> ~40 m/s).
@@ -36,7 +36,7 @@ export function stormCells(low, wind) {
 }
 
 export function stormLight(cells, direction, radius, spin, hours) {
-  const seconds = hours * 3600 / TIME_SCALE;
+  const seconds = hours * 3600 / WEATHER_SCALE;
   let best = null;
   for (const cell of cells) {
     const cycle = seconds / cell.period + cell.phase;
@@ -107,16 +107,16 @@ export function createPlanetWeatherField(body, options = {}) {
   let lowAtlas = null, highAtlas = null, windAtlas = null, cells = [];
   // Keep bulk advection in physical units; small planets do not inherit a
   // 6,000 km planet's linear cloud speed. weatherSpeed is an explicit time gain.
-  // The celestial clock runs TIME_SCALE times real time. Wind carried at
+  // Weather hours run WEATHER_SCALE times real time. Wind carried at
   // that rate crossed the sky at kilometres per second: no ship could keep
   // up with a cloud and nothing could be watched forming. The deck drifts
   // at a real-time speed instead, a little faster than the physical wind so
   // the motion still reads from the ground.
-  const angularSpeed = profile.windSpeed * CLOUD_DRIFT_GAIN * 3600 / body.R / TIME_SCALE;
+  const angularSpeed = profile.windSpeed * CLOUD_DRIFT_GAIN * 3600 / body.R / WEATHER_SCALE;
   system.advectionRadiansPerHour = angularSpeed;
   // System attaches the read-only ephemeris after constructing the body.
   // Every absolute-time query then uses actual stars in that body's frame.
-  system.lightDirectionsAt=hours=>body.stellarDirectionsAt?.(hours);
+  system.lightDirectionsAt=hours=>body.stellarDirectionsAt?.(skyHoursAt(hours));
   let cachedOpticalCalibration;
   // Only physical surface samples define this encoding. Dry bodies use a
   // -1e9 sea-level sentinel; including it made one 8-bit step millions of

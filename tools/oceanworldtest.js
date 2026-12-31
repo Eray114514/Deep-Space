@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchHardwareBrowser } from './browser.js';
+import { patience } from './test-renderer.js';
 import { evidenceFingerprint } from './evidence-fingerprint.js';
-import { OCEAN_SECONDS_PER_WORLD_HOUR } from '../src/ocean-clock.js';
 
 const cases = [
   { key: 'jade', systemId: '0,0,0', bodyId: 'planet-0', composition: 'jade-shelf',
@@ -47,7 +47,7 @@ try {
     else if (message.type() === 'error' || /shader error|GPUValidationError/i.test(text)) report.errors.push(text);
   });
   await page.goto(`http://127.0.0.1:${port}/?quality=ultra&nohero=1&nolock=1&post=1&vclouds=1&farflora=1&buildms=80`);
-  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 90000 });
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 90000 * patience });
 
   for (const item of run) {
     const evidence = { ...item, navigation: [], captures: [] };
@@ -82,7 +82,7 @@ try {
     }
     await page.waitForFunction((bodyId) => NMS._internals.universe.system.planets
       .some((planet) => planet.bodyId === bodyId), item.bodyId, { timeout: 90000 });
-    const fixture = await page.evaluate(async ({ item, oceanScale }) => {
+    const fixture = await page.evaluate(async ({ item }) => {
       const { universe, nav } = NMS._internals;
       const index = universe.system.planets.findIndex((planet) => planet.bodyId === item.bodyId);
       const planet = NMS._planet(index);
@@ -94,6 +94,7 @@ try {
         event = structuredClone(planet.oceanClimate.event);
         if (!event) throw new Error('Selected real world no longer carries a tidal event');
         const { createOceanTidalEvent } = await import('/src/ocean-tidal-event.js');
+        const { realSecondsAt, skyHoursAt } = await import('/src/world-clock.js');
         eventField = createOceanTidalEvent(event, { radius: planet.seaRadius, gravity: planet.gravity });
         direction = new THREE.Vector3(...eventField.up).multiplyScalar(planet.seaRadius)
           .addScaledVector(new THREE.Vector3(...eventField.axis), 900).normalize();
@@ -114,17 +115,17 @@ try {
       if (eventField) {
         // Sun selection changes the persisted clock. Search actual event peaks
         // afterwards, then restore the chosen real clock and camera pose.
-        const nowSeconds = NMS.stats().cosmicHours * oceanScale;
+        const nowSeconds = realSecondsAt(NMS.stats().cosmicHours);
         const firstCycle = Math.ceil((nowSeconds - event.epoch) / event.period - 0.5);
         let best = -Infinity;
         for (let i = 0; i < 96; i++) {
           const peak = event.epoch + (firstCycle + i + 0.5) * event.period;
-          NMS.setTime(peak / oceanScale);
+          NMS.setTime(skyHoursAt(peak / 60));
           const elevation = direction.dot(planet.sunDirLocal);
           if (elevation > best) { best = elevation; selectedPeak = peak; }
           if (elevation > 0.45) break;
         }
-        NMS.setTime((selectedPeak - 6) / oceanScale);
+        NMS.setTime(skyHoursAt((selectedPeak - 6) / 60));
         selectedSun = Math.asin(Math.max(-1, Math.min(1, direction.dot(planet.sunDirLocal)))) * 180 / Math.PI;
       }
       place();
@@ -135,7 +136,7 @@ try {
         event, eventField, selectedPeakOceanSeconds: selectedPeak, selectedSolarElevationDegrees: selectedSun,
         tidalNightScene: selectedSun !== null && selectedSun <= 0, lighting,
         clock: NMS.stats().cosmicHours, source: 'canonical generated world; QA camera positioning only' };
-    }, { item, oceanScale: OCEAN_SECONDS_PER_WORLD_HOUR });
+    }, { item });
     evidence.fixture = fixture;
     assert.equal(fixture.composition, item.composition);
     assert.equal(fixture.systemId, item.systemId);

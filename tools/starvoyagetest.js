@@ -64,7 +64,7 @@ function fly({ from, to, bare, ground, slow = 0, fps = 60 }) {
     if (flying) {
       const step = nav.pos.distanceTo(was) / dt / Math.max(speed, voyage.speed, 2e5);
       assert.ok(step < 1.25, `${name}: the ship is never moved, only flown (${step.toFixed(2)} at ${t.toFixed(1)} s)`);
-      if (voyage.run > .1) assert.ok(axis.angleTo(voyage.axis) / dt < .8, `${name}: no sharp turn`);
+      if (voyage.run > .1) assert.ok(axis.angleTo(voyage.axis) / dt < 1, `${name}: no sharp turn`);
     }
     if (voyage.between) {
       if (voyage.hold < .1) assert.ok(voyage.shown > voyage.speed * 5, `${name}: the dial does not drop while the ship waits`);

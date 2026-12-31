@@ -1,5 +1,6 @@
-// Absolute-time forecasts blended in potential space. The two existing atlas
+// Absolute-time forecasts, in weather hours, blended in potential space. The two existing atlas
 // textures commit together; every renderer/gameplay consumer sees those bytes.
+import {skyHoursAt} from '../world-clock.js';
 import {PRODUCTION_PARAMETER_LAYERS,packProductionAcceleration,encodeCandidateEmptyRuns} from './production-bands.js';
 
 // Half a million numbers at a time: a plain loop, with nothing looked up or
@@ -76,7 +77,7 @@ export class PlanetWeatherStream {
     const token=++this.token;this.inFlight={hours,token};this.pending.add(hours);
     try {
       this.worker.postMessage({type:'frame',token,hours,
-        stellarDirections:this.planet.stellarDirectionsAt?.(hours),
+        stellarDirections:this.planet.stellarDirectionsAt?.(skyHoursAt(hours)),
         width:this.planet.cloudAtlasWidth,surfaceRange:this.planet.weatherField.surfaceRangeMeters,
         frameHours:this.frameHours,includeBands:Boolean(this.planet.cloudSpeciesTex)});
     } catch(error) {this.failWorker(String(error));}

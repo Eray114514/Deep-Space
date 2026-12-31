@@ -1,3 +1,4 @@
+import { TIME_SCALE } from './world-clock.js';
 import { classifySurface } from './surface-climate.js';
 import { evolveSystem } from './planet-evolution.js';
 import * as THREE from 'three';
@@ -7,7 +8,7 @@ import { rankFromHome } from './galaxy-layout.js';
 import { seedPlanetRadius, seedMoonRadius, SEED_ORBIT_CAP } from './universe-scale.js';
 
 export const GENERATION_VERSION = 3;
-export const TIME_SCALE = 60; // real seconds -> simulated seconds
+export { TIME_SCALE };
 const TAU = Math.PI * 2;
 
 const STELLAR_CLASSES = [

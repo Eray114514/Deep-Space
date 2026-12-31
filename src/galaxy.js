@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { clamp } from './noise.js';
+import { weatherHoursAt } from './world-clock.js';
 import { Planet } from './planet.js';
 import { landformReady, landformSpec, requestLandform } from './landform/world.js';
 import { GasGiant } from './gas-giant.js';
@@ -876,7 +877,7 @@ export class StarSystem {
         body.setStellarLights?.(this.stellarLightFieldFrom(body.posUniv));
         body.orbitLights = body.stellarLightField;
       }
-      body.setWeatherTime?.(timeHours);
+      body.setWeatherTime?.(weatherHoursAt(timeHours));
     }
     for (const body of this.planets) if (body instanceof ArtificialHabitat) body.followParent();
     for (const port of this.ports) port.update(timeHours);

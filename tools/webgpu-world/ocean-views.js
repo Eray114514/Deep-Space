@@ -40,12 +40,12 @@ export async function oceanPose(view) {
   NMS.teleport(index, (p.seaLevel + altitude) / p.R, opts);
   NMS.setLocalSunAltitude(index, 32);
   if (view === 'tidal') {
-    const { OCEAN_SECONDS_PER_WORLD_HOUR } = await import('/src/ocean-clock.js');
+    const { realSecondsAt, skyHoursAt } = await import('/src/world-clock.js');
     const { period, epoch } = p.liquidMat.userData.oceanTidalField;
-    const seconds = NMS.stats().cosmicHours * OCEAN_SECONDS_PER_WORLD_HOUR;
+    const seconds = realSecondsAt(NMS.stats().cosmicHours);
     const cycle = Math.round((seconds - epoch) / period - 0.5);
     // At phase 0.5 the real packet is centred at field.up at full amplitude.
-    NMS.setTime((epoch + (cycle + 0.5) * period) / OCEAN_SECONDS_PER_WORLD_HOUR);
+    NMS.setTime(skyHoursAt((epoch + (cycle + 0.5) * period) / 60));
     // Let the moving-frame assist consume the orbital time jump before
     // placing the ship at the crest in the new planet frame.
     await new Promise(requestAnimationFrame);

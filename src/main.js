@@ -15,7 +15,7 @@ import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/d
 import { berthCourse } from './voyage-berth.js';
 import { restBerth, wakeBerth } from './station/berth-buffers.js';
 import { portPulseRange } from './station/contact.js';
-import { StationArrival, TITLE_HOURS } from './station/arrival.js';
+import { StationArrival, SHIFT_HOURS, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
 import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
@@ -143,7 +143,8 @@ import {
 } from './atmosphere-radiometry.js';
 import { SceneRadianceState } from './scene-radiance.js';
 import { waterInteraction } from './water-interaction.js';
-import { oceanSeconds, oceanClockJumped } from './ocean-clock.js';
+import { oceanClockJumped } from './ocean-clock.js';
+import { realSecondsAt, weatherHoursAt } from './world-clock.js';
 import { surfaceInteraction } from './surface-interaction.js';
 import { groundTracks } from './ground-tracks.js';
 import { MotorPool } from './rover/rover.js';
@@ -1577,8 +1578,8 @@ if (!stationOpening && !QUALITY_LOW && stageNearScans) {
 }
 const fixedTime = scenicVisit?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
 // With voyage saves disabled every launch starts a new shift at Tianque.
-// Carry the title's daylight into the hangar without reading or overwriting
-// the previous voyage's clock. Time runs normally once the preview ends.
+// The title holds its own hour, and the hangar opens at SHIFT_HOURS, without
+// reading or overwriting the previous voyage's clock.
 const openingHours = stationOpening && !SAVES_ENABLED ? TITLE_HOURS : null;
 const initialHours = Number.isFinite(fixedTime) ? fixedTime : openingHours;
 let celestialClock = new CelestialClock(SEED, {
@@ -4091,7 +4092,7 @@ function skyOver(body) {
 // The weather forecasts cannot be generated as fast as a skip crosses
 // them. Point each stream at the destination for the length of the skip.
 function aimWeather(hours) {
-  for (const planet of universe.system?.planets || []) planet.weatherStream?.aim(hours);
+  for (const planet of universe.system?.planets || []) planet.weatherStream?.aim(hours === null ? null : weatherHoursAt(hours));
 }
 
 function cancelTimeWarp(message = '') {
@@ -7937,6 +7938,10 @@ function frameArrival() {
     // Both changes of reference frame are hidden by the closed picture.
     // The title preview must never write its lighting time to the save.
     referenceBodyFrameValid = false;
+    if (openingHours !== null) {
+      celestialClock.set(SHIFT_HOURS);
+      universe.system.updateCelestial(SHIFT_HOURS);
+    }
     startDeparture(arrival.port);
     arrival.enter(departure);
   }
@@ -8555,7 +8560,7 @@ function updateDevWaterWakeFixture() {
 }
 
 function updateWaterInteraction(dt) {
-  const seconds = oceanSeconds(celestialClock.hours);
+  const seconds = realSecondsAt(celestialClock.hours);
   if (oceanClockJumped(previousWaterSeconds, seconds, dt) || timeWarp) {
     waterInteraction.clear();
     underwaterEffects.clearSpray();
@@ -10490,11 +10495,11 @@ function updateFrame(rafTs) {
   if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active || !!(localWeather && state !== 'walk');
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
-  planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, celestialClock.hours,
+  planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, weatherHoursAt(celestialClock.hours),
     nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running, jumpCloudPass, treesNear, shot, plantField);
-  if (!envUnderwater) waterfalls?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), dt, whole: Boolean(shot) });
-  dustDevils?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), light: outdoorLight(), whole: Boolean(shot) });
-  fumes?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), whole: Boolean(shot) });
+  if (!envUnderwater) waterfalls?.update(nearest, { nav: nav.pos, camera, time: realSecondsAt(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), dt, whole: Boolean(shot) });
+  dustDevils?.update(nearest, { nav: nav.pos, camera, time: realSecondsAt(celestialClock.hours), light: outdoorLight(), whole: Boolean(shot) });
+  fumes?.update(nearest, { nav: nav.pos, camera, time: realSecondsAt(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), whole: Boolean(shot) });
   const rain = weatherEffects.rainFx;
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');

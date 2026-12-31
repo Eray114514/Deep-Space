@@ -104,7 +104,7 @@ assert.equal(seen.size, catalog.records.length + 1);
 // light must switch together and retain atmospheric and transit masking.
 const scene = new THREE.Scene();
 const maps = new Map(['home', 'dust', 'cap'].map(key => [key, new THREE.Texture()]));
-const sky = Object.assign(Object.create(GalacticSky.prototype), { catalog, maps, adapt: () => 1 });
+const sky = Object.assign(Object.create(GalacticSky.prototype), { catalog, maps, adapt: () => 1, downloads: new AbortController() });
 const universe = Object.assign(Object.create(Universe.prototype), {
   galacticSky: sky, system: { star: home }, nebulas: { visible: true },
   backdropMesh: {}, catalogBackdrop: {},

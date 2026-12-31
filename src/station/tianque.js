@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TIME_SCALE } from '../astronomy.js';
+import { realSecondsAt } from '../world-clock.js';
 import { stationAsset, parseStation } from './read-mesh.js';
 import { stationFinish, trimFinish } from './finish.js';
 import { signs } from './surfaces.js';
@@ -78,7 +78,7 @@ export class HomePort extends OrbitalPort {
     const p = this.planet;
     p.localPositionToWorld(tmp.copy(X).multiplyScalar(p.R + this.site.altitude),this.posUniv);
     this.group.quaternion.copy(p.frameOrientation).multiply(location);
-    const now = hours * 3600 / TIME_SCALE;
+    const now = realSecondsAt(hours);
     // Teleports and clock changes are not a physical sweep.
     this.elapsed = Math.abs(now-this.seconds)<.5 ? now-this.seconds : 0;
     this.seconds = now;

@@ -150,12 +150,13 @@ function moveOrbit(body, radius, preserveSpeed) {
 
 // A moon goes round as fast as the weight of its planet asks for at the distance
 // it is drawn at, which on these small worlds takes a day or two. The clock runs
-// sixty times too fast, though, and a landing has to keep up with the ground: hence the limit.
-const MOON_SPEED = 400; // m/s
-function moonPeriodHours(orbitRadius, planet) {
+// TIME_SCALE times too fast, though, and a landing has to keep up with the ground: hence the
+// limit. The moons of home keep a slower one: Samos stays a moon that rises in the east.
+const MOON_SPEED = 1200, HOME_MOON_SPEED = 400; // m/s
+function moonPeriodHours(orbitRadius, planet, home) {
   const density = giantFactor(planet.type) > 1 ? 1300 : 5000;
   const free = Math.sqrt(3 * Math.PI / (6.6743e-11 * density) * (orbitRadius / planet.radius) ** 3);
-  return Math.max(free, 2 * Math.PI * orbitRadius / MOON_SPEED) / 3600;
+  return Math.max(free, 2 * Math.PI * orbitRadius / (home ? HOME_MOON_SPEED : MOON_SPEED)) / 3600;
 }
 
 export function projectSystemScale(spec, profile) {
@@ -191,7 +192,7 @@ export function projectSystemScale(spec, profile) {
       const orbit = moon.orbit;
       moveOrbit(moon, Math.max(orbit.renderRadius * radialScale,
         (extent + clearance + moon.radius) / (1 - orbit.eccentricity)), false);
-      if (profile.preserveSpeed) orbit.periodHours = moon.rotationPeriodHours = moonPeriodHours(orbit.renderRadius, planet);
+      if (profile.preserveSpeed) orbit.periodHours = moon.rotationPeriodHours = moonPeriodHours(orbit.renderRadius, planet, spec.systemId === '0,0,0');
       extent = Math.max(extent, orbit.renderRadius * (1 + orbit.eccentricity) + moon.radius);
     }
     // Keep ownership throughout a trip from the outer moons to the

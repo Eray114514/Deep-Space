@@ -29,7 +29,7 @@ for(const [distance,mapSize] of [[180,1024],[350,2048],[650,4096],[422.5,4096]])
 }
 assert.ok(previousDrift>.2,'Control must reproduce subtexel drift');
 
-// Rotating-planet stability: on a live R=1,200 km world at TIME_SCALE=60,
+// Rotating-planet stability: on a live R=1,200 km world with the sky at sixty times real time (three times the game's pace),
 // snapping against bodyCenter multiplied angular spin by 1.2e6 m and caused
 // ~0.9 texel single-frame sawtooth jumps while standing still. Anchoring in
 // the planet's rotating local frame must keep standing-still step < 0.02 texel
@@ -51,7 +51,7 @@ assert.ok(previousDrift>.2,'Control must reproduce subtexel drift');
   };
   const camLocal = new Vector3(0.71, -0.16, 0.68).normalize().multiplyScalar(R);
   const treeLocal = camLocal.clone().add(new Vector3(18, 0, -10));
-  const spinPerFrame = (Math.PI * 2 / (24 * 3600)) * 60 / 60; // TIME_SCALE=60 at 60fps
+  const spinPerFrame = (Math.PI * 2 / (24 * 3600)) * 60 / 60; // sixty times real time, at 60fps
   let prevUv = null, maxSpinStep = 0;
   for (let frame = 0; frame < 30; frame++) {
     q.setFromAxisAngle(spinAxis, frame * spinPerFrame);

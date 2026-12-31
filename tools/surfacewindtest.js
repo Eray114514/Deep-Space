@@ -1,7 +1,7 @@
 // Deterministic field, rain, windward glass and sustained sea response.
 import assert from 'node:assert/strict';
 import { Color, Quaternion, Scene, Vector3 } from 'three';
-import { TIME_SCALE } from '../src/astronomy.js';
+import { WEATHER_SCALE } from '../src/world-clock.js';
 import { createOceanClimate, sampleOceanClimate } from '../src/ocean-climate.js';
 import { WeatherEffects } from '../src/weather-effects.js';
 import { updateWeatherFilm, weatherFilm } from '../src/weather/precipitation.js';
@@ -16,7 +16,7 @@ assert.equal(storm, 1);
 assert.equal(stormStrength(0.95, 0, 0.9, 20), 0);
 assert.equal(stormStrength(0.2, 0.4, 0.95, 38), 1, 'organised frontal squall');
 const sample = (seconds, severity, lee = 0) =>
-  surfaceWind(air, up, seconds * TIME_SCALE / 3600, 1200000, severity, -0.32, lee, 0.37);
+  surfaceWind(air, up, seconds * WEATHER_SCALE / 3600, 1200000, severity, -0.32, lee, 0.37);
 const ordinary = sample(0, light), strong = sample(0, storm);
 const calm = surfaceWind({ x: 0, y: 0, z: 0, speed: 0 }, up, 0, 1200000, storm, 1, 0, 0);
 assert.equal(drift(calm).length(), 0);

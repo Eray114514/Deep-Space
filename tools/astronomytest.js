@@ -121,7 +121,7 @@ const frame = new BodyFrame(homeWorld).update(42, new THREE.Vector3(11, 22, 33))
 const local = new THREE.Vector3(13, -7, 29);
 assert(frame.worldToLocal(frame.localToWorld(local)).distanceTo(local) < 1e-6);
 const clock = new CelestialClock('clock-test', { persist: false });
-clock.update(60); assert.equal(clock.hours, 1); clock.frozen = true; clock.update(60); assert.equal(clock.hours, 1);
+clock.update(180); assert.equal(clock.hours, 1); clock.frozen = true; clock.update(180); assert.equal(clock.hours, 1);
 const observer = new THREE.Vector3(), star = new THREE.Vector3(10, 0, 0);
 assert(eclipseFraction(observer, star, 1, [{ position: new THREE.Vector3(5, 0, 0), radius: 1 }]) < 0.01);
 assert(eclipseFraction(observer, star, 1, [{ position: new THREE.Vector3(5, 5, 0), radius: 1 }]) > 0.99);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createOceanSurface, sampleOceanSurface, raycastOceanSurface, OCEAN_SURFACE_BIAS } from '../src/ocean-surface.js';
-import { oceanSeconds, OCEAN_SECONDS_PER_WORLD_HOUR } from '../src/ocean-clock.js';
+import { oceanSeconds, OCEAN_SECONDS_PER_WEATHER_HOUR } from '../src/ocean-clock.js';
 import { oceanWavePhases, sampleOceanWaveField } from '../src/ocean-wave-field.js';
 import { oceanTidalEventUniforms, sampleOceanTidalRelative } from '../src/ocean-tidal-event.js';
 
@@ -12,7 +12,7 @@ const surface = createOceanSurface('surface-test', options);
 const rebuilt = createOceanSurface('surface-test', options);
 assert.deepEqual(surface.waveField, rebuilt.waveField);
 assert.deepEqual(surface.tidalField, rebuilt.tidalField);
-const hours = (event.epoch + event.period / 2) / OCEAN_SECONDS_PER_WORLD_HOUR;
+const hours = (event.epoch + event.period / 2) / OCEAN_SECONDS_PER_WEATHER_HOUR;
 const p = { x: R, y: 0, z: 0 };
 const sample = sampleOceanSurface(surface, p, hours);
 assert.ok(sample.tidalHeight > 277 && sample.tidalHeight < 280);
@@ -63,7 +63,7 @@ for (const pos of [p, { x: 0, y: R, z: 0 }, { x: 0, y: -R, z: 0 }]) {
   const result = sampleOceanSurface(surface, pos, hours);
   assert.ok(Math.abs(Math.hypot(...Object.values(result.normal)) - 1) < 1e-12);
 }
-const boundary = (event.epoch + event.period) / OCEAN_SECONDS_PER_WORLD_HOUR;
+const boundary = (event.epoch + event.period) / OCEAN_SECONDS_PER_WEATHER_HOUR;
 assert.ok(Math.abs(sampleOceanSurface(surface, p, boundary - 1e-8).height
   - sampleOceanSurface(surface, p, boundary + 1e-8).height) < 1e-4);
 // Seeking and restoring persisted time is deterministic; no accumulator/anchor.

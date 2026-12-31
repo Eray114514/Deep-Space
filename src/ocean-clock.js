@@ -1,12 +1,12 @@
-// The authored celestial clock advances one world hour per real minute at
-// normal speed. Surface dynamics retain real-second wave periods while sharing
+// Weather hours (world-clock.js) advance one to each real minute at normal
+// speed. Surface dynamics retain real-second wave periods while sharing
 // that persisted world clock: reloads, time travel and different observers all
 // reconstruct the same ocean phase. Never derive it from a camera or Date.now.
-export const OCEAN_SECONDS_PER_WORLD_HOUR = 60;
+export const OCEAN_SECONDS_PER_WEATHER_HOUR = 60;
 
-export function oceanSeconds(worldHours) {
-  if (!Number.isFinite(worldHours)) throw new RangeError('Ocean world time must be finite.');
-  return worldHours * OCEAN_SECONDS_PER_WORLD_HOUR;
+export function oceanSeconds(weatherHours) {
+  if (!Number.isFinite(weatherHours)) throw new RangeError('Ocean world time must be finite.');
+  return weatherHours * OCEAN_SECONDS_PER_WEATHER_HOUR;
 }
 
 // Transient pressure sources cannot survive a saved-clock jump while the

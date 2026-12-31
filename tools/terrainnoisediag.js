@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { Planet } from '../src/planet.js';
-import { OCEAN_SECONDS_PER_WORLD_HOUR } from '../src/ocean-clock.js';
+import { OCEAN_SECONDS_PER_WEATHER_HOUR } from '../src/ocean-clock.js';
 import { Simplex } from '../src/noise.js';
 import { makeRng } from '../src/rng.js';
 import { HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
@@ -769,14 +769,14 @@ heading('PROBE 10 — current ocean owner and simplified vertical attenuation');
     const position = row.direction.clone().multiplyScalar(home.seaRadius);
     for (let j = 0; j < 64; j++) {
       const surface = home.sampleWaterSurface(position,
-        hours + j * 0.5 / OCEAN_SECONDS_PER_WORLD_HOUR, { normal: false });
+        hours + j * 0.5 / OCEAN_SECONDS_PER_WEATHER_HOUR, { normal: false });
       heights.push(surface.height); waves.push(surface.waveHeight); tides.push(surface.tidalHeight);
     }
   }
   const heightStats = stats(heights), waveStats = stats(waves);
   console.log(JSON.stringify({
     sampling: '16 fixed wet directions x 64 half-ocean-second samples; owner fixed 4 m footprint',
-    oceanSecondsPerWorldHour: OCEAN_SECONDS_PER_WORLD_HOUR,
+    oceanSecondsPerWorldHour: OCEAN_SECONDS_PER_WEATHER_HOUR,
     observedHeightMin: Math.min(...heights), observedHeightMax: heightStats.max,
     observedWaveSigma: waveStats.sd, observedWaveFourSigma: waveStats.sd * 4,
     observedTidalMin: Math.min(...tides), observedTidalMax: Math.max(...tides),

@@ -73,7 +73,7 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
     else {
       // no faster than a landing can keep up with, nor than its planet would hold it
       const speed = 2 * Math.PI * body.orbit.renderRadius / (body.orbit.periodHours * 3600);
-      assert.ok(speed > 100 && speed < 401, `${systemId} ${body.bodyId}: ${speed.toFixed(0)} m/s`);
+      assert.ok(speed > 100 && speed < (systemId === '0,0,0' ? 401 : 1201), `${systemId} ${body.bodyId}: ${speed.toFixed(0)} m/s`);
       const inner = scaled.bodies.find(b => b.parentId === body.parentId);
       assert.ok(body.orbit.periodHours >= inner.orbit.periodHours - 1e-9, 'the farther moon takes the longer');
     }

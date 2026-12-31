@@ -10,7 +10,7 @@ import { Departure, SAG, dockGuidance, hoverTime, landingPose, landingTrack, lif
 import { DRIVE, stoppingDistance } from '../src/flight-drive.js';
 import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../src/station/tianque.js';
 import { readFile } from 'node:fs/promises';
-import { TIME_SCALE } from '../src/astronomy.js';
+import { skyHoursAt } from '../src/world-clock.js';
 import { decodeAssemblies } from '../src/station/exterior.js';
 import { Districts } from '../src/station/districts.js';
 import { Fittings } from '../src/station/fittings.js';
@@ -730,7 +730,7 @@ const point=v(-34,204,43697);
 const world=v();
 for (const seconds of [0,20,60]) {
   planet.frameOrientation.setFromAxisAngle(v(0,1,0),seconds*.01);
-  port.update(seconds*TIME_SCALE/3600);
+  port.update(skyHoursAt(seconds/60));
   world.copy(point).applyQuaternion(port.group.quaternion).add(port.posUniv);
   port.place(world,[]);
   assert.ok(port.localPoint(world,v()).distanceTo(point)<.00001);

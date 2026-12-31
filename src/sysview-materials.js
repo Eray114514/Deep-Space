@@ -2,6 +2,7 @@
 // ground to stand on show their real land (atlas/chart-globe.js).
 import * as THREE from 'three';
 import { strHash32 } from './rng.js';
+import { weatherHoursAt } from './world-clock.js';
 import { atmosphereAppearance } from './atmosphere-chemistry.js';
 import { bandTexture, paletteTexture, weatherTexture } from './giant-deck.js';
 import { GiantWeather } from './giant-weather.js';
@@ -107,7 +108,7 @@ void main() {
 
 function giantUniforms(body, hours) {
   const weather = new GiantWeather(body.seed, body.type === 'iceGiant', body.equilibriumK), { climate } = weather;
-  weather.setTime(hours);
+  weather.setTime(weatherHoursAt(hours));
   const spots = weather.storms.slice(0, SPOTS);
   return {
     uMap: { value: null }, uKnown: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) },

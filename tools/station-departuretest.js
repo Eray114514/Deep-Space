@@ -9,7 +9,7 @@ import {startServer} from './server.js';
 import {launchTestBrowser,openTestGame} from './test-renderer.js';
 import {CelestialClock} from '../src/astronomy.js';
 import {getGalaxyConfig} from '../src/world-config.js';
-import {TITLE_HOURS} from '../src/station/arrival.js';
+import {SHIFT_HOURS,TITLE_HOURS} from '../src/station/arrival.js';
 
 const out=process.env.SHOT_OUT || 'test-results/tianque/departure';
 const width=Number(process.env.WIDTH || 1440);
@@ -128,7 +128,7 @@ async function run() {
   if (hero) {
     const shots=await page.evaluate(()=>window.shotTimes);
     const hours=await page.evaluate(()=>NMS.time().hours);
-    assert.ok(hours>TITLE_HOURS && hours<TITLE_HOURS+.5,'time runs from daylight after the cut');
+    assert.ok(hours>SHIFT_HOURS && hours<SHIFT_HOURS+.5,'time runs from the morning after the cut');
     assert.equal(await page.evaluate(key=>localStorage.getItem(key),clockKey),'6.37','leave the old clock untouched');
     console.log('Opening',JSON.stringify(shots));
     assert.deepEqual(shots.filter(s=>!['threshold','done'].includes(s.shot)).map(s=>s.shot),

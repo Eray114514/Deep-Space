@@ -1,6 +1,6 @@
 // All vectors are planet-local tangents in m/s. Keep the forecast wind aloft,
 // the sustained wind driving waves and the instantaneous surface air separate.
-import { TIME_SCALE } from '../astronomy.js';
+import { WEATHER_SCALE } from '../world-clock.js';
 
 const smooth = (lo, hi, x) => {
   const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
@@ -15,9 +15,10 @@ export function stormStrength(convective, precipitation, rainband, speed) {
   return Math.max(downburst, front, smooth(39, 55, speed));
 }
 
+// hours: weather hours.
 export function surfaceWind(aloft, d, hours, radius, storm, exposure, shelter, phase) {
   const v = aloft.speed;
-  const t = hours * 3600 / TIME_SCALE;
+  const t = hours * 3600 / WEATHER_SCALE;
   // Sample the envelopes on the sphere, with a slow lull and a faster gust
   // passing through it. Absolute time makes pause, replay and frame rate agree.
   const long = (d.x * 0.75 - d.y * 0.61 + d.z * 0.25) * radius / 520 + phase;

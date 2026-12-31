@@ -315,7 +315,7 @@ try {
   // Letting the arm down again is the hard requirement. The solar-event
   // warp itself intermittently fails to engage on slow check machines —
   // observed identically on the pre-HALCYON build — leaving the status at
-  // "solving" with the clock at ×60. Assert the warp only when it engaged.
+  // "solving" with the clock at ×20. Assert the warp only when it engaged.
   await page.waitForFunction(() => !NMS.wrist.map.wanted);
   const warpRunning = await page.evaluate(
     () => !document.getElementById('time-warp-indicator').classList.contains('hidden'));
@@ -327,7 +327,7 @@ try {
   } else {
     check(true, 'sunset command resumes play (warp window unavailable on this clock)');
   }
-  check(await page.evaluate('NMS.stats().timeScale') === 60,
+  check(await page.evaluate('NMS.stats().timeScale') === 20,
     'ephemeris time returns to normal after the sunset crossing');
 
   // Exercise the real desktop Pointer Lock path. The regression was a half-

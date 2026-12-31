@@ -1,5 +1,6 @@
 // Actual forecast-stream state with a controllable FIFO Worker. No worker
 // generation, WebGL, GPU timing or real forecast-throughput acceptance.
+import {skyHoursAt} from '../src/world-clock.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PlanetWeatherStream } from '../src/cloud/planet-weather-stream.js';
@@ -67,7 +68,7 @@ try {
     assert.equal(new Set(f.posts().map(job=>job.token)).size,3);
     for(const job of f.posts()) {
       assert.equal(job.width,2);assert.equal(job.surfaceRange,1);assert.equal(job.frameHours,f.F);
-      assert.deepEqual(job.stellarDirections,[{x:job.hours,y:1,z:0}]);
+      assert.deepEqual(job.stellarDirections,[{x:skyHoursAt(job.hours),y:1,z:0}]);
     }
   });
 
@@ -235,7 +236,7 @@ try {
     assert.deepEqual(f.posts().map(job=>job.hours),[0,f.F,2*f.F,3*f.F]);
     assert.deepEqual(f.stream.desired,[0,f.F,2*f.F,3*f.F]);assert.equal(f.stream.frames.size,4);
     assert.equal(f.stream.pending.size,0);assert.equal(new Set(f.posts().map(job=>job.token)).size,4);
-    const d=f.posts().at(-1);assert.equal(d.frameHours,f.F);assert.deepEqual(d.stellarDirections,[{x:3*f.F,y:1,z:0}]);
+    const d=f.posts().at(-1);assert.equal(d.frameHours,f.F);assert.deepEqual(d.stellarDirections,[{x:skyHoursAt(3*f.F),y:1,z:0}]);
   });
 
   test('d completion preserves current a/b bytes, texture versions and revision witnesses',()=>{

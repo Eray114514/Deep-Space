@@ -13,9 +13,8 @@ const approachTime = 5.65;
 // Seconds for the picture to close. Then it stays closed until the hall is drawn at an even
 // pace: STEADY frames in a row, each within SMOOTH, or for WAIT at the most.
 const CLOSE = .4, STEADY = 4, SMOOTH = .05, WAIT = 1.6, OPEN = .6;
-// A fresh departure starts in the same daylight as the title. The menu
-// never counts towards the time spent on board.
-export const TITLE_HOURS = 1.3;
+// The menu never counts towards the time spent on board.
+export { SHIFT_HOURS, TITLE_HOURS } from '../world-clock.js';
 
 export class StationArrival {
   constructor(port, cover, reduced) {

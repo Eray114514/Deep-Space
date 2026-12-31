@@ -49,9 +49,9 @@ try {
   const clockEnd = await page.evaluate(() => ({ hours: NMS.time().hours, now: performance.now() }));
   const clockElapsed = (clockEnd.now - clockStart.now) / 1000;
   const clockDelta = clockEnd.hours - clockStart.hours;
-  const expectedClockDelta = clockElapsed / 60;
-  check(Math.abs(clockDelta - expectedClockDelta) < 0.012,
-    `clock advances at 60× (${clockDelta.toFixed(4)} h / ${clockElapsed.toFixed(2)} s)`);
+  const expectedClockDelta = clockElapsed / 180;
+  check(Math.abs(clockDelta - expectedClockDelta) < 0.004,
+    `clock advances at 20× (${clockDelta.toFixed(4)} h / ${clockElapsed.toFixed(2)} s)`);
   await page.evaluate('NMS.openStarMap()');
   await page.waitForTimeout(300);
   const mapT0 = (await page.evaluate('NMS.time()')).hours;
