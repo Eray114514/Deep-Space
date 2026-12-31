@@ -84,7 +84,7 @@ export class VegetationDraws {
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
     // real leaves are chosen from the plants this view has just found visible
-    const plants = this.leaves.take(items, projection, shadow), visibility = this.visibilityPass();
+    const plants = this.leaves.take(items, projection, shadow, this), visibility = this.visibilityPass();
     for (const page of this.pages) {
       if (page.free.length < page.end) encoder.copyBufferToBuffer(page.ranges, 0, page.buffer, 0, page.end * page.stride);
     }

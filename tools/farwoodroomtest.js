@@ -47,6 +47,28 @@ globalThis.GPUBuffer ??= class {};
   draws.dispose();
 }
 
+// Detached leaves must have arguments before their first view, including
+// variants that finish loading after the first visible frame.
+{
+  const draws = new VegetationDraws(device);
+  const make = () => new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 1);
+  const parent = make(), first = make(), next = make();
+  const plant = parent.userData.leaves = { registered: 0, draws: [first] };
+  const take = (items, shadow = false) => draws.leaves.take(items, new THREE.Matrix4().makeScale(.0001, 1, 1), shadow, draws);
+  assert.equal(take([parent], true), null);
+  assert.equal(take([]), null);
+  assert.ok(!draws.meshes.has(first));
+  assert.deepEqual(take([{ mesh: parent }]), [plant]);
+  const args = draws.meshes.get(first).args;
+  plant.draws.push(next);
+  assert.deepEqual(take([parent]), [plant]);
+  assert.equal(draws.meshes.get(first).args, args);
+  assert.notEqual(draws.meshes.get(next).args.offset, args.offset);
+  first.dispose();
+  assert.ok(!draws.meshes.has(first));
+  draws.dispose();
+}
+
 // A sparse field can cross a table boundary. A reused range must not move
 // any of the other views' instance or colour streams.
 {

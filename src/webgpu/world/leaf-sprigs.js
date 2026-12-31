@@ -96,13 +96,13 @@ export class LeafSprigs {
     const form = material.userData.leafKind = formOf(sprigs.kind);
     port.uniforms.leafTable.value = sprigs.texture;
     // (levels: a bit for each that has a leaf to draw, or will have before the next answer is in)
-    const plant = { mesh, sprigs, form, port, fine: { material, ready: false, from: 0, to: FINE }, even: { material: flakes, ready: false, from: FINE, to: LEVELS }, draws: [], reach: 0, tree: Boolean(mesh.geometry.attributes.aRand),
+    const plant = { mesh, sprigs, form, port, fine: { material, ready: false, from: 0, to: FINE }, even: { material: flakes, ready: false, from: FINE, to: LEVELS }, draws: [], registered: 0, reach: 0, tree: Boolean(mesh.geometry.attributes.aRand),
       grain: [0, 0, 0], long: 0, eye: new THREE.Vector3(), eager: 0, seen: null, levels: 0, batches: [], asking: null, wait: 2, age: 0, box: boxOf(sprigs.places) };
     for (let i = 3; i < sprigs.places.length; i += 8) plant.long += sprigs.places[i] / (sprigs.places.length / 8);
     mesh.userData.leaves = plant;
     const drop = () => {
       mesh.removeEventListener('dispose', drop);
-      for (const leaves of plant.draws) { mesh.remove(leaves); leaves.dispose(); }
+      for (const leaves of plant.draws) { leaves.dispose(); }
       for (const batch of plant.batches) batch.dispose();
       material.dispose();
       flakes.dispose();
@@ -132,8 +132,6 @@ export class LeafSprigs {
       leaves.layers.mask = mesh.layers.mask;
       leaves.renderOrder = mesh.renderOrder;
       Object.assign(leaves.userData, { vegetationKind: mesh.userData.vegetationKind, leavesOf: plant, level, variant, span });
-      mesh.add(leaves);
-      leaves.matrixWorld.copy(mesh.matrixWorld);
       if (level >= FINE) plant.grain[level - FINE] = Math.max(plant.grain[level - FINE], geometry.userData.grain * plant.long);
       leaves.userData.room = 0;
       plant.draws.push(leaves);
@@ -148,26 +146,23 @@ export class LeafSprigs {
     return buffer;
   }
 
-  /** Take the leaves out of a list of draws; the plants whose leaves this view may show. */
-  take(items, projection, shadow) {
-    let plants = null, kept = 0, hung = null;
+  // Every sprig has its parent's transform, layer and visibility. Traversing
+  // thousands of scene children just to remove them again costs more than
+  // collecting the visible parents. Register new draws before the view reset.
+  take(items, projection, shadow, owner) {
+    if (shadow && projection && 2 / Math.abs(projection.elements[0]) > leafSprigs.shadowSlice) return null;
+    let plants = null;
     for (const item of items) {
-      const { userData: { leavesOf, leaves } } = item.mesh || item;
-      if (leavesOf) { if (!hung?.has(leavesOf)) { (hung ??= new Set()).add(leavesOf); leavesOf.items = []; } leavesOf.items.push(item); continue; }
-      items[kept++] = item;
-      if (leaves) (plants ??= new Set()).add(leaves);
+      const plant = (item.mesh || item).userData.leaves;
+      if (!plant) continue;
+      if (!leafSprigs.on) {
+        plant.port.uniforms.uLeafReach.value.x = plant.reach = 0;
+        continue;
+      }
+      while (plant.registered < plant.draws.length) owner.register(plant.draws[plant.registered++]);
+      (plants ??= []).push(plant);
     }
-    items.length = kept;
-    if (!plants) return null;
-    // a wide slice of the shadow cannot tell leaves from their pictures
-    const wide = shadow && 2 / Math.abs(projection.elements[0]) > leafSprigs.shadowSlice;
-    return [...plants].filter((plant) => {
-      if (!hung?.has(plant)) plant.items = [];
-      if (leafSprigs.on && !wide) return true;
-      plant.items.length = 0;
-      if (!leafSprigs.on) plant.port.uniforms.uLeafReach.value.x = plant.reach = 0;
-      return false;
-    });
+    return plants;
   }
 
   pipelines() {
@@ -342,7 +337,7 @@ export class LeafSprigs {
     const grown = [], chosen = [], drawn = [];
     for (const plant of plants) {
       const { mesh, port, sprigs, draws } = plant, source = records.get(mesh);
-      if (!source?.matrix) { plant.items.length = 0; continue; }
+      if (!source?.matrix) continue;
       const limit = port.uniforms.uLeafReach.value;
       this.buffersOf(plant);
       if (!shadow) {
@@ -364,13 +359,17 @@ export class LeafSprigs {
       // (one whose pipelines are not made yet is drawn without a leaf, to have them made)
       const asks = ({ level }) => { const look = level < FINE ? plant.fine : plant.even; return level >= coarser && !look.ready && !look.lit && look.asked; };
       plant.active = 0;
-      if (plant.items.length) {
+      if (plant.registered && (wanted || plant.fine.asked && !plant.fine.lit || plant.even.asked && !plant.even.ready)) {
         let changed = false;
-        for (const leaves of draws) {
-          const record = records.get(leaves), draw = leaves.userData;
-          draw.shown = Boolean(record && shows(draw));
+        for (let i = 0; i < plant.registered; i++) {
+          const leaves = draws[i], draw = leaves.userData;
+          draw.shown = Boolean(shows(draw));
+          if (!draw.shown && !asks(draw)) continue;
+          leaves.matrixWorld.copy(mesh.matrixWorld);
+          drawn.push(leaves);
           // A pipeline request needs the geometry layout, not an instance list.
           if (!draw.shown) continue;
+          const record = records.get(leaves);
           if (!record.matrix) {
             record.words.set([leaves.geometry.index.count]);
             device.queue.writeBuffer(record.ranges, record.args.offset, record.words);
@@ -380,9 +379,7 @@ export class LeafSprigs {
           if (room > draw.room) { draw.room = draw.want = room; changed = true; }
         }
         if (changed) this.pack(plant, records);
-        drawn.push(...plant.items.filter((item) => { const draw = (item.mesh || item).userData; return draw.shown || asks(draw); }));
       }
-      plant.items.length = 0;
       // (where it has none in this view the eye alone asks whether it will)
       if (!shadow || wanted) grown.push(plant);
       if (plant.active) chosen.push(plant);
@@ -446,9 +443,13 @@ export class LeafSprigs {
   /** What is drawn now, for tools: instances and triangles by plant and level. */
   async count(world, scene) {
     const { device } = this, records = world.vegetation.meshes, out = {}, reads = [];
-    scene.traverse((leaves) => {
-      const plant = leaves.userData.leavesOf, record = plant && records.get(leaves);
-      if (record?.matrix) reads.push({ leaves, record });
+    scene.traverse(mesh => {
+      const plant = mesh.userData.leaves;
+      if (!plant) return;
+      for (const leaves of plant.draws) {
+        const record = records.get(leaves);
+        if (record?.matrix) reads.push({ leaves, record });
+      }
     });
     if (!reads.length) return out;
     const staging = device.createBuffer({ size: reads.length * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
