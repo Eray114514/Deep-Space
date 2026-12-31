@@ -2471,7 +2471,20 @@ override fromOrbit: bool = false;
     var sward = 0.0;
     var pastureCover = 0.0;
     // @scan-layers
-    if (!distantLand) { if ((nearK > 0.001 || farK > 0.001)) {
+    if (!distantLand) {
+//#land
+      // Unbroken snow replaces the scan colour and relief before tracks and lighting.
+      if (nearK == 1.0 && gSnowW == 1.0 && gCanopyFar == 0.0 && gBrink == 0.0
+          && cover.bar == 0.0 && gShingleSea.x == 0.0 && U.uEarthLike > 0.5) {
+        gSnowCalm = smoothstep(0.10, 0.55, landForest);
+        gSnowy = 1.0;
+        gNearK = 1.0;
+        gCraggy = 0.0;
+        gSurfaceRoughness = 0.9 * (1.0 - 0.42 * landRain * 0.85);
+      } else
+//#old
+//#end
+      if ((nearK > 0.001 || farK > 0.001)) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
 //#land
       let rockW = mix(cover.rock, 0.24 + patchGrain*0.49, .56*talus);
