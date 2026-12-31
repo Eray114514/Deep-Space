@@ -120,8 +120,16 @@ export class WeaponLighting {
       // Secondary star (binary systems only, during day)
       const secondary = this.suns[1];
       const secSrc = radiance?.sources?.[1];
+      // As on the ground: one close by the first is told of in the first's light, and has its
+      // shadows; alone it has none, and shone through the hills on the hands at dusk.
+      let own = 1;
+      if (secSrc?.direction && worldUp) {
+        const { smoothstep } = THREE.MathUtils;
+        own = smoothstep(secSrc.direction.dot(worldUp), -0.02, 0.14)
+          * (1 - smoothstep(secSrc.direction.dot(lf.keyDirectionWorld), 0.64, 0.87) * smoothstep(lf.keyDirectionWorld.dot(worldUp), -0.06, 0.02));
+      }
       secondary.intensity = directOn && secSrc && !lf.keyIsMoon
-        ? Math.max(0, secSrc.irradiance ?? 0) * lf.radianceScale * 0.72 : 0;
+        ? Math.max(0, secSrc.irradiance ?? 0) * lf.radianceScale * 0.72 * own : 0;
       if (secSrc?.color) secondary.color.copy(secSrc.color);
       secondary.position.copy(this.origin);
       if (secSrc?.direction) secondary.position.addScaledVector(secSrc.direction, 80);
