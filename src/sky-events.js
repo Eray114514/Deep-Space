@@ -6,7 +6,7 @@ import { Quaternion, Vector3 } from 'three';
 import { eclipseFraction, orbitalPosition, orientationAt, seenStarRadius } from './astronomy.js';
 import { dayLength } from './time-warp.js';
 
-const { abs, acos, asin, cos, max, min, sin, sqrt, PI } = Math;
+const { abs, acos, asin, atan2, cos, max, min, sin, sqrt, PI } = Math;
 const clamp = (v, a, b) => max(a, min(b, v));
 const LEAST = .12;                       // of the sun, for it to be called an eclipse
 const UP = .05;                          // sine of the least height at which the sun is seen over the land
@@ -143,27 +143,26 @@ export class SkyEvents {
 
   /**
    * Where on the body a pass is seen best, no farther from `near` than need be: { dir, deep, hidden, high, by }, or null.
-   * after: not before that hour. land(dir): whether one can stand there.
+   * after: not before that hour. land(dir, sun): whether one can stand there and look that way, both fast to the ground.
    */
   place(id, pass, near, { after = -Infinity, land = null } = {}) {
     const spec = this.bodies.get(id), hiders = this.hiders(id), R = spec.radius, start = max(pass.start, after); if (start >= pass.end) return null;
-    const k = hiders.find((o) => o.spec === pass.by), wide = min(.9, pass.by.radius / R), out = []; const e = new Vector3(), n = new Vector3();
-    const offer = (dir, h) => { const o = this.over(id, dir, h, hiders); if (o.hidden >= LEAST && o.high >= WELL * .7) out.push({ dir: dir.clone(), deep: h, ...o, by: pass.by, far: near ? acos(clamp(dir.dot(near), -1, 1)) : 0 }); };
+    const k = hiders.find((o) => o.spec === pass.by), wide = min(.9, pass.by.radius / R), out = []; const e = new Vector3(), n = new Vector3(); let sun = null;
+    const offer = (dir, h) => { const o = this.over(id, dir, h, hiders); if (o.hidden >= LEAST && o.high >= WELL * .7) out.push({ dir: dir.clone(), sun, deep: h, ...o, by: pass.by, far: near ? acos(clamp(dir.dot(near), -1, 1)) : 0 }); };
     for (let i = 0; i <= 12; i++) {
       const h = start + (pass.end - start) * (i + .5) / 13, s = this.#shadow(id, k, h), turn = orientationAt(spec, h, new Quaternion()).invert();
       const sunward = s.way.clone().negate().applyQuaternion(turn), inside = s.miss < R * .98, middle = (inside ? s.aside.clone().addScaledVector(s.way, -sqrt(R * R - s.miss ** 2)) : s.aside.clone().setLength(R * .95).addScaledVector(s.way, -R * .31)).applyQuaternion(turn).normalize();
-      offer(middle, h);
+      sun = sunward; offer(middle, h);
       e.crossVectors(Math.abs(middle.y) < .9 ? _a.set(0, 1, 0) : _a.set(1, 0, 0), middle).normalize(); n.crossVectors(middle, e);
       for (const r of [.3, .6]) for (let j = 0; j < 8; j++) offer(_a.copy(middle).addScaledVector(e, r * wide * cos(j * PI / 4)).addScaledVector(n, r * wide * sin(j * PI / 4)).normalize().clone(), h);
       // (behind something large all of the day side has it: no farther round than to where the sun stands well up)
       if (near && wide > .5) { const a = acos(clamp(near.dot(sunward), -1, 1)), to = acos(.42); if (a > to) offer(near.clone().multiplyScalar(sin(to) / sin(a)).addScaledVector(sunward, sin(a - to) / sin(a)).normalize(), h); }
     }
     if (!out.length) return null;
-    const most = max(...out.map((o) => o.hidden)); let best = null, least = Infinity;
-    for (const o of out.sort((a, b) => a.far - b.far)) {
-      const cost = o.far + 3 * max(0, .95 * most - o.hidden) + 1.5 * max(0, WELL - o.high); if (cost >= least) continue;
-      const whole = cost + (land && !land(o.dir) ? .5 : 0); if (whole < least) { least = whole; best = o; }
-    }
+    const most = max(...out.map((o) => o.hidden)); for (const o of out) o.cost = o.far + 3 * max(0, .95 * most - o.hidden) + 1.5 * max(0, WELL - o.high);
+    // (to ask after the land takes time: only of the best, and of none that is much worse than the first)
+    out.sort((a, b) => a.cost - b.cost); let best = out[0];
+    if (land) for (const o of out.slice(0, 20)) { if (o.cost > out[0].cost + .5) break; if (land(o.dir, o.sun)) { best = o; break; } }
     // told by the hour at which whoever stands there sees most of it
     const there = this.seen(id, pass, best.dir, start); return there ? { ...best, deep: there.deep, hidden: there.hidden, high: there.high } : best;
   }
@@ -197,6 +196,16 @@ export class SkyEvents {
     }
     return best;
   }
+}
+
+/** Whether the land leaves the way open from the ground at `dir` to a sun that stands `sun`: height(dir) over a world of radius R. */
+export function openTo(sun, dir, R, height) {
+  const high = asin(clamp(sun.dot(dir), -1, 1)), along = _a.copy(sun).addScaledVector(dir, -sun.dot(dir)).normalize(), eye = R + height(dir) + 2;
+  for (let far = 30; far < 40000; far *= 2.2) {
+    const a = far / R, top = R + height(_b.copy(dir).multiplyScalar(cos(a)).addScaledVector(along, sin(a)));
+    if (atan2(top * cos(a) - eye, top * sin(a)) > high - .04) return false;
+  }
+  return true;
 }
 
 /** The end of a generator, all of it at once. */

@@ -7,7 +7,7 @@ import { webgpuPort } from './webgpu/registry.js';
 
 const { asin, atan2, exp, max, min, PI } = Math;
 const smooth = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const _to = new THREE.Vector3(), _sun = new THREE.Vector3(), _light = new THREE.Color();
+const _to = new THREE.Vector3(), _sun = new THREE.Vector3(), _up = new THREE.Vector3(), _light = new THREE.Color();
 
 /** How much of a star is seen past everything that may stand before it. */
 function shining(view, far, planets, eye, nearest) {
@@ -19,7 +19,7 @@ function shining(view, far, planets, eye, nearest) {
 
 // What each is told (eclipse-wgsl.js), and when it is drawn.
 const PARTS = { rim: [['uSun', 'uLight', 'uBody', 'uAir'], .3], crown: [['uSun', 'uLight', 'uPole'], -2], dusk: [['uSun', 'uLight', 'uUp'], -3] };
-const AROUND = 384, ACROSS = 14;
+const AROUND = 384, ACROSS = 14, BY_DAY = .035;    // of the crown, that much is left to see in a bright sky
 
 function strip() {
   const at = [], index = [], g = new THREE.BufferGeometry();
@@ -58,19 +58,24 @@ export class EclipseSky {
   update(system, eye, { nearest = null, pixel = .001, seconds = 0, air = 0 } = {}) {
     let rims = 0, crowns = 0, dusk = 0;
     const field = system?.starViews?.length ? system.stellarLightFieldFrom(eye) : null, scale = field?.radianceScale ?? 3.2;
-    for (const [i, view] of (field ? system.starViews : []).entries()) {
-      _sun.subVectors(view.positionUniv, eye); const far = _sun.length(), share = field.sources[i]?.irradianceFraction ?? 0; if (share < .02) continue;
-      _sun.divideScalar(far); _light.copy(view.baseColor); _light.multiplyScalar(scale * share / max(_light.r, _light.g, _light.b, 1e-4));
-      const disk = asin(min(1, view.spec.radiusRender * .55 / far)), hidden = 1 - shining(view, far, system.planets, eye, nearest);
+    const views = field ? system.starViews : [], share = (i) => field.sources[i]?.irradianceFraction ?? 0;
+    const up = nearest ? _up.subVectors(eye, nearest.posUniv) : null, high = up ? up.length() : 1; up?.divideScalar(high);
+    const shines = views.map((view) => shining(view, view.positionUniv.distanceTo(eye), system.planets, eye, nearest));
+    for (const [i, view] of views.entries()) {
+      _sun.subVectors(view.positionUniv, eye); const far = _sun.length(); if (share(i) < .02) continue;
+      // (while another sun is up the sky is as bright as ever, and drowns what stands round this one)
+      let day = 0; for (const [j, other] of views.entries()) if (j !== i && up) day += air * share(j) * shines[j] * smooth(-.1, .05, _to.subVectors(other.positionUniv, eye).normalize().dot(up));
+      const dark = 1 - smooth(0, .16, day);
+      _sun.divideScalar(far); _light.copy(view.baseColor); _light.multiplyScalar(scale * share(i) / max(_light.r, _light.g, _light.b, 1e-4));
+      const disk = asin(min(1, view.spec.radiusRender * .55 / far)), hidden = 1 - shines[i];
       if (hidden > .3 && disk < .1) {
         const { mesh, uniforms: u } = this.#part(this.crowns, crowns++, 'crown');
         if (mesh.parent !== view.group) view.group.add(mesh);
-        mesh.visible = true; u.uSun.value.set(disk, .004 * hidden + .996 * smooth(.6, 1, hidden) ** 3, (view.spec.radiusRender % 977) / 31, seconds);
+        mesh.visible = true; u.uSun.value.set(disk, (.004 * hidden + .996 * smooth(.6, 1, hidden) ** 3) * (BY_DAY + (1 - BY_DAY) * dark), (view.spec.radiusRender % 977) / 31, seconds);
         u.uLight.value.set(_light.r, _light.g, _light.b, 0); u.uPole.value.set(0, 1, 0, 0);
       }
       if (hidden > .3 && nearest && air > .01 && !dusk) {
-        const up = _to.subVectors(eye, nearest.posUniv), high = up.length(); up.divideScalar(high);
-        const much = air * smooth(.55, 1, hidden) ** 2 * smooth(-.16, .06, up.dot(_sun));
+        const much = dark * air * smooth(.55, 1, hidden) ** 2 * smooth(-.16, .06, up.dot(_sun));
         if (much > 0) {
           const { mesh, uniforms: u } = this.#part(this.dusks, 0, 'dusk'); if (!mesh.parent) this.scene.add(mesh);
           mesh.visible = true; dusk = 1; u.uSun.value.set(_sun.x, _sun.y, _sun.z, .05 * much);
@@ -86,7 +91,7 @@ export class EclipseSky {
         const { mesh, uniforms: u } = this.#part(this.rims, rims++, 'rim');
         if (mesh.parent !== body.group) body.group.add(mesh);
         mesh.visible = body.group.visible !== false;
-        u.uSun.value.set(_sun.x, _sun.y, _sun.z, air * (1 - hidden)); u.uLight.value.set(_light.r, _light.g, _light.b, pixel);
+        u.uSun.value.set(_sun.x, _sun.y, _sun.z, max(air * (1 - hidden), min(1, day))); u.uLight.value.set(_light.r, _light.g, _light.b, pixel);
         u.uBody.value.set(body.R, limb.height, limb.strength, (body.R % 613) / 17);
         // (from close by, the air itself is drawn there)
         const sky = body.atmoColor ?? body.skyColor; u.uAir.value.set(sky?.r ?? .4, sky?.g ?? .6, sky?.b ?? 1, some * smooth(1.15, 1.9, d / body.R) * (body.appear ?? 1));

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { eclipseFraction, generateSystemSpec, orientationAt, seenStarRadius } from '../src/astronomy.js';
 import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
-import { SkyEvents, finish } from '../src/sky-events.js';
+import { SkyEvents, finish, openTo } from '../src/sky-events.js';
 import { SkyWatch } from '../src/sky-watch.js';
 
 const V = THREE.Vector3, SEED = 'MILKY-038', catalog = new GalaxyCatalog(SEED), solid = (b) => !/iant/.test(b.type);
@@ -40,6 +40,16 @@ for (const [n, name] of [HOME_SYSTEM_ID, 'MW-0700', 'MW-0010', 'MW-0177', 'MW-04
   }
 }
 assert.ok(seen > 5 && away > 0 && other > 0 && rises > 40, [seen, away, other, rises, never].join());
+
+// ---- a hill in the way: one is not sent behind it --------------------------------------------
+{
+  const R = 2e6, up = new V(0, 1, 0), sun = (deg) => new V(Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0), hill = (d) => d.x > 0 ? 400 * Math.exp(-((((d.x * R) - 1500) / 500) ** 2)) : 0;
+  assert.ok(openTo(sun(30), up, R, hill)); assert.ok(!openTo(sun(9), up, R, hill)); assert.ok(openTo(sun(9), up, R, () => 0)); assert.ok(openTo(new V(-1, .16, 0).normalize(), up, R, hill));
+  const spec = generateSystemSpec(SEED, catalog.getSystem(HOME_SYSTEM_ID)), sky = new SkyEvents(spec), start = new V(.2, .5, .84).normalize(); let asked = 0;
+  const free = finish(sky.eclipse('planet-1-moon-0', start, 100)).away; assert.ok(free, 'one is seen from somewhere on it');
+  const shut = finish(sky.eclipse('planet-1-moon-0', start, 100, { land: (dir, sun) => { asked++; assert.ok(sun.dot(dir) > .1); return dir.distanceTo(free.dir) > .02; } })).away;
+  assert.ok(shut.dir.distanceTo(free.dir) > .02 && asked > 0 && asked < 130, 'somewhere else, then');
+}
 
 // ---- somebody asks every frame: it is worked out once, a little at a time ----------------------
 {

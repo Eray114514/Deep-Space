@@ -102,6 +102,7 @@ import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
 import { TimeWarp } from './time-warp.js';
 import { SkyWatch } from './sky-watch.js';
+import { openTo } from './sky-events.js';
 import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt, seenStarRadius } from './astronomy.js';
 import { VERSION } from './version.js';
 import { FlightAudio } from './audio.js';
@@ -3163,7 +3164,10 @@ document.getElementById('pause-map-btn').addEventListener('click', async () => {
 const skyWatch = new SkyWatch({
   spec: () => universe.system?.spec, hours: () => celestialClock.hours,
   fits: (id) => { const body = universe.system.bodyById.get(id); return !!body?.height && !body.isGasGiant; },
-  lands: (id, dir) => { const body = universe.system.bodyById.get(id); return !body?.height || !body.hasLiquid || body.height(dir, 256) > body.seaLevel + 2; },
+  lands: (id, dir, sun) => {
+    const body = universe.system.bodyById.get(id); if (!body?.height) return true;
+    return !(body.hasLiquid && body.height(dir, 256) <= body.seaLevel + 2) && (!sun || openTo(sun, dir, body.R, (d) => Math.max(body.height(d, 2048), body.hasLiquid ? body.seaLevel : -Infinity)));
+  },
 });
 
 // Which world of the catalogue the sky is seen from, and where on it: { world, id, up }.

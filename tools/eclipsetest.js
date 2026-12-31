@@ -34,6 +34,15 @@ for (let apart = 7.6; apart > 6.6; apart -= .001) {
   for (const k of [0, 1]) assert.ok(now[k] >= was[k] - 1e-6 && now[k] - was[k] < .06, `${k ? 'dusk' : 'crown'} at ${apart.toFixed(3)}: ${was[k]} -> ${now[k]}`);
   was = now;
 }
+// While another sun is up it stays day: next to nothing of the crown, no dusk, and the limb still made out.
+{
+  const other = { spec, positionUniv: V(0, 0, 0), baseColor: new THREE.Color(1, .92, .84), group: new THREE.Group() };
+  system.starViews = [star, other]; light.sources = [{ irradianceFraction: .5 }, { irradianceFraction: .5 }];
+  other.positionUniv.set(-5.9e7, AU * .8, AU * .6); look(3);
+  assert.ok(crown() > .01 && crown() < .05 && dusk() === 0 && sky.rims[0].uniforms.uSun.value.w > .4, 'by the light of the other');
+  other.positionUniv.set(-5.9e7, -AU * .8, AU * .6); look(3); assert.ok(crown() > .99 && dusk() > .04, 'the other is down');
+  system.starViews = [star]; light.sources = [{ irradianceFraction: 1 }]; look(3);
+}
 // Out in space there is no dusk; and no rim without air.
 assert.deepEqual(look(3, { air: 0 }), { rims: 1, crowns: 1, dusk: 0 });
 assert.equal(limbAir({ R, atmoDensity: 0 }), null);
