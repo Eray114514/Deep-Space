@@ -578,6 +578,7 @@ export default {
     'gpu.copied': '已复制',
     'gpu.retry': '重新加载',
     'gpu.reloading': '显卡连接中断，正在重新载入…',
+    'gpu.refused': '电脑内存不足，部分画面没能准备好，地面或景物可能显示不全。关掉其他网页和程序，再刷新页面。',
     'gpu.detail': '诊断信息：{reason}',
     'gpu.light': '用性能画质启动',
     'gpu.go': '照常启动',

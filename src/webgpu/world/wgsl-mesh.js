@@ -949,9 +949,9 @@ export class WgslWorldRenderer {
     const key = [kind, colorFormat, depthFormat, samples, clipDepth, instanced, layout.instanceColor, layout.points,
       layout.key, cullMode, frontFace, alphaToCoverageEnabled, st.depthBias, st.depthBiasSlopeScale,
       st.depthTest, st.depthWrite, st.topology, blendKey, entryPoint, fragment].join('|');
-    const required = !warming && (!this.deferPipelines || desc.firstDrawRequired);
     let entry = state.pipelines.get(key);
     if (!entry) state.pipelines.set(key, entry = {});
+    const required = !warming && !entry.refused && (!this.deferPipelines || desc.firstDrawRequired);
     layout.recent ??= [];
     layout.recent[slot] = { entry, colorFormat, depthFormat, samples, clipDepth, frontFace,
       cullMode, coverage: alphaToCoverageEnabled, blend: blendKey, depthTest: st.depthTest,
@@ -1015,6 +1015,22 @@ export class WgslWorldRenderer {
   #halfResPass(whole = false) {
     const module = (code, label) => this.shaderModule(code, label);
     return whole ? this.wholeRes ??= new HalfResTransparent(this.device, module, 1) : this.halfRes ??= new HalfResTransparent(this.device, module);
+  }
+
+  // A program made on the spot is handed over even if the driver had no memory for it, and
+  // whatever pass it is used in then draws nothing. It is taken back and asked for in the
+  // background, where it is tried again (shader-lease.js).
+  #orRefused(entry, label, make, instead) {
+    const { device } = this;
+    device.pushErrorScope('internal'); device.pushErrorScope('out-of-memory');
+    make();
+    const made = entry.pipeline;
+    Promise.all([device.popErrorScope(), device.popErrorScope()]).then((errors) => {
+      const error = errors.find(Boolean); if (!error) return;
+      console.error(label, error.message);
+      entry.refused = true; if (entry.pipeline === made) entry.pipeline = null;
+      instead?.();
+    }, () => {});
   }
 
   // Keep the closures for asynchronous compilation out of the hot lookup.
@@ -1148,27 +1164,47 @@ export class WgslWorldRenderer {
       if (desc.distantLand) { variants.source = descriptor; variants.forms = {}; }
       return variants;
     };
+    // Whoever's driver turns the whole program of the ground down is given its short form to
+    // stand on, before anything else that is waiting, till the whole of it can be had.
+    const depthAhead = (urgent) => this.device.createRenderPipelineAsync({ ...ahead, urgent }).catch((error) => { console.error(`${descriptor.label}:depth`, error); return null; });
+    const standIn = ahead && desc.fromOrbit ? () => entry.standIn ??= Promise.all([
+      this.device.createRenderPipelineAsync({ ...groundForm(descriptor, 'fromOrbit'), urgent: true }), depthAhead(true)]).then(([pipeline, depth]) => {
+      if (depth) this.depthVariants.set(pipeline, { depth });   // (without its depth beforehand it is only slower)
+      return entry.pipeline ??= pipeline;
+    }) : null;
     if (required) {
-      entry.pipeline = this.device.createRenderPipeline(descriptor);
-      if (prepass) this.depthVariants.set(entry.pipeline, {
-        depth: this.device.createRenderPipeline(prepass),
-        shade: this.device.createRenderPipeline(covered),
+      this.#orRefused(entry, descriptor.label, () => {
+        entry.pipeline = this.device.createRenderPipeline(descriptor);
+        if (prepass) this.depthVariants.set(entry.pipeline, {
+          depth: this.device.createRenderPipeline(prepass),
+          shade: this.device.createRenderPipeline(covered),
+        });
+        else if (ahead) this.depthVariants.set(entry.pipeline, terrainVariants(this.device.createRenderPipeline(ahead)));
+      }, () => {
+        if (!standIn) return;
+        standIn().catch((error) => console.error(descriptor.label, error));
+        entry.ready ??= Promise.all([this.device.createRenderPipelineAsync(descriptor), depthAhead()]).then(([pipeline, depth]) => {
+          if (depth) this.depthVariants.set(pipeline, terrainVariants(depth));
+          return entry.pipeline = pipeline;
+        });
+        entry.ready.catch((error) => console.error(descriptor.label, error));
       });
-      else if (ahead) this.depthVariants.set(entry.pipeline, terrainVariants(this.device.createRenderPipeline(ahead)));
       return entry.pipeline;
     }
     // From high over a world its ground is drawn with the short form of its program, which
     // compiles in a quarter of the time. The whole one is made once the driver owes nothing
     // else, or as soon as it is wanted.
     const short = warming === 'orbit' && ahead && desc.fromOrbit;
-    const compile = this.device.createRenderPipelineAsync(short ? groundForm(descriptor, 'fromOrbit') : descriptor);
+    const compile = this.device.createRenderPipelineAsync(short ? groundForm(descriptor, 'fromOrbit')
+      : standIn ? { ...descriptor, refused: () => { if (!entry.pipeline) standIn().catch(() => {}); } } : descriptor);
     entry.ready = (prepass
       ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass),
           this.device.createRenderPipelineAsync(covered)]).then(([pipeline, depth, shade]) => {
           this.depthVariants.set(pipeline, { depth, shade });
           return pipeline;
         })
-      : ahead ? Promise.all([compile, this.device.createRenderPipelineAsync(ahead)]).then(([pipeline, depth]) => {
+      : ahead ? Promise.all([compile, depthAhead()]).then(([pipeline, depth]) => {
+          if (!depth) return pipeline;
           const variants = terrainVariants(depth);
           this.depthVariants.set(pipeline, variants);
           if (short) {
@@ -1191,7 +1227,17 @@ export class WgslWorldRenderer {
           }
           return pipeline;
         })
-      : compile).then(pipeline => entry.pipeline ??= pipeline);
+      : compile).then((pipeline) => {
+      // (the whole of it takes the place of what stood in for it)
+      if (!entry.pipeline || entry.standIn) entry.pipeline = pipeline;
+      return entry.pipeline;
+    }, (error) => {
+      entry.refused = true;
+      if (short) entry.ready = null;   // (it is asked for again when it is wanted)
+      if (!standIn || short) throw error;
+      console.error(descriptor.label, error);
+      return standIn();
+    });
     // Report failed speculative compiles even if nobody is awaiting a prewarm.
     entry.ready.catch(error => console.error(descriptor.label, error));
     return warming ? entry.ready : null;

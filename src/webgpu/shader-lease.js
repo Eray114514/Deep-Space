@@ -21,7 +21,7 @@ const over = () => { turns.taken--; next(); };
 // brush of its own holds up the whole picture until one is free. So where a title or a shot is
 // being looked at, only this many are made at a time, large or small.
 export const shareThreads = (count) => { turns.shared = count; next(); };
-const inTurn = (part, make) => {
+const inTurn = (part, make, urgent = false) => {
   if (turns.shared === Infinity && !(part?.module?.descriptor?.code.length > LARGE)) return make();
   return new Promise((resolve) => {
     const go = () => {
@@ -30,12 +30,33 @@ const inTurn = (part, make) => {
       made.then(over, over);
       resolve(made);
     };
-    if (room()) go(); else turns.waiting.push(go);
+    if (room()) go(); else if (urgent) turns.waiting.unshift(go); else turns.waiting.push(go);
   });
 };
 
-// How many programs the driver still owes, and when it last took or gave one.
-export const programsComing = { count: 0, requested: 0, at: 0 };
+// How many programs the driver still owes, and when it last took or gave one. `refused`:
+// those it never made, however often it was asked.
+export const programsComing = { count: 0, requested: 0, at: 0, refused: [] };
+
+// Short of memory the driver may turn one program down and yet keep the device. Whatever that
+// was to draw would be missing for good: the ground itself, for one. So it is asked again when
+// the others are through, and the large ones go one by one from then on. A program that is
+// wrong stays wrong and is not asked for twice.
+const AGAIN = [1500, 5000, 12000];
+export const patience = { wait: (ms) => new Promise((go) => setTimeout(go, ms)) };
+// (`refused` is told at once, that something may stand in meanwhile; `urgent` goes before the others)
+const persist = async (part, { label, urgent, refused }, make) => {
+  for (let i = 0; ; i++) {
+    try { return await inTurn(part, make, urgent); } catch (error) {
+      if (error?.reason !== 'internal') throw error;
+      if (i === AGAIN.length) { programsComing.refused.push(label || 'program'); throw error; }
+      takeTurns(1);
+      if (!i) refused?.();
+      console.warn(`${label || 'program'}: the driver could not make it, asking again:`, error.message);
+      await patience.wait(AGAIN[i]);
+    }
+  }
+};
 const owed = (promise) => {
   programsComing.requested++;
   programsComing.count++; programsComing.at = performance.now();
@@ -76,8 +97,8 @@ export function leaseShaders(device) {
   const compute = (descriptor) => ({ ...descriptor, compute: stage(descriptor.compute) });
   device.createShaderModule = (descriptor) => new ShaderText(descriptor);
   device.createRenderPipeline = (descriptor) => native.createRenderPipeline(render(descriptor));
-  device.createRenderPipelineAsync = (descriptor) => owed(inTurn(descriptor.vertex, () => native.createRenderPipelineAsync(render(descriptor))));
+  device.createRenderPipelineAsync = (descriptor) => owed(persist(descriptor.vertex, descriptor, () => native.createRenderPipelineAsync(render(descriptor))));
   device.createComputePipeline = (descriptor) => native.createComputePipeline(compute(descriptor));
-  device.createComputePipelineAsync = (descriptor) => owed(inTurn(descriptor.compute, () => native.createComputePipelineAsync(compute(descriptor))));
+  device.createComputePipelineAsync = (descriptor) => owed(persist(descriptor.compute, descriptor, () => native.createComputePipelineAsync(compute(descriptor))));
   return held;
 }

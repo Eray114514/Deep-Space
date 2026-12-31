@@ -578,6 +578,7 @@ export default {
     'gpu.copied': 'Copied',
     'gpu.retry': 'Reload',
     'gpu.reloading': 'Lost the graphics card. Reloading…',
+    'gpu.refused': 'Not enough memory to prepare the whole picture, so ground or scenery may be missing. Close other pages and programs, then reload.',
     'gpu.detail': 'Diagnostics: {reason}',
     'gpu.light': 'Start with Performance quality',
     'gpu.go': 'Start as usual',

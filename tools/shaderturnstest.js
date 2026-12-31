@@ -1,7 +1,7 @@
 // After a loss for want of memory the driver is given the large programs in turn, and
 // the small ones at once. Over the title and the opening shot it is given few of any.
 import assert from 'node:assert/strict';
-import { leaseShaders, programsComing, shareThreads, takeTurns } from '../src/webgpu/shader-lease.js';
+import { leaseShaders, patience, programsComing, shareThreads, takeTurns } from '../src/webgpu/shader-lease.js';
 
 const making = [];
 let modules = 0;
@@ -64,5 +64,27 @@ await Promise.allSettled(asked);
 await settled();
 assert.equal(programsComing.count, 0);
 assert.ok(held.size > 0 && modules === 2, 'a module is made once while it is wanted');
-console.log('shader turns: large programs go through as many at a time as they are given');
+
+// One the driver has no memory for is asked for again, and the large ones wait for each
+// other from then on. One that is wrong is not.
+const waits = []; patience.wait = (ms) => { waits.push(ms); return Promise.resolve(); };
+const none = () => Object.assign(new Error('E_OUTOFMEMORY'), { reason: 'internal' });
+const scarce = ask('ground', large), other = ask('other', large);
+await settled();
+making.shift().reject(none()); making.shift().resolve('there');
+assert.equal(await other, 'there'); await settled();
+assert.equal(underway(), 'ground', 'asked again');
+making.shift().resolve('ground after all');
+assert.equal(await scarce, 'ground after all');
+asked.length = 0; asked.push(ask('g', large), ask('h', large)); await settled();
+assert.equal(underway(), 'g', 'the large ones go one by one now');
+making.shift().resolve(); await settled(); making.shift().resolve(); await Promise.all(asked);
+const never = assert.rejects(ask('never', large), /E_OUTOFMEMORY/);
+for (let i = 0; i < 4; i++) { await settled(); assert.equal(underway(), 'never'); making.shift().reject(none()); }
+await never; await settled();
+assert.deepEqual([making.length, programsComing.count, programsComing.refused.join()], [0, 0, 'never']);
+const before = waits.length, wrong = assert.rejects(ask('wrong', small));
+await settled(); making.shift().reject(Object.assign(new Error('bad'), { reason: 'validation' })); await wrong;
+assert.equal(waits.length, before, 'a program that is wrong is not asked for twice');
+console.log('shader turns: large programs go through as many at a time as they are given, and again if there was no memory');
 process.exit(0);

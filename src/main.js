@@ -9243,6 +9243,7 @@ const hardwareTiers = Object.keys(QUALITY_PROFILES);
 // Below this a preset is too much for the computer. Falling short of the
 // screen's own rate is not: the player keeps the picture they were advised.
 const PLAYABLE_FPS = 30;
+let refusalTold = false;
 let sampleSeconds = 0, slowSeconds = 0, fastSeconds = 0, recommendationGiven = false;
 function observePreset(ms) {
   if (recommendationGiven || paused || photoMode.active || document.hidden || !loadingCleared
@@ -11630,6 +11631,10 @@ ui.setLoading(true, () => t('loading.title'));
 const network = new NetworkWatch();
 setInterval(() => {
   if (!loadingCleared) return;
+  if (loadingCleared && !refusalTold && programsComing.refused.length) {
+    refusalTold = true;
+    ui.setPerformanceNotice(() => t('gpu.refused'), 20000);
+  }
   ui.setNetworkNotice(network.sample({
     playing: !document.body.classList.contains('hero-active'),
     altitude: nearest?.isGasGiant ? Infinity : nearestAlt,
