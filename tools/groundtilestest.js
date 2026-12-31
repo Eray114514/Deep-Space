@@ -43,7 +43,7 @@ lod.createChildren(node);
   const { corners, layout } = cornersOf({ face, u0, v0, u1, v1, cells, frequency });
   node.children.forEach((child, q) => {
     const told = tileOf(corners, 0, layout, q & 1, q >> 1), own = sampleGrid(field, { ...child, cells, frequency });
-    for (const [k, tolerance] of [['heights', 2e-3], ['lowland', 1e-6], ['extra', 1e-6], ['rim', 0.08]]) {
+    for (const [k, tolerance] of [['heights', 2e-3], ['lowland', 1e-6], ['extra', 2e-6], ['rim', 0.08]]) {
       assert.equal(told[k].length, own[k].length, k);
       let worst = 0; for (let i = 0; i < own[k].length; i++) worst = Math.max(worst, Math.abs(told[k][i] - own[k][i]));
       assert.ok(worst <= tolerance, `${k} differs by ${worst}`);

@@ -7,7 +7,7 @@ import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT } from './channel.js';
-import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, CRAGS, CROWN, DEFAULTS, DROWNS, DRY, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, WANDER, WANES, WASHED, WINDS } from './landform.js';
+import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 const packed = seams.map((s) => (s.face | s.alongT << 3 | s.far << 4 | s.flip << 5) + 'u');
@@ -186,17 +186,26 @@ fn climateAt(st: vec2f) -> f32 {
   }
   return sum / all;
 }
-fn bankAt(d: vec3f) -> f32 { return 1.0 + 0.17 * noise(0u, d * (world.R / 3300.0)) + 0.07 * noise(0u, d * (world.R / 1150.0)); }
+fn bankAt(d: vec3f) -> f32 { return 1.0 + ${f(BANKS[0])} * noise(0u, d * (world.R / 3300.0)) + ${f(BANKS[1])} * noise(0u, d * (world.R / 1150.0)); }
 
 // ---- the three kinds of valley: rivers of the map (-1), tributaries (0) and
 // ravines (1), how far their floors and divides are rounded and how steeply
 // their sides stand
 fn cellsOf(tier: i32) -> i32 { return world.n << u32(2 * tier + 2); }
 fn cellOfTier(tier: i32) -> f32 { return world.cell / f32(1 << u32(2 * tier + 2)); }
-fn footOf(tier: i32, alpine: f32) -> f32 { return cellOfTier(tier) * select(mix(0.09, 0.02, alpine), select(mix(0.16, 0.05, alpine), 0.13, tier < 0), tier < 1); }
+fn footOf(tier: i32, alpine: f32) -> f32 { return cellOfTier(tier) * select(mix(0.09, 0.06, alpine), select(mix(0.16, 0.07, alpine), 0.13, tier < 0), tier < 1); }
 fn crestOf(tier: i32, alpine: f32) -> f32 { return cellOfTier(tier) * select(mix(0.10, 0.02, alpine), select(mix(0.10, 0.035, alpine), 0.055, tier < 0), tier < 1); }
 fn sheer(tier: i32, steep: f32) -> f32 { return steep * select(${f(DEFAULTS.cut)} + ${f(DEFAULTS.cliff)} * smoothstep(0.12, 0.42, steep), select(${f(DEFAULTS.side)}, 1.0, tier < 0), tier < 1); }
 fn alpineOf(steep: f32) -> f32 { return smoothstep(0.12, 0.4, steep); }
+// how hollow those sides are, and how much steeper one summit stands than the next (FACE and PEAKS in landform.js)
+fn hollowOf(tier: i32, alpine: f32) -> vec2f { return select(vec2f(1.0 - ${f(1 - FACE[0])} * alpine, ${f(FACE[1])} * alpine), vec2f(1.0, 0.0), tier < 0); }
+// how high a side stands so many metres out, and how steeply, as a share of the slope that it has at large
+fn climbOf(run: f32, wet: bool, hollow: vec2f) -> vec2f {
+  let L = select(${f(FACE[3])}, ${f(FACE[2])}, wet); let part = L / (run + L); let past = select(max(0.0, run * ${f(1 / FACE[4])} - 1.0), 0.0, wet);
+  return vec2f(run * (hollow.x + hollow.y * (1.0 - part + past * past)), hollow.x + hollow.y * (1.0 - part * part + past * (3.0 * past + 2.0)));
+}
+fn highland(steep: f32) -> f32 { return smoothstep(0.2, 0.42, steep); }
+fn summit(steep: f32, bank: f32, most: f32) -> f32 { return steep * (1.0 + ${f(PEAKS)} * highland(steep) * clamp((bank - 1.0) * ${f(1 / (BANKS[0] + BANKS[1]))} + most, -1.0, 1.0)); }
 fn apron(w: f32) -> f32 { return 0.4 * min(w, 600.0); }
 
 // ---- reaches: three straight pieces to a cell, ${PIECE} vectors to a piece:
@@ -250,11 +259,12 @@ fn beside(o: u32, q: vec3f, up: vec3f) -> Beside {
 }
 // The first foot is for a ravine, the second for a valley with water in it,
 // which keeps its own round floor among ravines
-fn riseOver(o: u32, p: vec3f, up: vec3f, steep: f32, foot: vec2f, bank: f32) -> Rise {
+fn riseOver(o: u32, p: vec3f, up: vec3f, steep: f32, foot: vec2f, hollow: vec2f, bank: f32) -> Rise {
   let c = reaches[o + 2u]; if (c.w == 0.0) { return Rise(1e9, 0.0, 1e9, 1.0, vec3f(0.0), 0.0, vec3f(0.0)); }
   let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let by = beside(o, p - reaches[o].xyz, up); let t = by.t; let away = by.away; let d = length(away) * world.R; let w = (c.y + c.z * t) * bank;
-  let e = max(d - w, 0.0); let g = select(foot.x, foot.y, reaches[o + 3u].w > 0.0) + apron(w); let r = sqrt(e * e + g * g); let low = b.w + c.x * t; let k = steep * (s.x + s.y * t);
-  return Rise(low + k * (r - g), low, d - w, t, away, k * e / r, b.xyz * (1.0 - t) - by.left * by.bend);
+  let wet = reaches[o + 3u].w > 0.0; let e = max(d - w, 0.0); let g = select(foot.x, foot.y, wet) + apron(w); let r = sqrt(e * e + g * g); let low = b.w + c.x * t; let k = steep * (s.x + s.y * t);
+  let side = climbOf(r - g, wet, hollow);
+  return Rise(low + k * side.x, low, d - w, t, away, k * e / r * side.y, b.xyz * (1.0 - t) - by.left * by.bend);
 }
 // The reaches of 5 x 5 cells around a place, of the map and of every kind of
 // valley up to a tier; or, where a tile has a list, those that matter in it.
@@ -280,31 +290,31 @@ fn piece(n: Near, i: i32) -> u32 {
 // Their average, the lowest counting most. A reach leaves its lower end to the
 // next one, or a place where several meet would count once for each.
 fn valley(tier: i32, p: vec3f, up: vec3f, n: Near, ls: vec2f, bank: f32) -> Valley {
-  let alpine = alpineOf(ls.x); let foot = vec2f(footOf(tier, alpine), footOf(min(tier, 0), alpine)); let steep = sheer(tier, ls.x); let k_ = crestOf(tier, alpine) * steep + 0.3 + 3.0 * ls.y; let rim = 0.12 * cellOfTier(tier);
+  let alpine = alpineOf(ls.x); let foot = vec2f(footOf(tier, alpine), footOf(min(tier, 0), alpine)); let steep = sheer(tier, ls.x); let k_ = crestOf(tier, alpine) * steep + 0.3 + 3.0 * ls.y; let rim = 0.12 * cellOfTier(tier); let hollow = hollowOf(tier, alpine);
   // how far off the floor of a valley with water in it is, tributaries tell
   let foot0 = footOf(0, alpine); let steep0 = sheer(0, ls.x); let k0 = crestOf(0, alpine) * steep0 + 0.3 + 3.0 * ls.y; let rim0 = 0.12 * cellOfTier(0);
   var low = 1e9; var low0 = 1e9; var first = 2.0; var nearest = 0u;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, bank); if (r.h > 1e8) { continue; }
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, hollow, bank); if (r.h > 1e8) { continue; }
     if (r.h < low - 0.01 || (r.h < low + 0.01 && r.t < first)) { nearest = o; first = r.t; } low = min(low, r.h);
-    if (tier > 0 && reaches[o + 3u].w > 0.0) { let e = max(r.d, 0.0); low0 = min(low0, r.low + steep0 * (sqrt(e * e + foot0 * foot0) - foot0)); }
+    if (tier > 0 && reaches[o + 3u].w > 0.0) { let e = max(r.d, 0.0); low0 = min(low0, r.low + steep0 * climbOf(sqrt(e * e + foot0 * foot0) - foot0, true, hollow).x); }
   }
   var sum = 0.0; var rise = 0.0; var grad = vec3f(0.0); var turn = vec3f(0.0); var lie = vec3f(0.0); var share = 0.0; var all = 0.0; var beds = 0.0; var tilt = 0.0; var near = rim; var near0 = rim0;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
-    if (tier > 0 && fall.w > 0.0) { let d = max(r.d, 0.0); let e = (r.low + steep0 * (sqrt(d * d + foot0 * foot0) - foot0) - low0) / (k0 * CUT); if (e < 1.0) { near0 = min(near0, r.d + rim0 * e * e); } }
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, hollow, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
+    if (tier > 0 && fall.w > 0.0) { let d = max(r.d, 0.0); let e = (r.low + steep0 * climbOf(sqrt(d * d + foot0 * foot0) - foot0, true, hollow).x - low0) / (k0 * CUT); if (e < 1.0) { near0 = min(near0, d + rim0 * e * e); } }
     let e = (r.h - low) / k_; if (e >= CUT) { continue; }
     // one that lies well above the lowest and far off is let go before a page, or the list of a tile, loses sight of it
     let c = reaches[o + 2u]; let there = select(1.0 - smoothstep(0.4, 1.4, e) * smoothstep(${f(WANES[0])}, ${f(WANES[1])}, r.d / cellOfTier(select(1, 0, fall.w > 0.0))), 1.0, c.y + c.z * r.t > 0.0); if (there <= 0.0) { continue; }
     let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let d = length(r.away) * world.R; let away = r.away * select(0.0, r.side / d * world.R, d > 0.0);
     let run = select(0.0, (c.x + (r.h - r.low) * s.y / (s.x + s.y * r.t)) * a.w / world.R, r.t > 0.0 && r.t < 1.0); let x1 = away + fall.xyz + reaches[o + 4u].xyz * r.t; let w = (exp(-e) - LAST) * there; let c1 = (1.0 - e / CUT) * (1.0 - e / CUT) * there;
-    let u = r.away - r.rest; let d1 = length(u) * world.R; let w1 = (c.y + c.z) * bank; let e1 = max(d1 - w1, 0.0); let f1 = select(foot.x, foot.y, fall.w > 0.0) + apron(w1); let r1 = sqrt(e1 * e1 + f1 * f1); let sides = steep * (s.x + s.y); let h1 = b.w + c.x + sides * (r1 - f1); let on = c.w > 1.5;
+    let u = r.away - r.rest; let d1 = length(u) * world.R; let w1 = (c.y + c.z) * bank; let e1 = max(d1 - w1, 0.0); let f1 = select(foot.x, foot.y, fall.w > 0.0) + apron(w1); let r1 = sqrt(e1 * e1 + f1 * f1); let sides = steep * (s.x + s.y); let side1 = climbOf(r1 - f1, fall.w > 0.0, hollow); let h1 = b.w + c.x + sides * side1.x; let on = c.w > 1.5;
     if (h1 > r.h || !on) {
       let x = w * (away + run * b.xyz); sum += w; rise += w * e; grad += x; turn += e * x; var own = w; let last = (h1 - low) / k_;
-      if (last < CUT && on) { let v = (LAST - exp(-last)) * there; let y = v * select(0.0, sides * e1 / r1 / d1 * world.R, d1 > 0.0) * u; own += v; sum += v; rise += v * last; grad += y; turn += last * y; }
+      if (last < CUT && on) { let v = (LAST - exp(-last)) * there; let y = v * select(0.0, sides * side1.y * e1 / r1 / d1 * world.R, d1 > 0.0) * u; own += v; sum += v; rise += v * last; grad += y; turn += last * y; }
       beds += own * r.low; tilt += own * r.side;
     }
-    near = min(near, r.d + rim * (e / CUT) * (e / CUT)); lie += c1 * x1; share += c1; all += c1 * length(x1);
+    near = min(near, max(r.d, 0.0) + rim * (e / CUT) * (e / CUT)); lie += c1 * x1; share += c1; all += c1 * length(x1);
   }
   // opposed slopes cancel: how far they do tells how far off the divide is
   var v: Valley; let same = min(1.0, length(lie) / (all + 1e-12)); let all_ = max(sum, 1e-3); let mean = rise / all_; let g = ((1.0 + mean) * grad - turn) / all_; let s = lie / share;
@@ -492,21 +502,23 @@ fn rock(d: vec3f, p: vec3f, see: f32, h: f32, tilt: f32, v: Valley, steep: f32, 
   let R = world.R; let top = 1.0 - smoothstep(0.0, 1.3, v.apart);
   let bare = saturate(smoothstep(${f(DEFAULTS.rockLo)}, ${f(DEFAULTS.rockHi)}, tilt) + 0.45 * top * smoothstep(0.14, 0.36, steep)) * smoothstep(0.0, 0.06 * cell, v.floor_) * (1.0 - sunk); if (bare < 0.002) { return vec2f(0.0, bare); }
   let kind = smoothstep(0.0, 0.42, noise(0u, d * (R / 23000.0))); let wall = 0.25 + 0.75 * smoothstep(-0.25, 0.4, noise(0u, d * (R / 7500.0) + vec3f(0.0, 21.0, 0.0)));
-  var dip = 900.0 * noise(0u, d * (R / 31000.0) + vec3f(5.0, 0.0, 0.0)) + 60.0 * noise(0u, d * (R / 2600.0) + vec3f(0.0, 9.0, 0.0)); var add = 0.0;
+  let high = highland(steep); var dip = 900.0 * (1.0 + 2.4 * high) * noise(0u, d * (R / 31000.0) + vec3f(5.0, 0.0, 0.0)) + 60.0 * noise(0u, d * (R / 2600.0) + vec3f(0.0, 9.0, 0.0)); var add = 0.0;
   if (kind < 1.0) { dip += (1.0 - kind) * (230.0 * noise(0u, d * (R / 1500.0) + vec3f(0.0, 0.0, 7.0)) + 80.0 * noise(0u, d * (R / 520.0) + vec3f(3.0, 0.0, 0.0))); }
   // joints run through a whole range as planes in space, in three families
   if (see > 0.7 * R / JOINTS[0]) {
     let F = v.lie * (tilt / sqrt(dot(v.lie, v.lie) + 0.012)); let a = d * (R / 5200.0); let b = d * (R / 340.0); let c = d * (R / 1500.0);
-    let off = p * R + ${f(DEFAULTS.straight)} * (240.0 * vec3f(noise(0u, a + vec3f(0.0, 3.0, 0.0)), noise(0u, a + vec3f(40.0, 0.0, 0.0)), noise(0u, a + vec3f(0.0, 0.0, 80.0))) + 22.0 * vec3f(noise(0u, b + vec3f(9.0, 0.0, 0.0)), noise(0u, b + vec3f(0.0, 31.0, 0.0)), noise(0u, b + vec3f(0.0, 0.0, 57.0))));
+    let off = p * R + ${f(DEFAULTS.straight)} * (240.0 * vec3f(noise(0u, a + vec3f(0.0, 3.0, 0.0)), noise(0u, a + vec3f(40.0, 0.0, 0.0)), noise(0u, a + vec3f(0.0, 0.0, 80.0))) + 22.0 * (1.0 + high) * vec3f(noise(0u, b + vec3f(9.0, 0.0, 0.0)), noise(0u, b + vec3f(0.0, 31.0, 0.0)), noise(0u, b + vec3f(0.0, 0.0, 57.0))));
     let e = d * (R / 210.0) + vec3f(0.0, 5.0, 0.0); let patches = smoothstep(vec3f(-0.12), vec3f(0.42), vec3f(noise(0u, e), noise(0u, e + vec3f(11.0, 0.0, -13.0)), noise(0u, e + vec3f(22.0, 0.0, -26.0))));
     let own = smoothstep(0.62, 1.05, tilt) * patches * smoothstep(vec3f(-0.15), vec3f(0.5), vec3f(noise(0u, c), noise(0u, c + vec3f(17.0, 0.0, -29.0)), noise(0u, c + vec3f(34.0, 0.0, -58.0))));
+    // (in high mountains the great ones show less and the others do not run far, or they would rule whole faces, and the snow on them, with straight lines)
+    var on = 1.0; if (high > 0.0) { let f = R / 58.0; let seen = admit(f, see); on = 1.0 - high * (1.0 - mix(0.35, 0.7 * smoothstep(-0.05, 0.25, noise(0u, d * f + vec3f(-7.0, 0.0, 19.0))), seen)); }
     for (var i = 0; i < ${JOINTS.length}; i++) {
-      let L = JOINTS[i]; let lod = PARTED[i] * admit(0.7 * R / L, see); if (lod == 0.0) { break; } let blur = 0.5 * R / see / L;
+      let L = JOINTS[i]; let lod = select(on, 1.0 - 0.75 * high, i < 2) * PARTED[i] * admit(0.7 * R / L, see); if (lod == 0.0) { break; } let blur = 0.5 * R / see / L;
       for (var q = 0; q < 3; q++) { if (own[q] <= 0.01) { continue; } let t = page.joint[i][q] + dot(off, AXES[q]) / L; let e = floor(t); add += ${f(DEFAULTS.joints)} * own[q] * lod * dot(F, AXES[q]) * L * parting(page.jointAt[i][q] + i32(e), t - e, world.salt + u32(40 * i + q + 9), blur); }
     }
   }
   // and everywhere it is broken, more in one place than the next
-  var sound = 0.25 + 0.95 * smoothstep(-0.35, 0.35, noise(0u, d * (R / 620.0) + vec3f(0.0, 3.0, 0.0))); var rough = 0.0;
+  var sound = 0.25 + 0.95 * smoothstep(-0.35, 0.35, noise(0u, d * (R / 620.0) + vec3f(0.0, 3.0, 0.0))); var rough = 0.0; let torn = 1.0 - 0.8 * high * (1.2 - sound);
   for (var i = 0; i < ${CRAGS.length}; i++) {
     let c = CRAGS[i]; let e = R / c.x; let lod = admit(e, see); if (lod == 0.0) { break; } let n = 0.34 - abs(noise(0u, d * e + vec3f(23.0 * f32(i), 3.0, -7.0 * f32(i))));
     rough += sound * lod * c.x * c.y * n; sound *= clamp(0.62 + 1.5 * n, 0.2, 1.15);
@@ -514,7 +526,7 @@ fn rock(d: vec3f, p: vec3f, see: f32, h: f32, tilt: f32, v: Valley, steep: f32, 
   add += ${f(DEFAULTS.crags)} * rough * (0.45 + 0.55 * smoothstep(0.55, 1.0, tilt));
   let face = smoothstep(0.46, 0.86, tilt);
   const BEDS = array<f32, 3>(${BEDS.map(f).join(', ')});
-  for (var i = 0; i < 3; i++) { let thick = BEDS[i]; let lod = admit(R / thick, see); if (lod == 0.0 || face == 0.0) { break; } add += ${f(DEFAULTS.beds)} * face * (0.06 + 0.94 * kind) * lod * select(0.7, 0.8 * wall, i == 0) * thick * outcrop((h + add + dip) / thick, world.salt + u32(i)); }
+  for (var i = 0; i < 3; i++) { let thick = BEDS[i]; let lod = admit(R / thick, see); if (lod == 0.0 || face == 0.0) { break; } add += ${f(DEFAULTS.beds)} * face * (0.06 + 0.94 * kind) * lod * torn * select(0.7, 0.8 * wall, i == 0) * thick * outcrop((h + add + dip) / thick, world.salt + u32(i)); }
   return vec2f(add * bare, bare);
 }
 
@@ -565,7 +577,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
   }
   if (use_ == 0.0) { out.land = h; let e = ashore(d, st, h, h, vec3f(0.0)); out.h = e.x; out.shore = e.y; out.open = out.h; return out; }
   let P = strayed(d, p, use_); let X = page.centre.xyz + P;
-  let at = across(X); let ls = steepness(at); let bank = bankAt(X); let sunk = smoothstep(0.6, 1.0, ls.y); let fine = admit(wide * ${f(FINER * LATE)}, see); let finest = admit(wide * ${f(FINER * FINER * LATE)}, see);
+  let at = across(X); var ls = steepness(at); let bank = bankAt(X); ls.x = summit(ls.x, bank, 0.0); let sunk = smoothstep(0.6, 1.0, ls.y); let fine = admit(wide * ${f(FINER * LATE)}, see); let finest = admit(wide * ${f(FINER * FINER * LATE)}, see);
   out.wet = ls.y; out.steep = ls.x; var near = 0.0; var above = 0.0; var cut = 0.0; var laid = 0.0; var bed = 0.0; var grad = vec3f(0.0); var tilt = 0.0; var v: Valley;
   if (sunk < 1.0) {
     let list = listOf(texel);
@@ -575,22 +587,24 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
       if (finest < 1.0) { v = valley(0, P, X, nearby(at, 0, select(list, NONE, finest > 0.0)), ls, bank); near = mix(near, v.h, fine); tilt = v.tilt; grad = mix(grad, v.grad, fine); }
       if (finest > 0.0) { var u = valley(1, P, X, nearby(at, 1, list), ls, bank); if (finest < 1.0) { u.floor_ = mix(v.floor_, u.floor_, finest); } v = u; near = mix(near, u.h, finest); tilt = mix(tilt, u.tilt, finest); grad = mix(grad, u.grad, finest); }
       var s = v.lie; let slope = length(s) + 1e-9; var mask = ease(rounded(slope * ${f(DEFAULTS.onset)}, 0.1)) * (1.0 - sunk); var amp = ${f(DEFAULTS.strength * DEFAULTS.first)} * small * min(1.0, slope * 2.6) * (0.2 + 0.8 * smoothstep(-10.0, 220.0, v.h));
-      var target_ = (1.0 - smoothstep(0.0, 0.8, v.apart)) - (1.0 - smoothstep(0.0, 0.08 * small, v.dell)); let keen = 0.15 + 0.75 * smoothstep(0.15, 0.4, ls.x); let whole = ${f(DEFAULTS.first)} * small;
+      // (in high mountains they run out into the valleys from far up, or each brook would
+      // lie in a slot between their ends, and some of them cut through the crest)
+      let high = highland(ls.x); let out_ = 1.0 + 2.4 * high; amp *= 1.0 + 1.2 * high;
+      var target_ = (1.0 - smoothstep(0.0, 0.8, v.apart)) * (1.0 - 0.6 * high) - (1.0 - smoothstep(0.0, 0.08 * small * out_, v.dell)); let keen = 0.15 + 0.75 * smoothstep(0.15, 0.4, ls.x); let whole = ${f(DEFAULTS.first)} * small;
       s *= 0.35 + 0.65 * ${f(DEFAULTS.assume)} / slope; var cw = 1.0; var thin = 1.0; let smooth_ = grad; var ribs = 0.0; var sum = 0.0; var length_ = whole;
       for (var i = 0; i < ${GULLIES}; i++) {
         let lod = admit(R / length_, see); if (lod == 0.0) { sum += amp * (1.0 + target_) * (1.0 - mask); break; }
-        let dir = cross(d, s) / sqrt(dot(s, s) + 1e-18); var m = mask * lod * smoothstep(0.0, 0.11 * length_, v.dell) * smoothstep(0.0, 0.8 * length_ / whole, v.apart); var val = target_;
+        let dir = cross(d, s) / sqrt(dot(s, s) + 1e-18); var m = mask * lod * smoothstep(0.0, 0.11 * length_ * out_, v.dell) * (1.0 - (1.0 - select(0.0, 0.45, i < 2) * high) * (1.0 - smoothstep(0.0, 0.8 * length_ / whole, v.apart))); var val = target_;
         if (i > 1 && m > 1e-3) { if (i == 2) { thin = 1.0 - ${f(DEFAULTS.comb)} * (1.0 - (0.35 + 0.65 * smoothstep(0.5, 0.95, tilt)) * smoothstep(-0.3, 0.3, noise(0u, d * (R / 330.0) + vec3f(5.0, 0.0, -9.0)))); } m *= thin; }
         if (m > 1e-3) {
           let w = stripes(i, p, texel, dir); let fall = -w.y * TAU / length_ * amp; val = (w.x + (1.0 - 2.0 * acos(w.x) / 3.141592653589793 - w.x) * keen) * m + target_ * (1.0 - m);
           grad += fall * m * dir; s += fall * ${f(DEFAULTS.branch)} * dir; mask = pow(mask, ${f(DEFAULTS.detail)}) * ease(rounded(abs(w.y) * ${f(DEFAULTS.onset2)}, select(${f(DEFAULTS.crease)}, ${f(DEFAULTS.ridge)}, w.x > 0.0))) * lod;
         } else { mask = 0.0; }
-        sum += amp * (1.0 + val); out.crease += cw * val; cw *= 0.6; target_ = val; if (i == 1) { let e = grad - smooth_; ribs = dot(e, e); } amp *= ${f(DEFAULTS.gain)}; length_ *= 0.5;
+        sum += amp * (1.0 + val); out.crease += cw * val; cw *= 0.6; target_ = val; if (i == 1) { let e = grad - smooth_; ribs = dot(e, e); } amp *= ${f(DEFAULTS.gain)} / select(1.0, 1.0 + 0.8 * high, i == 1); length_ *= 0.5;
       }
       near += sum * fine;
-      // the crest of a high range is torn into peaks and notches
-      let crown = ${f(DEFAULTS.torn)} * smoothstep(0.3, 0.48, ls.x) * (1.0 - smoothstep(0.0, 0.6, v.apart)) * smoothstep(0.02 * cell, 0.12 * cell, v.floor_) * (1.0 - sunk);
-      if (crown > 0.5 && see > R / ${f(CROWN[0])}) { let a = R / ${f(CROWN[0])}; let b = R / ${f(CROWN[1])}; near += crown * (admit(a, see) * noise(0u, d * a + vec3f(3.0, 0.0, 0.0)) + 0.6 * admit(b, see) * noise(0u, d * b + vec3f(0.0, 7.0, 0.0))); }
+      let tall = high * smoothstep(${f(TOPS[2])}, ${f(TOPS[3])}, v.h - v.bed) * (1.0 - sunk) * ${f(DEFAULTS.tops)};
+      if (tall > 0.5 && see > R / ${f(TOPS[0])}) { let a = R / ${f(TOPS[0])}; let b = R / ${f(TOPS[1])}; near += tall * (admit(a, see) * noise(0u, d * a + vec3f(71.0, 0.0, 0.0)) + 0.35 * admit(b, see) * noise(0u, d * b + vec3f(0.0, 19.0, 0.0))); }
       if (see > R / 680.0) { let r = rock(d, p, see, near, sqrt(tilt * tilt + ribs), v, ls.x, cell, sunk); near += r.x; out.rock = r.y; }
       let firm = near; if (see > R / 260.0) {
         var swell = 0.0; const SWELLS = array<vec2f, ${SWELLS.length}>(${SWELLS.map((w) => `vec2f(${f(w[0])}, ${f(w[1])})`).join(', ')});

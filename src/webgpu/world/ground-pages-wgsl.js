@@ -87,8 +87,8 @@ fn spring(tier: i32, k: i32) {
   let size = page.grid[tier + 1].zw + 2; if (k >= size.x * size.y) { return; }
   let i = page.grid[tier + 1].xy - 1 + cellOf(k, size); let o = u32(k) * ${NODE}u; let n = cellsOf(tier); let c = wrapCell(n, page.face, i.x, i.y);
   if (c.x < 0) { nodes[o + 3u] = vec4f(0.0); return; }
-  let X = spot(n, c, world.salt + 31u + 58u * u32(tier), SPREAD); let p = X - page.centre.xyz; let at = across(X); let ls = steepness(at);
-  let bank = bankAt(X); let v = valley(tier - 1, p, X, nearby(at, tier - 1, NONE), ls, bank); let rise = v.h - v.bed;
+  let X = spot(n, c, world.salt + 31u + 58u * u32(tier), SPREAD); let p = X - page.centre.xyz; let at = across(X); var ls = steepness(at);
+  let bank = bankAt(X); ls.x = summit(ls.x, bank, 0.0); let v = valley(tier - 1, p, X, nearby(at, tier - 1, NONE), ls, bank); let rise = v.h - v.bed;
   // a tributary climbs gently at first and steeply to its head, and some places
   // have none; ravines are deep on some faces and hardly there on others
   let index = indexOf(n, c); let steepen = saturate(rise / (${DEFAULTS.headwall} * world.cell * ls.x + 1.0));
@@ -103,7 +103,7 @@ fn spring(tier: i32, k: i32) {
   // face, or it would undercut all of that above it; and which river it is that
   // it joins, from which side (as confluences keeps it), or nothing if none
   let join = a.xyz + b.xyz * t + by.left * bow(reaches[v.reach + 5u].zw, t) - p; let part = min(1.0, ${RUNS.toFixed(1)} * cellOfTier(tier) / (length(join) * world.R + 1e-3));
-  nodes[o + 2u] = vec4f(p + join * part, b.w + w.x * mix(t0, t, part)); nodes[o + 3u] = vec4f(ls.y, 1.0, select(1.0, 1.1 + 0.6 * f32(hash3(index, 131u, world.salt) >> 24u) / 255.0, tier > 0),
+  nodes[o + 2u] = vec4f(p + join * part, b.w + w.x * mix(t0, t, part)); nodes[o + 3u] = vec4f(ls.y, 1.0, select(1.0, 1.1 + (0.6 - 0.25 * alpineOf(ls.x)) * f32(hash3(index, 131u, world.salt) >> 24u) / 255.0, tier > 0),
     select(select(-1.0, 1.0, dot(by.left, by.away) > 0.0) * (1002.0 + (round(fract(w.w) / 0.4 * 1023.0) + 0.5) / 1024.0), 0.0, tier > 0 || part < 1.0));
 }
 @compute @workgroup_size(64) fn springs(@builtin(global_invocation_id) id: vec3u) { spring(0, i32(id.x)); }
@@ -200,6 +200,7 @@ fn placeOf(texel: vec2f) -> vec3f {
   // how far from its middle the tile may reach, once its texels have strayed
   let half_ = ${(TILE - 1) / 2} * 1.4143 * 1.75 * HALF_PI * world.R / page.size; let hu = half_ / world.R; let span = hu / HALF_PI * 1.42; var lo = 9.0; var hi = 0.0; var wet = 0.0; var mixed = 0u;
   for (var q = 0; q < 5; q++) { let s = steepness(at + select(vec2f(f32(q & 1), f32(q >> 1u)) * 2.0 - 1.0, vec2f(0.0), q == 4) * span); lo = min(lo, s.x); hi = max(hi, s.x); wet = max(wet, s.y); }
+  let bank = bankAt(page.centre.xyz + p); let vary = min(1.0, 7e-4 * half_); lo = min(lo, summit(lo, bank, -vary)); hi = max(hi, summit(hi, bank, vary)); let hollow = array<vec2f, 2>(hollowOf(page.tier, alpineOf(lo)), hollowOf(page.tier, alpineOf(hi)));
   let tier = page.tier; let base = min(tier, 0); let least = vec2f(footOf(tier, alpineOf(hi)), footOf(base, alpineOf(hi))); let most = vec2f(footOf(tier, alpineOf(lo)), footOf(base, alpineOf(lo))); let low_ = sheer(tier, lo); let high_ = sheer(tier, hi); let round_ = crestOf(tier, alpineOf(lo)); let shore = 0.12 * cellOfTier(0); var top = 1e9; var count = 0u;
   for (var pass_ = 0; pass_ < 2; pass_++) {
     for (var g = 0; g < tier + 2; g++) {
@@ -210,12 +211,12 @@ fn placeOf(texel: vec2f) -> vec3f {
           let c = reaches[o + 2u];
           if (c.w > 0.0) {
             let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let by = beside(o, p - a.xyz, page.centre.xyz + p); let t = by.t; let d = length(by.away) * world.R; let bent = abs(reaches[o + 5u].z) + abs(reaches[o + 5u].w); let reach_ = half_ * (1.0 + 0.4 * min(bent, 1.5)); let slack = min(1.0, hu * sqrt(a.w) * (1.0 + 0.8 * bent));
-            let low = b.w + c.x * t; let give = abs(c.x) * slack; let sides = s.x + s.y * t; let vary = abs(s.y) * slack; let thin = 0.76 * min(c.y, c.y + c.z); let wide = 1.24 * max(c.y, c.y + c.z);
-            if (pass_ == 0) { let far = max(0.0, d + reach_ - thin); let r = select(least.x, least.y, reaches[o + 3u].w > 0.0) + apron(thin); top = min(top, low + give + high_ * (sides + vary) * (sqrt(far * far + r * r) - r)); }
+            let low = b.w + c.x * t; let give = abs(c.x) * slack; let sides = s.x + s.y * t; let vary_ = abs(s.y) * slack; let thin = 0.76 * min(c.y, c.y + c.z); let wide = 1.24 * max(c.y, c.y + c.z);
+            if (pass_ == 0) { let far = max(0.0, d + reach_ - thin); let r = select(least.x, least.y, reaches[o + 3u].w > 0.0) + apron(thin); let run = sqrt(far * far + r * r) - r; let wet_ = reaches[o + 3u].w > 0.0; top = min(top, low + give + high_ * (sides + vary_) * max(climbOf(run, wet_, hollow[0]).x, climbOf(run, wet_, hollow[1]).x)); }
             else {
               let near = max(0.0, d - reach_ - wide); let r = select(most.x, most.y, reaches[o + 3u].w > 0.0) + apron(wide);
               // a river that lies too high to shape the tile may still be near enough to ask how far off it is
-              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, meetsAt(o) != 0.0)) || (near <= 0.0 && min(reaches[o + 6u].x, reaches[o + 6u].z) < 0.0)) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
+              let run = sqrt(near * near + r * r) - r; let wet_ = reaches[o + 3u].w > 0.0; if (low - give + low_ * (sides - vary_) * min(climbOf(run, wet_, hollow[0]).x, climbOf(run, wet_, hollow[1]).x) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, meetsAt(o) != 0.0)) || (near <= 0.0 && min(reaches[o + 6u].x, reaches[o + 6u].z) < 0.0)) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
             }
           }
           o += ${PIECE}u;

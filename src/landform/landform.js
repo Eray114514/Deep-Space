@@ -12,7 +12,23 @@ import { fallOf, gorge } from './falls.js';
 
 const TAU = Math.PI * 2;
 // how far apart joints lie, in metres, and which way their three families face
-export const CROWN = [620, 240];
+// The side of a valley in high mountains is hollow: the share of its slope that it has at
+// its foot, how much more it gets towards the crest, over how many metres, and over how
+// many in a ravine, which would undercut the face above it if it rose more slowly; that
+// one ends within so many metres, before a list of reaches loses sight of it.
+// PEAKS: by how much one summit stands steeper than the next, which goes by the two
+// waves (BANKS) that river banks have already.
+export const FACE = [0.60, 0.64, 700, 150, 450], PEAKS = 0.45, BANKS = [0.17, 0.07];
+// TOPS: how far apart summits and the notches between them stand along such a crest, the
+// greater and the lesser, and how high over the valley below it they come in. All that is so
+// high is lifted (by how much is in the options), not the crest alone, which would then stand
+// up as a wall a few paces wide; and the long slopes under it stay as even as they are.
+export const TOPS = [1400, 480, 900, 1900];
+export const highland = (steep) => smooth(0.2, 0.42, steep);
+// how steeply such a side rises at that height, as a share of its slope at large
+const rises = (l, o, t, run, base, more) => { if (!more) return 1; const wet = l[o + 17] > 0, part = FACE[wet ? 2 : 3] / (run + FACE[wet ? 2 : 3]), past = wet || run < FACE[4] ? 0 : run / FACE[4] - 1; return base + more * (1 - part * part + past * (3 * past + 2)); };
+const hollowed = (run, wet, alpine) => run * (1 + alpine * (FACE[0] - 1 + FACE[1] * (run / (run + FACE[wet ? 2 : 3]) + (wet ? 0 : Math.max(0, run / FACE[4] - 1) ** 2))));
+const summit = (steep, bank, most = 0) => steep * (1 + PEAKS * highland(steep) * clamp((bank - 1) / (BANKS[0] + BANKS[1]) + most, -1, 1));
 export const JOINTS = [210, 84, 34, 14, 6], PARTED = [0.3, 0.6, 1, 1, 1], AXES = [[0.8138, 0.4698, 0.3420], [-0.5438, 0.8232, 0.1632], [-0.2049, -0.3188, 0.9254]];
 // the four weights of a cubic B-spline between two nodes
 const spline = (k, t) => k === 0 ? (1 - t) ** 3 / 6 : k === 1 ? (3 * t * t * t - 6 * t * t + 4) / 6 : k === 2 ? (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6 : t * t * t / 6;
@@ -131,7 +147,7 @@ const holds = (list, slot, key) => list.keys[slot] === key && list.head - list.s
 // whether someone has looked at it more closely before.
 const MEETS = 12;
 
-export const DEFAULTS = { first: 0.62, strength: 0.034, sag: 0.16, climb: 0.75, headwall: 0.26, calm: 0.8, spare: 0.35, torn: 90, side: 1.35, cut: 1.35, cliff: 0, dig: 0.05, joints: 0.8, straight: 1, octaves: 6, onset: 2.6, onset2: 1.6, branch: 0.8, assume: 0.55, ridge: 0.1, crease: 0.2, detail: 1.3, gain: 0.4, rockLo: 0.46, rockHi: 0.80, beds: 0.30, warp: 1, ground: 1, crags: 1, comb: 0.55, chips: 1 };
+export const DEFAULTS = { first: 0.62, strength: 0.034, sag: 0.16, climb: 0.75, headwall: 0.26, calm: 0.8, spare: 0.35, tops: 130, side: 1.35, cut: 1.35, cliff: 0, dig: 0.05, joints: 0.8, straight: 1, octaves: 6, onset: 2.6, onset2: 1.6, branch: 0.8, assume: 0.55, ridge: 0.1, crease: 0.2, detail: 1.3, gain: 0.4, rockLo: 0.46, rockHi: 0.80, beds: 0.30, warp: 1, ground: 1, crags: 1, comb: 0.55, chips: 1 };
 
 export class Landform {
   constructor(map, options = {}) {
@@ -224,7 +240,7 @@ export class Landform {
   corners(list, slot, f, N, I, J, tier) {
     let least = 9;
     for (let q = 0, k = slot * 4; q < 4; q++, k++) { this.steepness(f, (I + (q & 1)) / N, (J + (q >> 1)) / N); least = Math.min(least, _pair[0]); list.corner[k] = this.sheer(tier, _pair[0]); list.wet[k] = _pair[1]; }
-    _pair[2] = smooth(0.12, 0.4, least);
+    _pair[2] = smooth(0.12, 0.4, summit(least, 1, -1));
   }
 
   // How steeply the sides of each kind of valley stand where the country at
@@ -319,6 +335,7 @@ export class Landform {
 
   // Keep the reaches that come near the lowest one anywhere in the block.
   keep(list, slot, f, N, I, J, m, foot, crest, tier) {
+    const own = tier < 0 ? 1 : this.sheer(tier, 1), vary = PEAKS * Math.min(1, Math.PI / 2 * this.R / N / 6000);
     list.reaches ??= new Float32Array(RING * STRIDE);
     const k4 = slot * 4, { corner, wet, reaches } = list, R = this.R, size = Math.PI / 2 * R / N;
     this.corners(list, slot, f, N, I, J, tier);
@@ -327,15 +344,17 @@ export class Landform {
     const hollow = tier >= 0 ? this.foot(0, _pair[2]) : foot, sway = Math.min(0.24, size / 3100);
     for (let q = 0; q < 5; q++) {
       place(f, (I + (q === 4 ? 0.5 : q & 1)) / N, (J + (q === 4 ? 0.5 : q >> 1)) / N, _c);
-      const cx = _c.x, cy = _c.y, cz = _c.z, steep = q < 4 ? corner[k4 + q] : (corner[k4] + corner[k4 + 1] + corner[k4 + 2] + corner[k4 + 3]) / 4, sharp = tier < 0 ? this.sheer(0, steep) : steep, bank = this.bank(cx, cy, cz), full = Math.min(1.24, bank + sway), scant = Math.max(0.76, bank - sway); let least = 1e9, under = 1e9;
+      const cx = _c.x, cy = _c.y, cz = _c.z, bank = this.bank(cx, cy, cz), plain = (q < 4 ? corner[k4 + q] : (corner[k4] + corner[k4 + 1] + corner[k4 + 2] + corner[k4 + 3]) / 4) / own, here = summit(plain, bank), alpine = smooth(0.12, 0.4, here), give = vary * highland(plain), steep = here * own, sharp = tier < 0 ? this.sheer(0, here) : steep, foot2 = tier < 0 && alpine > 0 ? this.foot(0, alpine) : hollow, full = Math.min(1.24, bank + sway), scant = Math.max(0.76, bank - sway); let least = 1e9, under = 1e9;
       for (let e = 0, o = 0; e < m; e++, o += STRIDE) {
-        const by = beside(_s, o, cx - _s[o], cy - _s[o + 1], cz - _s[o + 2], cx, cy, cz), t = by.t, w = _s[o + 9] + _s[o + 10] * t, off = Math.sqrt(by.x * by.x + by.y * by.y + by.z * by.z) * R, d = Math.max(0, off - w * full), foot_ = _s[o + 17] > 0 ? hollow : foot, a = foot_ + apron(w * full), low = _s[o + 7] + _s[o + 8] * t, sides = _s[o + 19] + _s[o + 20] * t; let run = sides * (Math.sqrt(d * d + a * a) - a);
-        _at[e * 5 + q] = low + steep * run; _at2[e * 5 + q] = low + sharp * run; if (!q || d < _off[e]) _off[e] = d;
-        if (w > 0) { const far = Math.max(0, off - w * scant), b = foot_ + apron(w * scant); run = sides * (Math.sqrt(far * far + b * b) - b); }
-        const z = low + steep * run, z2 = low + sharp * run; if (z < least) least = z; if (z2 < under) under = z2;
+        const by = beside(_s, o, cx - _s[o], cy - _s[o + 1], cz - _s[o + 2], cx, cy, cz), t = by.t, w = _s[o + 9] + _s[o + 10] * t, off = Math.sqrt(by.x * by.x + by.y * by.y + by.z * by.z) * R, d = Math.max(0, off - w * full), wet_ = _s[o + 17] > 0, foot_ = wet_ ? hollow : foot, a = foot_ + apron(w * full), low = _s[o + 7] + _s[o + 8] * t, sides = _s[o + 19] + _s[o + 20] * t; let run = Math.sqrt(d * d + a * a) - a, run2 = run;
+        if (tier < 0) { if (alpine) { const a2 = foot2 + apron(w * full); run2 = Math.sqrt(d * d + a2 * a2) - a2; } run2 = hollowed(run2, wet_, alpine); } else run = run2 = hollowed(run, wet_, alpine);
+        _at[e * 5 + q] = low + steep * (1 - give) * sides * run; if (tier < 0) _at2[e * 5 + q] = low + sharp * (1 - give) * sides * run2; if (!q || d < _off[e]) _off[e] = d;
+        if (w > 0) { const far = Math.max(0, off - w * scant), b = foot_ + apron(w * scant); run = Math.sqrt(far * far + b * b) - b; if (tier < 0) { const b2 = foot2 + apron(w * scant); run2 = hollowed(Math.sqrt(far * far + b2 * b2) - b2, wet_, alpine); } else run = run2 = hollowed(run, wet_, alpine); }
+        const z = low + steep * (1 + give) * sides * run, z2 = low + sharp * (1 + give) * sides * run2; if (z < least) least = z; if (z2 < under) under = z2;
       }
-      const spare = (tier < 0 ? 1.2 : 2.1) * size + CUT * crest + (wet[k4 + (q & 3)] > 0 ? 0.12 * this.cell : tier < 0 ? 200 : 0);
-      _least[q] = least + steep * spare + CUT + 0.02 * size; _least2[q] = under + sharp * spare + CUT + 0.02 * size;
+      const by = wet[k4 + (q & 3)] > 0 ? 0.12 * this.cell : tier < 0 ? 200 : 0, spare = (tier < 0 ? 1.2 : mix(2.1, 1.7, alpine)) * size + CUT * crest + by;
+      // (tributaries are far less rounded at their crests than the rivers of the map)
+      _least[q] = least + steep * spare + CUT + 0.02 * size; if (tier < 0) _least2[q] = under + sharp * mix(spare, 1.5 * size + CUT * this.crest(0, alpine) + by, alpine) + CUT + 0.02 * size;
     }
     const at = list.head % RING + MOST > RING ? list.head += RING - list.head % RING : list.head, c3 = slot * 3; let kept = 0;
     // a river that lies too high to shape the block may still be near enough to ask how far off it is
@@ -358,11 +377,11 @@ export class Landform {
   // valley with water in it keeps its own round floor among ravines, so that
   // a face does not move as they are added to it.
   over(a, o, count, q, x, y, z, steep, foot, bank, X = x, Y = y, Z = z) {
-    const R = this.R, hollow = _low.foot;
+    const R = this.R, { foot: hollow, base, more } = _low;
     for (const end = q + count; q < end; q++, o += STRIDE) {
-      const by = beside(a, o, x - a[o], y - a[o + 1], z - a[o + 2], X, Y, Z), t = by.t, dx = by.x, dy = by.y, dz = by.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * R, w = (a[o + 9] + a[o + 10] * t) * bank, e = d > w ? d - w : 0, g = (a[o + 17] > 0 ? hollow : foot) + apron(w), r = Math.sqrt(e * e + g * g);
-      const low = a[o + 7] + a[o + 8] * t, sides = steep * (a[o + 19] + a[o + 20] * t), h = low + sides * (r - g); _z[q] = h; _b[q] = low; _d[q] = d - w; _o[q] = o; _t[q] = t;
-      _g[q] = sides * e / r; _k[q] = d > 0 ? _g[q] / d * R : 0; _x[q] = dx; _y[q] = dy; _w[q] = dz;
+      const by = beside(a, o, x - a[o], y - a[o + 1], z - a[o + 2], X, Y, Z), t = by.t, dx = by.x, dy = by.y, dz = by.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * R, w = (a[o + 9] + a[o + 10] * t) * bank, e = d > w ? d - w : 0, wet = a[o + 17] > 0, g = (wet ? hollow : foot) + apron(w), r = Math.sqrt(e * e + g * g), run = r - g;
+      const low = a[o + 7] + a[o + 8] * t, sides = steep * (a[o + 19] + a[o + 20] * t), h = low + sides * (more ? run * (base + more * (run / (run + FACE[wet ? 2 : 3]) + (wet || run < FACE[4] ? 0 : (run / FACE[4] - 1) ** 2))) : run); _z[q] = h; _b[q] = low; _d[q] = d - w; _o[q] = o; _t[q] = t;
+      _k[q] = run; _g[q] = r; _x[q] = dx; _y[q] = dy; _w[q] = dz;
       // where one reach ends the next begins, at the same height: the next one it is
       if (h < _low.h - 0.01 || h < _low.h + 0.01 && t < _t[_low.q]) _low.q = q;
       if (h < _low.h) _low.h = h;
@@ -375,21 +394,21 @@ export class Landform {
   // or a place where several meet would count once for each.
   blend(a, split, b, m, x, y, z, steep, wet, foot, crest, bank, cell, out, main = null) {
     _from.a = a; _from.b = b; _from.split = split; _from.m = m;
-    const k = crest * steep + 0.3 + 3 * wet, rim = 0.12 * cell, low = _low.h, R = this.R; let sum = 0, rise = 0, gx = 0, gy = 0, gz = 0, tx = 0, ty = 0, tz = 0, near = rim, bx = 0, by = 0, bz = 0, bw = 0, all = 0, beds = 0, lean = 0;
+    const k = crest * steep + 0.3 + 3 * wet, rim = 0.12 * cell, low = _low.h, R = this.R, { base, more } = _low; let sum = 0, rise = 0, gx = 0, gy = 0, gz = 0, tx = 0, ty = 0, tz = 0, near = rim, bx = 0, by = 0, bz = 0, bw = 0, all = 0, beds = 0, lean = 0;
     for (let q = 0; q < m; q++) {
       const e = (_z[q] - low) / k; if (e >= CUT) continue;
-      const l = q < split ? a : b, o = _o[q], t = _t[q], s = _k[q], dx = _x[q] * s, dy = _y[q] * s, dz = _w[q] * s, g = t > 0 && t < 1 ? (l[o + 8] + (l[o + 20] ? (_z[q] - _b[q]) * l[o + 20] / (l[o + 19] + l[o + 20] * t) : 0)) * l[o + 6] / R : 0;
+      const l = q < split ? a : b, o = _o[q], t = _t[q], rose = rises(l, o, t, _k[q], base, more), tilt = _d[q] > 0 ? steep * (l[o + 19] + l[o + 20] * t) * _d[q] / _g[q] * rose : 0, s = tilt ? tilt / (_d[q] + (l[o + 9] + l[o + 10] * t) * bank) * R : 0, dx = _x[q] * s, dy = _y[q] * s, dz = _w[q] * s, g = t > 0 && t < 1 ? (l[o + 8] + (l[o + 20] ? (_z[q] - _b[q]) * l[o + 20] / (l[o + 19] + l[o + 20] * t) : 0)) * l[o + 6] / R : 0;
       const own_ = l[o + 9] + l[o + 10] * t > 0 ? 0 : this.tiers[l[o + 17] > 0 ? 0 : 1].cell, there = own_ ? 1 - smooth(0.4, 1.4, e) * smooth(WANES[0], WANES[1], _d[q] / own_) : 1; if (!there) continue;
       const x1 = dx + l[o + 11] + l[o + 14] * t, y1 = dy + l[o + 12] + l[o + 15] * t, z1 = dz + l[o + 13] + l[o + 16] * t, w = (Math.exp(-e) - LAST) * there, c = (1 - e / CUT) ** 2 * there;
-      const u = 1 - t, v = bow(l, o, t), ex = l[o + 3], ey = l[o + 4], ez = l[o + 5], qx = _x[q] - ex * u + (y * ez - z * ey) * v, qy = _y[q] - ey * u + (z * ex - x * ez) * v, qz = _w[q] - ez * u + (x * ey - y * ex) * v, d1 = Math.sqrt(qx * qx + qy * qy + qz * qz) * R, w1 = (l[o + 9] + l[o + 10]) * bank, e1 = d1 > w1 ? d1 - w1 : 0, f1 = (l[o + 17] > 0 ? _low.foot : foot) + apron(w1), r1 = Math.sqrt(e1 * e1 + f1 * f1), low1 = l[o + 7] + l[o + 8], sides = steep * (l[o + 19] + l[o + 20]), h1 = low1 + sides * (r1 - f1);
+      const u = 1 - t, v = bow(l, o, t), ex = l[o + 3], ey = l[o + 4], ez = l[o + 5], qx = _x[q] - ex * u + (y * ez - z * ey) * v, qy = _y[q] - ey * u + (z * ex - x * ez) * v, qz = _w[q] - ez * u + (x * ey - y * ex) * v, d1 = Math.sqrt(qx * qx + qy * qy + qz * qz) * R, w1 = (l[o + 9] + l[o + 10]) * bank, e1 = d1 > w1 ? d1 - w1 : 0, wet_ = l[o + 17] > 0, f1 = (wet_ ? _low.foot : foot) + apron(w1), r1 = Math.sqrt(e1 * e1 + f1 * f1), low1 = l[o + 7] + l[o + 8], sides = steep * (l[o + 19] + l[o + 20]), L = FACE[wet_ ? 2 : 3], past = wet_ || r1 - f1 < FACE[4] ? 0 : (r1 - f1) / FACE[4] - 1, h1 = low1 + sides * (r1 - f1) * (base + more * ((r1 - f1) / (r1 - f1 + L) + past * past));
       const on = l[o + 6] ? l[o + 21] : 0;
       if (h1 > _z[q] || !on) {
         const ax = w * (dx + g * ex), ay = w * (dy + g * ey), az = w * (dz + g * ez); sum += w; rise += w * e; gx += ax; gy += ay; gz += az; tx += e * ax; ty += e * ay; tz += e * az; let own = w;
         const last = (h1 - low) / k;
-        if (last < CUT && on) { const v = (LAST - Math.exp(-last)) * there, f = d1 > 0 ? v * sides * e1 / r1 / d1 * R : 0; own += v; sum += v; rise += v * last; gx += f * qx; gy += f * qy; gz += f * qz; tx += last * f * qx; ty += last * f * qy; tz += last * f * qz; }
-        beds += own * _b[q]; lean += own * _g[q];
+        if (last < CUT && on) { const v = (LAST - Math.exp(-last)) * there, f = d1 > 0 ? v * sides * rises(l, o, t, r1 - f1, base, more) * e1 / r1 / d1 * R : 0; own += v; sum += v; rise += v * last; gx += f * qx; gy += f * qy; gz += f * qz; tx += last * f * qx; ty += last * f * qy; tz += last * f * qz; }
+        beds += own * _b[q]; lean += own * tilt;
       }
-      near = Math.min(near, _d[q] + rim * (e / CUT) ** 2);
+      near = Math.min(near, Math.max(0, _d[q]) + rim * (e / CUT) ** 2);
       bx += c * x1; by += c * y1; bz += c * z1; bw += c; all += c * Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1);
     }
     // opposed slopes cancel: how far they do tells how far off the divide is
@@ -405,8 +424,8 @@ export class Landform {
   // the tributaries would tell it, from the reaches in scratch.
   offWater(a, split, b, m, main, bank) {
     const alpine = smooth(0.12, 0.4, main.steep), foot = this.foot(0, alpine), steep = this.sheer(0, main.steep), k = this.crest(0, alpine) * steep + 0.3 + 3 * main.wet, rim = 0.12 * this.tiers[0].cell; let low = 1e9, near = rim;
-    for (let q = 0; q < m; q++) { const l = q < split ? a : b; if (!(l[_o[q] + 17] > 0)) { _b[q] = 1e9; continue; } const e = Math.max(0, _d[q]), h = _b[q] + steep * (Math.sqrt(e * e + foot * foot) - foot); _b[q] = h; if (h < low) low = h; }
-    for (let q = 0; q < m; q++) if (_b[q] < 1e8) { const e = (_b[q] - low) / k; if (e < CUT) near = Math.min(near, _d[q] + rim * (e / CUT) ** 2); }
+    for (let q = 0; q < m; q++) { const l = q < split ? a : b; if (!(l[_o[q] + 17] > 0)) { _b[q] = 1e9; continue; } const e = Math.max(0, _d[q]), run = Math.sqrt(e * e + foot * foot) - foot, h = _b[q] + steep * run * (_low.base + _low.more * run / (run + FACE[2])); _b[q] = h; if (h < low) low = h; }
+    for (let q = 0; q < m; q++) if (_b[q] < 1e8) { const e = (_b[q] - low) / k; if (e < CUT) near = Math.min(near, Math.max(0, _d[q]) + rim * (e / CUT) ** 2); }
     return Math.max(0, near);
   }
 
@@ -430,20 +449,21 @@ export class Landform {
     if (!this.again(list, slot, (at.f * N + J) * N + I)) {
       const w = [(1 - v) * (1 - u), (1 - v) * u, v * (1 - u), v * u]; out.steep = out.wet = 0;
       for (let q = 0; q < 4; q++) { this.steepness(at.f, (I + (q & 1)) / N, (J + (q >> 1)) / N); out.steep += w[q] * _pair[0]; out.wet += w[q] * _pair[1]; }
+      out.steep = summit(out.steep, out.bank);
       if (!whole) return out;
-      _low.h = 1e9; _low.foot = foot; const m = this.overAll(at.f, I >> 2, J >> 2, 0, x, y, z, out.steep, foot, out.bank); out.reach = _o[_low.q]; out.from = this.reachData; out.ox = out.oy = out.oz = 0;
+      _low.h = 1e9; _low.foot = foot; _low.base = 1; _low.more = 0; const m = this.overAll(at.f, I >> 2, J >> 2, 0, x, y, z, out.steep, foot, out.bank); out.reach = _o[_low.q]; out.from = this.reachData; out.ox = out.oy = out.oz = 0;
       return this.blend(this.reachData, m, null, m, x, y, z, out.steep, out.wet, foot, crest, out.bank, this.cell, out);
     }
     slot = this.rivers(at.f, I, J);
     const c = list.corner, e = list.wet, k = slot * 4, w0 = (1 - v) * (1 - u), w1 = (1 - v) * u, w2 = v * (1 - u), w3 = v * u;
-    out.steep = w0 * c[k] + w1 * c[k + 1] + w2 * c[k + 2] + w3 * c[k + 3]; out.wet = w0 * e[k] + w1 * e[k + 1] + w2 * e[k + 2] + w3 * e[k + 3];
+    out.steep = summit(w0 * c[k] + w1 * c[k + 1] + w2 * c[k + 2] + w3 * c[k + 3], out.bank); out.wet = w0 * e[k] + w1 * e[k + 1] + w2 * e[k + 2] + w3 * e[k + 3];
     if (!whole) return out;
-    _low.h = 1e9; _low.foot = foot; const m = this.overKept(list, slot, 0, x, y, z, out.steep, foot, out.bank); out.reach = _o[_low.q]; out.from = list.reaches; out.ox = list.centre[slot * 3]; out.oy = list.centre[slot * 3 + 1]; out.oz = list.centre[slot * 3 + 2];
+    _low.h = 1e9; _low.foot = foot; _low.base = 1; _low.more = 0; const m = this.overKept(list, slot, 0, x, y, z, out.steep, foot, out.bank); out.reach = _o[_low.q]; out.from = list.reaches; out.ox = list.centre[slot * 3]; out.oy = list.centre[slot * 3 + 1]; out.oz = list.centre[slot * 3 + 2];
     return this.blend(list.reaches, m, null, m, x, y, z, out.steep, out.wet, foot, crest, out.bank, this.cell, out);
   }
 
   // Banks and shores wander: how wide the water is here, as a factor
-  bank(x, y, z) { const a = this.R / 3300, b = this.R / 1150; return 1 + 0.17 * this.noise.noise(x * a, y * a, z * a) + 0.07 * this.noise.noise(x * b, y * b, z * b); }
+  bank(x, y, z) { const a = this.R / 3300, b = this.R / 1150; return 1 + BANKS[0] * this.noise.noise(x * a, y * a, z * a) + BANKS[1] * this.noise.noise(x * b, y * b, z * b); }
 
   // A point where a tributary may run, or on their sides a ravine. A
   // tributary's bed keeps to part of the height above the main river, so the
@@ -467,7 +487,7 @@ export class Landform {
       c[o + 15] = k || part < 1 ? 0 : (lx * px + ly * py + lz * pz > 0 ? 1 : -1) * (1002 + (Math.round(a[e + 24] * 1023) + 0.5) / 1024);
       // how steep the sides of a ravine stand here, next to its fellows: always
       // steeper than the face, or it would undercut all of that above it
-      c[o + 14] = k ? 1.1 + 0.6 * (hash3(index, 131, this.salt) >>> 24) / 255 : 1;
+      const wall = smooth(0.12, 0.4, v.steep); c[o + 14] = k ? 1.1 + (0.6 - 0.25 * wall) * (hash3(index, 131, this.salt) >>> 24) / 255 : 1;
     }
     return o;
   }
@@ -532,7 +552,7 @@ export class Landform {
   }
 
   // How far a valley's floor and its divides are rounded, in metres
-  foot(k, alpine) { return (k ? mix(0.09, 0.02, alpine) : mix(0.16, 0.05, alpine)) * this.tiers[k].cell; }
+  foot(k, alpine) { return (k ? mix(0.09, 0.06, alpine) : mix(0.16, 0.07, alpine)) * this.tiers[k].cell; }
   crest(k, alpine) { return (k ? mix(0.10, 0.02, alpine) : mix(0.10, 0.035, alpine)) * this.tiers[k].cell; }
 
   // The rivers that matter to one block of a tier, all together: its own
@@ -554,13 +574,13 @@ export class Landform {
     const T = this.tiers[k], N = T.n * SPLIT, alpine = smooth(0.12, 0.4, main.steep), foot = this.foot(k, alpine), crest = this.crest(k, alpine), steep = this.sheer(k, main.steep), cell = T.cell;
     const I = Math.min(N - 1, Math.max(0, Math.floor(at.s * N))), J = Math.min(N - 1, Math.max(0, Math.floor(at.t * N))), list = T.near, blind = meets ? 0 : 1, slot = (I + J * 37 + at.f * 131 & SLOTS - 1) ^ SLOTS / 2 * blind, key = (at.f * N + J) * N + I + 0.5 * blind; let split, m, b, base = 0;
     if (holds(list, slot, key) || close && this.again(list, slot, key)) {
-      this.nearby(k, at.f, I, J, meets); _low.h = 1e9; _low.foot = this.foot(0, alpine); split = m = this.overKept(list, slot, 0, x, y, z, steep, foot, main.bank); b = list.reaches; base = 1;
+      this.nearby(k, at.f, I, J, meets); _low.h = 1e9; _low.foot = this.foot(0, alpine); _low.base = 1 + alpine * (FACE[0] - 1); _low.more = alpine * FACE[1]; split = m = this.overKept(list, slot, 0, x, y, z, steep, foot, main.bank); b = list.reaches; base = 1;
       out.from = list.reaches; out.ox = list.centre[slot * 3]; out.oy = list.centre[slot * 3 + 1]; out.oz = list.centre[slot * 3 + 2];
     } else {
       const i = I >> 2, j = J >> 2, l = this.tributaries(k, at.f, i, j, meets); let from = null, above = 0;
       if (k) { above = this.nearby(k - 1, at.f, i, j, meets); from = this.tiers[k - 1].near; }
       else if (this.main.keys[(i + j * 37 + at.f * 131) & (SLOTS - 1)] === (at.f * this.n * SPLIT + j) * this.n * SPLIT + i) { above = this.rivers(at.f, i, j); from = this.main; }
-      _low.h = 1e9; _low.foot = this.foot(0, alpine); split = this.over(T.reaches, l * LOCAL * STRIDE, T.counts[l], 0, x, y, z, steep, foot, main.bank);
+      _low.h = 1e9; _low.foot = this.foot(0, alpine); _low.base = 1 + alpine * (FACE[0] - 1); _low.more = alpine * FACE[1]; split = this.over(T.reaches, l * LOCAL * STRIDE, T.counts[l], 0, x, y, z, steep, foot, main.bank);
       m = from ? this.overKept(from, above, split, x, y, z, steep, foot, main.bank) : this.overAll(at.f, i >> 2, j >> 2, split, x, y, z, steep, foot, main.bank); b = from ? from.reaches : this.reachData;
       const own = _low.q < split; out.from = own ? T.reaches : b; out.ox = !own && from ? from.centre[above * 3] : 0; out.oy = !own && from ? from.centre[above * 3 + 1] : 0; out.oz = !own && from ? from.centre[above * 3 + 2] : 0;
     }
@@ -594,12 +614,15 @@ export class Landform {
         if (finest) { const u = this.sides(1, X, Y, Z, at, main, see > R / 94, meets, this.u); if (!last) u.floor = mix(r.floor, u.floor, finest); r = u; near = mix(near, u.h, finest); lean = mix(lean, u.lean, finest); gx = mix(gx, u.gx, finest); gy = mix(gy, u.gy, finest); gz = mix(gz, u.gz, finest); }
         let sx = r.sx, sy = r.sy, sz = r.sz, sum = 0; const slope = Math.sqrt(sx * sx + sy * sy + sz * sz) + 1e-9;
         let mask = ease(round(slope * o.onset, 0.1)) * (1 - sunk), amp = o.strength * o.first * small * Math.min(1, slope * 2.6) * (0.2 + 0.8 * smooth(-10, 220, r.h));
-        let target = (1 - smooth(0, 0.8, r.apart)) - (1 - smooth(0, 0.08 * small, r.dell));
+        // (in high mountains they run out into the valleys from far up, or each brook would
+        // lie in a slot between their ends, and some of them cut through the crest)
+        const high = highland(main.steep), out_ = 1 + 2.4 * high; amp *= 1 + 1.2 * high;
+        let target = (1 - smooth(0, 0.8, r.apart)) * (1 - 0.6 * high) - (1 - smooth(0, 0.08 * small * out_, r.dell));
         const keen = 0.15 + 0.75 * smooth(0.15, 0.4, main.steep); k = 0.35 + 0.65 * o.assume / slope; sx *= k; sy *= k; sz *= k; let cw = 1, thin = 1; const g0 = gx, g1 = gy, g2 = gz; let ribs = 0;
         for (let i = 0; i < o.octaves; i++) {
           const g = this.gullies[i], lod = admit(g.f, see); if (!lod) { sum += amp * (1 + target) * (1 - mask); break; }
           const q = 1 / Math.sqrt(sx * sx + sy * sy + sz * sz + 1e-18); // contour direction: up x slope
-          const tx = (y * sz - z * sy) * q, ty = (z * sx - x * sz) * q, tz = (x * sy - y * sx) * q; let m = mask * lod * smooth(0, 0.11 * g.length, r.dell) * smooth(0, 0.8 * g.length / this.gullies[0].length, r.apart);
+          const tx = (y * sz - z * sy) * q, ty = (z * sx - x * sz) * q, tz = (x * sy - y * sx) * q; let m = mask * lod * smooth(0, 0.11 * g.length * out_, r.dell) * (1 - (i < 2 ? 1 - 0.45 * high : 1) * (1 - smooth(0, 0.8 * g.length / this.gullies[0].length, r.apart)));
           let s = 0, v = target;
           if (i > 1 && m > 1e-3 && o.comb) { if (i === 2) { a = R / 330; thin = 1 - o.comb * (1 - (0.35 + 0.65 * smooth(0.5, 0.95, lean)) * smooth(-0.3, 0.3, N.noise(x * a + 5, y * a, z * a - 9))); } m *= thin; }
           if (m > 1e-3) {
@@ -609,13 +632,11 @@ export class Landform {
             sx += d * tx * o.branch; sy += d * ty * o.branch; sz += d * tz * o.branch; mask = Math.pow(mask, o.detail) * ease(round(Math.abs(s) * o.onset2, c > 0 ? o.ridge : o.crease)) * lod;
           } else mask = 0;
           sum += amp * (1 + v); crease += cw * v; cw *= 0.6; target = v; if (i === 1) ribs = (gx - g0) ** 2 + (gy - g1) ** 2 + (gz - g2) ** 2;
-          amp *= o.gain;
+          amp *= i === 1 ? o.gain / (1 + 0.8 * high) : o.gain;
         }
         near += sum * fine;
-        // the crest of a high range is torn into peaks and notches (where rivers
-        // meet the ground beside them falls two ways as well, but that is a floor)
-        const crown = o.torn * smooth(0.3, 0.48, main.steep) * (1 - smooth(0, 0.6, r.apart)) * smooth(0.02 * cell, 0.12 * cell, r.floor) * (1 - sunk);
-        if (crown > 0.5 && see > R / CROWN[0]) { a = R / CROWN[0]; const b = R / CROWN[1]; near += crown * (admit(a, see) * N.noise(x * a + 3, y * a, z * a) + 0.6 * admit(b, see) * N.noise(x * b, y * b + 7, z * b)); }
+        const tall = high && high * smooth(TOPS[2], TOPS[3], r.h - r.bed) * (1 - sunk) * o.tops;
+        if (tall > 0.5 && see > R / TOPS[0]) { a = R / TOPS[0]; const b = R / TOPS[1]; const less = admit(b, see); near += tall * (admit(a, see) * N.noise(x * a + 71, y * a, z * a) + (less && 0.35 * less * N.noise(x * b, y * b + 19, z * b))); }
         if (see > R / 680) near += this.rock(x, y, z, see, near, Math.sqrt(lean * lean + ribs), r, main.steep, cell, sunk, out);
         // rivers have laid their floors flat
         const firm = near; if (see > R / 260) near += this.ground(x, y, z, see) * this.washed(firm) * (1 - sunk) * (0.25 + 0.75 * smooth(0, 0.12 * cell, r.floor));
@@ -773,30 +794,32 @@ export class Landform {
     const o = this.options, R = this.R, N = this.noise, top = 1 - smooth(0, 1.3, r.apart);
     const bare = clamp(smooth(o.rockLo, o.rockHi, lean) + 0.45 * top * smooth(0.14, 0.36, steep)) * smooth(0, 0.06 * cell, r.floor) * (1 - sunk);
     out.rock = bare; if (bare < 0.002) return 0;
-    const kind = smooth(0.0, 0.42, N.noise(x * R / 23000, y * R / 23000, z * R / 23000)), wall = 0.25 + 0.75 * smooth(-0.25, 0.4, N.noise(x * R / 7500, y * R / 7500 + 21, z * R / 7500));
     // beds lie nearly flat where the rock is layered, and break up where it is not;
     // only a steep face shows them, on a gentle one they would read as contours
-    const face = smooth(0.46, 0.86, lean);
-    let dip = 900 * N.noise(x * R / 31000 + 5, y * R / 31000, z * R / 31000) + 60 * N.noise(x * R / 2600, y * R / 2600 + 9, z * R / 2600), add = 0;
-    if (kind < 1) dip += (1 - kind) * (230 * N.noise(x * R / 1500, y * R / 1500, z * R / 1500 + 7) + 80 * N.noise(x * R / 520 + 3, y * R / 520, z * R / 520));
+    const face = smooth(0.46, 0.86, lean), kind = face && smooth(0.0, 0.42, N.noise(x * R / 23000, y * R / 23000, z * R / 23000)), wall = face && 0.25 + 0.75 * smooth(-0.25, 0.4, N.noise(x * R / 7500, y * R / 7500 + 21, z * R / 7500));
+    const high = highland(steep); let torn = 1, dip = face && 900 * (1 + 2.4 * high) * N.noise(x * R / 31000 + 5, y * R / 31000, z * R / 31000) + 60 * N.noise(x * R / 2600, y * R / 2600 + 9, z * R / 2600), add = 0;
+    if (face && kind < 1) dip += (1 - kind) * (230 * N.noise(x * R / 1500, y * R / 1500, z * R / 1500 + 7) + 80 * N.noise(x * R / 520 + 3, y * R / 520, z * R / 520));
     // joints run through a whole range as planes in space, in three families, so
     // that every face breaks along the same few directions
-    if (o.joints) {
+    const own = _own, chip = o.chips ? smooth(0.62, 1.05, lean) : 1; let parts = false;
+    if (o.joints && chip) for (let q = 0; q < 3; q++) { own[q] = chip * smooth(-0.15, 0.5, N.noise(x * R / 1500 + 17 * q, y * R / 1500, z * R / 1500 - 29 * q)); if (own[q] > 0.01 && o.chips) own[q] *= smooth(-0.12, 0.42, N.noise(x * R / 210 + 11 * q, y * R / 210 + 5, z * R / 210 - 13 * q)); parts ||= own[q] > 0.01; }
+    if (parts) {
       const l = 1 / Math.sqrt(r.sx * r.sx + r.sy * r.sy + r.sz * r.sz + 0.012), fx = r.sx * l * lean, fy = r.sy * l * lean, fz = r.sz * l * lean;
-      const w = o.straight, qx = x * R + w * (240 * N.noise(x * R / 5200, y * R / 5200 + 3, z * R / 5200) + 22 * N.noise(x * R / 340 + 9, y * R / 340, z * R / 340)), qy = y * R + w * (240 * N.noise(x * R / 5200 + 40, y * R / 5200, z * R / 5200) + 22 * N.noise(x * R / 340, y * R / 340 + 31, z * R / 340)), qz = z * R + w * (240 * N.noise(x * R / 5200, y * R / 5200, z * R / 5200 + 80) + 22 * N.noise(x * R / 340, y * R / 340, z * R / 340 + 57));
-      const own = _own, chip = o.chips ? smooth(0.62, 1.05, lean) : 1; for (let q = 0; q < 3; q++) own[q] = chip * smooth(-0.15, 0.5, N.noise(x * R / 1500 + 17 * q, y * R / 1500, z * R / 1500 - 29 * q)) * (o.chips ? smooth(-0.12, 0.42, N.noise(x * R / 210 + 11 * q, y * R / 210 + 5, z * R / 210 - 13 * q)) : 1);
+      const w = o.straight, stray = 22 * (1 + high), qx = x * R + w * (240 * N.noise(x * R / 5200, y * R / 5200 + 3, z * R / 5200) + stray * N.noise(x * R / 340 + 9, y * R / 340, z * R / 340)), qy = y * R + w * (240 * N.noise(x * R / 5200 + 40, y * R / 5200, z * R / 5200) + stray * N.noise(x * R / 340, y * R / 340 + 31, z * R / 340)), qz = z * R + w * (240 * N.noise(x * R / 5200, y * R / 5200, z * R / 5200 + 80) + stray * N.noise(x * R / 340, y * R / 340, z * R / 340 + 57));
+      // (in high mountains the great ones show less and the others do not run far, or they would rule whole faces, and the snow on them, with straight lines)
+      let on = 1; if (high) { const f = R / 58, seen = admit(f, see); on = 1 - high * (1 - mix(0.35, 0.7 * smooth(-0.05, 0.25, seen ? N.noise(x * f - 7, y * f, z * f + 19) : 0), seen)); }
       for (let i = 0; i < JOINTS.length; i++) {
-        const L = JOINTS[i], lod = PARTED[i] * admit(R / L * 0.7, see), blur = 0.5 * R / see / L; if (!lod) break;
+        const L = JOINTS[i], lod = (i < 2 ? 1 - 0.75 * high : on) * PARTED[i] * admit(R / L * 0.7, see), blur = 0.5 * R / see / L; if (!lod) break;
         for (let q = 0; q < 3; q++) { const a = AXES[q], along = fx * a[0] + fy * a[1] + fz * a[2]; if (own[q] > 0.01) add += o.joints * own[q] * lod * along * L * parting((qx * a[0] + qy * a[1] + qz * a[2]) / L, this.salt + 40 * i + q + 9, blur); }
       }
     }
     // and everywhere it is broken, more in one place than the next
     if (o.crags) {
-      let sound = 0.25 + 0.95 * smooth(-0.35, 0.35, N.noise(x * R / 620, y * R / 620 + 3, z * R / 620)), rough = 0;
+      let sound = 0.25 + 0.95 * smooth(-0.35, 0.35, N.noise(x * R / 620, y * R / 620 + 3, z * R / 620)), rough = 0; torn = 1 - 0.8 * high * (1.2 - sound);
       for (let i = 0; i < CRAGS.length; i++) { const L = CRAGS[i][0], f = R / L, lod = admit(f, see); if (!lod) break; const n = 0.34 - Math.abs(N.noise(x * f + 23 * i, y * f + 3, z * f - 7 * i)); rough += sound * lod * L * CRAGS[i][1] * n; sound *= clamp(0.62 + 1.5 * n, 0.2, 1.15); }
       add += o.crags * rough * (0.45 + 0.55 * smooth(0.55, 1.0, lean));
     }
-    for (let i = 0; i < 3; i++) { const thick = BEDS[i], lod = admit(R / thick, see); if (!lod || !face) break; add += o.beds * face * (0.06 + 0.94 * kind) * lod * (i ? 0.7 : 0.8 * wall) * thick * outcrop((h + add + dip) / thick, this.salt + i); }
+    for (let i = 0; i < 3; i++) { const thick = BEDS[i], lod = admit(R / thick, see); if (!lod || !face) break; add += o.beds * face * (0.06 + 0.94 * kind) * lod * torn * (i ? 0.7 : 0.8 * wall) * thick * outcrop((h + add + dip) / thick, this.salt + i); }
     return add * bare;
   }
 
@@ -860,7 +883,7 @@ export const BEDS = [270, 78, 21], SWELLS = [[260, 3.2], [97, 1.3], [36, 0.5], [
 // Lengths, and how far the ground rises and falls over them, up to these heights
 export const RAGGED = [[86000, 19], [37000, 13], [16000, 8.5], [7000, 5.2], [3100, 3], [1400, 1.5]], RAGGED_TO = [10, 80], BAYS = 3;
 const PIECES = LOCAL + MOST, scratch = () => new Float64Array(PIECES);
-const _a = {}, _c = {}, _e = {}, _n = {}, _p = {}, _low = { h: 0, q: 0, foot: 0 }, _pair = [0, 0, 0], _wx = [0, 0, 0, 0], _wy = [0, 0, 0, 0], _l = new Float64Array(LOCAL * STRIDE), _s = new Float64Array(PIECES * STRIDE), _at = new Float64Array(PIECES * 5), _at2 = new Float64Array(PIECES * 5), _off = new Float64Array(PIECES), _least = new Float64Array(5), _least2 = new Float64Array(5);
+const _a = {}, _c = {}, _e = {}, _n = {}, _p = {}, _low = { h: 0, q: 0, foot: 0, base: 1, more: 0 }, _pair = [0, 0, 0], _wx = [0, 0, 0, 0], _wy = [0, 0, 0, 0], _l = new Float64Array(LOCAL * STRIDE), _s = new Float64Array(PIECES * STRIDE), _at = new Float64Array(PIECES * 5), _at2 = new Float64Array(PIECES * 5), _off = new Float64Array(PIECES), _least = new Float64Array(5), _least2 = new Float64Array(5);
 // How high a hollow far from the sea lies: that has no way in, and fills none of them.
 // (seen from high up the sea is painted over whatever its swash would reach, 0.85 m)
 const landlocked = (h) => 0.5 * (h + 1.2 + Math.sqrt((h - 1.2) * (h - 1.2) + 0.64));

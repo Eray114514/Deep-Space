@@ -104,7 +104,7 @@ const drawnThere = (node, dir) => {   // the triangle in that direction, by tryi
   }
   return null;
 };
-const BEACHES = { strand: [-0.221924291, 0.367172898, 0.90329047], cove: [-0.221936947, 0.367162894, 0.903291426], point: [-0.22193594, 0.367149748, 0.903297017], stony: [-0.221944706, 0.366980872, 0.903363486] };
+const BEACHES = { strand: [-0.221924291, 0.367172898, 0.90329047], cove: [-0.221936947, 0.367162894, 0.903291426], point: [-0.22193594, 0.367149748, 0.903297017], stony: [-0.221950306, 0.366980872, 0.903363486] };
 const spare = globalThis.fetch; globalThis.fetch = async (url) => new Response(readFileSync(new URL('..' + url, import.meta.url)));
 for (const [name, at] of Object.entries(BEACHES)) {
   const d = new THREE.Vector3(...at).normalize(), here = d.clone().multiplyScalar(live.R + live.height(d, live.fullMaxFreq) + 1.7), field = new ShingleStones(live), frame = new THREE.Matrix3(); terrainScanChart(here, frame, Array.from({ length: 4 }, () => new THREE.Vector4()), null);
