@@ -19,13 +19,15 @@ fn snowCell(at: vec2f, tile: vec2f, a: vec2i, b: vec2i) -> SandCell {
   let p = vec2f(dot(at, vec2f(a)), dot(at, vec2f(b))); let c = floor(p); let t = vec2i(tile);
   return SandCell((vec2i(c) + vec2i(t.x * a.x + t.y * a.y, t.x * b.x + t.y * b.y)) & vec2i(1023), p - c, 1023);
 }
-// The highest of the tongues that reach here, 0 to 1, and in xy how it climbs along the lattice
+// The highest of the tongues that reach here, 0 to 1, and in xy how it climbs along the lattice.
+// Every lane of them begins somewhere else, or they would stand in rows like the scales of a fish.
 fn snowTongues(cell: SandCell, salt: u32, much: f32) -> vec3f {
   var out = vec3f(0.0);
   for (var i = 0; i < 6; i++) {
-    let o = vec2i(i / 3 - 1, i % 3 - 1); let h = sandChance((cell.id + o) & vec2i(cell.wrap), salt);
-    let size = (0.45 + 0.55 * h.z) * smoothstep(0.0, 0.35, much - 0.8 * h.w); if (size <= 0.0) { continue; }
-    let long = 0.85 + 0.45 * h.z; let d = cell.f - vec2f(o) - vec2f(0.12 + 0.55 * h.x, 0.18 + 0.64 * h.y); let u = d.x / long; if (u <= -0.09 || u >= 1.0) { continue; }
+    let lane = (cell.id.y + i % 3 - 1) & cell.wrap; let x = cell.f.x + f32((lane * (lane * 167 + 397)) & 1023) / 1024.0; let into = floor(x);
+    let h = sandChance(vec2i((cell.id.x + i32(into) + i / 3 - 1) & cell.wrap, lane), salt);
+    let size = (0.30 + 0.70 * h.z) * smoothstep(0.0, 0.45, much - 0.95 * h.w); if (size <= 0.0) { continue; }
+    let long = 0.50 + 0.80 * h.z; let d = vec2f(x - into, cell.f.y) - vec2f(f32(i / 3 - 1), f32(i % 3 - 1)) - vec2f(0.12 + 0.55 * h.x, 0.18 + 0.64 * h.y); let u = d.x / long; if (u <= -0.09 || u >= 1.0) { continue; }
     let left = 1.0 - u; let taper = sqrt(max(left, 0.02)); let half = (0.36 + 0.34 * h.w) * (0.30 + 0.70 * taper); let v = d.y / half; let r = sqrt(v * v + 0.018); if (r >= 1.0) { continue; }
     // (its flanks are hollow, its back is a blunt edge)
     let e = 1.0 - r; let across = e * (0.45 + 0.55 * e); let dAcross = -(0.45 + 1.10 * e) * v / r;
