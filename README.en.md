@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version" height="20" src="https://img.shields.io/badge/Version-0.115.0-536a7c"></a>
+  <a href="package.json"><img alt="Version" height="20" src="https://img.shields.io/badge/Version-0.115.1-536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
   <a href="LICENSE"><img alt="License: MIT with attribution" height="20" src="https://img.shields.io/badge/License-MIT%20%2B%20attribution-536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/badge/GitHub-%E2%98%85%20Star-c08532?logo=github"></a>
