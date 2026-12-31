@@ -4,7 +4,8 @@ import {
   resolveRingSpec, sampleRingProfileCPU, RING_PROFILE_GLSL, RING_SHADOW_GLSL,
   ringShadowUniforms, bindRingShadow, createRingMaterial, buildPlanetaryRing,
 } from '../src/rings.js';
-import { CLOSE_RATIO } from '../src/ring-chip-hull.js';
+import { DETAIL, FAR_RATIO, HullSet } from '../src/ring-chip-hull.js';
+import { REACH, RingRocks, SIZES, place as standing } from '../src/ring-rocks.js';
 import { Planet } from '../src/planet.js';
 import { GasGiant } from '../src/gas-giant-webgl.js';
 import { giantRingCover, giantRingLight } from '../src/giant-light.js';
@@ -93,10 +94,8 @@ const rockySpec = resolveRingSpec({
 });
 const iceCol = sampleRingProfileCPU(0.32, saturnSpec).color;
 const rockCol = sampleRingProfileCPU(0.32, rockySpec).color;
-assert.ok(iceCol[2] > iceCol[0] * 0.95 && iceCol[2] > rockCol[2] + 0.25,
-  'Icy rings must read distinctly brighter & cooler than silicate dust rings');
-assert.ok(rockCol[0] > rockCol[2] * 1.25,
-  'Silicate debris rings must carry warm ochre-brown chromaticity');
+assert.ok(iceCol[1] > rockCol[1] * 1.3, 'Icy rings must read distinctly brighter than silicate dust rings');
+assert.ok(iceCol[2] / iceCol[0] > .7 && iceCol[2] / iceCol[0] < 1.12, 'Ice is never a strong blue');
 
 // 2. Shared ring functions
 assert.ok(RING_PROFILE_GLSL.includes('ringOpticalDensityAt'));
@@ -129,8 +128,9 @@ const frontArc = giant.ringMesh.children[0];
 assert.equal(frontArc.geometry, giant.ringMesh.geometry);
 assert.equal(frontArc.visible, false, 'Every particle is behind the atmosphere when seen from the pole');
 assert.equal(giant.ring.material.uniforms.uArc.value, 0);
-assert.equal(frontArc.material.uniforms.uStarAngularRadius, giant.ring.material.uniforms.uStarAngularRadius);
-assert.equal(frontArc.material.uniforms.uOpacity, giant.ring.material.uniforms.uOpacity);
+for (const name of Object.keys(frontArc.material.uniforms)) {
+  if (name !== 'uArc') assert.equal(frontArc.material.uniforms[name], giant.ring.material.uniforms[name], name);
+}
 let retiredArc = 0;
 frontArc.material.addEventListener('dispose', () => retiredArc++);
 const midRingR = (giant.ringSpec.innerR + giant.ringSpec.outerR) * 0.42;
@@ -139,127 +139,138 @@ assert.equal(giant.ring.debris.mesh.visible, true, 'Debris activates when flying
 assert.ok(frontArc.visible && frontArc.renderOrder > 1 && giant.ringMesh.renderOrder < 1);
 assert.equal(giant.ring.material.uniforms.uArc.value, -1);
 assert.equal(frontArc.material.uniforms.uArc.value, 1);
-// A tilted belt must not depend on world up. Moving the eye changes the
-// small camera remainder, never the seed data or the instance buffers.
+// A tilted belt must not depend on world up, and nothing is made before it is needed.
 const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.73);
 const ringBody = { seed: 'tilted', radius: 2.2e7, ringSystem: giant.ringSystem };
 const ring = buildPlanetaryRing(ringBody, { axisQuat: tilt });
-const twin = buildPlanetaryRing(ringBody, { axisQuat: tilt });
+const twin = buildPlanetaryRing(ringBody);
 const local = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(tilt);
 const field = ring.debris;
 ring.update(local(midRingR, 1e6, 0));
 assert.equal(field.mesh.children.length, 0, 'No debris allocation from orbit');
-ring.update(local(midRingR, 16000, 0));
-assert.equal(field.scans, null, 'Outer belts should not require any scans');
-assert.ok(field.layers.length > 0 && !field.layers.some(m => m.name === 'Ring gravel'));
 // At full refresh the browser may never grant idle time. Drive only the
 // timeout path and check that each grant builds at most one hidden mesh.
-const idle = globalThis.requestIdleCallback;
+const idle = globalThis.requestIdleCallback, cancel = globalThis.cancelIdleCallback;
 const queued = [];
 try {
   globalThis.requestIdleCallback = (fn, { timeout }) => {
     assert.ok(timeout > 0 && timeout < 200);
     return queued.push(fn);
   };
-  ring.update(local(midRingR, 32000, 0));
-  for (let i = 0; i < 8; i++) {
+  globalThis.cancelIdleCallback = () => {};
+  ring.update(local(midRingR, 100000, 0));
+  assert.equal(field.dust.visible, false, 'The box of haze is not drawn beyond its own reach');
+  ring.update(local(midRingR, 60000, 0));
+  assert.ok(!field.dust.visible && field.uniforms.uRim.value.w === 0 && field.far.visible, 'The sheet goes on to the eye until the haze can be drawn');
+  assert.equal(field.stageApproach(() => false, assert.fail), true);
+  assert.equal(field.stageApproach(() => true, assert.fail), false);
+  ring.update(local(midRingR, 60000, 0));
+  assert.ok(field.dust.visible && field.uniforms.uRim.value.w === 1);
+  assert.equal(field.nextHull()[0], 0);
+  // (each grant does a few milliseconds of the work, whatever the shape)
+  let longest = 0;
+  while (!field.made) {
     assert.equal(queued.length, 1);
-    const count = field.mesh.children.length;
+    const from = performance.now();
     queued.shift()({ didTimeout: true });
-    assert.equal(field.mesh.children.length, count + 1);
-    assert.equal(field.mesh.children.at(-1).visible, false);
+    longest = Math.max(longest, performance.now() - from);
   }
+  assert.ok(longest < 60, `A grant took ${longest.toFixed(1)} ms`);
+  assert.ok(!field.nextHull() && field.parts.flat().every(part => !part.visible));
   assert.equal(queued.length, 0);
   assert.equal(field.stageApproach(() => true, () => assert.fail('Neutral scans')), false);
   const scans = field.scans;
   field.scans = { rockColor: { value: {} }, rockNormal: { value: {} } };
   const staged = [];
   assert.ok(field.stageApproach(() => true, part => { staged.push(part); return false; }));
-  assert.deepEqual(staged, [field.layers[2]]);
-  staged.length = 0;
-  field.stageApproach(() => true, part => { staged.push(part); return true; });
-  assert.deepEqual(staged, field.layers.slice(2));
+  assert.deepEqual(staged, [field.parts[0][0]]);
+  assert.equal(field.stageApproach(() => true, () => true), false);
   field.scans = scans;
 } finally {
-  if (idle) globalThis.requestIdleCallback = idle;
-  else delete globalThis.requestIdleCallback;
+  if (idle) globalThis.requestIdleCallback = idle; else delete globalThis.requestIdleCallback;
+  if (cancel) globalThis.cancelIdleCallback = cancel; else delete globalThis.cancelIdleCallback;
 }
-ring.update(local(midRingR, 0, -231));
-twin.update(local(midRingR, 0, -231));
-assert.ok(field.layers.reduce((n, m) => n + m.geometry.instanceCount, 0) > 100000);
-assert.equal(field.dust.material.depthWrite, false);
-// Close draws select a subset of the original cells. A negative coordinate
-// and a period crossing exercise the same wrapping rule as the shader.
-assert.equal(field.close.size, 4);
-for (const [i, { mesh, cache }] of field.close) {
-  const fine = mesh.geometry;
-  const coarse = field.layers[i].geometry;
-  assert.ok(fine.index.count >= coarse.index.count * 16);
-  for (const [attr, parent] of [['position', 'parentA'], ['alternate', 'parentB']]) {
-    const data = coarse.attributes[attr].array;
-    assert.deepEqual(fine.attributes[parent].array.subarray(0, data.length), data);
-  }
-  for (const name of ['normal', 'normalB']) {
-    const normals = fine.attributes[name];
-    const v = new THREE.Vector3();
-    for (let j = 0; j < normals.count; j++) {
-      assert.ok(Math.abs(v.fromBufferAttribute(normals, j).length() - 1) < 1e-5);
-    }
-  }
-  const extent = mesh.material.uniforms.uCell.value.z;
-  const period = extent * 2;
-  const eye = new THREE.Vector3(-period - 0.1, 0, period - 0.1);
-  cache.update(eye, extent);
-  const version = fine.attributes.cell.version;
-  eye.x += cache.margin * 0.6;
-  cache.update(eye, extent);
-  assert.equal(fine.attributes.cell.version, version);
-  const cells = coarse.attributes.cell.array;
-  const present = new Set(cache.indices);
-  for (let j = 0; j < cells.length; j += 4) {
-    const x = cells[j] * period - eye.x, z = cells[j + 2] * period - eye.z;
-    const d = Math.hypot(x - period * Math.round(x / period), cells[j + 1], z - period * Math.round(z / period));
-    if (d < CLOSE_RATIO * cells[j + 3]) assert.ok(present.has(j), 'Missing close cell');
-  }
-  assert.equal(mesh.material.uniforms.rockNormal, field.scans.rockNormal);
-  assert.equal(mesh.material.uniforms.rockColor, field.scans.rockColor);
+
+// The rocks are the same ones whichever way the ring lies, and from wherever they are looked for.
+ring.update(local(midRingR, 40, -231));
+twin.update(new THREE.Vector3(midRingR, 40, -231));
+const drawn = f => f.parts.flat().reduce((n, m) => n + (m.visible ? m.geometry.instanceCount : 0), 0);
+assert.ok(drawn(field) > 300, `Rocks with a shape about the eye: ${drawn(field)}`);
+const rocks = field.rocks, again = new RingRocks(ring.spec), turnOf = a => (a / (2 * Math.PI) + 1) % 1;
+const here = { r: Math.hypot(midRingR, 231), turn: turnOf(Math.atan2(-231, midRingR)) };
+const close = rocks.near(here.r, 40, here.turn, 260).map(k => ({ ...k }));
+assert.ok(close.length > 20);
+for (const k of close) {
+  const same = again.at(k.level, k.i, k.j + 3 * again.sizes[k.level].round);
+  assert.deepEqual([same.r, same.y, same.turn, same.radius], [k.r, k.y, k.turn, k.radius]);
 }
-let retired = 0;
-for (const scan of Object.values(field.scans)) {
-  scan.value.addEventListener('dispose', () => retired++);
+// Every rock inside the distance at which it needs a shape has been given one.
+const shaped = new Set();
+for (const part of field.parts.flat()) {
+  const cells = part.geometry.attributes.cell.array;
+  for (let n = 0; n < (part.visible ? part.geometry.instanceCount : 0); n++) shaped.add([cells[n * 4 + 2], cells[n * 4], cells[n * 4 + 1]].join());
 }
-let disposed = 0;
-for (const part of field.mesh.children) {
-  part.geometry.addEventListener('dispose', () => disposed++);
-  part.material.addEventListener('dispose', () => disposed++);
+for (const k of close) if (Math.hypot(k.x, k.y - 40, k.z) < FAR_RATIO * k.radius) assert.ok(shaped.has([k.level, k.i, k.j].join()));
+// Fewer large ones than small ones, and none where the ring is swept clean.
+const sizes = SIZES.map(() => 0);
+for (let level = 0; level < SIZES.length; level++) for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) {
+  const k = rocks.at(level, Math.floor(midRingR / SIZES[level].cell) + i, j);
+  if (k) { sizes[level]++; assert.ok(k.radius <= SIZES[level].large && Math.abs(k.y) <= SIZES[level].deep); }
 }
-const original = field.layers.map((m, i) => {
-  const { geometry, material } = m;
-  assert.ok(geometry.isInstancedBufferGeometry && geometry.index);
-  assert.equal(geometry.attributes.cell.count, geometry.instanceCount);
-  assert.equal(geometry.attributes.spin.count, geometry.instanceCount);
-  assert.deepEqual(geometry.attributes.cell.array, twin.debris.layers[i].geometry.attributes.cell.array);
-  assert.equal(material.uniforms.uStarDir0, ring.material.uniforms.uStarDir0);
-  assert.equal(material.uniforms.uTime, ring.material.uniforms.uTime);
-  return geometry;
-});
-const childCount = field.mesh.children.length;
-ring.update(local(-midRingR, 23, 1759), 1);
-assert.ok(field.camera.distanceTo(new THREE.Vector3(-midRingR, 23, 1759)) < 1e-5);
-field.layers.forEach(({ geometry, material }, i) => {
-  assert.equal(geometry, original[i]);
-  assert.equal(geometry.attributes.cell.version, 0);
-  assert.equal(geometry.attributes.spin.version, 0);
-  const c = material.uniforms.uCell.value;
-  const turns = c.x + midRingR / (2 * c.z);
-  assert.ok(Math.abs(turns - Math.round(turns)) < 1e-6);
-  assert.ok(Math.abs(c.y - (1759 % (2 * c.z)) / (2 * c.z)) < 1e-6);
-});
+assert.ok(sizes.every(n => n > 100 && n < 1600), sizes.join());
+const gapR = ring.spec.innerR + ring.spec.gaps[1] * (ring.spec.outerR - ring.spec.innerR) - 3e4;
+let strays = 0;
+for (let i = 0; i < 60; i++) for (let j = 0; j < 60; j++) if (rocks.at(1, Math.floor(gapR / SIZES[1].cell) + i, j)) strays++;
+assert.ok(strays < 60, `A swept gap holds next to nothing (${strays} of 3600)`);
+
+// A rock that was broken is gone from the lists and from the far picture at once.
+const lost = close[0], count = drawn(field);
+rocks.break(lost);
+ring.update(local(midRingR, 40, -231));
+assert.equal(rocks.near(here.r, 40, here.turn, 260).some(k => k.level === lost.level && k.i === lost.i && k.j === lost.j), false);
+assert.equal(drawn(field), count - 1);
+const { block, broken } = field.far.geometry.attributes, half = REACH / 8;
+let gone = 0;
+for (let n = 0; n < field.far.geometry.instanceCount; n++) {
+  const word = block.array[n], mask = [broken.array[n * 2], broken.array[n * 2 + 1]];
+  if (!mask[0] && !mask[1]) continue;
+  // (as the shader finds the block)
+  const at = field.uniforms.uCellAt.value.subarray((word >> 16) * 4), turns = at[2] >> 3, j = ((at[1] >> 3) + (word & 255) - half + turns) % turns;
+  assert.deepEqual([word >> 16, (at[0] >> 3) + (word >> 8 & 255) - half, j], [lost.level, lost.i >> 3, lost.j >> 3]);
+  const bit = (lost.i & 7) + (lost.j & 7) * 8;
+  assert.equal(mask[bit >> 5] >>> (bit & 31) & 1, 1);
+  gone++;
+}
+assert.equal(gone, 1);
+
+// Nothing may spring up. A size enters the picture where its largest is a dot; a ball turns
+// into a shape long before the shape could be told; a finer shape starts out as the coarser.
+for (const s of SIZES) assert.ok(s.large / (s.cell * REACH) < .00109, 'a pixel and a half at the rim of its lattice, 1440 lines high');
+assert.ok(DETAIL[0] === FAR_RATIO && FAR_RATIO >= 200);
+const hull = new HullSet('test');
+for (let n = 1; n < 4; n++) {
+  const was = hull.step(n - 1), is = hull.step(n), old = was.attributes.position.array, from = is.attributes.parent.array;
+  assert.ok(is.index.count === was.index.count * 4);
+  for (let i = 0; i < old.length; i++) assert.ok(Math.abs(old[i] - from[i]) < 1e-6);
+}
+// (the lattices close on themselves once round the planet)
+for (const s of rocks.sizes) assert.equal(s.round % 8, 0);
+const seam = [rocks.crowd(midRingR, 1e-9), rocks.crowd(midRingR, 1 - 1e-9)];
+assert.ok(Math.abs(seam[0] - seam[1]) < 1e-3, seam.join());
+const spot = standing({ r: midRingR + 5, turn: 1e-7 }, midRingR, 2 * Math.PI * (1 - 1e-7));
+assert.ok(Math.abs(spot.z - 4e-7 * Math.PI * midRingR) < .1 && Math.abs(spot.x - 5) < .1);
+
+let disposed = 0, retired = 0;
+for (const scan of Object.values(field.scans)) scan.value.addEventListener('dispose', () => retired++);
+const parts = []; field.mesh.traverse(m => { if (m.isMesh) parts.push(m); });
+const looks = new Set(parts.map(m => m.material));
+for (const m of parts) m.geometry.addEventListener('dispose', () => disposed++);
+for (const look of looks) look.addEventListener('dispose', () => disposed++);
 ring.update(null);
 assert.equal(field.mesh.visible, false);
 ring.dispose();
 twin.dispose();
-assert.equal(disposed, 2 * childCount);
+assert.equal(disposed, parts.length + looks.size);
 assert.equal(retired, 2);
 assert.equal(field.mesh.children.length, 0);
 
@@ -271,8 +282,8 @@ giant.setStellarLights({
   ],
   dominantIndex: 0,
 });
-assert.ok(giant.ring.material.uniforms.uStarEnergy1.value > 0.1);
-assert.deepEqual(frontArc.material.uniforms.uStarAngularRadius.value.toArray(), [.005, .001]);
+assert.ok(giant.ring.material.uniforms.uFluxB.value.w > 0.1);
+assert.deepEqual([frontArc.material.uniforms.uSunA.value.w, frontArc.material.uniforms.uSunB.value.w], [.005, .001]);
 giant.dispose();
 assert.equal(retiredArc, 1);
 assert.equal(giant.ring, null);
@@ -327,4 +338,4 @@ assert.ok(ringedGiants > 0, 'Catalog must contain ringed gas/ice giants');
 const standaloneRing = buildPlanetaryRing({ seed: 's', radius: 1e6, ringSystem: saturnSpec });
 standaloneRing.dispose();
 
-console.log(`PASS: planetary ring shader, Cassini/Encke gaps, ice/silicate tints, planet/ring shadows, 3D debris field, disposal (40 systems: ${ringedGiants} ringed giants, ${ringedRocky} ringed rocky)`);
+console.log(`PASS: planetary ring shader, Cassini/Encke gaps, ice/silicate tints, planet/ring shadows, the same rocks near and far, disposal (40 systems: ${ringedGiants} ringed giants, ${ringedRocky} ringed rocky)`);

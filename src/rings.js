@@ -1,10 +1,12 @@
 import { RING_PROFILE_GLSL } from './ring-optics.js';
+import { PROFILE_SIZE, ringProfile, sampleRingProfileCPU } from './ring-profile.js';
+import { SIZES, STREAKS } from './ring-rocks.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { RingDebrisField } from './ring-debris.js';
 import { webgpuPort } from './webgpu/registry.js';
 
-export { RingDebrisField };
+export { RingDebrisField, sampleRingProfileCPU };
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _xAxis = new THREE.Vector3(1, 0, 0);
@@ -87,76 +89,6 @@ export function resolveRingSpec(body) {
     gaps: rawGaps,
     seed: seedHash,
     source: sys?.source || 'tidal-disruption',
-  };
-}
-
-// CPU mirror of the GLSL radial density & tint profile so sysview.js, tests,
-// and close-approach 3D ice debris match the live shader band-for-band.
-export function sampleRingProfileCPU(u, spec) {
-  if (!spec?.present || u <= 0 || u >= 1) {
-    return { density: 0, alpha: 0, color: [0, 0, 0] };
-  }
-  const seed = spec.seed ?? 0.37;
-  const g1 = spec.gaps?.[0] ?? 0.44;
-  const g2 = spec.gaps?.[1] ?? 0.76;
-  const opt = clamp(spec.opticalDepth ?? 0.65, 0.18, 1.0);
-  const ice = clamp(spec.iceFraction ?? 0.55, 0.05, 0.98);
-
-  // Macro envelope: translucent inner crepe (C) -> lush bright core (B) ->
-  // sleek outer sheet (A) -> delicate braided outer F-ring filament.
-  const innerEdge = smoothstep(0.0, 0.045, u);
-  const mainOuterEdge = 1.0 - smoothstep(0.905, 0.942, u);
-  const crepe = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.19, 0.24, u)) * 0.28;
-  const bRing = smoothstep(0.17, 0.24, u) * (1.0 - smoothstep(g1 - 0.028, g1 - 0.004, u)) * 0.96;
-  const aRing = smoothstep(g1 + 0.018, g1 + 0.048, u) * mainOuterEdge * 0.72;
-  const fRing = Math.exp(-Math.pow((u - 0.968) / 0.0075, 2.0)) * 0.58;
-
-  // Multi-scale resonant ringlets & harmonic density waves
-  const s1 = seed * 62.8318;
-  const r1 = 0.5 + 0.5 * Math.sin(u * 34.0 + s1);
-  const r2 = 0.5 + 0.5 * Math.sin(u * 89.0 - s1 * 1.73 + r1 * 1.4);
-  const r3 = 0.5 + 0.5 * Math.sin(u * 211.0 + s1 * 3.11);
-  const r4 = 0.5 + 0.5 * Math.sin(u * 467.0 - s1 * 2.07);
-  const ringlets = 0.66 + 0.22 * r1 + 0.16 * r2 + 0.11 * r3 + 0.06 * r4;
-
-  // Primary Cassini-like division + thin internal Huygens shepherd ringlet
-  const cassiniGap = 1.0 - 0.95 * Math.exp(-Math.pow((u - g1) / 0.028, 2.0));
-  const huygensThread = Math.exp(-Math.pow((u - (g1 - 0.009)) / 0.0032, 2.0)) * 0.42;
-
-  // Secondary Encke-like narrow division + crisp outer Keeler-like hairline
-  const enckeGap = 1.0 - 0.94 * Math.exp(-Math.pow((u - g2) / 0.0105, 2.0));
-  const keelerGap = 1.0 - 0.82 * Math.exp(-Math.pow((u - 0.885) / 0.0042, 2.0));
-
-  let density = (crepe + bRing + aRing) * ringlets * cassiniGap * enckeGap * keelerGap;
-  density = Math.max(density, huygensThread) + fRing;
-  density *= innerEdge;
-
-  const tau = clamp(density * (0.48 + opt * 0.92), 0.0, 1.35);
-  const alpha = clamp(1.0 - Math.exp(-tau * 1.38), 0.0, 0.97);
-
-  // Composition color gradient: silicate dust -> Saturnian ochre-cream -> icy sapphire-pearl
-  const rockA = [0.46, 0.36, 0.28];
-  const rockB = [0.68, 0.53, 0.39];
-  const midA = [0.75, 0.66, 0.54];
-  const midB = [0.88, 0.82, 0.72];
-  const iceA = [0.74, 0.83, 0.93];
-  const iceB = [0.92, 0.95, 0.99];
-
-  const bandMix = clamp(r1 * 0.45 + r2 * 0.35 + (u > g1 ? 0.15 : 0.0) - (u < 0.21 ? 0.22 : 0.0), 0, 1);
-  const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const loCol = ice < 0.5
-    ? mix3(rockA, midA, ice * 2.0)
-    : mix3(midA, iceA, (ice - 0.5) * 2.0);
-  const hiCol = ice < 0.5
-    ? mix3(rockB, midB, ice * 2.0)
-    : mix3(midB, iceB, (ice - 0.5) * 2.0);
-  const col = mix3(loCol, hiCol, bandMix);
-  // Crepe inner ring is darker & dustier
-  const crepeDark = 1.0 - 0.34 * (1.0 - smoothstep(0.16, 0.25, u));
-  return {
-    density: tau,
-    alpha,
-    color: [col[0] * crepeDark, col[1] * crepeDark, col[2] * crepeDark],
   };
 }
 
@@ -255,6 +187,23 @@ function ringBasisFromQuat(axisQuat) {
   };
 }
 
+// The lanes of ring-profile.js as a picture, each row half as fine as the one above it.
+const LEVELS = 12;
+function laneMap(spec) {
+  const texels = new Float32Array(PROFILE_SIZE * LEVELS * 4);
+  texels.set(ringProfile(spec));
+  for (let level = 1, n = PROFILE_SIZE / 2; level < LEVELS; level++, n /= 2) {
+    const above = (level - 1) * PROFILE_SIZE * 4, here = level * PROFILE_SIZE * 4;
+    for (let i = 0; i < n * 4; i += 4) for (let c = 0; c < 4; c++) {
+      texels[here + i + c] = .5 * (texels[above + i * 2 + c] + texels[above + i * 2 + 4 + c]);
+    }
+  }
+  const map = new THREE.DataTexture(texels, PROFILE_SIZE, LEVELS, THREE.RGBAFormat, THREE.FloatType);
+  map.minFilter = map.magFilter = THREE.NearestFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 export function createRingMaterial(spec, {
   planetRadius = 1e6,
   planetTint = null,
@@ -263,35 +212,23 @@ export function createRingMaterial(spec, {
   axisQuat = null,
 } = {}) {
   const basis = ringBasisFromQuat(axisQuat);
-  const tint = planetTint ? planetTint.clone() : new THREE.Color(0.82, 0.78, 0.72);
-  const rimCol = atmoColor
-    ? atmoColor.clone().lerp(new THREE.Color(1.0, 0.42, 0.14), 0.65)
-    : new THREE.Color(1.0, 0.45, 0.16);
+  const tint = planetTint ?? new THREE.Color(0.82, 0.78, 0.72);
+  const rim = new THREE.Color(1.0, 0.42, 0.14).lerp(atmoColor ?? new THREE.Color(1, .5, .2), .25);
+  const vec = (x = 0, y = 0, z = 0, w = 0) => ({ value: new THREE.Vector4(x, y, z, w) });
   const uniforms = {
-    uInnerR: { value: spec.innerR },
-    uOuterR: { value: spec.outerR },
-    uPlanetR: { value: planetRadius },
-    uOpticalDepth: { value: spec.opticalDepth },
-    uIceFraction: { value: spec.iceFraction },
-    uSeed: { value: spec.seed },
-    uGaps: { value: new THREE.Vector2(spec.gaps[0], spec.gaps[1]) },
-    uPlanetTint: { value: tint },
-    uAtmoRimColor: { value: rimCol },
-    uAtmoRimStrength: { value: hasAtmosphere ? 0.55 : 0.0 },
-    uOpacity: { value: 1.0 },
+    ringMap: { value: laneMap(spec) },
+    uSpan: vec(spec.innerR, spec.outerR, planetRadius, 1 / (spec.outerR - spec.innerR)),
+    uEye: vec(planetRadius * 4, planetRadius, 1, 0),
+    uSlab: vec(0, 1, 0, 0),
+    uSunA: vec(1, 0, 0, .005), uFluxA: vec(1, .97, .92), uSunB: vec(0, 1, 0, .005), uFluxB: vec(),
+    uShine: vec(tint.r, tint.g, tint.b, hasAtmosphere ? 1 : 0),
+    uMoved: vec(), uRim: vec(rim.r, rim.g, rim.b, 0),
+    uStreak: { value: new Float32Array(STREAKS.length * 4) }, uStreakAt: { value: new Int32Array(STREAKS.length * 4) },
+    uCell: { value: new Float32Array(SIZES.length * 4) }, uCellAt: { value: new Int32Array(SIZES.length * 4) },
     uArc: { value: 0 },
-    uTime: { value: 0.0 },
-    uCameraLocal: { value: new THREE.Vector3(0, planetRadius * 3, planetRadius * 3) },
-    uRingNormal: { value: basis.normal },
-    uRingRight: { value: basis.right },
-    uRingForward: { value: basis.forward },
-    uStarDir0: { value: new THREE.Vector3(0.7, 0.4, 0.58).normalize() },
-    uStarColor0: { value: new THREE.Color(1, 0.97, 0.92) },
-    uStarEnergy0: { value: 1.0 },
-    uStarDir1: { value: new THREE.Vector3(0, 1, 0) },
-    uStarColor1: { value: new THREE.Color(1, 1, 1) },
-    uStarEnergy1: { value: 0.0 },
-    uStarAngularRadius: { value: new THREE.Vector2(.005, .005) },
+    // The ring's own axes and the stars in the planet's frame: RingDebrisField.frame turns them.
+    uRingNormal: { value: basis.normal }, uRingRight: { value: basis.right }, uRingForward: { value: basis.forward },
+    uStarDir0: { value: new THREE.Vector3(0.7, 0.4, 0.58).normalize() }, uStarDir1: { value: new THREE.Vector3(0, 1, 0) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -304,6 +241,7 @@ export function createRingMaterial(spec, {
   material.forceSinglePass = true;
   material.userData.ringSpec = spec;
   material.userData.baseOpacity = 1.0;
+  material.addEventListener('dispose', () => uniforms.ringMap.value.dispose());
   webgpuPort('planetary-ring')?.(material);
   return material;
 }
@@ -363,37 +301,28 @@ export function buildPlanetaryRing(body, {
     debris,
     normalLocal: basis.normal,
     setStellarLights(stellarLightField, fallbackSunDirLocal) {
-      const u = material.uniforms;
-      const sources = stellarLightField?.sources;
+      const u = material.uniforms, sources = stellarLightField?.sources;
+      const shine = (source, dir, sun, flux) => {
+        const c = source?.colorValue, energy = source ? source.irradianceFraction ?? 1 : 0;
+        if (source?.localDirection) dir.value.copy(source.localDirection);
+        sun.value.w = source ? (source.radius || 0) / (source.distance || 1) : 0;
+        flux.value.set((c?.r ?? 1) * energy, (c?.g ?? 1) * energy, (c?.b ?? 1) * energy, energy);
+      };
       if (sources?.length) {
-        const primary = sources[0];
-        const secondary = sources[1] || null;
-        u.uStarAngularRadius.value.set(
-          (primary.radius || 0) / (primary.distance || 1), (secondary?.radius || 0) / (secondary?.distance || 1));
-        if (primary.localDirection) u.uStarDir0.value.copy(primary.localDirection);
-        if (primary.colorValue) u.uStarColor0.value.copy(primary.colorValue);
-        u.uStarEnergy0.value = primary.irradianceFraction ?? 1.0;
-        if (secondary) {
-          if (secondary.localDirection) u.uStarDir1.value.copy(secondary.localDirection);
-          if (secondary.colorValue) u.uStarColor1.value.copy(secondary.colorValue);
-          u.uStarEnergy1.value = secondary.irradianceFraction ?? 0.0;
-        } else {
-          u.uStarEnergy1.value = 0.0;
-        }
+        shine(sources[0], u.uStarDir0, u.uSunA, u.uFluxA);
+        shine(sources[1], u.uStarDir1, u.uSunB, u.uFluxB);
       } else if (fallbackSunDirLocal) {
-        u.uStarAngularRadius.value.set(.005, .005);
         u.uStarDir0.value.copy(fallbackSunDirLocal).normalize();
-        u.uStarEnergy0.value = 1.0;
-        u.uStarEnergy1.value = 0.0;
+        u.uSunA.value.w = .005;
+        u.uFluxA.value.set(1, .97, .92, 1); u.uFluxB.value.set(0, 0, 0, 0);
       }
     },
     setOpacity(opacity) {
-      material.uniforms.uOpacity.value = clamp(opacity, 0, 1);
+      material.uniforms.uSlab.value.y = clamp(opacity, 0, 1);
     },
     update(camLocal, dt = 0) {
-      material.uniforms.uTime.value += dt;
+      material.uniforms.uSlab.value.z += dt;
       if (camLocal) {
-        material.uniforms.uCameraLocal.value.copy(camLocal);
         if (front) {
           // Inside the opening every fragment is behind the atmosphere.
           const height = camLocal.dot(basis.normal);

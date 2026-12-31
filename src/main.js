@@ -7810,7 +7810,8 @@ function stageApproachResources(ports, world, planet, alt) {
     const volume = prepareGiantVolume(body);
     if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
-  if (inFlight() && planet?.ring?.debris?.stageApproach(prepareExterior,
+  const ringed = inFlight() && universe.system?.planets.find(body => body.ring?.debris.mesh.visible);
+  if (ringed && ringed.ring.debris.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
   if (inFlight() && alt < 160000 && cloud?.enabled && cloud.activePlanet === planet

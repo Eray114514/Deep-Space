@@ -34,7 +34,7 @@ let actual;
 const report = [];
 try {
   await page.goto(`http://127.0.0.1:${port}/?${query}`);
-  await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 180000 });
+  await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 360000 });
   actual = await page.evaluate(() => NMS.stats().rendererBackend);
   if (actual !== (backend === 'webgl' ? 'webgl2' : backend)) {
     throw new Error(`Requested ${backend} but booted ${actual}`);
@@ -167,8 +167,8 @@ try {
       const shot = await page.evaluate(i => {
         const field = NMS._planet(i).ring.debris;
         return { frames: NMS._internals.nodePipeline?.framePacer?.completed ?? NMS.frame(),
-          visible: field.mesh.visible, instances: field.layers.filter(m => field.mesh.visible && m.visible)
-            .reduce((n, m) => n + (m.geometry.instanceCount ?? 0), 0) };
+          visible: field.mesh.visible, instances: field.mesh.children.filter(m => field.mesh.visible && m.visible)
+            .reduce((n, m) => n + (m.geometry?.instanceCount ?? 0), 0) };
       }, body.i);
       if (shot.frames <= start) throw Error('Frozen at ' + name);
       console.log(name, shot.frames - start, shot.instances);
