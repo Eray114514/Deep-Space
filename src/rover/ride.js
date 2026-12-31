@@ -11,6 +11,7 @@ const CAB_PITCH = -.17;                         // the look from the seat takes 
 const IN = 2.1, OUT = 1.7;                      // seconds to climb in, and out
 const SAT = 1.62, TAKES = .78, LETS = .42;      // when one is down in the seat, how long a hand is on its way to the wheel, and how soon it is off it
 const STAND = { x: 2.35, z: -.62 };             // where one stands at a door
+const CLEAR = .42;                              // the eyes come no nearer to the ground than this on their way out
 const AWAY = { nearest: .6, furthest: 2.6, notch: .0012, detent: .045 };   // the wheel of the mouse, as shares of the usual distance
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const V = THREE.Vector3, Q = THREE.Quaternion;
@@ -55,9 +56,10 @@ export class Ride {
     this.walk.hSpeed.set(0, 0, 0);
   }
 
-  leave(side, z = STAND.z) {
+  /** By the door at `side`; or, when it lies on its side or its roof, out to the place `to` beside it (planet-local). */
+  leave(side, z = STAND.z, to = null) {
     if (this.stage !== 'drive') return;
-    this.stage = 'out'; this.t = 0; this.side = side; this.exitZ = z;
+    this.stage = 'out'; this.t = 0; this.side = side; this.exitZ = z; this.over = to && to.clone();
     this.from.local.copy(this.walk.posLocal); this.from.quat.copy(this.walk.quat);
   }
 
@@ -110,12 +112,20 @@ export class Ride {
     }
     if (this.stage === 'out') {
       const climb = smootherstep(this.t, .45, OUT - .1);
-      this.at(hull, _p.set(side * STAND.x, 0, this.exitZ), _d);
+      if (this.over) _d.copy(this.over); else this.at(hull, _p.set(side * STAND.x, 0, this.exitZ), _d);
       _u.copy(_d).normalize();
       _d.copy(_u).multiplyScalar(walk.eyeRadiusAt(hull.planet, _u));
-      this.at(hull, _p.set(lerp(EYE.x, side * 1.6, smoothstep(climb, 0, .6)), EYE.y + .1 * Math.sin(climb * Math.PI), EYE.z), _e);
-      walk.posLocal.copy(this.view === 'cab' ? _e : this.from.local).lerp(_e, this.view === 'cab' ? 1 : smootherstep(this.t, 0, .6)).lerp(_d, smoothstep(climb, .35, 1));
-      _r.set(side * .9, 0, -.45).applyQuaternion(hull.quat).projectOnPlane(_u).normalize();
+      if (this.over) {
+        // Where the doors are is no way out now: from the seat straight to where one will stand.
+        walk.posLocal.copy(this.from.local).lerp(_d, climb).addScaledVector(_u, .35 * Math.sin(climb * Math.PI));
+        _r.copy(hull.local).sub(_d).projectOnPlane(_u).normalize();   // (and a look back at what one has done)
+      } else {
+        this.at(hull, _p.set(lerp(EYE.x, side * 1.6, smoothstep(climb, 0, .6)), EYE.y + .1 * Math.sin(climb * Math.PI), EYE.z), _e);
+        walk.posLocal.copy(this.view === 'cab' ? _e : this.from.local).lerp(_e, this.view === 'cab' ? 1 : smootherstep(this.t, 0, .6)).lerp(_d, smoothstep(climb, .35, 1));
+        _r.set(side * .9, 0, -.45).applyQuaternion(hull.quat).projectOnPlane(_u).normalize();
+      }
+      const under = CLEAR - hull.height(walk.posLocal);
+      if (under > 0) walk.posLocal.addScaledVector(_u, under);
       this.look(_r, _u, _q);
       walk.quat.copy(this.from.quat).slerp(_q, smootherstep(this.t, .1, OUT - .2));
       this.tell(walk.quat);

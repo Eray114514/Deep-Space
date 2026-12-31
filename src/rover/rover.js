@@ -603,7 +603,7 @@ export class MotorPool {
       if (Math.abs(this.chassis.speed) > 2.5) { this.say('rover.tooFast'); return true; }
       const exit = this.#wayOut();
       if (!exit) { this.audio.cue('denied'); return true; }
-      this.ride.leave(exit.side, exit.z);
+      this.ride.leave(exit.side, exit.z, exit.to);
       this.sound.once('rover_door', .8);
       return true;
     }
@@ -626,7 +626,23 @@ export class MotorPool {
     return Math.abs(h - y) + (near ? 9 : 0) + Math.max(0, water - h - .8);
   }
 
+  // Lying on its side or its roof: the nearest level spot round about that nothing stands on
+  #crawlOut() {
+    const { patch, chassis } = this, { x, z } = chassis.position, here = patch.height(x, z);
+    _a.set(1, 0, 0).applyQuaternion(chassis.quaternion);
+    const first = Math.atan2(_a.z, _a.x); let best = null;
+    for (const far of [3.1, 4.2]) for (let k = 0; k < 12; k++) {
+      const a = first + k * Math.PI / 6, px = x + Math.cos(a) * far, pz = z + Math.sin(a) * far, h = patch.height(px, pz), water = patch.water(px, pz);
+      if (patch.shipContact.occupied(px, Math.max(h, water), pz, .52, 2.2) || water - h > 1.1) continue;
+      if (patch.trunks.some((t) => Math.hypot(t.x - px, t.z - pz) < t.r + .45)) continue;
+      const cost = Math.abs(h - here) + far * .4 + Math.max(0, water - h);
+      if (!best || cost < best.cost) best = { cost, px, h, pz };
+    }
+    return best && { side: 1, z: 0, to: patch.toLocal(_a.set(best.px, best.h, best.pz), new THREE.Vector3()) };
+  }
+
   #wayOut() {
+    if (this.chassis.lean > 1.05) return this.#crawlOut();
     for (const z of [-.62, .7, -2.1, 2.6, -3.4, 3.6]) {
       const right = this.#doorStep(1, z), left = this.#doorStep(-1, z);
       if (Math.min(right, left) < Infinity) return { side: right <= left + .5 ? 1 : -1, z };

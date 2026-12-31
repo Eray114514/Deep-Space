@@ -417,6 +417,25 @@ for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
   pool.use();
   assert.equal(pool.ride.side, -1, 'leave at the free door');
   pool.ride.stage = null;
+  { // on its side, and on its roof: out beside it, and never through the ground
+    const was = pool.stand.quat?.clone(), { chassis } = pool, turned = chassis.quaternion.clone(), up = new Vector3();
+    walk.eyeRadiusAt = () => R + 1.7; walk.hSpeed = new Vector3(); walk.frame = (u, e, n) => { e.set(1, 0, 0); n.set(0, 0, -1); }; walk.enter = () => {};
+    for (const roll of [Math.PI / 2, -Math.PI / 2, Math.PI]) for (const view of ['cab', 'chase']) {
+      chassis.quaternion.copy(turned).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), roll));
+      pool.stand.quat.copy(chassis.quaternion);
+      const hull = { planet, local: pool.stand.local, quat: pool.stand.quat, speed: 0, height: (p) => p.length() - R };
+      Object.assign(pool.ride, { stage: 'drive', view }); walk.quat = new Quaternion();
+      walk.posLocal.copy(pool.stand.local).add(up.set(0, view === 'cab' ? .5 : 3, view === 'cab' ? 0 : 7));
+      pool.use();
+      assert.equal(pool.ride.stage, 'out');
+      let low = Infinity, left = null;
+      for (let t = 0; t < 2.5 && !left; t += 1 / 60) { left = pool.ride.update(1 / 60, hull); low = Math.min(low, hull.height(walk.posLocal)); }
+      assert.equal(left, 'left'); assert.ok(low > .4, `the eyes stay above the ground: ${low.toFixed(2)} m, over by ${roll.toFixed(1)}, ${view}`);
+      const aside = walk.posLocal.clone().sub(pool.stand.local); aside.y = 0;
+      assert.ok(aside.length() > 2.8 && aside.length() < 4.5, `stands beside it, not in it: ${aside.length().toFixed(1)} m`);
+    }
+    if (was) pool.stand.quat.copy(was); chassis.quaternion.copy(turned); pool.ride.stage = null;
+  }
   pool.fetch(true);
   assert.equal(pool.errand, 'clear', 'the lines must not lift a machine through the wing');
   assert.equal(pool.flight, null);
