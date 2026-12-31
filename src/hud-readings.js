@@ -188,6 +188,19 @@ export function coursePlace(goal, { distance, seconds = null }) {
   };
 }
 
+/** A place on the world below. `flown`: the ship's program has her; `down`: metres until she should start down, by hand. */
+export function wayPlace({ name, world, distance, seconds, share, down, flown }) {
+  const figure = distanceFigure(distance), line = { kind: 'route', progress: clamp(share, 0, 1) };
+  const eta = { ...timeFigure(seconds), before: flown ? t('reading.remaining') : t('reading.about') };
+  const turn = !flown && down !== null && (down > 1000 ? { ...distanceFigure(down), before: t('reading.downIn') } : { value: t('reading.downNow') });
+  const action = t(flown ? 'prompt.takeOver' : 'prompt.program'), facts = [turn, eta].filter(Boolean);
+  return {
+    key: 'way:' + name + flown, flying: flown,
+    mid: { eyebrow: [flown ? t('reading.program') : t('reading.course'), world], name, figure, line, facts, action },
+    rest: { name, figure, line, facts, action },
+  };
+}
+
 /** On the way. The line runs with the clock, not the distance: that goes in the last seconds. */
 export function voyagePlace(voyage, { distance = voyage.distance } = {}) {
   const { goal, flying, plan } = voyage, { remaining } = voyage, to = target(goal);

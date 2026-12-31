@@ -3,6 +3,7 @@ import { TerrainHeightField } from '../terrain-height-field.js';
 import { fillFace, fillSheet } from './chart-tiles.js';
 import { fallsNear, notable, survey } from './notable.js';
 import { runNear } from './slopes.js';
+import { ahead, around } from './around.js';
 
 const pump = new MessageChannel(), waiting = [], worlds = new Map();
 let resume = null, busy = false, sheet = 0;
@@ -42,6 +43,10 @@ async function fulfil(job) {
     }
   } else if (job.kind === 'here') {
     self.postMessage({ kind: 'here', key, falls: fallsNear(field, job.dir)[0] ?? null, place: notable(field, job.dir), run: job.run ? runNear(field, job.dir) : null });
+  } else if (job.kind === 'around' || job.kind === 'ahead') {
+    const walk = job.kind === 'around' ? around(field, job.dir, job) : ahead(field, job.dir, job.way, job); let step;
+    while (!(step = walk.next()).done) await pause(3);
+    self.postMessage({ kind: job.kind, key, found: step.value });
   } else if (job.kind === 'survey') {
     const walk = survey(field, job); let step;
     while (!(step = walk.next()).done) await pause(3);

@@ -66,6 +66,7 @@ function groundRange(body, axis, radius, range) {
 export class FlightCourse {
   constructor() {
     this.axis = new Vector3();
+    this.world = null;
     this.reset();
   }
 
@@ -139,7 +140,8 @@ export class FlightCourse {
       if (!body.isGasGiant) {
         const radius = body.R + Math.max(body.hAmp ?? 0, body.deckTop ?? 0, 0) + 60;
         const range = solidRange(body, axis, radius, speed, frame, timeScale);
-        this.obstacle(range, localName(body.name) || t('flight.solidBody'), false, groundRange(body, axis, radius, range));
+        // (the world she flies over sets its own pace by her height, and is only what she must not hit)
+      this.obstacle(body === this.world ? Infinity : range, localName(body.name) || t('flight.solidBody'), false, groundRange(body, axis, radius, range));
         continue;
       }
       this.giant(delta, body.R, body.name);

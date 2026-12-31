@@ -2,6 +2,7 @@
 // what it would do now, how near it is to being of use, and when to say so
 // louder. Drawn by ship-hud.js on the crown of the ring, which is its gauge.
 import { DRIVE } from './flight-drive.js';
+import { WORLD_FLIGHT } from './world-flight.js';
 import { t } from './i18n/index.js';
 
 const LOUD = 9;            // s the reading beside the name stays
@@ -24,15 +25,18 @@ const share = v => Math.max(0, Math.min(1, v));
  * from outside the ring names the boost key itself; on the `deck` nothing does.
  */
 export function driveCall({ ctl, clearance = Infinity, goal = '', deck = false }) {
-  const { voyage } = ctl, name = t('flight.cruise');
+  const { voyage, world } = ctl, name = t('flight.cruise');
   if (voyage) return voyage.flying ? null : { tone: 'charge', say: t('drive.callCancel'), note: null, level: share(voyage.charge) };
   if (ctl.cruise) {
     return ctl.charge < 1 ? { tone: 'charge', say: t('drive.callCancel'), note: null, level: share(ctl.charge) }
+      // Over a world the gauge is of how fast she goes, and that is a matter of height.
+      : world ? { tone: 'on', over: true, say: t('drive.callLeave'), note: { text: t('drive.higher') }, level: Math.sqrt(share((ctl.speed || 0) / WORLD_FLIGHT.most)) }
       : { tone: 'on', say: t('drive.callLeave'), note: deck && !ctl.fast ? { key: '[SHIFT]', text: t('hud.fast') } : null, level: 1 };
   }
   // A voyage climbs out by itself, from any height.
   if (goal) return { tone: 'ready', say: t('drive.callGoal', { name: goal }), note: null, level: 1 };
   if (ctl.fieldSpeed > 0) return { tone: 'off', say: name, note: null, level: share(ctl.fieldSpeed / DRIVE.cruiseLimit) };
+  if (world) return { tone: 'ready', say: name, note: { text: t('drive.higher') }, level: 1 };
   if (clearance < DRIVE.takeover) {
     return { tone: 'low', say: name, note: { text: t('drive.needClear'), value: String(DRIVE.takeover / 1000), unit: 'km' }, level: share(clearance / DRIVE.takeover) };
   }

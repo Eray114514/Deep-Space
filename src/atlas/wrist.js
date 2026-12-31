@@ -33,6 +33,8 @@ export function whereabouts(dir) {
   return t('wrist.where', { lat: abs(lat).toFixed(1), ns: t(lat < 0 ? 'wrist.south' : 'wrist.north'), lon: abs(lon).toFixed(1), ew: t(lon < 0 ? 'wrist.west' : 'wrist.east') });
 }
 export const placeName = (kind) => (kind ? t('place.' + kind) : t('place.spot'));
+/** The same of where one is bound: a spot picked on the globe is not "here". */
+export const goalName = (kind) => (kind ? t('place.' + kind) : t('wrist.goal'));
 
 export class WristMap {
   constructor({ game, camera, charts, places }) {
@@ -215,7 +217,7 @@ export class WristMap {
     if (!c) return { eyebrow: t('wrist.youAreHere'), title: country, figure: String(Math.round(over)), unit: 'm', facts: this.#facts(dir, here, { self: true }), actions: [...(this.places.goal ? [{ id: 'drop', label: t('wrist.unsetGoal') }] : []), { id: 'keep', label: t(this.places.isKept(this.key, here) ? 'wrist.kept' : 'wrist.keep'), on: this.places.isKept(this.key, here) }] };
     if (c.sort === 'craft') return { eyebrow: t('wrist.yours'), title: c.label, facts: this.#facts(dir, here), actions: [{ id: 'back', label: t('wrist.backToMe') }] };
     const bound = this.places.goalOn(this.key), going = !!bound && angleTo(bound, dir) < 2e-4, kept = this.places.isKept(this.key, dir);
-    const eyebrow = c.sort === 'first' ? t('wrist.sight') : c.sort === 'met' ? t('wrist.met') : c.sort === 'kept' ? t('wrist.keptPlace') : c.sort === 'goal' ? t('wrist.goal') : whereabouts(dir);
+    const eyebrow = c.sort === 'first' ? t('wrist.sight') : c.sort === 'met' ? t('wrist.met') : c.sort === 'near' ? t('wrist.nearby') : c.sort === 'kept' ? t('wrist.keptPlace') : c.sort === 'goal' ? t('wrist.goal') : whereabouts(dir);
     return { eyebrow, title: c.kind ? placeName(c.kind) : country, figure: c.figure ? String(Math.round(c.figure)) : over > 0 ? String(Math.round(over)) : null, unit: c.figure || over > 0 ? 'm' : null, facts: this.#facts(dir, here, { run: c.kind === 'slope' ? this.#run(c) : null, event: going && this.places.goal.event ? game.eclipse(this.places.goal.event) : null }),
       actions: [{ id: 'go', label: t(going ? 'wrist.unsetGoal' : 'wrist.setGoal'), main: true, on: going }, { id: 'keep', label: t(kept ? 'wrist.kept' : 'wrist.keep'), on: kept }] };
   }
@@ -233,7 +235,7 @@ export class WristMap {
     const bound = places.goalOn(key);
     for (const p of places.of(key)) {
       if (bound && angleTo(bound, p.dir) < 2e-4) continue;
-      marks.push({ id: p.id, kind: 'place', dir: p.dir, height: max(0, height(p.dir)), label: placeName(p.kind), warm: p.sort === 'kept', small: p.sort === 'met', chosen: this.chosen === p.id });
+      marks.push({ id: p.id, kind: 'place', dir: p.dir, height: max(0, height(p.dir)), label: placeName(p.kind), warm: p.sort === 'kept', small: p.sort === 'met' || p.sort === 'near', chosen: this.chosen === p.id });
     }
     if (this.chosen === 'spot' && this.spot) marks.push({ id: 'spot', kind: 'pick', dir: this.spot, height: max(0, height(this.spot)), chosen: true });
     if (bound) marks.push({ id: 'goal', kind: 'goal', dir: bound, height: max(0, height(bound)), warm: true, always: true, label: places.goal.kind ? placeName(places.goal.kind) : t('wrist.goal'), chosen: this.chosen === 'goal' });

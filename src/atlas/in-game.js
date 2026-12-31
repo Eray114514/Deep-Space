@@ -3,7 +3,7 @@
 // `g` is what the game shows of itself (main.js).
 import { Vector3 } from 'three';
 import { angleTo } from './places.js';
-import { WristMap, placeName } from './wrist.js';
+import { WristMap, goalName, placeName } from './wrist.js';
 import { distanceText } from '../hud-readings.js';
 import { pad, registerPadSurface } from '../pad-state.js';
 import { inputDevice } from '../key-glyphs.js';
@@ -11,7 +11,8 @@ import { buttonLabel } from '../pad-bindings.js';
 import { tutorialHintsEnabled } from '../game-prefs.js';
 import { t } from '../i18n/index.js';
 
-const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000;
+const COUNTRY = 6000, MOVED = 9000;      // m up, below which the country about one is looked over, and how far one goes before it is another
+const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24;
 // How near is there: a place that was only pointed at on a globe is not looked for to the metre,
 // and from the air it is reached when it lies before one. [with a name, without], in metres.
 const RUNS_EVERY = 500;       // metres from one look for a run down the snow to the next
@@ -42,7 +43,7 @@ export class WristInGame {
         const key = (name) => buttonLabel(name, pad.family);
         return t('wrist.hintPad', { turn: key('L'), out: key('LT'), in: key('RT'), pick: key('A'), course: key('X') });
       },
-      bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: placeName(c.kind) }) : t('wrist.unbound')); },
+      bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: goalName(c.kind) }) : t('wrist.unbound')); },
       radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
       do: {
         map: () => g.starMap(), photo: () => { this.then = g.photo; }, album: () => { this.then = g.album; }, ship: () => g.callShip(), gear: (id) => g.callGear(id), wait: (kind) => g.wait(kind),
@@ -117,7 +118,8 @@ export class WristInGame {
   /** Bound for a place, or for none. flown: the drive has been given the course already. */
   goal(goal, flown = false) {
     this.places.setGoal(goal); this.offered = flown ? this.places.goal : null; this.map.model = null;
-    if (!flown) this.g.say(() => (goal ? t('wrist.boundFor', { name: placeName(goal.kind) }) : t('wrist.unbound')));
+    const here = goal && this.g.standing()?.planet;
+    if (!flown) this.g.say(() => (goal ? t(here && this.g.wrist.key(here) !== goal.key ? 'wrist.boundAbroad' : 'wrist.boundFor', { name: goalName(goal.kind) }) : t('wrist.unbound')));
   }
 
   /** Bound for a place on this world or another of its system, and what is to be said of it. */
@@ -134,9 +136,8 @@ export class WristInGame {
     if (goal) {
       const away = angleTo(goal, up) * planet.R;
       if (this.set !== places.goal) { this.set = places.goal; this.from = away; }      // (set from close by, it is not reached at once)
-      if (reached({ away, high, foot, named: !!places.goal.kind, from: this.from })) { const { kind } = places.goal; places.setGoal(null); this.g.say(() => t('wrist.arrived', { name: placeName(kind) })); this.quiet = QUIET; }
-      // Under way again: the drive is given the course that was set on the wrist, once.
-      else if (flying && away > FAR && this.offered !== places.goal) { this.offered = places.goal; this.g.course(planet, goal, placeName(places.goal.kind)); }
+      // (the ship's program says itself when it is there)
+      if (!this.g.flown() && reached({ away, high, foot, named: !!places.goal.kind, from: this.from })) this.arrive();
     }
     // One that was picked on another world: the way there is flown first.
     else if (flying && places.goal && this.abroad === places.goal && this.offered !== places.goal) {
@@ -146,6 +147,11 @@ export class WristInGame {
     this.look = LOOK_ABOUT;
     if (foot) places.visit(key);
     this.charts.of(key, planet, true, true);        // (so that a map opened here is there at once)
+    // What there is for a day's outing from here, looked over again once one has gone some way
+    if (high < COUNTRY && !this.g.flown() && !(this.about?.key === key && angleTo(this.about.at, up) * planet.R < MOVED)) {
+      const spot = { x: up.x, y: up.y, z: up.z }, keep = places.of(key).filter(({ sort }) => sort !== 'near').map(({ dir }) => ({ x: dir.x, y: dir.y, z: dir.z }));
+      if (this.charts.seek('around', key, planet, { dir: spot, keep }, (found) => { places.about(key, spot, found); this.map.model = null; })) this.about = { key, at: spot };
+    }
     if (high > LOW || this.quiet > 0) return;
     const spot = { x: up.x, y: up.y, z: up.z };
     const run = foot && !(this.ran?.key === key && angleTo(this.ran.at, spot) * planet.R < RUNS_EVERY);
@@ -155,6 +161,15 @@ export class WristInGame {
       if (place && this.#met(key, place, spot)) return;
       if (run) this.#met(key, { kind: 'slope', figure: run.long }, run.dir);
     }, run) && run) this.ran = { key, at: spot };
+  }
+
+  /** There. */
+  arrive() {
+    const { goal } = this.places; if (!goal) return;
+    const dir = this.places.goalOn(goal.key);
+    this.places.setGoal(null); this.map.model = null; this.g.say(() => t('wrist.arrived', { name: goalName(goal.kind) })); this.quiet = QUIET;
+    // (one that was only suggested is on the map from now on; a storm moves on)
+    if (goal.kind && goal.kind !== 'storm' && dir) this.places.meet(goal.key, { kind: goal.kind }, dir);
   }
 
   #met(key, place, dir) {
@@ -168,6 +183,6 @@ export class WristInGame {
     const { goal } = this.places, dir = this.places.goalOn(this.g.wrist.key(planet)); if (!dir) return null;
     if (this.stood !== goal) { this.stood = goal; this.ground = planet.surfaceRadius(_dir.set(dir.x, dir.y, dir.z)); }
     planet.localPositionToWorld(_dir.set(dir.x, dir.y, dir.z).multiplyScalar(this.ground), _place);
-    const metres = _place.distanceTo(from); return { name: placeName(goal.kind), at: _place, metres, text: distanceText(metres) };
+    const metres = _place.distanceTo(from); return { name: goalName(goal.kind), at: _place, metres, text: distanceText(metres) };
   }
 }

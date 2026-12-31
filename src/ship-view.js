@@ -389,6 +389,9 @@ export class ShipView {
     this._lastFreeLookTapMs = 0;
     this._freeLookDrag = null;
     this.canFreeLook = () => true;
+    this.handsOff = () => false;     // nobody steers: the mouse looks about
+    this.levelling = () => 0;        // how far the eye behind her is turned towards the horizon, rad
+    this.levelled = 0;
     this.canResetZoom = () => true;
     this.angVel = new THREE.Vector3();
     this.prevQuat = new THREE.Quaternion();
@@ -592,6 +595,7 @@ export class ShipView {
   /** True whenever free-look owns mouse motion (cockpit RMB/Z/MMB or chase Z/MMB). */
   freeLookActive() {
     if (this.shipwalk || !this.canFreeLook()) return false;
+    if (this.handsOff?.() && (this.isCockpit() || this.viewMode === 'chase' && !this.parkedSeated)) return true;
     if (this.isCockpit()) return this.rmb || this.mmb || this.freeLookKey || this.freeLookLocked;
     if (this.viewMode === 'chase' && !this.parkedSeated) {
       return this.mmb || this.freeLookKey || this.freeLookLocked;
@@ -602,7 +606,7 @@ export class ShipView {
   /** True while chase orbit free-look is active or visibly recentering to neutral. */
   chaseLookActive() {
     return this.viewMode === 'chase' && !this.shipwalk && !this.parkedSeated && (
-      this.mmb || this.freeLookKey || this.freeLookLocked
+      this.mmb || this.freeLookKey || this.freeLookLocked || this.handsOff?.()
       || Math.hypot(this.freeYaw, this.freePitch) > 0.02
     );
   }
@@ -1268,6 +1272,8 @@ export class ShipView {
       if (this.parkedCamBlend >= 1) this.returnLens = null;
     }
 
+    this.levelled += ((this.levelling?.() ?? 0) - this.levelled) * (1 - Math.exp(-1.1 * dt));
+    if (Math.abs(this.levelled) < 1e-4) this.levelled = 0;
     if (!this.shipwalk) {
       // Exact critically damped return from rest. Ease into the orbit
       // instead of snapping through the first few degrees on release.
@@ -1515,7 +1521,7 @@ export class ShipView {
 
     const orbitActive = this.chaseLookActive()
       || Math.abs(this.freeYaw) > 1e-4
-      || Math.abs(this.freePitch) > 1e-4;
+      || Math.abs(this.freePitch) > 1e-4 || !!this.levelled;
     const hasZoom = Math.abs(this._chaseZoom - 1) > 1e-4;
     const hasElastic = Math.abs(this.chaseLagYaw) > 1e-5
       || Math.abs(this.chaseLagPitch) > 1e-5
@@ -1553,6 +1559,7 @@ export class ShipView {
     _q2.setFromEuler(_e2.set(this.chaseLagPitch * follow, this.chaseLagYaw * follow, 0, 'YXZ'));
     _v.applyQuaternion(_q2);
     _q.setFromEuler(_e.set(this.freePitch, this.freeYaw, 0, 'YXZ'));
+    if (this.levelled) _q.premultiply(_q2.setFromEuler(_e2.set(this.levelled, 0, 0, 'YXZ')));
     _v.applyQuaternion(_q).applyQuaternion(nav.quat).add(pivot);
     camera.position.copy(_v);
 

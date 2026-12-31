@@ -75,6 +75,8 @@ export function wheelPages(ctx) {
       title: t('wheel.actions'),
       items: [
         key(t('wheel.cruise'), 'KeyG'),
+        key(t('wheel.program'), 'KeyT'),
+        key(t('wheel.sight'), 'KeyY'),
         key(t('wheel.brake'), 'KeyX'),
         key(t('wheel.hoverDrop'), 'KeyL', { options: { shift: true } }),
         key(t('wheel.view'), 'KeyV'),

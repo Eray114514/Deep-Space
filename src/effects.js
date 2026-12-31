@@ -952,8 +952,9 @@ export class Ship {
         act: () => this.toggleLocker(side),
       })),
       { id: 'bunk', x: -1.70, z: -1.36, reach: 0.83,
-        prompt: () => this.bunkLampsOn ? t('cabin.lampOff') : t('cabin.lampOn'),
-        act: () => { this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [-1.94,1.39,-1.77]); } },
+        // On the way somewhere it is a bed: `sleep` is set by whoever flies the ship.
+        prompt: () => this.sleep?.prompt() || (this.bunkLampsOn ? t('cabin.lampOff') : t('cabin.lampOn')),
+        act: () => { if (this.sleep?.prompt()) return this.sleep.go(); this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [-1.94,1.39,-1.77]); } },
       { id: 'berth-curtain', x: -1.45, z: 0.62, reach: 0.80,
         prompt: () => this.berthCurtain?.drawn ? t('cabin.openCurtain') : t('cabin.closeCurtain'),
         act: () => this.berthCurtain?.toggle() },

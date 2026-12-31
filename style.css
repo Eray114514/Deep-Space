@@ -378,19 +378,21 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 
 
 /* ---- committed route: HUD line-art world marker + MENU route dialog --------- */
-#destination-marker {
+#destination-marker, #sight-marker {
   position: fixed; z-index: 12; left: 0; top: 0; padding-left: 26px; pointer-events: none;
   color: #f0f6f7; font: 500 14px/1.3 var(--font-latin); letter-spacing: .12em; white-space: nowrap;
   transform: translate(-9px, -50%); transition: opacity .22s ease;
-  text-shadow: 0 0 3px rgba(0, 8, 12, .9), 0 1px 8px rgba(0, 8, 12, .6);
+  text-shadow: 0 0 2px rgba(0, 8, 12, .95), 0 0 5px rgba(0, 8, 12, .85), 0 0 14px rgba(0, 8, 12, .7);
 }
-#destination-marker i {
+#destination-marker i, #sight-marker i {
   position: absolute; left: 0; top: 50%; width: 18px; height: 18px; transform: translateY(-50%) rotate(45deg);
-  border: 1.3px solid #ece8d4; filter: drop-shadow(0 0 1.5px rgba(0, 8, 12, .8));
+  border: 1.5px solid #ece8d4; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .95)) drop-shadow(0 0 4px rgba(0, 8, 12, .7));
 }
-#destination-marker span { display: block; }
-#destination-marker small { display: block; font: 500 13px/1.25 var(--font-hud); font-variant-numeric: tabular-nums; letter-spacing: .05em; color: #ece8d4; }
-#destination-marker.is-behind { opacity: .52; }
+/* (come upon, not chosen: a small ring where the place one is bound for has its diamond) */
+#sight-marker i { left: 3px; width: 11px; height: 11px; border-radius: 50%; border-color: #cfe6ea; }
+#destination-marker span, #sight-marker span { display: block; }
+#destination-marker small, #sight-marker small { display: block; font: 500 13px/1.25 var(--font-hud); font-variant-numeric: tabular-nums; letter-spacing: .05em; color: #ece8d4; }
+#destination-marker.is-behind, #sight-marker.is-behind { opacity: .52; }
 
 /* Route protocol dialog: MENU visual language (solid charcoal plate, top rule,
    white inverse active card, geometric trajectory schematics). */
@@ -493,7 +495,7 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 .route-choice-footer kbd { min-width: 18px; padding: 2px 4px; margin: 0 1px; font-size: 9px; color: var(--menu-dim); }
 
 body.route-choice-active #brand,
-body.route-choice-active #destination-marker,
+body.route-choice-active #destination-marker, body.route-choice-active #sight-marker,
 body.route-choice-active #resource-strip,
 body.route-choice-active #bottom,
 body.route-choice-active #compass,
@@ -520,7 +522,7 @@ body.route-choice-active #dev-fps {
    news, the keys that bring the rover and the ship, where those two are, and
    what the gun has left. Drawn at 1920x1080, scaled like the flight corners. */
 .ui-walk #flight-telemetry, .ui-walk #hud, .ui-walk #ship-integrity, .ui-walk #resource-strip,
-.ui-walk #destination-marker, .ui-walk #route-choice,
+.ui-walk #destination-marker, .ui-walk #sight-marker, .ui-walk #route-choice,
 .ui-walk #compass { display: none; }
 .ui-walk #brand { opacity: .62; }
 #walk-hud {
@@ -766,7 +768,7 @@ body.hero-active #network-notice { display: none; }
 .travel-cinematic, .travel-cinematic #app canvas { cursor: none !important; }
 .travel-cinematic #brand, .travel-cinematic #compass, .travel-cinematic #flight-telemetry,
 .travel-cinematic #hud, .travel-cinematic #ship-integrity,
-.travel-cinematic #destination-marker, .travel-cinematic #route-choice,
+.travel-cinematic #destination-marker, .travel-cinematic #sight-marker, .travel-cinematic #route-choice,
 .travel-cinematic #resource-strip, .travel-cinematic #walk-hud,
 .travel-cinematic #bottom,
 .travel-cinematic #crosshair, .travel-cinematic #stats, .travel-cinematic #dev-fps,
@@ -777,13 +779,13 @@ body.hero-active #network-notice { display: none; }
    hiding class (hero-active / travel-cinematic) is lifted, then a rAF removes
    the cloak so the opacity transition fires. Elements that carry their own
    .hidden stay display:none and are unaffected. */
-#brand, #destination-marker, #route-choice,
+#brand, #destination-marker, #sight-marker, #route-choice,
 #walk-hud, #bottom, #crosshair, #stats, #dev-fps,
 #version, #time-warp-indicator, #performance-notice {
   transition: opacity .8s cubic-bezier(.22, .61, .36, 1);
 }
 body.hud-cloaked #brand,
-body.hud-cloaked #destination-marker, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
+body.hud-cloaked #destination-marker, body.hud-cloaked #sight-marker, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
 body.hud-cloaked #bottom, body.hud-cloaked #crosshair,
 body.hud-cloaked #stats, body.hud-cloaked #dev-fps, body.hud-cloaked #version,
 body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
@@ -911,7 +913,7 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
 /* While the start page is up, every piece of flight chrome stays out of the
    frame — the menu owns the screen, the live planet owns the backdrop. */
 body.hero-active #brand,
-body.hero-active #destination-marker, body.hero-active #route-choice,
+body.hero-active #destination-marker, body.hero-active #sight-marker, body.hero-active #route-choice,
 body.hero-active #walk-hud, body.hero-active #bottom,
 body.hero-active #crosshair, body.hero-active #stats,
 body.hero-active #performance-notice,
@@ -1473,8 +1475,9 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   position: absolute; top: 533px; left: 50%; transform: translateX(-50%);
   white-space: pre; text-align: center; line-height: 1.45;
   font-size: 17px; font-weight: 600; letter-spacing: .05em;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums; transition: opacity .2s ease;
 }
+#flight-drive.is-yielding { opacity: 0; }
 #giant-course {
   position: absolute; top: 421px; left: 50%; transform: translateX(-50%);
   color: var(--ship-cyan); font-size: 16px; font-weight: 600; letter-spacing: .07em;
@@ -1527,7 +1530,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
    The star map, radio and menus are reached through keys and the pause menu;
    the build tag only belongs on the title screens. */
 #brand, #version { display: none !important; }
-.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker,
+.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker, #sight-marker,
   #dispatch-marker, #berth-marker, #crosshair, #ship-radio-mini) {
   filter: opacity(var(--hud-opacity, 1));
 }

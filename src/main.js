@@ -94,8 +94,12 @@ import { ARRIVAL_FACTOR } from './voyage-route.js';
 import { voyageChannels } from './voyage-wake.js';
 import { createVoyageStars } from './voyage-stars.js';
 import { createVoyageVeil } from './voyage-veil.js';
+import { WorldCourse } from './world-course.js';
+import { WorldSights, stormAhead } from './world-sights.js';
+import { holdsShip } from './world-flight.js';
+import { coordinateAxis } from './arrival-target.js';
 import { Navigator, etaText } from './voyage-nav.js';
-import { celsius, coursePlace, distanceText, groundPlace, landingPlace, skyName, systemPlace, voyagePlace, worldKind, worldPlace } from './hud-readings.js';
+import { celsius, coursePlace, wayPlace, distanceText, groundPlace, landingPlace, skyName, systemPlace, voyagePlace, worldKind, worldPlace } from './hud-readings.js';
 import { keyText, onInputDevice } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
@@ -116,7 +120,7 @@ import { FieldCamera } from './field-camera.js';
 import { Surveyor, subjectName } from './survey/surveyor.js';
 import { Album } from './album.js';
 import { sightOf } from './survey/sight.js';
-import { wayTo } from './atlas/wrist.js';
+import { goalName, placeName, wayTo } from './atlas/wrist.js';
 import { ChartCard } from './atlas/chart-card.js';
 import { Charts } from './atlas/charts.js';
 import { Places } from './atlas/places.js';
@@ -2258,6 +2262,82 @@ const voyageNav = new Navigator({
     });
   },
 });
+// A place on the world below is flown to over that world (world-course.js), and not by a voyage.
+const placeSpot = { body: null, dir: new THREE.Vector3(), mark: null };
+function placeHere() {
+  const body = spaceCtl.program?.body ?? nearest, { goal } = worldPlaces;
+  const dir = goal && body && !body.isGasGiant ? worldPlaces.goalOn(Places.key(universe.system?.star?.id, body.bodyId)) : null;
+  if (!dir) return null;
+  placeSpot.body = body; placeSpot.dir.set(dir.x, dir.y, dir.z); placeSpot.mark = goal;
+  return placeSpot;
+}
+const placeHereName = () => goalName(worldPlaces.goal?.kind);
+const etaWords = (seconds) => (seconds < 95 ? t('time.inSeconds', { n: Math.max(5, 5 * Math.round(seconds / 5)) }) : t('time.inMinutes', { n: Math.round(seconds / 60) }));
+const worldCourse = new WorldCourse({
+  ctl: spaceCtl, place: placeHere,
+  clear() {
+    const body = spaceCtl.program?.body ?? nearest, pose = flightPose();
+    return body?.hasLiquid ? Math.min(nearestAlt, pose.pos.distanceTo(body.posUniv) - body.seaRadius) : nearestAlt;
+  },
+  said(kind) {
+    if (kind === 'engaged') {
+      const { seconds } = worldCourse.way(flightPose());
+      ui.setHint(() => t('way.engaged', { name: placeHereName(), eta: etaWords(seconds) }) + (state === 'space' ? t('way.takeBack') : ''), false);
+    } else ui.setHint(() => t('way.' + kind), false);
+  },
+  arrived: () => wristMap.arrive(),
+});
+// What comes up ahead on the way over a world, and is worth turning aside for (Y).
+const worldKeyHere = () => Places.key(universe.system?.star?.id, spaceCtl.world?.body.bodyId);
+const worldSights = new WorldSights({
+  ask: (question, then) => worldCharts.seek('ahead', worldKeyHere(), spaceCtl.world.body, question, then),
+  marks: () => worldPlaces.of(worldKeyHere()).map(({ dir }) => dir),
+  storm: (up, way, reach) => { const { body } = spaceCtl.world; return body.atmoMesh && body.weatherField ? stormAhead(body, up, way, reach) : null; },
+  heard: ({ kind }) => ui.setHint(() => t('way.sight', { name: placeName(kind) }) + ' · ' + t('way.sightKey', { key: '<b>Y</b>' }), false),
+});
+function turnToSight() {
+  const { sight } = worldSights; if (!sight || !spaceCtl.world || paused) return false;
+  worldSights.drop(); voyageNav.clear();
+  // (the program, where it has the stick, sees that she is bound elsewhere and turns)
+  wristMap.goal({ key: worldKeyHere(), kind: sight.kind, dir: sight.dir.clone() }, true);
+  if (!spaceCtl.program) ui.setHint(() => t('way.bound', { name: placeHereName() }), false);
+  return true;
+}
+ship.sleep = { prompt: () => (canSleep() ? t('cabin.sleep', { eta: etaWords(worldCourse.way(shipView.helm).seconds) }) : ''), go: () => sleepOnTheWay() };
+// The way there can be slept through, in the bunk: the night goes by outside, and she is there.
+let sleeping = null;
+const canSleep = () => !!spaceCtl.program && !!shipView.helm && !sleeping && worldCourse.way(shipView.helm)?.seconds > 45;
+function sleepOnTheWay() {
+  const { seconds } = worldCourse.way(shipView.helm);
+  sleeping = { stage: 'dark', at: performance.now(), seconds, hours: seconds * TIME_SCALE / 3600, name: placeHereName(), spot: shipView.walkPos.clone() };
+  ui.fadeTo(1, '#000', 1100);
+}
+// Says 'put' in the frame she is set down there, and 'awake' in the next, when what is under her has been measured.
+function updateSleep(helm) {
+  if (!sleeping) return null;
+  const now = performance.now(), { stage, at } = sleeping, over = now - at;
+  if (shipView.walkPos) shipView.walkPos.copy(sleeping.spot);
+  if (stage === 'dark' && over > 1250) {
+    // (it may have been taken off her meanwhile)
+    if (!spaceCtl.program || !helm) { sleeping = null; ui.fadeTo(0, '#000', 900); return null; }
+    const to = celestialClock.hours + sleeping.hours; aimWeather(to); celestialClock.set(to);
+    sleeping.stage = 'there'; sleeping.at = now;
+  } else if (stage === 'there') {
+    const { program } = spaceCtl; if (!program || !helm) { sleeping = null; aimWeather(null); ui.fadeTo(0, '#000', 900); return null; }
+    const { body, place, end } = program, pose = WorldCourse.settle({ body, place, end }, worldCourse.from, { pos: new THREE.Vector3(), quat: new THREE.Quaternion() });
+    body.localPositionToWorld(pose.pos, helm.pos); helm.quat.copy(body.frameOrientation).multiply(pose.quat); helm.vel.set(0, 0, 0);
+    spaceCtl.resetDrive(); nodePipeline.invalidateTemporalHistory('slept');
+    sleeping.stage = 'put'; return 'put';
+  } else if (stage === 'put') {
+    worldCourse.release(); wristMap.arrive();
+    sleeping.stage = 'waking'; sleeping.at = now; return 'awake';
+  } else if (stage === 'waking' && over > 1600 && (pendingChunks() < 8 || over > 9000)) {
+    aimWeather(null); ui.fadeTo(0, '#000', 2200);
+    const { name, hours } = sleeping; sleeping = null;
+    ui.setHint(() => t('way.asleep', { name, time: hours < 1 ? t('time.spanMinutes', { n: Math.max(1, Math.round(hours * 60)) }) : t('time.spanHours', { n: hours.toFixed(1) }) }), false);
+  }
+  return null;
+}
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
 function canUseViewZoom() {
   return !paused && !fleet.isOpen
@@ -2281,7 +2361,7 @@ function seenFromBehind() { return roverFromBehind() ? motorPool.ride : state ==
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 let cruiseFrame = null;
-spaceCtl.forecast = (ctl, pose = nav) => {
+spaceCtl.forecast = (ctl, pose = ctl.nav) => {
   const { course } = ctl;
   course.scan(pose, course.axis, ctl.speed, universe.planets(), cruiseFrame, celestialClock.scale);
   const sys = universe.system;
@@ -2306,6 +2386,15 @@ spaceCtl.forecast = (ctl, pose = nav) => {
 };
 spaceCtl.canSteer = () => !shipView.freeLookActive();
 spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
+// While the ship's program has the stick, the mouse is for looking out.
+shipView.handsOff = () => state === 'space' && !!spaceCtl.program;
+// And seen from behind, the eye keeps the edge of the world in the picture, which sinks as she
+// rises: a climb is not all sky, nor is a crossing.
+shipView.levelling = () => {
+  const { program, world } = spaceCtl; if (!program || !world || state !== 'space') return 0;
+  const nose = Math.asin(clamp(_v.set(0, 0, -1).applyQuaternion(nav.quat).dot(spaceCtl.surfaceUp), -1, 1));
+  return -clamp(nose + Math.acos(world.R / (world.R + Math.max(0, world.high))) - .24, 0, .66);
+};
 spaceCtl.steerScale = () => (shipView.isCockpit() ? shipView.fpLookScale() : 1);
 spaceCtl.onWheel = (e) => {
   if (!canUseViewZoom()) return false;
@@ -2366,6 +2455,7 @@ function triggerPulse({ hold = false } = {}) {
     ui.setHint(spaceCtl.voyage ? t('pulse.leaveVoyage') : t('pulse.leaveCruise'), false);
     return false;
   }
+  worldCourse.release('taken');
   spaceCtl.cruise = false;
   if (pulseBurst) pulseEchoes.push(pulseBurst);
   pulseBurst = {
@@ -2474,9 +2564,10 @@ function updateTransitChannels(dt) {
   const voyage = state === 'space' ? spaceCtl.voyage : null;
   if (voyage) voyageChannels(voyage, transitChannels);
   else if (inFlight() && !pulseBurst && !pulseEchoes.length) {
-    const field = spaceCtl.fieldLoad;
+    // Over a world there is a country to look at, and no jump: the air only trembles.
+    const calm = spaceCtl.world ? .22 : 1, field = spaceCtl.fieldLoad * calm;
     const age = spaceCtl.fieldTime;
-    const onset = age > 0 ? Math.sin(Math.PI * Math.min(1, age / 1.6)) ** 2 : 0;
+    const onset = age > 0 ? calm * calm * Math.sin(Math.PI * Math.min(1, age / 1.6)) ** 2 : 0;
     // Refract the unobstructed scene. No stellar streaks or opaque tunnel.
     transitChannels.fold = .038 * field + .11 * onset;
     transitChannels.blur = .09 * field + .15 * onset;
@@ -2801,7 +2892,9 @@ window.addEventListener('keydown', (e) => {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
     else if (state === 'space' && spaceCtl.voyage) {
       ui.setHint(() => t('voyage.noLeaveSeat'), false);
-    } else if (state === 'space' && shipView.isCockpit()) {
+    } else if (state === 'space' && (shipView.isCockpit() || spaceCtl.program)) {
+      // (from outside one is back in the seat first)
+      if (!shipView.isCockpit()) { shipView.toggleView(); nodePipeline.invalidateTemporalHistory('ship-view-cut'); ui.setCockpitView(true); }
       if (pulseBurst) standAfterPulse = true;
       else leaveHelm();
     } else if (state === 'landing' && ship.hoverMode) {
@@ -2809,6 +2902,7 @@ window.addEventListener('keydown', (e) => {
     } else if (state === 'landed' && shipView.seatT >= 1) {
       if (shipView.standUp(nav, { landed: true })) setState('shipwalk');
     } else if (state === 'shipwalk') {
+      if (sleeping) return;
       if (shipView.helm && shipView.walkPos.z > ship.def.dims.rampControlZ) requestCabinRamp();
       else shipView.interact(nav);
     } else if (state === 'skydive') {
@@ -2825,6 +2919,8 @@ window.addEventListener('keydown', (e) => {
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) requestCabinRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
+  if (!e.repeat && e.code === 'KeyT' && state === 'space') pressProgram();
+  if (!e.repeat && e.code === 'KeyY' && (state === 'space' || state === 'shipwalk')) turnToSight();
   if (!e.repeat && e.code === 'KeyP') {
     if (tracking) { e.preventDefault(); stopTracking(); return; }
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
@@ -3002,6 +3098,7 @@ function requestBrake() {
   if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
   else if (spaceCtl.enabled) {
     const cruise = spaceCtl.cruise || spaceCtl.voyage;
+    worldCourse.release('taken');
     spaceCtl.toggleBrake();
     if (cruise) ui.setHint(spaceControlHint, false);
   }
@@ -3012,8 +3109,9 @@ const driveTeller = new DriveTeller();
 const driveClear = () => driveClearance(nearest, nearestAlt);
 function pressDrive() {
   if (state !== 'space' || paused || !spaceCtl.enabled || pulseBurst || riftRoute || pendingRoute) return false;
+  worldCourse.release('taken');
   if (!spaceCtl.cruise && voyageNav.toggle()) return true;
-  if (!spaceCtl.cruise && driveClear() < DRIVE.takeover) {
+  if (!spaceCtl.cruise && !spaceCtl.world && driveClear() < DRIVE.takeover) {
     ui.setHint(() => t('hint.needClearance'), false);
     driveTeller.refused();
   } else {
@@ -3021,6 +3119,14 @@ function pressDrive() {
     ui.setHint(spaceControlHint, false);
   }
   return false;
+}
+// The ship's program: it takes her to the place on this world that is marked, and lets go
+// again when the key is pressed once more or a hand is laid on the controls.
+function pressProgram() {
+  if (state !== 'space' || paused || !spaceCtl.enabled || pulseBurst || riftRoute || pendingRoute || spaceCtl.voyage) return;
+  if (spaceCtl.program) worldCourse.release('taken');
+  else if (!placeHere() && voyageNav.goal) voyageNav.toggle();
+  else worldCourse.engage(nav);
 }
 const pauseOverlay = document.getElementById('pause-overlay');
 const pausePanel = pauseOverlay.querySelector('.pause-panel');
@@ -4206,6 +4312,8 @@ function wireUniverse(u) {
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
   if (spaceCtl.voyage) return (spaceCtl.voyage.between ? '' : t('hint.leaveVoyage')) + t('hint.voyage');
+  if (spaceCtl.program) return t('hint.program');
+  if (spaceCtl.cruise && spaceCtl.world) return t('hint.worldCruise') + (placeHere() ? t('hint.programKey') : '');
   if (spaceCtl.cruise) {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
     return t('hint.cruise', { fast });
@@ -4304,6 +4412,7 @@ function setState(s) {
 // Pick a destination. The ship stays where it is until the drive key.
 function setCourse(goal, depart = false) {
   const { body, hole, port, destination } = goal;
+  if (destination?.kind === 'coordinates' && overWorld(body)) return bindPlace(body, destination, depart);
   goal.label = port ? `${port.site.name} · ${port.bay.id}`
     : (body || hole).name + (destination ? ' · ' + destination.label : '');
   if (port) goal.berth = berthCourse(port, (way, far) => portPulseRange(port, nav, way, far, shipView.isCockpit(), 'step') >= far);
@@ -4315,6 +4424,16 @@ function setCourse(goal, depart = false) {
   focusPlanet = spaceCtl.focus = body || port?.planet || null;
   if (depart) voyageNav.engage();
   else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: t('course.pressG') }), false);
+}
+
+const overWorld = body => !!body && holdsShip(body, flightPose().pos.distanceTo(body.posUniv) - body.R);
+// One place on the world she is over: a mark to fly to, and with `depart` the program sets out at once.
+function bindPlace(body, { latitude, longitude }, depart = false) {
+  const key = Places.key(universe.system?.star?.id, body.bodyId), dir = coordinateAxis(latitude, longitude), known = worldPlaces.goalOn(key);
+  voyageNav.clear();
+  if (!known || dir.dot(known) < 1 - 1e-8) wristMap.goal({ key, kind: null, dir }, true);
+  if (depart && worldCourse.engage(nav, true)) return;
+  ui.setHint(() => t('way.bound', { name: placeHereName() }), false);
 }
 
 // The same for another star. Its system is built from now on, also under way.
@@ -4547,6 +4666,7 @@ function canStartJumpHover(helm = null) {
 function requestCabinRamp() {
   if (!shipView.helm || shipView.rampTarget > .5) return shipView.toggleRamp();
   if (shipView.seatT < 1 || autopilot.rampRequested) return;
+  if (spaceCtl.program) { worldCourse.release(); spaceCtl.releaseToAutopilot(); }
   autopilot.requestRamp();
   ui.setHint(() => t('pilot.ramp'), false);
   lastPilotMode = 'stopping';
@@ -4829,6 +4949,7 @@ function tryLand({ hover = false } = {}) {
   if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
   if (spaceCtl.voyage) return void ui.setHint(() => t('voyage.landFirst'), false);
   if (spaceCtl.fieldSpeed > 0) return;
+  worldCourse.release('taken');
   const port = currentPort();
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
@@ -6830,11 +6951,22 @@ function syncRiftDestination() {
   riftPreviewOriginUniv.copy(riftRoute.arrival.entry);
 }
 
+function updateSightMarker(dt) {
+  const body = spaceCtl.world?.body, pose = flightPose();
+  worldSights.update(dt, { world: state === 'space' || state === 'shipwalk' && shipView.helm ? spaceCtl.world : null, pose, speed: spaceCtl.speedOf(pose), left: worldCourse.way(pose)?.left,
+    busy: !!(spaceCtl.voyage || pendingRoute || riftRoute || timeWarp || sleeping || paused || spaceCtl.program?.phase === 'near') });
+  const { sight } = worldSights;
+  if (!sight || !body || state !== 'space') return ui.setSightMarker({ show: false });
+  body.localPositionToWorld(_v.copy(sight.dir).multiplyScalar(sight.radius), _v);
+  ui.setSightMarker({ show: true, name: placeName(sight.kind) + (sight.figure ? ` ${Math.round(sight.figure)} m` : ''),
+    distance: distanceText(_v.distanceTo(nav.pos)) + ' · ' + t('way.sightKey', { key: keyText('KeyY') }), ...onScreen(_v) });
+}
+
 function updateDestinationMarker() {
   const { goal } = voyageNav, { voyage } = spaceCtl;
   // One place on the world below: where it is, not where the world's middle is.
-  const place = state === 'space' && !voyage && !pendingRoute && (!goal || goal.body === nearest && goal.destination?.place) ? wristMap.bound(nearest, nav.pos) : null;
-  if (place) return showDestination(place.at, { name: place.name, metres: place.metres, tail: goal && !captionsSpeak() ? ' · ' + t('marker.go', { key: keyText('KeyG') }) : '' });
+  const place = state === 'space' && !voyage && !pendingRoute && !goal ? wristMap.bound(nearest, nav.pos) : null;
+  if (place) return showDestination(place.at, { name: place.name, metres: place.metres, tail: wayTail() });
   const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
   // Between two systems the star itself shows the way.
   if (voyage?.between || (!pendingRoute && !target) || state !== 'space' || goal?.port && nav.pos.distanceTo(target.posUniv) < 140000) {
@@ -6853,23 +6985,33 @@ function updateDestinationMarker() {
     tail: pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage ? '' : ' · ' + t('marker.go', { key: keyText('KeyG') }) });
 }
 
+// What the mark says of the way to it: how long the program takes, or by hand when to start down.
+function wayTail() {
+  const way = worldCourse.way(nav); if (!way) return '';
+  if (spaceCtl.program) return ' · ' + etaText(way.seconds);
+  if (way.down !== null && (spaceCtl.cruise || spaceCtl.speed > 1000)) return ' · ' + (way.down > 1000 ? t('way.downIn', { distance: distanceText(way.down) }) : t('way.downNow'));
+  return captionsSpeak() ? '' : ' · ' + t('way.key', { key: keyText('KeyT') });
+}
+
 function showDestination(at, { name, metres, tail }) {
-  const direction = at.clone().sub(nav.pos).normalize().multiplyScalar(1000).applyQuaternion(nav.quat.clone().invert());
+  ui.setDestinationMarker({ show: true, name, distance: distanceText(metres) + tail, ...onScreen(at) });
+}
+
+// Where a place in the world is on the screen, or on the edge of it that is nearest.
+function onScreen(at) {
+  const direction = at.clone().sub(nav.pos).normalize().multiplyScalar(1000).applyQuaternion((state === 'space' ? camera.quaternion : nav.quat).clone().invert());
   const behind = direction.z > -0.01;
   const z = behind ? Math.max(0.01, direction.z) : -direction.z;
   let nx = direction.x / (z * Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
   let ny = direction.y / (z * Math.tan(camera.fov * Math.PI / 360));
   if (behind) { nx = -nx; ny = -ny; }
   nx = clamp(nx, -0.82, 0.82);
-  ny = clamp(ny, -0.72, 0.72);
-  ui.setDestinationMarker({
-    show: true,
-    name,
-    distance: distanceText(metres) + tail,
+  ny = clamp(ny, Math.abs(nx) > .55 ? -0.56 : -0.72, 0.72);      // (the lower corners have their own words)
+  return {
     x: (nx * 0.5 + 0.5) * window.innerWidth,
     y: (-ny * 0.5 + 0.5) * window.innerHeight,
     behind,
-  });
+  };
 }
 
 // ---- the words in the two lower corners: here, and where to -------------------
@@ -6965,6 +7107,9 @@ function updateCaptions(dt, overGround) {
   if (flying && goal && !voyage) {
     const distance = far(goal);
     course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance) });
+  } else if (flying && !voyage && !goal) {
+    const place = wristMap.bound(nearest, nav.pos), way = place && worldCourse.way(nav);
+    if (way) course = wayPlace({ name: place.name, world: localName(nearest.name), distance: place.metres, ...way, flown: !!spaceCtl.program });
   }
   // Bright behind the corners by day in the air, and over the lit side of a world.
   const over = nearest ? 1 - smoothstep(.5, 3, nearestAlt / nearest.R) : 0;
@@ -7089,6 +7234,7 @@ const wristMap = new WristInGame({
     const up = planet.worldPositionToLocal(nav.pos, new THREE.Vector3()).normalize(), facing = new THREE.Vector3(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(_wristTurn.copy(planet.frameOrientation).invert());
     return { planet, foot, up, facing: facing.projectOnPlane(up).normalize() };
   },
+  flown: () => !!spaceCtl.program,
   where() {
     const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : nearest;
     if (!loadingCleared || paused || arrival || departure || timeWarp || !planet || planet.isGasGiant || planet.isBlackHole || !planet.height || !['walk', 'space', 'landed'].includes(state)) return null;
@@ -9300,6 +9446,7 @@ function flightEnvironment(helm) {
 
 let lastPilotMode;
 function pilotMode() {
+  if (spaceCtl.program) return 'way';
   if (spaceCtl.fieldSpeed > 0) return 'field';
   if (autopilot.stopping && shipView.helm.vel.length() > .1) return 'stopping';
   return autopilot.mode;
@@ -9308,7 +9455,8 @@ function pilotMode() {
 function pilotHint(keys) {
   const mode = lastPilotMode = pilotMode();
   const speed = Math.round(shipView.helm.vel.length());
-  return () => t(`pilot.${mode}`, { speed }) + (keys ? ' · ' + keys() : '');
+  const way = mode === 'way' && worldCourse.way(flightPose()), name = way && placeHereName();
+  return () => t(`pilot.${mode}`, { speed, name, eta: way ? etaWords(way.seconds) : '' }) + (keys ? ' · ' + keys() : '');
 }
 
 function releaseHelm() {
@@ -9320,16 +9468,38 @@ function releaseHelm() {
 
 function leaveHelm() {
   standAfterPulse = false;
+  // At speed with somewhere to go, the ship goes on there by herself.
+  if (!spaceCtl.program && spaceCtl.cruise) worldCourse.engage(nav, true);
   if (!shipView.standUp(nav)) return;
-  spaceCtl.releaseToAutopilot();
+  if (!spaceCtl.program) spaceCtl.releaseToAutopilot();
   autopilot.engage(shipView.helm, flightEnvironment(shipView.helm));
   setState('shipwalk');
 }
 
 function flyUnattended(dt, helm) {
+  const woken = updateSleep(helm);
+  if (woken === 'put') return;
   const port = currentPort();
   const range = port?.clearance(helm.pos) ?? Infinity;
   flightStepStart.copy(helm.pos);
+  if (spaceCtl.program || woken) {
+    // The same controls as ever, with nobody's hand on them.
+    if (!woken) {
+      aboutFlight(helm);
+      spaceCtl.nav = helm;
+      worldCourse.fly(dt, helm, false);
+      if (spaceCtl.program) spaceCtl.update(dt);
+      spaceCtl.nav = nav;
+    }
+    if (spaceCtl.program) {
+      guardFlight(helm, dt, port, range, false, false);
+      if (pilotMode() !== lastPilotMode) ui.setHint(pilotHint(), false);
+      return;
+    }
+    spaceCtl.releaseToAutopilot();
+    autopilot.engage(helm, flightEnvironment(helm));
+    lastPilotMode = pilotMode();
+  }
   const env = flightEnvironment(helm);
   if (nearest) spaceCtl.surfaceUp.subVectors(helm.pos, nearest.posUniv).normalize();
   spaceCtl.atmosphereFactor = nearest?.atmoMesh ? 1 - smoothstep(.42, 1.12, nearestAlt / Math.max(1, nearest.atmoHeight)) : 0;
@@ -9349,6 +9519,36 @@ function flyUnattended(dt, helm) {
   spaceCtl.liftInput = autopilot.lift;
   if (autopilot.rampRequested) lowerRampAtRest(helm);
   else if (pilotMode() !== lastPilotMode) ui.setHint(pilotHint(), false);
+}
+
+// What the controls are told of the air and the world about them, ahead of every step.
+function aboutFlight(pose) {
+  spaceCtl.atmosphereFactor = nearest?.atmoMesh
+    ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
+    : 0;
+  if (nearest) {
+    // Altitude sets fold reach. Manual thrust is independent of this scale.
+    const h = Math.max(nearest.atmoHeight, 1);
+    const alt = Math.max(0, nearestAlt);
+    const upWeight = nearest.isGasGiant ? nearest.environment.upWeight(nearestAlt) : 1;
+    if (upWeight > 0) spaceCtl.surfaceUp.copy(pose.pos).sub(nearest.posUniv).normalize();
+    // Blend in across the atmosphere and become firm near terrain. This is
+    // a roll-only correction; pitch and heading remain player-controlled.
+    spaceCtl.horizonAssist = upWeight * (1 - smoothstep(0.16, 0.95, alt / h));
+    const surfaceScale = clamp(38 + Math.pow(alt, 0.58) * 0.32, 38, 620);
+    const orbitalScale = clamp(650 + alt * 0.018, 650, 220000);
+    const orbitalBlend = smoothstep(0.72, 3.5, alt / h);
+    spaceCtl.speedScale = lerp(surfaceScale, orbitalScale, orbitalBlend);
+  } else {
+    spaceCtl.speedScale = 220000;
+    spaceCtl.horizonAssist = 0;
+  }
+  spaceCtl.atmoHeight = nearest?.atmoMesh ? nearest.atmoHeight : 0;
+  spaceCtl.density = nearest?.atmoMesh ? clamp(nearest.atmoDensity, 0, 1.4) : 0;
+  spaceCtl.altitude = driveClearance(nearest, nearestAlt);
+  const over = worldCourse.tell(spaceCtl.program?.body ?? nearest, pose);
+  // Crossing a world at speed she keeps its horizon under her, higher than its air reaches.
+  if (over && (spaceCtl.program || spaceCtl.cruise)) spaceCtl.horizonAssist = Math.max(spaceCtl.horizonAssist, .8 * (1 - smoothstep(.6, 1.2, over.high / over.R)));
 }
 
 function followFlightFrame(pose, encounter) {
@@ -9433,6 +9633,7 @@ function updateFrame(rafTs) {
   }
   celestialClock.update(rawDt, !photoMode.active && !preview);
   updateTimeWarp();
+  worldCourse.update(dt);
   // Sample both ends of this tick in the same frame. Even at G speed
   // a lateral moon can be nearest for most of a giant approach. Keep
   // actual proximity separate for the HUD, collision and braking.
@@ -9510,27 +9711,9 @@ function updateFrame(rafTs) {
   // any dt-driven drift stay disconnected from the frozen simulation.
   let boardedViaRamp = false;
   if (!shot && !paused && !arrival && state === 'space') {
-    const atmosphereFactor = nearest?.atmoMesh
-      ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
-      : 0;
-    spaceCtl.atmosphereFactor = atmosphereFactor;
-    if (nearest) {
-      // Altitude sets fold reach. Manual thrust is independent of this scale.
-      const h = Math.max(nearest.atmoHeight, 1);
-      const alt = Math.max(0, nearestAlt);
-      const upWeight = nearest.isGasGiant ? nearest.environment.upWeight(nearestAlt) : 1;
-      if (upWeight > 0) spaceCtl.surfaceUp.copy(nav.pos).sub(nearest.posUniv).normalize();
-      // Blend in across the atmosphere and become firm near terrain. This is
-      // a roll-only correction; pitch and heading remain player-controlled.
-      spaceCtl.horizonAssist = upWeight * (1 - smoothstep(0.16, 0.95, alt / h));
-      const surfaceScale = clamp(38 + Math.pow(alt, 0.58) * 0.32, 38, 620);
-      const orbitalScale = clamp(650 + alt * 0.018, 650, 220000);
-      const orbitalBlend = smoothstep(0.72, 3.5, alt / h);
-      spaceCtl.speedScale = lerp(surfaceScale, orbitalScale, orbitalBlend);
-    } else {
-      spaceCtl.speedScale = 220000;
-      spaceCtl.horizonAssist = 0;
-    }
+    aboutFlight(nav);
+    // A place chosen from far off is one over this world, once she is here.
+    if (spaceCtl.world && !spaceCtl.voyage && voyageNav.goal?.body === spaceCtl.world.body && voyageNav.goal.destination?.kind === 'coordinates') bindPlace(voyageNav.goal.body, voyageNav.goal.destination);
     // Distance-adaptive fold reach near stars so skimming a 18,000+ km corona
     // conveys monumental scale instead of zipping through in two seconds.
     const nearStarBefore = nearbyStar();
@@ -9546,9 +9729,6 @@ function updateFrame(rafTs) {
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, 28 + portRange * 0.095);
     }
     pulseActive = !!pulseBurst;
-    spaceCtl.atmoHeight = nearest?.atmoMesh ? nearest.atmoHeight : 0;
-    spaceCtl.density = nearest?.atmoMesh ? clamp(nearest.atmoDensity, 0, 1.4) : 0;
-    spaceCtl.altitude = driveClearance(nearest, nearestAlt);
     // Terrain following applies low over solid ground, even without air,
     // and never while the controller is holding position.
     const terrainFollowing = terrainFollowEnabled && !voyaging && !!nearest && !nearest.isGasGiant
@@ -9565,8 +9745,9 @@ function updateFrame(rafTs) {
     }
     flightStepStart.copy(nav.pos);
     const wasCruising = spaceCtl.cruise;
+    worldCourse.fly(dt, nav, true);
     spaceCtl.update(dt);
-    if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint, false);
+    if (wasCruising && !spaceCtl.cruise && !spaceCtl.program) ui.setHint(spaceControlHint, false);
     voyageNav.update(dt);
     voyageStep.copy(nav.pos);
     guardFlight(nav, dt, port, portRange, voyaging, terrainFollowing);
@@ -9667,6 +9848,7 @@ function updateFrame(rafTs) {
   stepTweens(dt);
   updateRiftRoute(dt);
   updateDestinationMarker();
+  updateSightMarker(dt);
 
   // The ship reactor recharges pulse energy after a short thermal cooldown.
   // Recharge continues while landed so pulse fuel can never become a dead-end
@@ -10309,6 +10491,7 @@ function updateFrame(rafTs) {
       voyage: spaceCtl.voyage,
       lens: voyageLens(),
       field: spaceCtl.fieldLoad,
+      ice: spaceCtl.world ? .55 : 1,       // (over a world the country below is the thing to look at)
       heat: spaceCtl.heat,
       vapour: spaceCtl.vapour,
       throttle: spaceCtl.throttleInput,
@@ -10550,7 +10733,7 @@ function updateFrame(rafTs) {
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
     : departure && state==='landed' ? t('prompt.berthed')
     : state === 'skydive' ? skydiveCtl.interactPrompt()
-    : state === 'shipwalk' ? shipView.interactPrompt(shipLanded)
+    : state === 'shipwalk' ? sleeping ? '' : shipView.interactPrompt(shipLanded)
     : state === 'landed' && shipView.seatT >= 1
       ? (ship.hoverMode === 'high'
         ? t('prompt.seatHigh')
@@ -12252,6 +12435,19 @@ window.NMS = {
     setFarCourse(star, bodyId, null, depart);
     return true;
   },
+  // A mark at a place on the world below ([x, y, z] in its own frame), and the ship's program set to it.
+  flyOver(dir, depart = true) {
+    if (!nearest || state !== 'space') return false;
+    voyageNav.clear();
+    wristMap.goal({ key: Places.key(universe.system?.star?.id, nearest.bodyId), kind: null, dir: new THREE.Vector3(...dir).normalize() }, true);
+    worldCourse.tell(nearest, nav);
+    return depart ? worldCourse.engage(nav) : true;
+  },
+  get worldFlight() {
+    const { program, world } = spaceCtl, pose = flightPose(), way = worldCourse.way(pose);
+    return { program: program?.phase ?? null, over: !!world, high: world?.high ?? null, pace: world?.pace ?? null, clear: worldCourse.g.clear(), speed: spaceCtl.speedOf(pose), cruise: spaceCtl.cruise,
+      left: way?.left ?? null, seconds: way?.seconds ?? null, down: way?.down ?? null, heat: spaceCtl.heat, pending: nearest?.lod ? pendingChunks(nearest.lod) : 0 };
+  },
   get voyage() { return spaceCtl.voyage; },
   get course() { return voyageNav.goal; },
   get wrist() { return wristMap; },
@@ -13393,6 +13589,9 @@ window.NMS = {
   port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
   get _internals() {
     return {
+      worldPlaces,
+      worldSights,
+      worldCharts,
       arrival,
       fieldCamera,
       surveyor,

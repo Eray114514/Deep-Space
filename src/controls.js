@@ -15,6 +15,7 @@ import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
 import { frozenOver, snowSink } from './snow-depth.js';
 import { JETS, SuitJets } from './surface/jets.js';
 import { Foothold, HOLD } from './foothold.js';
+import { WORLD_FLIGHT } from './world-flight.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -76,7 +77,7 @@ const _padAxes = { throttle: 0, strafe: 0, lift: 0 };
 const initialVelocity = new THREE.Vector3();
 const localDrive = new THREE.Vector3();
 const drift = new THREE.Vector3();
-const _lean = new THREE.Vector3();
+const _lean = new THREE.Vector3(), _start = new THREE.Vector3();
 
 // R/C and A/D are independent velocity servos. A released trim key
 // arrests only its own axis. A powered turn also takes out sideslip,
@@ -212,6 +213,9 @@ export class SpaceControls {
     this.firePressed = false;
     this.wheelImpulse = 0;
     this.onVoyageEnd = null;
+    this.world = null;               // the world she flies over: { body, R, high, pace }, see world-flight.js
+    this.program = null;             // what flies her in the pilot's stead, with these same controls
+    this.worldSpeed = WORLD_FLIGHT.most;
     this.resetDrive();
     this.throttleInput = 0;
     this.strafeInput = 0;
@@ -313,17 +317,17 @@ export class SpaceControls {
   }
 
   updateAttitude(dt) {
-    const steering = this.enabled && this.canSteer();
+    const { program } = this, steering = !!program || this.enabled && this.canSteer();
     // A controller rolls with the left stick (analog, + = left).
     const padRoll = steering && padAxesFresh() ? pad.axes.roll : 0;
-    const roll = steering ? clamp(Number(!!keys.KeyQ) - Number(!!keys.KeyE) + padRoll, -1, 1) : 0;
+    const roll = steering && !program ? clamp(Number(!!keys.KeyQ) - Number(!!keys.KeyE) + padRoll, -1, 1) : 0;
     this.rollInput = roll;
-    const stick = this.steerInput;
+    const stick = program ? program.stick : this.steerInput;
     if (!steering) stick.x = stick.y = 0;
     // A controller's right stick is a rate command: its deflection is held
     // as the stick, not accumulated and returned to centre like mouse travel.
-    const held = steering && padSteerFresh();
-    if (held) {
+    const held = !!program || steering && padSteerFresh();
+    if (held && !program) {
       const power = this.navigationPower * (this.steerScale ? this.steerScale() : 1);
       stick.x = clamp(pad.steer.x * power, -1, 1);
       stick.y = clamp(pad.steer.y * power, -1, 1);
@@ -380,6 +384,7 @@ export class SpaceControls {
 
   resetDrive() {
     this.voyage = null;              // an autopilot flight in progress, see voyage.js
+    this.program = null;
     this.push = 0;                   // m/s² along the nose, under power or braking
     this.braking = false;
     this.cruise = false;
@@ -411,10 +416,23 @@ export class SpaceControls {
       | (keys.ShiftLeft || keys.ShiftRight || (this.boosting && this.canMouseBoost()) ? 64 : 0);
   }
 
+  // Everything a hand does at the controls but for the stick, which looks about
+  // while the program flies: the thrust keys, a roll, a trigger or the left stick.
+  handsOn() {
+    const { throttle, strafe, lift, roll } = padAxesFresh() ? pad.axes : PAD_IDLE;
+    return this.thrustMask() | (keys.KeyQ || keys.KeyE ? 128 : 0) | (throttle > .3 ? 1 : throttle < -.3 ? 2 : 0)
+      | (Math.abs(strafe) > .5 ? 4 : 0) | (Math.abs(lift) > .5 ? 16 : 0) | (Math.abs(roll || 0) > .5 ? 128 : 0);
+  }
+
+  /** How fast a pose of hers moves: the hull's own way and the drive's. */
+  speedOf(pose) {
+    return this._travelVelocity.copy(pose.vel).addScaledVector(this.fieldAxis, this.fieldSpeed).length();
+  }
+
   // Controller translation: trigger throttle (RT ahead, LT brake and
   // reverse), left stick lift and, when chosen, strafe.
   padAxes() {
-    if (!this.enabled || !padAxesFresh()) return PAD_IDLE;
+    if (!this.enabled || this.program || !padAxesFresh()) return PAD_IDLE;
     const { throttle, strafe, lift } = pad.axes;
     if (this.padBlocked) {
       if (Math.max(Math.abs(throttle), Math.abs(strafe), Math.abs(lift)) < .2) this.padBlocked = false;
@@ -446,8 +464,10 @@ export class SpaceControls {
       this.charge = 0;
       return;
     }
-    if (this.altitude < DRIVE.takeover || this.fieldSpeed > 0) return;
+    // Over a world she takes it from the ground up: how high she is says how fast.
+    if (!this.world && (this.altitude < DRIVE.takeover || this.fieldSpeed > 0)) return;
     this.cruise = true;
+    this.worldSpeed = WORLD_FLIGHT.most;
     this.setSpeed = this.requestedSpeed = this.targetSpeed = DRIVE.cruiseLimit;
     this.course.reset();
     this.braking = false;
@@ -458,11 +478,18 @@ export class SpaceControls {
   prepareCourse(dt, input, pinch) {
     const { nav, course } = this;
     this.fast = Boolean(input & 64) && !(input & 2);
-    const trim = input & 2 ? -1 : input & 1 ? 1 : pinch;
-    if (this.cruise && !this.fast && trim) {
+    const trim = input & 2 ? -1 : input & 1 ? 1 : pinch, { world } = this;
+    if (world && this.cruise && trim) {
+      // From what she does now, not from what she would do higher up. Slower than the
+      // engines give is for the engines.
+      this.worldSpeed = clamp((trim < 0 ? Math.min(this.worldSpeed, world.pace) : this.worldSpeed) * Math.exp(trim * dt * 1.15), DRIVE.boostLimit, WORLD_FLIGHT.most);
+      if (trim < 0 && this.worldSpeed <= DRIVE.boostLimit) { this.cruise = false; this.charge = 0; }
+    }
+    if (this.cruise && !this.fast && trim && !world) {
       this.setSpeed = clamp(this.setSpeed * Math.exp(trim * dt * 1.15), DRIVE.boostLimit, DRIVE.deepLimit);
     }
-    this.requestedSpeed = this.fast ? DRIVE.deepLimit : this.setSpeed;
+    this.requestedSpeed = this.fast ? DRIVE.deepLimit : world ? this.worldSpeed >= WORLD_FLIGHT.most ? Math.max(this.setSpeed, WORLD_FLIGHT.most) : this.worldSpeed : this.setSpeed;
+    if (this.program) this.requestedSpeed = Math.min(DRIVE.deepLimit, this.program.ceiling);
     _f.set(0, 0, -1).applyQuaternion(nav.quat);
     if (!this.fieldSpeed) this.fieldAxis.copy(_f);
     else if (this.cruise) {
@@ -473,13 +500,15 @@ export class SpaceControls {
       this.fieldAxis.applyQuaternion(_q).normalize();
     }
     course.reset();
+    course.world = world?.body ?? null;
     course.axis.copy(this.fieldAxis);
     if (this.fieldSpeed && this.speed > 1) course.axis.copy(this.travelVelocity).normalize();
     this.forecast?.(this);
     // Emergency braking is reserved for a late intercept, e.g. after a
     // turn. Normal arrivals are constrained continuously by limitAt().
     const reserve = this.speed * (dt + .12) + 60;
-    if (course.wall <= this.stopDistance + reserve) {
+    // (over a world the engines alone are flown low as they are without the drive)
+    if (course.wall <= this.stopDistance + reserve && (!world || this.fieldSpeed > 0)) {
       if (!this.braking) this.toggleBrake();
       // A late turn can reveal a nearer intersection than the nominal X
       // corridor. Tighten only the field collapse, never jump the hull.
@@ -500,7 +529,7 @@ export class SpaceControls {
       // Reserve a final conventional approach and flare. Crossing the gas
       // boundary changes the signature, never the displacement in one step.
       const room = Math.max(0, this.altitude - DRIVE.takeover);
-      const localLimit = !this.forecast || this.altitude < 60000 || this.approach
+      const localLimit = this.world ? this.world.pace : !this.forecast || this.altitude < 60000 || this.approach
         ? surfaceApproachLimit(room / Math.max(.65, closing)) : Infinity;
       const steps = Math.max(1, Math.ceil(dt * 60));
       const step = dt / steps;
@@ -516,7 +545,9 @@ export class SpaceControls {
       nav.pos.addScaledVector(this.fieldAxis, travel);
       // Hand over the remaining glide once air drag cannot strand a
       // coasting ship above the landing zone.
-      if (this.altitude < DRIVE.takeover && (this.altitude < 5500 || closing < .2
+      if (this.world) {
+        if (this.altitude < WORLD_FLIGHT.low && closing > .2 && !this.program) { this.cruise = false; this.charge = 0; }
+      } else if (this.altitude < DRIVE.takeover && (this.altitude < 5500 || closing < .2
           || (this.thrustMask() & 3) || Math.abs(this.padAxes().throttle) > .3)) {
         this.cruise = false;
         this.charge = 0;
@@ -533,12 +564,54 @@ export class SpaceControls {
       }
     }
     const air = this.atmosphereFactor * this.density;
-    const speed = nav === this.nav ? this.speed
-      : this._travelVelocity.copy(nav.vel).addScaledVector(this.fieldAxis, this.fieldSpeed).length();
-    const heat = smoothstep(.01, .38, air) * smoothstep(1550, 4700, speed);
+    const speed = nav === this.nav ? this.speed : this.speedOf(nav);
+    // Over a world it is the way down that burns: climbing out and crossing she keeps
+    // to air thin enough for it, and trails no vapour above the weather.
+    const down = this.world ? smoothstep(.08, .32, -this.fieldAxis.dot(this.surfaceUp)) : 1;
+    const heat = down * smoothstep(this.world ? .15 : .01, this.world ? .8 : .38, air) * smoothstep(1550, 4700, speed);
     this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 2.2));
-    this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, speed) * (1 - this.heat);
+    this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, speed) * (1 - this.heat)
+      * (this.world ? 1 - smoothstep(9000, 24000, this.altitude) : 1);
     this.fieldLoad = smoothstep(0, 9500, this.fieldSpeed);
+  }
+
+  // She keeps to the round of the world, and not to a straight line off it: a nose held on
+  // the horizon stays there, however far she flies.
+  followRound(before) {
+    const { world, nav } = this;
+    if (!world || !(this.cruise || this.fieldSpeed > 0 || this.program)) return;
+    const hold = 1 - smoothstep(WORLD_FLIGHT.leaving, 2 * WORLD_FLIGHT.leaving, world.high / world.R);
+    if (hold <= 0) return;
+    _v2.subVectors(nav.pos, world.body.posUniv).normalize();
+    _q.setFromUnitVectors(before, _v2);
+    if (hold < 1) _q.slerp(identityRotation, 1 - hold);
+    nav.quat.premultiply(_q).normalize();
+    nav.vel.applyQuaternion(_q);
+    this.fieldAxis.applyQuaternion(_q).normalize();
+  }
+
+  // Close to level, and the stick let go, she settles level: at these speeds a
+  // degree too many is a mountain a second.
+  settleLevel(dt) {
+    const { world, nav, program } = this;
+    if (!world || program || !this.cruise || this.fieldSpeed < 200 || world.high > WORLD_FLIGHT.leaving * world.R) return;
+    if (Math.abs(this.steerInput.y) > .015 || Math.abs(this.angularVelocity.x) > .05) return;
+    _f.set(0, 0, -1).applyQuaternion(nav.quat);
+    const off = Math.asin(clamp(_f.dot(this.surfaceUp), -1, 1)), near = 1 - smoothstep(.03, .07, Math.abs(off));
+    if (near <= 0) return;
+    _r.crossVectors(_f, this.surfaceUp).normalize();
+    nav.quat.premultiply(_q.setFromAxisAngle(_r, -off * near * (1 - Math.exp(-dt * .9)))).normalize();
+  }
+
+  // The program's turn at the controls. It takes hold of the drive as a hand does.
+  heedProgram(dt) {
+    const { program, steerInput: hand } = this, ease = Math.exp(-FLIGHT_FEEL_CONFIG.stickReturn * dt);
+    hand.x *= ease; hand.y *= ease;
+    if (program.gear !== this.cruise && !(program.gear && this.braking)) {
+      if (program.gear) this.toggleCruise(); else { this.cruise = false; this.charge = 0; }
+    }
+    if (program.brake && !this.braking) this.toggleBrake();
+    else if (!program.brake && this.braking) this.braking = false;
   }
 
   releaseToAutopilot() {
@@ -551,6 +624,7 @@ export class SpaceControls {
 
   startVoyage(voyage) {
     this.cruise = this.braking = false;
+    this.program = null;
     this.charge = 0;
     this.trimAxes = 0;
     if (this.fieldTime) this.exitBrake = Math.max(DRIVE.fieldBrake, this.fieldSpeed / 1.2);
@@ -666,18 +740,21 @@ export class SpaceControls {
   update(dt) {
     if (this.holdingPosition?.()) return;
     if (this.voyage) return this.updateVoyage(dt);
-    const nav = this.nav;
+    const { nav, world, program } = this;
+    if (world) _start.subVectors(nav.pos, world.body.posUniv).normalize();
+    if (program) this.heedProgram(dt);
     this.updateAttitude(dt);
+    this.settleLevel(dt);
 
     const air = clamp(this.atmosphereFactor, 0, 1);
-    const held = this.enabled ? this.thrustMask() : 0;
-    this.blockedInputs &= held;
+    const held = program ? program.mask : this.enabled ? this.thrustMask() : 0;
+    this.blockedInputs &= program ? 0 : held;
     const input = held & ~this.blockedInputs;
     const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
     this.wheelImpulse = 0;
     const { throttle: padThrottle, strafe: padStrafe, lift: padLift } = this.padAxes();
     if (input || pinch || Math.abs(padThrottle) > .15 || Math.abs(padStrafe) > .15 || Math.abs(padLift) > .15) this.braking = false;
-    if (!this.enabled) this.cruise = false;
+    if (!this.enabled && !program) this.cruise = false;
     if (this.cruise || (this.forecast && this.fieldSpeed)) {
       this.prepareCourse(dt, input, clamp(pinch + padThrottle, -1, 1));
     }
@@ -763,12 +840,13 @@ export class SpaceControls {
     else if (throttle < 0) this.throttleInput = throttle;
 
     // A lower throttle setting never erases vacuum momentum.
-    const ceiling = this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1);
+    const ceiling = Math.min(this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1), program ? program.ceiling : Infinity);
     if (!braking && nav.vel.lengthSq() > ceiling * ceiling) {
       nav.vel.setLength(speedCeilingDrag(Math.min(nav.vel.length(), Math.max(speed, ceiling)), ceiling, dt));
     }
     if (!braking) nav.pos.addScaledVector(initialVelocity, dt * .5).addScaledVector(nav.vel, dt * .5);
     this.updateField(dt);
+    if (world) this.followRound(_start);
   }
 
   dispose() {

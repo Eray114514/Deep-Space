@@ -77,6 +77,14 @@ export class Charts {
     this.asking = { key, then, at: performance.now() }; hand.worker.postMessage({ kind: 'here', key, dir: { x, y, z }, run }); return true;
   }
 
+  /** A slower question of the country, told later: 'around' a place, or 'ahead' of a ship (around.js). One of each at a time. */
+  seek(kind, key, planet, question, then) {
+    const out = this.seeking ??= {}, now = performance.now(); if (out[kind] && now - out[kind].at < 30_000) return false;
+    const chart = this.worlds.get(key) ?? this.of(key, planet, false); chart.source = planet; const hand = this.#hand(0);
+    if (!this.#hold(chart, hand)) return false;
+    out[kind] = { key, then, at: now }; hand.worker.postMessage({ ...question, kind, key }); return true;
+  }
+
   /** The places worth a mark on a world, once: chart.found. keep: those already marked. */
   survey(chart, keep, most) {
     if (chart.found || chart.surveying || chart.bare || !this.#hold(chart, this.#hand(0))) return;
@@ -140,6 +148,7 @@ export class Charts {
   #take(data) {
     if (data.kind === 'here') { const { asking } = this; if (asking?.key === data.key) { this.asking = { at: asking.at, key: null }; asking.then(data); } return; }
     this.used = performance.now();
+    if (data.kind === 'around' || data.kind === 'ahead') { const asked = this.seeking?.[data.kind]; if (asked) { this.seeking[data.kind] = null; if (asked.key === data.key) asked.then(data.found); } return; }
     const chart = this.worlds.get(data.key); if (!chart) return;
     if (data.kind === 'faces' && data.n > chart.n) {
       // (its sides come from several threads, and one may be at the finer map while another is not)
@@ -163,7 +172,7 @@ export class Charts {
 
   /** Let the threads go. What they have made stays. */
   close(keep = 0) {
-    if (!keep) { clearInterval(this.watch); this.watch = null; this.asking = null; }
+    if (!keep) { clearInterval(this.watch); this.watch = null; this.asking = this.seeking = null; }
     for (const { worker } of this.hands.splice(keep)) worker.terminate();
     for (const c of this.worlds.values()) { c.asked = c.n; c.sides = null; if (!c.found) c.surveying = false; c.wanted = null; }
   }

@@ -1,5 +1,6 @@
 import { DRIVE } from './flight-drive.js';
 import { estimateCourse } from './flight-guidance.js';
+import { canClimb, paceText } from './world-course.js';
 import { HudCaptions } from './hud-captions.js';
 import { formatPrompt, keyText } from './key-glyphs.js';
 import { etaText, voyagePhase } from './voyage-nav.js';
@@ -8,6 +9,7 @@ import { localName } from './i18n/names.js';
 
 const LIGHT_SPEED = 299792458;
 
+const NO_MARK = { x: 0, y: -1e4 };
 const GIANT_LAYERS = ['haze', 'cloud', 'storm', 'deep', 'core'];
 
 function rangeText(metres) {
@@ -20,6 +22,12 @@ function courseLabel(ctl, exitDistance, speed) {
   const target = (ctl.targetSpeed / 1000).toFixed(ctl.targetSpeed < 100000 ? 1 : 0);
   const speedText = (speed / 1000).toFixed(speed < 100000 ? 1 : 0);
   const status = ctl.reentry ? t('flight.reentry') : c.reason || (ctl.fast ? t('flight.fast') : t('flight.cruise'));
+  const { world } = ctl;
+  if (world) {
+    // How fast and how high is on the ring already, and with the program the mark she makes for stands here.
+    if (ctl.program) return '';
+    return !ctl.reentry && canClimb(world) && speed > .9 * world.pace ? status + '\n' + t('flight.higher', { pace: paceText(world.pace) }) : status;
+  }
   const first = status + '  ·  ' + speedText + ' / ' + target + ' km/s  ·  ' + t('flight.stopping', { range: rangeText(ctl.stopDistance) });
   let event = c.solidName, distance = c.solid;
   if (c.entry > 0 && c.entry < distance) {
@@ -90,6 +98,7 @@ export class ShipHUD {
     this.cockpitView = false;
     this.rmbHeld = false;
     this.drive = document.getElementById('flight-drive');
+    this.mark = { ...NO_MARK };          // where the mark of where she is bound is, from the middle of the screen
     this.track = document.getElementById('flight-track');
     this.course = document.getElementById('giant-course');
     this.driveSay = document.getElementById('ship-hud-drive-say');
@@ -454,14 +463,14 @@ export class ShipHUD {
         + (voyage.phase === 'drop' ? '' : '\n' + t(voyage.flying ? 'drive.remaining' : 'drive.flightTime', { eta: etaText(voyage.remaining) })
           + (voyage.between ? '' : '  ·  ' + t(voyage.flying ? 'drive.keyExit' : 'drive.keyCancel', { key: keyText('KeyG') })));
       if (this.drive.textContent !== label) this.drive.textContent = label;
-      this.drive.classList.remove('is-braking', 'is-warning');
+      this.drive.classList.remove('is-braking', 'is-warning', 'is-yielding');
       return;
     }
     const stop = ctl.stopDistance;
     const distance = stop < 1000 ? Math.round(stop) + ' m' : (stop / 1000).toFixed(1) + ' km';
     const mode = ctl.braking ? t('drive.braking') : ctl.cruise
       ? (ctl.charge < 1 ? t('drive.spooling', { percent: Math.floor(100 * ctl.charge) })
-        : ctl.fieldSpeed === 0 && ctl.fieldTime > 1 ? t('drive.mainEngine')
+        : ctl.fieldSpeed === 0 && ctl.fieldTime > 1 && !ctl.world ? t('drive.mainEngine')
         : ctl.reentry ? t('flight.reentry') : ctl.approach ? t('drive.orbitalApproach') : t('flight.cruise'))
       : ctl.fieldSpeed > 0 ? t('drive.leavingCruise')
       : ctl.boostLevel > .01 ? t('drive.boost') : ctl.throttleInput < -.01 ? t('drive.reverse')
@@ -474,11 +483,15 @@ export class ShipHUD {
       : ctl.atmosphereFactor > .01 || speed < 3 ? ''
       : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : t('drive.keyBrake', { key: keyText('KeyX') })) + '  ' + distance;
     const label = ctl.cruise && ctl.course && !hazard
-      ? ctl.charge < 1 ? mode + '  ·  ' + t('drive.setSpeed', { speed: (ctl.setSpeed / 1000).toFixed(1) })
+      ? ctl.charge < 1 ? mode + '  ·  ' + t('drive.setSpeed', { speed: ((ctl.world ? Math.min(ctl.setSpeed, ctl.world.pace) : ctl.setSpeed) / 1000).toFixed(1) })
         : courseLabel(ctl, exitDistance, speed)
       : (hazard ? t('drive.obstructed') + '  ·  ' : '') + mode
       + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  ' + t('drive.nearAir') : '') + info;
-    if (this.drive.textContent !== label) this.drive.textContent = label;
+    // Her own program works the stick: what it is doing with it is no news. And a mark that comes down on
+    // these words has the place.
+    const words = ctl.program && !hazard && !ctl.braking && !ctl.reentry ? '' : label, { x, y } = this.mark ?? NO_MARK;
+    if (this.drive.textContent !== words) this.drive.textContent = words;
+    this.drive.classList.toggle('is-yielding', !hazard && y > 6 * this.scale && y < 100 * this.scale && x > -280 && x < 140);
     this.drive.classList.toggle('is-braking', ctl.braking);
     this.drive.classList.toggle('is-warning', hazard);
     if (speed <= .5) return;
@@ -528,7 +541,8 @@ export class ShipHUD {
   // The boost key does something else on the flight deck, and at cruise.
   nameBoost() {
     if (!this.boostLabel) return;
-    const key = this.cockpitView ? 'hud.lookAround' : this.driveCall?.tone === 'on' ? 'hud.fast' : 'hud.boost';
+    // (over a world it asks for all that her height allows)
+    const key = this.cockpitView ? 'hud.lookAround' : this.driveCall?.tone !== 'on' ? 'hud.boost' : this.driveCall.over ? 'hud.full' : 'hud.fast';
     if (this.boostLabel.dataset.i18n === key) return;
     this.boostLabel.dataset.i18n = key;
     this.boostLabel.textContent = t(key);

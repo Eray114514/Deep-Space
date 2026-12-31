@@ -3,7 +3,7 @@
 // those of the planet itself, so a mark stays on its hill whatever the hour.
 import { HOME_SYSTEM_ID } from '../galaxy-layout.js';
 
-const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90;
+const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90, NEAR_SAME = 4e-4;
 export const FIRST = 5;       // how many a world begins with
 
 // The home world begins with places that were picked by eye.
@@ -39,10 +39,14 @@ export class Places {
     w.first = w.first ? [...w.first, ...marks.filter(([kind]) => kind === 'slope')] : marks; w.runs = 1; this.#save();
   }
 
-  /** Every mark on a world: { id, kind, figure, dir, sort: 'first' | 'met' | 'kept' }. */
+  /** What is worth a visit from where one is (around.js): shown while one is about there, and not written down. */
+  about(key, at, found) { this.near = { key, at: { ...at }, marks: found.map(({ kind, figure, dir }) => ({ kind, figure: figure ? Math.round(figure) : null, dir: { ...dir } })) }; }
+
+  /** Every mark on a world: { id, kind, figure, dir, sort: 'first' | 'met' | 'kept' | 'near' }. */
   of(key) {
     const w = this.#world(key), out = [];
     for (const sort of ['first', 'met', 'kept']) (w[sort] ?? []).forEach(([kind, figure, ...d], i) => out.push({ id: `${sort}${i}`, sort, kind, figure, dir: unit(d) }));
+    if (this.near?.key === key) this.near.marks.forEach((m, i) => { if (!out.some((p) => p.kind === m.kind && angleTo(p.dir, m.dir) < NEAR_SAME)) out.push({ id: `near${i}`, sort: 'near', ...m }); });
     return out;
   }
 
