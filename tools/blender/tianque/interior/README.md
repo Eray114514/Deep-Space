@@ -19,6 +19,7 @@ $B --bake --draft         # quick light, to look at in the game
 $B --bake --probe         # full light and both probes, about two and a half minutes
 node tools/blender/tianque/interior/pack.mjs    # writes assets/station/interior.glb
 node tools/blender/tianque/interior/screens.mjs # after changing what the screens show
+node tools/blender/tianque/interior/wear.mjs    # writes assets/station/room-wear.jpg from the scans
 node tools/blender/tianque/hangar/hangartest.js # walkways, floors, the display
 ```
 
@@ -27,6 +28,16 @@ The screens are drawn at run time by `src/station/tianque-screens.js`;
 is baked into the vertices, so a large face needs enough of them where the light
 changes. `src/station/tianque-hall.js` holds the finishes: the number a face
 carries in its alpha is its place in the list of `finish.py`.
+
+What use has done to a surface is added there as well: wipes, runs, scratches,
+dust, chips and tyre marks come from `room-wear.jpg` and a few noises, and change
+the gloss more than the colour. Floors, walls and metal hand what they mirror to
+the game's screen reflections; painted faces give those no colour, because the
+bounce of the lamps is already in the bake.
+
+Lamps are warm over the freight and cool over the lane, brightest at the gate.
+Parts that hang from the ceiling must end before a wall or on it: a lamp, pipe or
+rail that runs on into a bulkhead is seen from where the game opens.
 
 The mesh, lamp and bake code is shared with `../../zhenhai/hangar`; its look is
 not. The yardstick is the ship: large calm surfaces, real thin joints, narrow

@@ -43,7 +43,8 @@ struct Hall {
 @group(2) @binding(7) var probeSampler: sampler;
 @group(2) @binding(8) var screenMap: texture_2d<f32>;
 @group(2) @binding(9) var screenSampler: sampler;
-${deck ? '@group(2) @binding(10) var shipMap: texture_2d<f32>;' : ''}
+@group(2) @binding(10) var wearMap: texture_2d<f32>;
+${deck ? '@group(2) @binding(11) var shipMap: texture_2d<f32>;' : ''}
 const ATLAS = vec2f(512.0, ${deck ? 512 : 1024}.0);
 
 fn hash2(p: vec2f) -> f32 {
@@ -77,7 +78,7 @@ fn probe(dir: vec3f, roughness: f32, room: f32) -> vec3f {
   let lo = floor(level);
   return mix(probeLevel(dir, lo, room), probeLevel(dir, min(lo + 1.0, 4.0), room), level - lo);
 }
-${deck ? `// Length of the stretch of a ray that lies inside a box.
+// Length of the stretch of a ray that lies inside a box.
 fn within(eye: vec3f, dir: vec3f, range: f32, lo: vec3f, hi: vec3f) -> f32 {
   let safe = dir + (1.0 - abs(sign(dir))) * 1e-5;
   let a = (lo - eye) / safe;
@@ -85,7 +86,30 @@ fn within(eye: vec3f, dir: vec3f, range: f32, lo: vec3f, hi: vec3f) -> f32 {
   let near = min(a, b);
   let far = max(a, b);
   return max(min(min(far.x, far.y), min(far.z, range)) - max(max(near.x, near.y), max(near.z, 0.0)), 0.0);
-}` : ''}
+}
+${deck ? '' : `// Light of a lamp at c that the air along a ray sends back to the eye.
+fn airlight(eye: vec3f, dir: vec3f, range: f32, c: vec3f) -> f32 {
+  let d = c - eye;
+  let t = dot(d, dir);
+  let h = sqrt(max(dot(d, d) - t * t, 0.6));
+  return atan2(range * h, h * h - (range - t) * t) / h;
+}
+// Rubber that the carriers left: two wheels along the lane on either side, and
+// round the corner into each of the stands.
+fn tracks(p: vec2f) -> f32 {
+  let x = abs(p.x);
+  let bay = floor((-188.86 - p.y) / 6.28);
+  let along = -188.86 - 6.28 * (bay + 0.5) - p.y;
+  let side = sign(p.x);
+  let drift = (vnoise(vec2f(p.y * 0.23, side * 9.0)) - 0.5) * 0.5;
+  let lane = abs(abs(x - 4.55 + drift) - 0.62);
+  // it comes from the gate and turns away from it, or backs out towards it
+  let turn = vec2f(x - 7.15, abs(along) * sign(hash2(vec2f(bay, side)) - 0.45) * sign(along) - 2.7);
+  let wheel = abs(abs(length(turn) - 2.6) - 0.62);
+  let bent = (1.0 - smoothstep(0.05, 0.15, wheel)) * step(turn.x, 0.0) * step(turn.y, 0.0) * step(0.3, hash2(vec2f(bay + 7.0, side)));
+  let broken = smoothstep(0.30, 0.72, vnoise(vec2f(x * 9.0, p.y * 0.7)) * 0.6 + vnoise(p * 2.7) * 0.5);
+  return max((1.0 - smoothstep(0.05, 0.17, lane)) * 0.75, bent) * broken * step(p.y, -186.6);
+}`}
 // What a reflected ray meets, taken from the probe through the walls of its room.
 fn reflected(pos: vec3f, r: vec3f, roughness: f32, room: f32) -> vec3f {
   ${deck ? `let lo = vec3f(-61.0, -22.0, -177.5);
@@ -153,13 +177,23 @@ struct Out {
   let plate = textureSample(treadMap, tileSampler, pos.xz * 1.9).r;
   let plateN = textureSample(treadNormalMap, tileSampler, pos.xz * 1.9).xyz * 2.0 - 1.0;
   let picture = textureSample(screenMap, screenSampler, i.lit.xy).rgb;
+  // a surface chart that follows the dominant axis, metres; its slope is asked
+  // of the position, so that no seam shows where the axis changes
+  let chart = select(select(pos.xy, pos.zy, tri.x > 0.5), pos.xz, tri.y > 0.5);
+  let slopeX = dpdx(pos);
+  let slopeY = dpdy(pos);
+  let du = select(select(slopeX.xy, slopeX.zy, tri.x > 0.5), slopeX.xz, tri.y > 0.5);
+  let dv = select(select(slopeY.xy, slopeY.zy, tri.x > 0.5), slopeY.xz, tri.y > 0.5);
+  // traces of use at two scales that never repeat together: wipes, runs, scratches
+  let turned = mat2x2f(0.829, 0.559, -0.559, 0.829);
+  let broad = textureSampleGrad(wearMap, tileSampler, turned * chart * 0.087 + vec2f(0.31, 0.73), turned * du * 0.087, turned * dv * 0.087).rg;
+  let worn = textureSampleGrad(wearMap, tileSampler, chart * vec2f(0.27, -0.27), du * vec2f(0.27, -0.27), dv * vec2f(0.27, -0.27)).rgb;
+  let cuts = textureSampleGrad(wearMap, tileSampler, chart * 0.83 + vec2f(0.4, 0.1), du * 0.83, dv * 0.83).b;
 
   var albedo = i.base.rgb * i.base.rgb;
   var lamp = i.lit.rgb * i.lit.rgb * (16.0 * gain);
   let occlusion = i.lit.a;
   let up = smoothstep(0.8, 0.97, n.y);
-  // a surface chart that follows the dominant axis, metres
-  let chart = select(select(pos.xy, pos.zy, tri.x > 0.5), pos.xz, tri.y > 0.5);
   let cloudy = fbm(chart * 0.55 + vec2f(3.1, 7.7));
   let fine = fbm(chart * 7.0 + vec2f(40.0, 2.0));
 
@@ -195,12 +229,30 @@ struct Out {
   albedo *= 1.0 + (cloudy - 0.5) * (0.08 * painted + 0.03 * isDeck) + (grain.r - 0.5) * 0.10 * painted;
   roughness += painted * ((grain.r - 0.5) * 0.16 + (cloudy - 0.5) * 0.04) + isMetal * ((grain.r - 0.5) * 0.22 + (fine - 0.5) * 0.10);
   roughness += isGloss * (0.03 + 0.05 * smoothstep(0.5, 0.8, cloudy));
-  let scratch = grain.g * near;
+  ${deck ? '' : `// taken from a softer level: the sheen of a floor changes in clouds, not in crumbs
+  let polish = textureSampleGrad(wearMap, tileSampler, chart * vec2f(0.19, -0.19) + vec2f(0.6, 0.2), du * 0.8 + 0.006, dv * 0.8 + 0.006).r * 0.6 + broad.r * 0.4 - 0.5;`}
+  // What years of use lay over the coat. It is read from the way in, eighteen
+  // metres off, so its tones are larger than a hand would notice.
+  let wipe = worn.r * 0.55 + broad.r * 0.45 - 0.5;            // about -0.25..0.25
+  let upright = 1.0 - smoothstep(0.35, 0.75, abs(n.y));
+  let runs = (worn.g - 0.5) * upright;
+  let corner = (1.0 - smoothstep(0.25, 0.85, occlusion)) * painted;
+  let height = pos.y + 22.0;
+  let kicked = (1.0 - smoothstep(0.12, 0.62, height)) * upright * painted * smoothstep(-0.05, 0.16, wipe);
+  albedo *= 1.0 + painted * ${deck ? '(0.75 - 0.35 * isGraphite) * ' : ''}(0.24 * wipe + 0.26 * runs);
+  albedo *= mix(vec3f(1.0), vec3f(0.70, 0.66, 0.60), clamp(corner * (0.55 + 1.6 * wipe), 0.0, 1.0));
+  albedo *= 1.0 - 0.42 * kicked;
+  roughness += painted * ((0.42 * wipe + 0.24 * runs)${deck ? ' * (0.70 - 0.45 * isGraphite)' : ''} + 0.12 * corner + 0.16 * kicked) + isMetal * 0.30 * wipe;
+  // dust lies where nobody reaches
+  let settled = painted * smoothstep(0.75, 0.97, n.y) * step(0.02, height) * clamp(0.55 + 1.5 * wipe, 0.0, 1.0);
+  albedo = mix(albedo, vec3f(0.150, 0.145, 0.136), 0.45 * settled);
+  roughness = mix(roughness, 0.80, 0.7 * settled);
+  let scratch = max(grain.g * near, cuts * (1.0 - smoothstep(5.0, 18.0, range)));
   roughness = mix(roughness, 0.30, scratch * painted * 0.7);
   albedo = mix(albedo, albedo * 0.72, scratch * isMetal);
   // hands and trolleys take the coating off a proud edge, never all of it
-  let rub = smoothstep(0.42, 0.85, edge * (0.45 + 0.9 * fine)) * painted * (0.35 + 0.65 * smoothstep(-19.6, -21.4, pos.y));
-  albedo = mix(albedo, vec3f(0.30, 0.30, 0.31), rub * mix(0.35, 0.6, isGraphite));
+  let rub = smoothstep(0.38, 0.72, edge * (0.45 + 0.9 * fine + 1.1 * wipe)) * painted * (0.35 + 0.65 * smoothstep(-19.2, -21.2, pos.y));
+  albedo = mix(albedo, vec3f(0.36, 0.36, 0.37), rub * mix(0.45, 0.75, isGraphite));
   metal = mix(metal, 0.8, rub * 0.6);
   roughness = mix(roughness, 0.34, rub * 0.6);
 
@@ -208,8 +260,24 @@ struct Out {
   let lane = exp(-pos.x * pos.x / 3.4)${deck ? ' * smoothstep(-122.0, -132.0, pos.z)' : ''};
   let wear = clamp(lane * 0.65 + (cloudy - 0.45) * 0.15, 0.0, 1.0);
   let sweep = fbm(vec2f(pos.x * 5.0, pos.z * 0.22));
-  roughness += ground * ((fine - 0.5) * 0.02 + (sweep - 0.5) * 0.03 + 0.06 * wear);
-  albedo *= 1.0 - ground * (0.03 * smoothstep(0.45, 0.8, sweep) + 0.12 * (1.0 - occlusion));
+  ${deck ? `roughness += ground * ((fine - 0.5) * 0.02 + (sweep - 0.5) * 0.03 + 0.06 * wear + 0.24 * wipe);
+  albedo *= 1.0 + ground * (0.26 * wipe - 0.12 * (1.0 - occlusion));` : `// Varnish over dark paint: glossy where the sweeper polishes it, blind where
+  // it is walked and driven on, and through to the primer in a few places.
+  let rubber = tracks(pos.xz) * ground;
+  let feet = exp(-pos.x * pos.x / 2.2);
+  let blind = smoothstep(-0.20, 0.24, 0.8 * polish + 0.2 * wipe + 0.10 * (feet - 0.4) + 0.10 * (sweep - 0.5));
+  let chipped = smoothstep(0.80, 0.86, vnoise(pos.xz * 15.0) * 0.72 + 0.36 * vnoise(pos.xz * 57.0))
+    * smoothstep(0.66, 0.84, vnoise(pos.xz * 0.8 + vec2f(5.0, 11.0)));
+  let corners = 1.0 - smoothstep(0.35, 0.95, occlusion);
+  // the lines are paint as well, and lose more of it
+  albedo = mix(albedo, vec3f(0.060, 0.063, 0.068), isPrint * up * clamp(0.18 + 1.5 * wipe + 0.35 * feet * blind + 0.5 * rubber + chipped, 0.0, 0.85));
+  roughness = mix(roughness, mix(0.18, 0.39, blind), ground);
+  albedo *= 1.0 + ground * (0.40 * wipe + 0.08 * blind);
+  albedo = mix(albedo, vec3f(0.120, 0.115, 0.106), ground * corners * (0.28 + 0.8 * max(wipe, 0.0)));
+  albedo = mix(albedo, vec3f(0.165, 0.168, 0.170), ground * chipped * 0.6);
+  albedo *= 1.0 - 0.62 * rubber;
+  roughness += ground * (0.22 * corners + 0.16 * chipped + 0.13 * rubber + 0.10 * cuts);
+  albedo += ground * cuts * 0.045 * (1.0 - smoothstep(4.0, 12.0, range));`}
   albedo = mix(albedo, albedo * (0.55 + 0.5 * plate), isTread * up);
 
   ${deck ? `// The parked ship keeps the light of the roof off the deck under her. The
@@ -227,6 +295,7 @@ struct Out {
 
   // ---- shading normal
   let peel = 1.0 - smoothstep(1.2, 4.5, range);
+  let level0 = n;
   let e = 0.004;
   let q = chart * 420.0;
   let bumpU = (vnoise(q + vec2f(e * 420.0, 0.0)) - vnoise(q)) * peel * (0.014 * painted + 0.05 * isSoft);
@@ -239,6 +308,10 @@ struct Out {
   // no plate is perfectly flat: reflections bend slowly across the floor
   let slow = vec2f(vnoise(pos.xz * 0.35), vnoise(pos.xz * 0.35 + vec2f(31.0, 5.0))) - 0.5;
   n = normalize(n + vec3f(slow.x, 0.0, slow.y) * 0.004 * isDeck);
+  // and sheet metal is drawn in a little between its frames
+  let drawn = vec2f(vnoise(chart * 1.1 + vec2f(3.0, 60.0)), vnoise(chart * 1.1 + vec2f(47.0, 8.0))) - 0.5;
+  n = normalize(n + (across * drawn.x + along * drawn.y) * 0.030 * isShell);
+  let smoothed = normalize(mix(n, level0, 0.8 * ground));   // what the screen traces
   roughness = clamp(roughness, 0.05, 0.95);
 
   // ---- light
@@ -262,7 +335,7 @@ struct Out {
   let brdf = f0 * (dfg.z - 1.04 * a004) + max(1.04 * a004 + dfg.w, 0.0);
   // low over the floor the far wall is racks and cases, which the probe,
   // taken from the middle of the room, does not know
-  let specular = mix(seen, min(seen, vec3f(3.0 * gain)), isGloss) * brdf * hidden * (1.0 - 0.35 * isDeck);
+  let specular = mix(seen, min(seen, vec3f(3.0 * gain)), isGloss) * brdf * hidden * (1.0 - ${deck ? '0.35' : '0.22'} * isDeck);
   var radiance = diffuse + specular;
   var alpha = 1.0;
   ${deck ? `// Daylight: project the point on the plane of the door along the sun, and
@@ -307,11 +380,31 @@ struct Out {
     let top = 30.0 - 13.0 * f32(j);
     let beam = within(eye, -v, range, vec3f(-26.0, top - 13.0, -133.0), vec3f(26.0, top, -55.0));
     radiance += vec3f(1.0, 0.98, 0.95) * (beam * gain * sealed * alpha * 0.00085 * exp2(-1.1 * f32(j)));
-  }` : ''}
+  }` : `// The stores have air as well. It shows round the lamps and before the gate:
+  // for each of them the light thrown towards the eye from all along the ray.
+  let eye = pos + i.eyeVec;
+  var glow = vec3f(0.0);
+  for (var j = 0; j < 4; j++) {
+    let share = vec4f(1.0, 0.57, 0.37, 0.63)[j];
+    let z = -193.0 - 6.0 * f32(j);
+    glow += vec3f(0.80, 0.91, 1.0) * share * (airlight(eye, -v, range, vec3f(-3.74, -13.4, z)) + airlight(eye, -v, range, vec3f(3.74, -13.4, z)));
+    glow += vec3f(1.0, 0.82, 0.62) * 0.45 * (airlight(eye, -v, range, vec3f(-10.87, -14.0, z)) + airlight(eye, -v, range, vec3f(10.87, -14.0, z)));
+  }
+  glow += vec3f(0.82, 0.93, 1.0) * 2.4 * airlight(eye, -v, range, vec3f(0.0, -17.5, -184.0));
+  radiance += glow * (0.0085 * gain * alpha);`}
   // The game's print curve is made for sunlight and flattens a room under
   // lamps: spread its tones again round the middle, without touching hues.
   let tone = clamp(dot(radiance, vec3f(0.2126, 0.7152, 0.0722)), 0.002, 1.0);
-  radiance *= pow(tone / 0.15, U.dials.w);
+  let print = pow(tone / 0.15, U.dials.w);
+  radiance *= print;
+  // The picture knows better than a probe what stands near: hand over what was
+  // mirrored, for the screen trace to put the real thing in its place. The bounce
+  // of the lamps is in the bake already, so a painted face goes on record black.
+  if (id < 7.5 || (id > 9.5 && id < 12.5)) {
+    // @lighting exportMaterial(normalize((object.modelViewMatrix * vec4f(smoothed, 0.0)).xyz), roughness + 0.10 * smoothstep(0.26, 0.40, roughness), metal, albedo * metal);
+    // @lighting exportMade(true);
+    // @lighting lightingEnvironment = packRadiance(specular * print);
+  }
   return vec4f(radiance, alpha);
 }`;
 
@@ -325,7 +418,7 @@ const port = worldMaterialPort((material, glazing, deck) => {
     textures: [{ binding: 1, uniform: 'coatMap', sampler: { binding: 2 } },
       { binding: 3, uniform: 'treadMap' }, { binding: 4, uniform: 'treadNormalMap' }, { binding: 5, uniform: 'grainMap' },
       { binding: 6, uniform: 'probeMap', sampler: { binding: 7 } },
-      { binding: 8, uniform: 'screenMap', sampler: { binding: 9 } }, ...(deck ? [{ binding: 10, uniform: 'shipMap' }] : [])],
+      { binding: 8, uniform: 'screenMap', sampler: { binding: 9 } }, { binding: 10, uniform: 'wearMap' }, ...(deck ? [{ binding: 11, uniform: 'shipMap' }] : [])],
     // These rooms surround the eye from the first frame on foot.
     phase: glazing ? 'transparent' : 'opaque', castShadow: false, firstDrawRequired: !glazing,
     state: { depthTest: true, depthWrite: !glazing, cullMode: 'none', blend: glazing ? 'alpha' : 'none' },
@@ -333,8 +426,8 @@ const port = worldMaterialPort((material, glazing, deck) => {
   return material;
 });
 
-function tile(loader, name) {
-  const texture = loader.load(SURFACING + name);
+function tile(loader, name, folder = SURFACING) {
+  const texture = loader.load(folder + name);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 8;
   return texture;
@@ -378,7 +471,7 @@ export async function loadTianqueRooms(options, light) {
   const textures = {
     coatMap: tile(loader, 'deck-coating-normal.jpg'), treadMap: tile(loader, 'tread-plate-detail.jpg'),
     treadNormalMap: tile(loader, 'tread-plate-normal.jpg'), grainMap: tile(loader, 'finish-grain.jpg'),
-    probeMap, deckProbe, screenMap: screens.texture,
+    wearMap: tile(loader, 'room-wear.jpg', ASSETS), probeMap, deckProbe, screenMap: screens.texture,
     shipMap: textureLoader(THREE.Texture, { show: false }).load(ASSETS + 'pad-shadow.png'),
   };
   textures.shipMap.flipY = false;
