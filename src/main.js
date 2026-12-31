@@ -154,6 +154,7 @@ import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { TreeDebris } from './vegetation/tree-debris.js';
 import { TreesFelt } from './vegetation/trees-felt.js';
 import { RingEncounter } from './ring-encounter.js';
+import { EclipseSky } from './eclipse.js';
 import { woodCharts } from './vegetation/understorey-light.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
@@ -8044,6 +8045,7 @@ function shadeByNeighbours(p, system) {
   p.setStellarOccluders?.(fixture ? [occluder] : selectStellarOccluders(p, system.planets, system.starViews));
 }
 
+const eclipseSky = new EclipseSky(scene);
 // Every world in view is lit by its own stars, can lose them to its own
 // eclipses, and gets light from its own neighbours. Only the ground underfoot
 // follows the scene's lamps, fill and fog, which are set up for where the
@@ -8052,6 +8054,7 @@ function lightWorlds(inAtmo, surfaceAlt) {
   const grounded = shadowBlend > 0 || inAtmo > 1e-3 || scene.fog.density > 0;
   const leaving = (1 - smoothstep(1e-4, 1e-3, inAtmo)) * smoothstep(7200, 14000, surfaceAlt);
   const pixels = window.innerHeight * renderDpr / Math.tan(camera.fov * Math.PI / 360) * 0.5;
+  eclipseSky.update(universe.system, nav.pos, { nearest, pixel: 1 / pixels, seconds: performance.now() * 0.001, air: clamp(environmentState.atmosphere * 1.6, 0, 1) });
   for (const system of [universe.system, universe.fadingSystem]) {
     for (const p of system?.planets || []) {
       const underfoot = p === nearest;
