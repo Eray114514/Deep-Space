@@ -16,8 +16,10 @@ export class Stripes {
   }
 
   // Waves across the direction t, held in phase cell by cell; leaves the
-  // cosine and sine of the phase in c and s.
-  at(x, y, z, at, tx, ty, tz) {
+  // cosine and sine of the phase in c and s. `agree`: the share of the cells about
+  // a place that have to agree on it, or else the waves are lower there: one that ends
+  // between them would do so at its full height.
+  at(x, y, z, at, tx, ty, tz, agree = 0) {
     const N = this.cells, I = Math.round(at.s * N) - 2, J = Math.round(at.t * N) - 2, c = this.centres;
     if (this.face !== at.f || this.i !== I || this.j !== J) {
       this.face = at.f; this.i = I; this.j = J;
@@ -28,12 +30,12 @@ export class Stripes {
         c[o] = _c.x; c[o + 1] = _c.y; c[o + 2] = _c.z;
       }
     }
-    const k = this.f, inv = this.inv; let cs = 0, sn = 0;
+    const k = this.f, inv = this.inv; let cs = 0, sn = 0, all = 0;
     for (let o = 0; o < 48; o += 3) {
       const dx = x - c[o], dy = y - c[o + 1], dz = z - c[o + 2]; let w = 1 - (dx * dx + dy * dy + dz * dz) * inv; if (w <= 0) continue;
-      w *= w * w; const p = (dx * tx + dy * ty + dz * tz) * k + 0.25; cs += w * wave(p + 0.25); sn += w * wave(p);
+      w *= w * w; all += w; const p = (dx * tx + dy * ty + dz * tz) * k + 0.25; cs += w * wave(p + 0.25); sn += w * wave(p);
     }
-    const m = 1 / Math.max(0.3, Math.sqrt(cs * cs + sn * sn)); this.c = Math.max(-1, Math.min(1, cs * m)); this.s = sn * m;
+    const size = Math.sqrt(cs * cs + sn * sn), m = (size < agree * all ? 1 - (1 - size / (agree * all)) ** 2 : 1) / Math.max(0.3, size); this.c = Math.max(-1, Math.min(1, cs * m)); this.s = sn * m;
   }
 }
 

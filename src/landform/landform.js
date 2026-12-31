@@ -25,6 +25,14 @@ export const FACE = [0.60, 0.64, 700, 150, 450], PEAKS = 0.45, BANKS = [0.17, 0.
 // up as a wall a few paces wide; and the long slopes under it stay as even as they are.
 export const TOPS = [1400, 480, 900, 1900];
 export const highland = (steep) => smooth(0.2, 0.42, steep);
+// RIBS: between two gullies in steep country the ground is worn round and lies under snow, over
+// so many metres, but at the most over such a part of a turn; where the side itself is steeper
+// than this, and all the more than that, it is bare rock and keeps its edge. Then how far the
+// gullies have to agree where one is (Stripes.at). With an edge and an end at full height
+// every rib that ends on a snow slope would be a pyramid. All this only from such a part of the
+// height of the snow line up to such another: below it the ribs are what bears the crags.
+export const RIBS = [30, 1.2, 0.65, 1, 0.8, 0.65, 0.9];
+const snowedOver = (h, y, line) => { y = Math.abs(y); return smooth(RIBS[5], RIBS[6], h / (line * (1 - 0.65 * smooth(0.45, 0.95, y) - 0.33 * smooth(0.88, 0.99, y)))); };
 // how steeply such a side rises at that height, as a share of its slope at large
 const rises = (l, o, t, run, base, more) => { if (!more) return 1; const wet = l[o + 17] > 0, part = FACE[wet ? 2 : 3] / (run + FACE[wet ? 2 : 3]), past = wet || run < FACE[4] ? 0 : run / FACE[4] - 1; return base + more * (1 - part * part + past * (3 * past + 2)); };
 const hollowed = (run, wet, alpine) => run * (1 + alpine * (FACE[0] - 1 + FACE[1] * (run / (run + FACE[wet ? 2 : 3]) + (wet ? 0 : Math.max(0, run / FACE[4] - 1) ** 2))));
@@ -152,7 +160,7 @@ export const DEFAULTS = { first: 0.62, strength: 0.034, sag: 0.16, climb: 0.75, 
 export class Landform {
   constructor(map, options = {}) {
     const n = this.n = map.n, o = this.options = { ...DEFAULTS, ...options };
-    this.map = map; this.R = map.R; this.salt = map.salt; this.bed = map.bed; this.steep = map.steep; this.flow = map.flow; this.width = map.width;
+    this.map = map; this.R = map.R; this.salt = map.salt; this.snow = map.snow ?? 3700; this.bed = map.bed; this.steep = map.steep; this.flow = map.flow; this.width = map.width;
     this.cell = Math.PI / 2 * this.R / n;
     this.slopes = Float64Array.from({ length: 256 }, (_, i) => STEEPEST * (i / 255) ** 2); this.widths = Float64Array.from({ length: 256 }, (_, i) => this.cell * Math.exp(Math.log(NARROWEST) * (1 - i / 255)));
     this.main = table(); this.shift = Math.log2(n * FINER); this.tiers = [];
@@ -613,12 +621,14 @@ export class Landform {
         const cell = this.tiers[0].cell, small = this.tiers[TIERS - 1].cell;
         if (finest) { const u = this.sides(1, X, Y, Z, at, main, see > R / 94, meets, this.u); if (!last) u.floor = mix(r.floor, u.floor, finest); r = u; near = mix(near, u.h, finest); lean = mix(lean, u.lean, finest); gx = mix(gx, u.gx, finest); gy = mix(gy, u.gy, finest); gz = mix(gz, u.gz, finest); }
         let sx = r.sx, sy = r.sy, sz = r.sz, sum = 0; const slope = Math.sqrt(sx * sx + sy * sy + sz * sz) + 1e-9;
-        let mask = ease(round(slope * o.onset, 0.1)) * (1 - sunk), amp = o.strength * o.first * small * Math.min(1, slope * 2.6) * (0.2 + 0.8 * smooth(-10, 220, r.h));
+        let mask = ease(round(slope * o.onset, 0.1)) * (1 - sunk), high = highland(main.steep), amp = o.strength * o.first * small * Math.min(1, 2.6 * (slope + high * Math.max(0, lean - slope))) * (0.2 + 0.8 * smooth(-10, 220, r.h));
+        // (on a crest the fall line comes to nothing, however steep both sides are: by that alone the
+        // ribs beside it would be lifted and the crest not, and stand over it as towers)
         // (in high mountains they run out into the valleys from far up, or each brook would
         // lie in a slot between their ends, and some of them cut through the crest)
-        const high = highland(main.steep), out_ = 1 + 2.4 * high; amp *= 1 + 1.2 * high;
+        const out_ = 1 + 2.4 * high; amp *= 1 + 1.2 * high;
         let target = (1 - smooth(0, 0.8, r.apart)) * (1 - 0.6 * high) - (1 - smooth(0, 0.08 * small * out_, r.dell));
-        const keen = 0.15 + 0.75 * smooth(0.15, 0.4, main.steep); k = 0.35 + 0.65 * o.assume / slope; sx *= k; sy *= k; sz *= k; let cw = 1, thin = 1; const g0 = gx, g1 = gy, g2 = gz; let ribs = 0;
+        const keen = smooth(0.15, 0.4, main.steep), worn = keen * (1 - smooth(RIBS[2], RIBS[3], lean)) * snowedOver(r.h, y, this.snow); k = 0.35 + 0.65 * o.assume / slope; sx *= k; sy *= k; sz *= k; let cw = 1, thin = 1; const g0 = gx, g1 = gy, g2 = gz; let ribs = 0;
         for (let i = 0; i < o.octaves; i++) {
           const g = this.gullies[i], lod = admit(g.f, see); if (!lod) { sum += amp * (1 + target) * (1 - mask); break; }
           const q = 1 / Math.sqrt(sx * sx + sy * sy + sz * sz + 1e-18); // contour direction: up x slope
@@ -626,9 +636,9 @@ export class Landform {
           let s = 0, v = target;
           if (i > 1 && m > 1e-3 && o.comb) { if (i === 2) { a = R / 330; thin = 1 - o.comb * (1 - (0.35 + 0.65 * smooth(0.5, 0.95, lean)) * smooth(-0.3, 0.3, N.noise(x * a + 5, y * a, z * a - 9))); } m *= thin; }
           if (m > 1e-3) {
-            g.at(x, y, z, here, tx, ty, tz); const c = g.c, d = -g.s * TAU / g.length * amp; s = g.s;
+            g.at(x, y, z, here, tx, ty, tz, RIBS[4] * worn); const c = g.c, d = -g.s * TAU / g.length * amp; s = g.s;
             // straight sides and sharp ribs on steep ground, rounded elsewhere
-            const wave = c + (1 - 2 * Math.acos(c) / Math.PI - c) * keen; v = wave * m + target * (1 - m); gx += d * tx * m; gy += d * ty * m; gz += d * tz * m;
+            const wave = c + (1 - 2 * Math.acos(c * Math.cos(Math.min(RIBS[1], worn * RIBS[0] * TAU / g.length))) / Math.PI - c) * (0.15 + 0.75 * keen); v = wave * m + target * (1 - m); gx += d * tx * m; gy += d * ty * m; gz += d * tz * m;
             sx += d * tx * o.branch; sy += d * ty * o.branch; sz += d * tz * o.branch; mask = Math.pow(mask, o.detail) * ease(round(Math.abs(s) * o.onset2, c > 0 ? o.ridge : o.crease)) * lod;
           } else mask = 0;
           sum += amp * (1 + v); crease += cw * v; cw *= 0.6; target = v; if (i === 1) ribs = (gx - g0) ** 2 + (gy - g1) ** 2 + (gz - g2) ** 2;

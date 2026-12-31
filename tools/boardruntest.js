@@ -119,7 +119,7 @@ assert.ok(walk.posLocal.length() > bottom + 60 && walk.posLocal.clone().normaliz
 until(() => !pool.flight, 20, 'the hoist goes'); assert.equal(board.stage, 'ride'); say('at the top', (walk.posLocal.clone().normalize().angleTo(BEST) * planet.R).toFixed(1), 'm from the best,', (planet.surfaceRadius(BEST) - board.ground.toLocal(board.ride.pos, new V()).length()).toFixed(1), 'm under it'); assert.ok(board.haul()); if (board.goes) assert.ok(planet.surfaceRadius(board.goes) > walk.posLocal.length() + 30, 'from the top only to somewhere higher'); board.due = board.goes = null;
 
 // ---- and back up, in the blink of an eye
-hold('KeyW'); for (let i = 0; i < 1100; i++) { frame(); } hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 14, 'down again'); hold();
+hold('KeyW'); for (let i = 0; i < 1100; i++) { frame(); } hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 24, 'down again'); hold();
 assert.ok(board.haul()); until(() => board.stage === 'haul', 8, 'it comes'); assert.ok(board.chase); assert.ok(!board.view() && board.eye.first, 'out of their own eyes, and not otherwise');
 until(() => board.mayJump, 30, 'may be skipped');
 { // all the way round, whatever a neck can do

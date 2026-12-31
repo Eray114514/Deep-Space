@@ -7,7 +7,7 @@ import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT, UNSWEPT } from './channel.js';
-import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
+import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RIBS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 const packed = seams.map((s) => (s.face | s.alongT << 3 | s.far << 4 | s.flip << 5) + 'u');
@@ -479,13 +479,14 @@ fn cellsAt(k: i32, texel: vec2f) -> vec2i {
 }
 // where the point of cell q of the 4 x 4 around a texel is kept
 fn markOf(b: vec4i, from_: vec2i, q: i32) -> u32 { return u32(b.x + (from_.y - b.w + (q >> 2u)) * b.y + from_.x - b.z + (q & 3)); }
-fn stripes(k: i32, p: vec3f, texel: vec2f, dir: vec3f) -> vec2f {
-  let from_ = cellsAt(k, texel); let b = page.block[k]; let turns = page.latticeT[k].x; let wide = page.lattice[k].x / (1.6 * HALF_PI); let inv = wide * wide; var cs = 0.0; var sn = 0.0;
+fn stripes(k: i32, p: vec3f, texel: vec2f, dir: vec3f, agree: f32) -> vec2f {
+  let from_ = cellsAt(k, texel); let b = page.block[k]; let turns = page.latticeT[k].x; let wide = page.lattice[k].x / (1.6 * HALF_PI); let inv = wide * wide; var cs = 0.0; var sn = 0.0; var all_ = 0.0;
   for (var q = 0; q < 16; q++) {
     let d = p - marks[markOf(b, from_, q)].xyz; var w = 1.0 - dot(d, d) * inv; if (w <= 0.0) { continue; }
-    w *= w * w; let a = dot(d, dir) * turns + 0.25; cs += w * wave(a + 0.25); sn += w * wave(a);
+    w *= w * w; all_ += w; let a = dot(d, dir) * turns + 0.25; cs += w * wave(a + 0.25); sn += w * wave(a);
   }
-  let m = 1.0 / max(0.3, sqrt(cs * cs + sn * sn)); return vec2f(clamp(cs * m, -1.0, 1.0), sn * m);
+  let size = sqrt(cs * cs + sn * sn); var m = 1.0 / max(0.3, size); if (size < agree * all_) { let less = 1.0 - size / (agree * all_); m *= 1.0 - less * less; }
+  return vec2f(clamp(cs * m, -1.0, 1.0), sn * m);
 }
 // Rock that parts along planes: flat between them, a drop at each, no narrower
 // than a page can show.
@@ -589,18 +590,18 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
       let cell = cellOfTier(0); let small = cellOfTier(1);
       if (finest < 1.0) { v = valley(0, P, X, nearby(at, 0, select(list, NONE, finest > 0.0)), ls, bank); near = mix(near, v.h, fine); tilt = v.tilt; grad = mix(grad, v.grad, fine); }
       if (finest > 0.0) { var u = valley(1, P, X, nearby(at, 1, list), ls, bank); if (finest < 1.0) { u.floor_ = mix(v.floor_, u.floor_, finest); } v = u; near = mix(near, u.h, finest); tilt = mix(tilt, u.tilt, finest); grad = mix(grad, u.grad, finest); }
-      var s = v.lie; let slope = length(s) + 1e-9; var mask = ease(rounded(slope * ${f(DEFAULTS.onset)}, 0.1)) * (1.0 - sunk); var amp = ${f(DEFAULTS.strength * DEFAULTS.first)} * small * min(1.0, slope * 2.6) * (0.2 + 0.8 * smoothstep(-10.0, 220.0, v.h));
+      var s = v.lie; let slope = length(s) + 1e-9; var mask = ease(rounded(slope * ${f(DEFAULTS.onset)}, 0.1)) * (1.0 - sunk); var amp = ${f(DEFAULTS.strength * DEFAULTS.first)} * small * min(1.0, 2.6 * (slope + highland(ls.x) * max(0.0, tilt - slope))) * (0.2 + 0.8 * smoothstep(-10.0, 220.0, v.h));
       // (in high mountains they run out into the valleys from far up, or each brook would
       // lie in a slot between their ends, and some of them cut through the crest)
       let high = highland(ls.x); let out_ = 1.0 + 2.4 * high; amp *= 1.0 + 1.2 * high;
-      var target_ = (1.0 - smoothstep(0.0, 0.8, v.apart)) * (1.0 - 0.6 * high) - (1.0 - smoothstep(0.0, 0.08 * small * out_, v.dell)); let keen = 0.15 + 0.75 * smoothstep(0.15, 0.4, ls.x); let whole = ${f(DEFAULTS.first)} * small;
+      var target_ = (1.0 - smoothstep(0.0, 0.8, v.apart)) * (1.0 - 0.6 * high) - (1.0 - smoothstep(0.0, 0.08 * small * out_, v.dell)); let keen = smoothstep(0.15, 0.4, ls.x); let worn = keen * (1.0 - smoothstep(${f(RIBS[2])}, ${f(RIBS[3])}, tilt)) * smoothstep(${f(RIBS[5])}, ${f(RIBS[6])}, v.h / (world.cover.z * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y))))); let whole = ${f(DEFAULTS.first)} * small;
       s *= 0.35 + 0.65 * ${f(DEFAULTS.assume)} / slope; var cw = 1.0; var thin = 1.0; let smooth_ = grad; var ribs = 0.0; var sum = 0.0; var length_ = whole;
       for (var i = 0; i < ${GULLIES}; i++) {
         let lod = admit(R / length_, see); if (lod == 0.0) { sum += amp * (1.0 + target_) * (1.0 - mask); break; }
         let dir = cross(d, s) / sqrt(dot(s, s) + 1e-18); var m = mask * lod * smoothstep(0.0, 0.11 * length_ * out_, v.dell) * (1.0 - (1.0 - select(0.0, 0.45, i < 2) * high) * (1.0 - smoothstep(0.0, 0.8 * length_ / whole, v.apart))); var val = target_;
         if (i > 1 && m > 1e-3) { if (i == 2) { thin = 1.0 - ${f(DEFAULTS.comb)} * (1.0 - (0.35 + 0.65 * smoothstep(0.5, 0.95, tilt)) * smoothstep(-0.3, 0.3, noise(0u, d * (R / 330.0) + vec3f(5.0, 0.0, -9.0)))); } m *= thin; }
         if (m > 1e-3) {
-          let w = stripes(i, p, texel, dir); let fall = -w.y * TAU / length_ * amp; val = (w.x + (1.0 - 2.0 * acos(w.x) / 3.141592653589793 - w.x) * keen) * m + target_ * (1.0 - m);
+          let w = stripes(i, p, texel, dir, ${f(RIBS[4])} * worn); let fall = -w.y * TAU / length_ * amp; val = (w.x + (1.0 - 2.0 * acos(w.x * cos(min(${f(RIBS[1])}, worn * ${f(RIBS[0])} * TAU / length_))) / 3.141592653589793 - w.x) * (0.15 + 0.75 * keen)) * m + target_ * (1.0 - m);
           grad += fall * m * dir; s += fall * ${f(DEFAULTS.branch)} * dir; mask = pow(mask, ${f(DEFAULTS.detail)}) * ease(rounded(abs(w.y) * ${f(DEFAULTS.onset2)}, select(${f(DEFAULTS.crease)}, ${f(DEFAULTS.ridge)}, w.x > 0.0))) * lod;
         } else { mask = 0.0; }
         sum += amp * (1.0 + val); out.crease += cw * val; cw *= 0.6; target_ = val; if (i == 1) { let e = grad - smooth_; ribs = dot(e, e); } amp *= ${f(DEFAULTS.gain)} / select(1.0, 1.0 + 0.8 * high, i == 1); length_ *= 0.5;

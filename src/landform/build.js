@@ -68,7 +68,7 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
   const mean = new Float32Array(count); for (let i = 0; i < count; i++) mean[i] = H[i] + S[i] * Math.max(0, 0.119 * cell - 0.5 * W[i]);
   const { m, moist } = solveClimate({ n, height: mean, sea, area, rain, noise: (x, y, z) => nz.noise(x, y + 80, z) });
   const shared = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
-  const packed = packMap({ n, R, salt, H, S, W, code, sea }, shared ? SharedArrayBuffer : ArrayBuffer);
+  const packed = packMap({ n, R, salt, snow, H, S, W, code, sea }, shared ? SharedArrayBuffer : ArrayBuffer);
   if (!shared) return { ...packed, m, moist };
   const humidity = new Int8Array(new SharedArrayBuffer(moist.byteLength));
   humidity.set(moist);
@@ -81,7 +81,7 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
 // only writer. Once published, terrain, water and plant workers can read
 // the same arrays in an isolated page. Their mutable caches stay private.
 export const STEEPEST = 0.5, NARROWEST = 0.004;
-function packMap({ n, R, salt, H, S, W, code, sea }, Storage) {
+function packMap({ n, R, salt, snow, H, S, W, code, sea }, Storage) {
   const count = H.length, cell = Math.PI / 2 * R / n;
   const bed = new Int16Array(new Storage(2 * count)), steep = new Uint8Array(new Storage(count));
   const width = new Uint8Array(new Storage(count)), flow = new Uint8Array(new Storage(count));
@@ -97,5 +97,5 @@ function packMap({ n, R, salt, H, S, W, code, sea }, Storage) {
     width[i] = Math.round(255 * clamp(1 - Math.log(W[i] / cell) / Math.log(NARROWEST)));
     flow[i] = code[i] | (sea[i] ? 16 : 0) | off[i] << 5;
   }
-  return { version: 1, n, R, salt, bed, steep, width, flow };
+  return { version: 1, n, R, salt, snow, bed, steep, width, flow };
 }
