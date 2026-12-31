@@ -23,6 +23,12 @@ const device = { createTexture: () => ({ destroy() {} }), queue: { writeTexture(
 const made = { slope: null, tone: null, far: new Float32Array(FAR * FAR * WAYS), mean: 0 };
 const open = () => { const pages = new BarePages({ bare: { spec: { seed: 'approach' } }, R, worldOffsetToLocal: (v, out) => out.copy(v) }); pages.attach(device); return pages; };
 
+{ // the ground is placed by the lens that draws it, whoever else is on the way
+  const pages = open(), eye = new Vector3(1e4, R + 40, 2e4), ship = new Vector3(1e4, R + 40, 2e4 + 60); pages.look(eye); const at = pages.eye.clone(), cell = pages.eyeCell.clone();
+  pages.update(ship, { focalPx: focal }, true); assert.ok(pages.eye.equals(at) && pages.eyeCell.equals(cell), 'the ground stays where it is under a lens of its own');
+  pages.look(ship); assert.ok(!(pages.eye.equals(at) && pages.eyeCell.equals(cell)), 'and goes with that lens'); jobs.length = 0;
+}
+
 const forward = new Vector3(), turn = new Matrix4(), lod = { focalPx: focal, viewCone: Math.cos(Math.atan(2.04 * wide)), viewForward: forward };
 function frame(pages, eye, ahead, up) {
   clock += 1000 / 60; forward.copy(ahead); lens.quaternion.setFromRotationMatrix(turn.lookAt(new Vector3(), forward, up));

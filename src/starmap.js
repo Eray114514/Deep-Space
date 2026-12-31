@@ -954,8 +954,8 @@ export class StarMap {
     }
   }
 
-  // Opened on the world one is on, it is left from there as well.
-  get toGalaxy() { return this.mode === 'system' && !this.direct; }
+  // Back is one step out, also from the world the map was opened on. The map's own key closes it from anywhere.
+  get toGalaxy() { return this.mode === 'system'; }
 
   goBack() {
     if (this.toGalaxy) this.setMode('galaxy');
@@ -976,7 +976,6 @@ export class StarMap {
     if (this.isOpen) return;
     if (!this.ensureRenderer()) return;
     this.isOpen = true;
-    this.direct = !!at;
     this._clearTransition({ suspendSysview: true });
     this.root.classList.remove('hidden');
     this.root.classList.add('sm-opening');
@@ -1067,7 +1066,6 @@ export class StarMap {
   setMode(mode) {
     if (mode === 'system') { this.enterSystem(); return; }
     if (this.mode === 'galaxy') return;
-    this.direct = false;
     const focusStar = this.selectedStar || this.getUniverse().system.star;
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const hadSystemScene = (this.sysview?.world?.children?.length || 0) > 0;
@@ -2030,6 +2028,7 @@ export class StarMap {
       panel.setAttribute('aria-hidden', has ? 'false' : 'true');
     }
     this.sysview?.selectBody(body);
+    if (inputDevice() === 'pad') this.updatePadHints();
     if (changed || !body) {
       const { arrival } = this.els;
       const id = this.selectedStar?.id;
@@ -2100,7 +2099,7 @@ export class StarMap {
       : body.type === 'blackHole' ? PHENOMENA.map((id) => ({ name: t(`map.resource.${id}`) }))
         : this.arrivals.filter((a) => ['storm', 'dayStorm', 'gap'].includes(a.kind)).map((a) => ({ id: a.kind, sort: 'first', name: localName(a.label), on: this.arrivals[this.els.arrival.selectedIndex] === a }));
     sights.replaceChildren(...rows.map((row) => {
-      const el = document.createElement(row.id ? 'button' : 'div'); el.className = `sight is-${row.sort ?? 'plain'}${row.on ? ' is-on' : ''}`; if (row.id) el.type = 'button';
+      const el = document.createElement(row.id ? 'button' : 'div'); el.className = `sight is-${row.sort ?? 'plain'}${row.on ? ' is-on' : ''}`; if (row.id) { el.type = 'button'; el.dataset.mark = row.id; }
       el.innerHTML = '<i></i><b></b><span></span><time></time>'; el.querySelector('b').textContent = row.name; el.querySelector('span').textContent = row.size ?? ''; el.querySelector('time').textContent = row.hour ?? '';
       if (row.id) el.addEventListener('click', () => {
         if (solid) return this.chooseMark(row.id);
@@ -2212,7 +2211,7 @@ export class StarMap {
   padFrame(s, dt) {
     const used = new Set();
     if (!this.isOpen || this._viewTransition || !this.renderer) return used;
-    const A = 0, Y = 3, LB = 4;
+    const A = 0, X = 2, Y = 3, LB = 4, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
     if (this.mode === 'galaxy') {
       if (this._padReticle) {
         this._padReticle.classList.remove('is-body');
@@ -2259,6 +2258,13 @@ export class StarMap {
         this._lastHoverStar = null;
         this.els.hoverMark.hidden = true;
       }
+      // The cross goes along the filters.
+      const along = (s.edge(RIGHT) ? 1 : 0) - (s.edge(LEFT) ? 1 : 0);
+      used.add(LEFT).add(RIGHT);
+      if (along) {
+        const filters = [...this.root.querySelectorAll('[data-sm-filter]')], on = filters.findIndex((el) => el.classList.contains('active'));
+        filters[(on + along + filters.length) % filters.length].click();
+      }
       if (s.edge(A)) {
         used.add(A);
         if (hit) {
@@ -2270,12 +2276,15 @@ export class StarMap {
       return used;
     }
     if (this.mode === 'system' && this.sysview) {
-      const sv = this.sysview;
+      const sv = this.sysview, selected = this.selectedPlanet;
+      // A globe with ground is turned by either stick under a reticle that stays in its middle.
+      const globe = !!selected && sv.selected?.body === selected && !!sv.selected.globe;
+      const x = THREE.MathUtils.clamp(s.rx + (globe ? s.lx : 0), -1, 1), y = THREE.MathUtils.clamp(s.ry + (globe ? s.ly : 0), -1, 1);
       // Right stick turns the view; triggers zoom.
-      const m = Math.hypot(s.rx, s.ry);
+      const m = Math.hypot(x, y);
       if (m) {
         const k = (m ** 1.6 / m) * dt;
-        sv.padOrbit(s.rx * k * 2.1, s.ry * k * 1.4);
+        sv.padOrbit(x * k * 2.1, y * k * 1.4);
       }
       const zoom = s.rt - s.lt;
       if (Math.abs(zoom) > 0.02) sv.padZoom(Math.exp(-zoom * dt * 1.7));
@@ -2284,7 +2293,7 @@ export class StarMap {
       const lm = Math.hypot(s.lx, s.ly);
       const pick = this._padPick || (this._padPick = { dir: null, next: 0 });
       const now = performance.now();
-      if (lm > 0.55) {
+      if (lm > 0.55 && !globe) {
         const angle = Math.atan2(s.ly, s.lx);
         const same = pick.dir !== null && Math.abs(Math.atan2(Math.sin(angle - pick.dir), Math.cos(angle - pick.dir))) < 0.6;
         if (!same || now >= pick.next) {
@@ -2298,28 +2307,42 @@ export class StarMap {
         }
       } else if (lm < 0.35) pick.dir = null;
       const hover = sv.padHover;
-      const selected = this.selectedPlanet;
-      // The reticle frames the highlighted body until it is selected.
+      // The reticle frames the highlighted body until it is selected, and then lies on its ground.
       const reticle = this._padReticle || this.padReticle();
-      const spot = hover && hover !== selected ? sv.padMarker(hover) : null;
+      const frames = hover && hover !== selected, spot = frames ? sv.padMarker(hover) : globe ? sv.padMarker(selected) : null;
+      const middle = globe && !frames ? sv.middle() : null;
       reticle.classList.toggle('is-body', !!spot);
+      reticle.classList.toggle('is-locked', !!middle?.id);
       if (spot) {
         const host = this.els.sysviewHost.getBoundingClientRect();
         const box = this.root.getBoundingClientRect();
-        const size = Math.round(Math.max(30, Math.min(220, spot.r * 2.6 + 18)));
+        const size = frames ? Math.round(Math.max(30, Math.min(220, spot.r * 2.6 + 18))) : 34;
         Object.assign(reticle.style, {
           left: `${host.left - box.left + spot.x}px`, top: `${host.top - box.top + spot.y}px`,
           width: `${size}px`, height: `${size}px`, margin: `${-size / 2}px 0 0 ${-size / 2}px`,
         });
       }
+      // (a station in the list keeps the focus until a stick is moved)
+      if (Math.max(m, lm) > 0.5 && this.els.portList?.contains(document.activeElement)) document.activeElement.blur();
       const portFocused = this.els.portList?.contains(document.activeElement);
       if (s.edge(A) && !portFocused) {
         used.add(A);
-        if (hover && hover !== selected) this.onBodySelect(hover);
+        if (frames) this.onBodySelect(hover);
+        else if (middle?.id) this.chooseMark(middle.id);
+        else if (middle) this.choosePlace({ id: 'spot', sort: 'spot', kind: null, dir: middle.dir });
       }
-      // Y locks the course to the selection.
-      if (s.edge(Y)) {
-        used.add(Y);
+      // Up and down go from one place on it to the next, as the list has them, and on to the stations.
+      const down = (s.edge(DOWN) ? 1 : 0) - (s.edge(UP) ? 1 : 0);
+      if (selected) used.add(UP).add(DOWN);
+      if (down && selected) {
+        const rows = [...this.els.sights.querySelectorAll('button.sight')], ports = this.els.ports.hidden ? [] : [...this.els.portList.querySelectorAll('button:not(:disabled)')], all = [...rows, ...ports];
+        const on = portFocused ? all.indexOf(document.activeElement) : rows.findIndex((el) => (this.place ? el.dataset.mark === this.place.id : el.classList.contains('is-on')));
+        const next = all[on < 0 ? (down > 0 ? 0 : all.length - 1) : (on + down + all.length) % all.length];
+        if (ports.includes(next)) next.focus({ focusVisible: true }); else if (next) { if (portFocused) document.activeElement.blur(); next.click(); }
+      }
+      // X sets the course, as it does on the wrist's map (Y did, and still does).
+      if (s.edge(X) || s.edge(Y)) {
+        used.add(X).add(Y);
         if (!this.els.routeAction.disabled && !this.els.routeAction.hidden) this.els.routeAction.click();
       }
       if (s.edge(LB)) {
@@ -2346,12 +2369,14 @@ export class StarMap {
     const g = (button) => padGlyph(button);
     const stick = (side) => padGlyph(null, { stick: side });
     const here = this.selectedStar?.id === this.getUniverse().system.star.id;
+    const globe = !!this.sysview?.selected?.globe;
     const hints = this.mode === 'system'
-      ? [[t('map.hint.point'), stick('L')], [t('map.hint.select'), g('A')], [here ? t('map.lock') : t('map.lockStar'), g('Y')],
-        [t('map.hint.rotate'), stick('R')], [t('map.hint.zoom'), g('LT') + g('RT')],
+      ? [...(globe ? [[t('map.hint.rotate'), stick('L') + stick('R')], [t('map.hint.pickPlace'), g('A')], [t('map.hint.nextPlace'), g('UP') + g('DOWN')]]
+        : [[t('map.hint.point'), stick('L')], [t('map.hint.select'), g('A')], [t('map.hint.rotate'), stick('R')]]),
+        [t('map.hint.nextPlanet'), g('LEFT') + g('RIGHT')], [here ? t('map.lock') : t('map.lockStar'), g('X')], [t('map.hint.zoom'), g('LT') + g('RT')],
         [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), g('RS')], [t('map.hint.overview'), g('LB')], [t(this.toGalaxy ? 'map.hint.toGalaxy' : 'map.hint.back'), g('B')]]
       : [[t('map.hint.pickAtReticle'), g('A')], [t('map.hint.moveMap'), stick('L')], [t('map.hint.zoom'), g('LT') + g('RT')],
-        [t('map.hint.reset'), g('LB')], [t('map.hint.back'), g('B')]];
+        [t('map.hint.filter'), g('LEFT') + g('RIGHT')], [t('map.hint.reset'), g('LB')], [t('map.hint.back'), g('B')]];
     this.els.controls.replaceChildren();
     for (const [label, glyphs] of hints) {
       const el = document.createElement('span');

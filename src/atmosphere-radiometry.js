@@ -233,6 +233,7 @@ export function createLightingFrame() {
     moonIntensity: 0,
     moonPhase: 0.72,
     moonFlux: 0,
+    nightLight: 0.22,
     hasRealMoon: false,
 
     // Active unified directional key (seamless handoff sun -> moon for shadows & foreground)
@@ -421,6 +422,7 @@ export function updateLightingFrame(frame, {
   // moon, a hundred times its light, doubles it again.
   const moonStrength = (0.22 + 0.135 * Math.max(0, Math.log10(Math.max(frame.moonFlux, 1e-9) / FAINTEST_MOON)))
     * (1 - frame.overcast * 0.42);
+  frame.nightLight = moonStrength;
   // Moon/night key seamlessly takes over as direct sun falls below twilight threshold
   const moonGate = darkness + (1 - combinedEclipseVis) * 0.55 * smoothstep(-0.02, 0.15, sunElev);
   frame.moonIntensity = clamp(moonGate, 0, 1) * nearWorld * moonStrength;

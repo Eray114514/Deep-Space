@@ -11,6 +11,7 @@ import { GroundPatch } from '../src/rover/patch.js';
 import { BEND, SNAP, STAND, TreeStrikes, UPROOT } from '../src/vegetation/tree-strikes.js';
 import { carMeets } from '../src/vegetation/car-hull-shape.js';
 import { Ride } from '../src/rover/ride.js';
+import { pad } from '../src/pad-state.js';
 import { portRoverDust, portRoverMarker, portRoverShade } from '../src/webgpu/world/materials/rover-fx-wgsl.js';
 
 const flat = () => 0;
@@ -142,6 +143,12 @@ for (const [gravity, tall, long, fast, hop, up] of [
   const fly = (input) => { const c = g(make((x, z) => (z < 0 ? -40 : 0)), 1.6); c.place(new Vector3(0, 0, -20), new Quaternion()); run(c, 1.6, input); const nose = new Vector3(0, 0, -1).applyQuaternion(c.quaternion); assert.ok(!c.grounded); return nose; };
   const none = fly({}), back = fly({ throttle: -1 }), right = fly({ steer: 1 });
   assert.ok(back.y > none.y + .12 && right.x > .4, `answers in the air: ${back.y - none.y} ${right.x}`);
+}
+{ // the triggers drive it, whatever the stick that steers is leaning to; without a pad the keys do
+  const input = {}, ride = { stage: 'drive', crawl: false }, was = { active: pad.active, context: pad.context, pedal: pad.pedal };
+  const command = (keys = {}) => { Ride.prototype.command.call(ride, keys, input); return input.throttle; };
+  assert.equal(command({ KeyW: true }), 1); Object.assign(pad, { active: true, context: 'rover', pedal: .6 }); assert.equal(command(), .6, 'as far as it is pulled');
+  pad.pedal = -1; assert.equal(command({ KeyW: true }), -1, 'and back'); pad.pedal = 0; assert.equal(command(), 0); Object.assign(pad, was);
 }
 { // deep water: it floats level and paddles
   const c = g(make((x, z) => (z < -8 ? Math.max(-4, (z + 8) * .3) : 0), { water: () => -.4 }), 3.14);

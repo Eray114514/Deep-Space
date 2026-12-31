@@ -1428,6 +1428,8 @@ export default {
     'map.lockSafe': '锁定航标 · 安全观测距离',
     'map.cancelCourse': '取消航标',
     'map.hint.point': '指向天体',
+    'map.hint.nextPlace': '换地点',
+    'map.hint.filter': '筛选',
     'map.hint.select': '选中',
     'map.hint.rotate': '旋转',
     'map.hint.pickAtReticle': '选择准星下的恒星',

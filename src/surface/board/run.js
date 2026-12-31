@@ -30,6 +30,7 @@ const REACH = 2.4;                              // metres from it at which it ca
 const ON = 2.6, OFF = 2.05, BESIDE = .40;       // seconds to step on and off; metres behind it where one stands
 const LET = 1.6;                                // so slow, or slower, one may step off
 const TOO = 46, WAITS = 90;                     // metres one goes from it, or seconds one leaves it, before it is fetched
+const LOOSE = .7;                               // seconds after the straps let go of it: they have folded away, and it lies still
 const STEEP = 1.15;                             // metres to a metre: steeper than that it is not set down
 const HIGHER = 40, FARTHEST = 12000, NEAR_TOP = 60;
 const AGAIN = 160;                              // metres from where one stepped off it, within which it is the same run still
@@ -79,6 +80,8 @@ export class BoardRun {
   get outside() { return this.aboard && !this.eye.within; }
   get planet() { return this.where === 'orbit' ? null : this.ground.planet; }
   get g() { return this.planet?.gravity || 9.8; }
+  /** Whether the hoist still has hold of it: once the straps are off it lies there to be ridden, however long the hoist takes to be gone. */
+  get held() { const { work } = this; return !!work && !(work.kind === 'bring' && work.t >= work.when.free + LOOSE); }
   get stirring() { return this.aboard || !!this.work; }
   get fov() { return this.aboard ? this.eye.fov : 0; }
   /** Planet-local, where it lies or will. */
@@ -202,6 +205,7 @@ export class BoardRun {
       if (t >= when.free) { work.slip ??= work.held.clone().sub(work.hook); work.hook.addScaledVector(work.slip, 1 - smootherstep(t, when.free, when.free + 1.1)); }
       return;
     }
+    if (kind === 'bring' && this.aboard) { pose.ends = null; return; }     // (it is off up again, and they are on their way)
     // the board, on two straps from the hook to its seats
     const free = kind === 'bring' ? t >= when.free : t < when.taut; pose.ends = free ? null : work.ends;
     if (at(kind === 'bring' ? when.free : when.taut)) this.sound.hook();
@@ -292,11 +296,11 @@ export class BoardRun {
       this.#leave(); return true;
     }
     if (this.stage) return true;
-    if (this.where !== 'snow' || this.work || this.distance() > REACH || this.walk.swimming) return false;
+    if (this.where !== 'snow' || this.held || this.distance() > REACH || this.walk.swimming) return false;
     this.stage = 'walk'; this.t = 0; this.due = null; return true;
   }
   /** Whether it is at hand. */
-  near() { return this.where === 'snow' && !this.stage && !this.work && this.distance() < REACH; }
+  near() { return this.where === 'snow' && !this.stage && !this.held && this.distance() < REACH; }
 
   /** Where one stands behind it, in the axes of the ground; and the way one looks from there. */
   #beside(out, back = BESIDE) { return out.set(0, 0, back).applyQuaternion(_q.copy(this.ride.turn).multiply(ACROSS)).add(this.ride.at); }
@@ -310,7 +314,7 @@ export class BoardRun {
     const way = this.arrived ? _e.set(0, 0, -1) : _e.copy(off).normalize(); way.applyQuaternion(body.invert()).applyQuaternion(ground.turn);
     const up = _a.copy(walk.posLocal).normalize(), east = _east, north = _north; walk.frame(up, east, north);
     const want = atan2(way.dot(east), way.dot(north)), turn = wrap(want - walk.yaw); walk.yaw += clamp(turn, -3.2 * dt, 3.2 * dt) * min(1, .25 + abs(turn)); walk.pitch = damp(walk.pitch, -.80, 3, dt);
-    const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < 1.1;
+    const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < clamp(far * .9, .16, 1.1);   // (close by they turn first: a walk that turns as it goes runs round it)
     walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
     // (and shown stepping on from the same frame: how one stands on it already is not seen yet)
     if (this.arrived && abs(turn) < .12 || this.t > 4.5 && far < .8) { this.#board(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
@@ -674,9 +678,11 @@ export class BoardRun {
     return { pose, grip: rider.grip, line: this.stage === 'haul' ? this.holds : null, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
   }
 
-  /** Where the lamp on the brow is, in the picture. */
-  lampAt(nav, out) {
-    const { ground, eye } = this; _e.copy(eye.head).addScaledVector(eye.back, -.12 * (1 - eye.inside)).y += .1 * (1 - eye.inside);
+  /** Where the lamp on the brow is, in the picture; and, seen from behind, the way it is thrown: down the way they ride. */
+  lampAt(nav, out, way = null) {
+    const { ground, eye, ride } = this;
+    if (way && !eye.first) { const fast = smoothstep(ride.vel.length(), .6, 4); _e.copy(ride.vel).setLength(fast).addScaledVector(ride.nose, 1 - fast + 1e-3).normalize().y -= .08; ground.planet.localOffsetToWorld(_e.applyQuaternion(ground.turn), way).normalize(); }
+    _e.copy(eye.head).addScaledVector(eye.back, -.12 * (1 - eye.inside)).y += .1 * (1 - eye.inside);
     return ground.planet.localPositionToWorld(ground.toLocal(_e, _d), out).sub(nav.pos);
   }
 

@@ -55,7 +55,7 @@ export const RMB = 2;
 // and reverse are analog on a trigger and full on any other button.
 export const WHEEL = 'PadWheel';
 export const SWAP = 'PadSwap';
-export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse']);
+export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse', 'rover.throttle', 'rover.reverse']);
 // Default codes the quick wheel also offers (pad-wheel-items.js): a prompt
 // for one with no button of its own names the wheel button.
 export const WHEEL_CODES = new Set(['KeyT', 'KeyY', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'KeyP', 'KeyH', 'KeyG', 'KeyX', 'KeyV',
@@ -97,17 +97,35 @@ export const PAD_ACTIONS = {
   ],
 };
 
-// What is ridden has buttons of its own, which are not rebound: named after what a hand expects of it.
+// What is ridden has a table of its own. An action that is also done on foot or
+// in flight names it last, and stays on whatever button the player has that on:
+// a hand that knows one of them knows them all.
 export const PAD_RIDES = {
   board: [
-    ['jump', 'Space', 'A'],
+    ['view', 'KeyV', 'B', 'flight.view'],
+    ['jump', 'Space', 'Y', 'foot.jump'],
+    ['off', 'KeyF', 'A', 'foot.interact'],
+    ['map', 'KeyM', 'VIEW', 'foot.map'],
+    ['wheel', WHEEL, 'LB', 'foot.wheel'],
+    ['top', 'KeyR', 'X'],
     ['jets', 'ShiftLeft', 'RT'],
     ['brake', 'KeyS', 'LT'],
-    ['off', 'KeyF', 'B'],
-    ['top', 'KeyR', 'X'],
-    ['view', 'KeyV', 'Y'],
-    ['map', 'KeyM', 'VIEW'],
-    ['wheel', WHEEL, 'LB'],
+  ],
+  rover: [
+    ['throttle', 'KeyW', 'RT', 'flight.throttle'],
+    ['reverse', 'KeyS', 'LT', 'flight.reverse'],
+    ['view', 'KeyV', 'B', 'flight.view'],
+    ['radio', 'KeyN', 'LEFT', 'flight.radio'],
+    ['radioNext', 'BracketRight', 'RIGHT', 'flight.radioNext'],
+    ['leave', 'KeyF', 'A', 'foot.interact'],
+    ['sprint', 'ShiftLeft', 'LS', 'foot.sprint'],
+    ['recall', 'KeyT', 'UP', 'foot.recall'],
+    ['map', 'KeyM', 'VIEW', 'foot.map'],
+    ['wheel', WHEEL, 'LB', 'foot.wheel'],
+    ['lamps', 'KeyL', 'X'],
+    ['handbrake', 'Space', 'RB'],
+    ['hud', 'KeyH', 'DOWN'],
+    ['resetView', 'Backspace', 'RS'],
   ],
 };
 export const padTable = (context) => PAD_ACTIONS[context] ?? PAD_RIDES[context] ?? null;
@@ -142,7 +160,10 @@ export function defaultPadLayout(context) {
 // layout's actions) can never put two actions on one button.
 export function padLayout(bindings, context) {
   const layout = defaultPadLayout(context);
-  for (const [key, button] of Object.entries(bindings || {})) {
+  const wanted = PAD_RIDES[context]
+    ? PAD_RIDES[context].filter((row) => row[3]).map(([action, , , like]) => { const [ctx, same] = like.split('.'); return [context + '.' + action, padLayout(bindings, ctx)[same]]; })
+    : Object.entries(bindings || {});
+  for (const [key, button] of wanted) {
     const [ctx, action] = key.split('.');
     if (ctx !== context || !(action in layout) || !ASSIGNABLE.includes(button)) continue;
     const holder = Object.keys(layout).find((a) => a !== action && layout[a] === button);
@@ -176,6 +197,8 @@ export function actionLabel(context, action) {
 const ALIASES = {
   flight: { [RMB]: 'KeyW', ShiftLeft: 'KeyW', ShiftRight: 'KeyW', Tab: 'KeyM' },
   foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
+  board: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
+  rover: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
 };
 export function buttonForCode(code, context, bindings) {
   const table = padTable(context);

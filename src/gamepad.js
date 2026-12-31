@@ -245,7 +245,7 @@ function releaseAll() {
   landHold = { down: false, at: 0, fired: false };
   holdRing(null);
   if (wheelIsOpen()) closeWheel();
-  pad.move.x = pad.move.y = pad.look.x = pad.look.y = 0;
+  pad.move.x = pad.move.y = pad.look.x = pad.look.y = pad.pedal = 0;
   pad.steer.at = -1;
   pad.axes.at = -1;
 }
@@ -638,7 +638,7 @@ function playFrame(s, dt, now, ctx) {
     if (action === 'sprint' && prefs.padSprint === 'toggle') {
       if (down && s.edge(i)) sprintLatch = !sprintLatch;
       // Coming to a stop, or crouching into a slide, ends the sprint.
-      if (Math.hypot(s.lx, s.ly) < 0.25) sprintLatch = false;
+      if (Math.hypot(s.lx, s.ly) < 0.25 && Math.abs(pad.pedal) < 0.25) sprintLatch = false;
       down = sprintLatch;
     }
     if (action === 'aim' && down) aiming = true;
@@ -650,12 +650,13 @@ function playFrame(s, dt, now, ctx) {
   pad.move.y = s.ly;
   pad.look.x = rx;
   pad.look.y = ry;
+  // Trigger throttle: analog on a trigger, full on any other button.
+  const analog = (action) => {
+    const i = btn(action);
+    return i === I.LT ? s.lt : i === I.RT ? s.rt : s.pressed[i] ? 1 : 0;
+  };
+  pad.pedal = ctx === 'rover' && !wheeling ? analog('throttle') - analog('reverse') : 0;
   if (ctx === 'flight') {
-    // Trigger throttle: analog on a trigger, full on any other button.
-    const analog = (action) => {
-      const i = btn(action);
-      return i === I.LT ? s.lt : i === I.RT ? s.rt : s.pressed[i] ? 1 : 0;
-    };
     const throttle = analog('throttle'), reverse = analog('reverse');
     axisKey('throttle', throttle, 'KeyW');
     axisKey('reverse', reverse, 'KeyS');

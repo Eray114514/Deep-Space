@@ -21,6 +21,7 @@ export const pad = {
   axes: { throttle: 0, lift: 0, roll: 0, strafe: 0, at: -1 },
   // What is ridden on a walk and has a layout of its own (PAD_RIDES), or null.
   riding: null,
+  pedal: 0,                 // of what is driven: one trigger less the other
   // Simulation rate while the quick wheel is open (1 = normal).
   timeScale: 1,
   wheelOpen: false,
@@ -43,7 +44,7 @@ export function padAxesFresh(now = performance.now()) {
 
 // Analog walk input in the convention of the touch stick: x strafe, y ahead.
 export function padWalkStick() {
-  if (!pad.active || pad.context !== 'foot') return null;
+  if (!pad.active || pad.context !== 'foot' && pad.context !== 'rover') return null;
   return { x: pad.move.x, y: -pad.move.y };
 }
 

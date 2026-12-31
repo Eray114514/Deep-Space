@@ -305,8 +305,32 @@ try {
   assert.notEqual(second, hovered.name, 'pushing again moves the highlight on');
   assert.equal(chosen.selected, second, 'A selects the highlighted body');
   assert.ok(zoomed < chosen.distance * 0.9, 'RT zooms the system view');
+
+  // ---- a place on the ground of a world: turn it under the reticle, A takes the middle ---
+  await map(`const sv = map.sysview; map.onBodySelect([...sv.bodies, ...sv.moons].find((r) => r.globe).body); return 1;`);
+  await wait(1500);
+  const looked = 'const m = map.sysview.middle(); return { dir: m?.dir ? [m.dir.x, m.dir.y, m.dir.z] : null, id: m?.id ?? null, place: map.place && { id: map.place.id, dir: [map.place.dir.x, map.place.dir.y, map.place.dir.z] } };';
+  const before = await map(looked);
+  await axes([0.8, 0.3, 0, 0]);
+  await wait(700);
+  await axes([0, 0, 0, 0]);
+  await wait(500);
+  const turned = await map(looked);
+  await tap(B.A);
+  await wait(500);
+  const taken = await map(looked);
+  await picture(`${out}/system-place.png`);
+  console.log('place', { before, turned, taken });
+  assert.ok(!before.place && !turned.place, 'nothing is chosen by turning it');
+  assert.ok(turned.id || !before.dir || Math.hypot(...turned.dir.map((v, i) => v - before.dir[i])) > 0.05, 'the left stick turns the globe');
+  assert.ok(taken.place, 'A chooses what lies under the reticle');
+  if (turned.dir) assert.ok(Math.hypot(...taken.place.dir.map((v, i) => v - turned.dir[i])) < 0.05, 'and just that');
+
+  // ---- back is one step at a time ------------------------------------------
   await tap(B.B);
   await wait(1500);
+  assert.equal(await map('return map.mode;'), 'galaxy', 'B goes back to the galaxy');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('starmap-open')), true, 'and leaves the map open');
   await tap(B.B);
   await page.waitForFunction(() => !document.body.classList.contains('starmap-open'), null, { timeout: 15000 });
 

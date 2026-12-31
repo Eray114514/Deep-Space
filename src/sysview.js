@@ -11,7 +11,7 @@ import { giantAtlas } from './webgpu/world/giant-atlas.js';
 import { weatherTexture } from './giant-deck.js';
 import { computeBlackHoleBasis, makeBlackHoleVolumeMaterial } from './black-hole.js';
 import { resolveRingSpec, RING_PROFILE_GLSL } from './rings.js';
-import { CHART_FOV, openingView, chartOrbits, planetRadius } from './sysview-layout.js';
+import { CHART_FOV, openingView, chartOrbits, moonLanes, moonRadius, planetRadius } from './sysview-layout.js';
 import { ChartGlobe } from './atlas/chart-globe.js';
 import { isChinese } from './i18n/index.js';
 import { localName } from './i18n/names.js';
@@ -641,6 +641,16 @@ export class SystemView {
     return hit && hit.sub(s.group.position).applyQuaternion(s.mesh.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
   }
 
+  /** What is in the middle of the selected globe: { id } of a mark that is nearly there, or the ground itself, { dir }. */
+  middle() {
+    const s = this.selected, m = s?.globe && this.markers.find((k) => k.record === s); if (!m?.visible) return null;
+    let id = null, least = Math.min(26, m.r * 0.3);
+    for (const { at, id: mark } of this.marks) { const d = at && mark !== 'spot' ? Math.hypot(at.x - m.x, at.y - m.y) : Infinity; if (d < least) { least = d; id = mark; } }
+    if (id) return { id };
+    const rect = this.renderer.domElement.getBoundingClientRect(), dir = this.placeAt({ clientX: rect.left + m.x, clientY: rect.top + m.y });
+    return dir && { dir };
+  }
+
   /** Turn the selected globe until a place is in the middle, and come as near as `radii` from its centre. */
   lookTo(dir, radii = 5) {
     const s = this.selected; if (!s?.globe) return;
@@ -1056,16 +1066,19 @@ export class SystemView {
 
   _buildOrbits(preview, timeHours, rand) {
     const primaries = preview.bodies.filter(body => !body.isMoon);
-    const lanes = chartOrbits(primaries, preview.stars.length > 1, timeHours);
+    const families = primaries.map(home => preview.bodies.filter(body => body.isMoon && body.parentSpec === home.index));
+    const stand = families.map((moons, i) => moons.map(moon => ({ orbit: moon.orbit / primaries[i].radius, size: moonRadius(moon) })));
+    const lanes = chartOrbits(primaries, preview.stars.length > 1, timeHours, stand);
     const bodyMeshes = new Map();
     primaries.forEach((body, i) => {
       this._buildPrimaryBody(body, lanes[i], timeHours, rand, bodyMeshes);
     });
-    for (const moon of preview.bodies) {
-      if (!moon.isMoon) continue;
-      const parent = bodyMeshes.get(moon.parentSpec);
-      if (parent) this._buildMoon(moon, parent, timeHours);
-    }
+    const homes = primaries.map(body => bodyMeshes.get(body.index));
+    const orbits = moonLanes([
+      ...homes.map((home, i) => ({ at: home.group.position, extent: home.extent ?? home.radius * 3.4, moons: stand[i] })),
+      ...this.starRecords.map(({ group, radius }) => ({ at: group.position, extent: radius, moons: [] })),
+    ]);
+    homes.forEach((home, i) => families[i].forEach((moon, k) => this._buildMoon(moon, home, orbits[i][k], timeHours)));
   }
 
   _buildPrimaryBody(body, orbitRadius, timeHours, rand, bodyMeshes) {
@@ -1180,10 +1193,9 @@ export class SystemView {
 
   // One moon: pivot + mesh + faint orbit track. Rides the parent's group so
   // the whole system stays coherent as the primary moves along its ephemeris.
-  _buildMoon(moon, parent, timeHours) {
-    const moonOrbit = parent.extent + 0.74 + 0.28 * (moon.orbit / parent.body.radius);
+  _buildMoon(moon, parent, moonOrbit, timeHours) {
     const km = moonOrbit / moon.orbitSpec.renderRadius;
-    const moonSize = 0.115 + Math.min(0.19, moon.radius / 750000);
+    const moonSize = moonRadius(moon);
     const pivot = new THREE.Group();
     parent.group.add(pivot);
     const mesh = new THREE.Mesh(
@@ -1485,7 +1497,7 @@ export class SystemView {
       const open = (box) => !taken.some((b) => Math.min(b.right, box.right) > Math.max(b.left, box.left) && Math.min(b.bottom, box.bottom) > Math.max(b.top, box.top));
       // one's own name is always there, and before the mark where there is no room behind it
       const left = { ...right, left: x - wide, right: x + 10 }, turned = m.sort === 'self' && !open(right), box = turned ? left : right, free = turned || open(right);
-      m.el.classList.toggle('is-left', turned);
+      m.el.classList.toggle('is-left', turned); m.at = seen > 0.4 ? { x, y } : null;
       if (seen && (free || m.on)) taken.push(box);
       m.el.classList.toggle('is-bare', !free && !m.on);
       m.el.style.opacity = seen.toFixed(2); m.el.style.pointerEvents = seen > 0.4 ? 'auto' : 'none'; m.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;

@@ -14,6 +14,7 @@ import {
 import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
 import { frozenOver, snowSink } from './snow-depth.js';
 import { JETS, SuitJets } from './surface/jets.js';
+import { Foothold, HOLD } from './foothold.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -841,6 +842,8 @@ export class WalkControls {
     this.eyeHeight = PACE.eye;
     this.sunk = 0;               // metres the boots are down in snow
     this.jets = new SuitJets();  // the second jump, and the climb of a held key
+    this.foothold = new Foothold();  // what the steepness of the ground leaves to the legs
+    this.onDeck = false;         // stood on something built, or on a rock, and not on the ground itself
     this._jumpKey = false;
     this.overGround = PACE.eye;  // the eye over whatever is below, water too
     this.standEyeHeight = PACE.eye;
@@ -920,7 +923,7 @@ export class WalkControls {
     this._nod = 0;
     this._nodVel = 0;
     this.runOut = 0;
-    this.jets.reset(); this._jumpKey = true;   // (whatever is held was pressed for something else)
+    this.foothold.reset(); this.onDeck = false; this.jets.reset(); this._jumpKey = true;   // (whatever is held was pressed for something else)
     this.resetSwim();
     _u.copy(posLocal).normalize();
     this.frame(_u, _r, _f);                       // east in _r, north in _f
@@ -1047,6 +1050,8 @@ export class WalkControls {
     const right = _v2.crossVectors(fwd, _u).normalize();
 
     const swimK = this.swimBlend;
+    const land = (dir) => p.R + p.height(dir, p.fullMaxFreq);
+    this.foothold.read(dt, this.posLocal, fwd, right, land, !this.onDeck && !this.swimming && swimK < 0.5 && this.overGround - this.eyeHeight < 0.6);
     // Nobody ducks under: afloat, the crouch key does nothing.
     const crouchHeld = Boolean(keys.KeyC || keys.ControlLeft) && swimK < 0.5;
     const { forward: fIn, side: rIn, scale, run } = movementIntent(keys, crouchHeld);
@@ -1128,7 +1133,7 @@ export class WalkControls {
     if (this.sliding) {
       const slideSpd = lerp(PACE.crouch, this.slideSpeed, Math.max(0, this.slideT / 0.62));
       _f.copy(this.slideDir).multiplyScalar(slideSpd);
-      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * 8));
+      this.hSpeed.lerp(this.foothold.bend(_f, p.gravity), 1 - Math.exp(-dt * 8));
     } else {
       _f.set(0, 0, 0).addScaledVector(fwd, fIn).addScaledVector(right, rIn);
       _f.multiplyScalar(scale);
@@ -1154,9 +1159,13 @@ export class WalkControls {
         if (inputMag > 0.05) { _f.setLength(lerp(carried, run ? JETS.dash : JETS.ahead, burn) * inputMag); response = lerp(0.9, 1.9, burn); }
         else { _f.set(0, 0, 0); response = 0.25; }
       }
-      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * response));
+      this.hSpeed.lerp(this.foothold.bend(_f, p.gravity), 1 - Math.exp(-dt * response));
     }
+    // What speed they had carries nobody up a face.
+    const { steep, up: uphill } = this.foothold, into = this.hSpeed.dot(uphill);
+    if (steep > HOLD.eases && into > 0) this.hSpeed.addScaledVector(uphill, -into * smoothstep(HOLD.eases, HOLD.ends, steep) * (1 - Math.exp(-dt * 30)));
     this.posLocal.addScaledVector(this.hSpeed, dt);
+    if (!this.swimming && swimK < 0.5) this.foothold.stops(this.previousPosLocal, this.posLocal, this.hSpeed, dt, this.previousPosLocal.length() - prevEye, fwd, right, (dir) => land(dir) - this.inlandDepth(p, dir));
 
     // vertical: gravity toward the core, ground = the height function
     let r = this.posLocal.length();
@@ -1167,6 +1176,7 @@ export class WalkControls {
     const topR = p.R + p.height(_u, p.fullMaxFreq);
     this.sunk += ((inland > 0 ? 0 : snowSink(p, _u, topR - p.R)) - this.sunk) * (1 - Math.exp(-dt * 7)); if (this.sunk < 1e-4) this.sunk = 0;
     const groundR = topR - inland - this.sunk + this.eyeHeight;
+    this.foothold.top = topR - inland;
     // Water deeper than the walker is tall carries them: the eye line rides
     // the live surface, bobbing with the stroke, and gravity is the water's
     // to answer. Shallower than that they stand on the bottom and wade.
@@ -1179,7 +1189,7 @@ export class WalkControls {
     const floatR = surfaceR + SWIM.eye + strokeBob * swimK;
     const wasSwimming = this.swimming;
     const jumpKey = !!keys.Space, { kicks, dry } = this.jets;
-    const lift = this.jets.step({ dt, pressed: jumpKey && !this._jumpKey, held: jumpKey, free: !this.grounded && !this.swimming, afloat: this.swimming, climb: this.vR, height: r - groundR, pull: p.gravity });
+    const lift = this.jets.step({ dt, pressed: jumpKey && !this._jumpKey, held: jumpKey, free: (!this.grounded || this.foothold.slips) && !this.swimming, afloat: this.swimming, climb: this.vR, height: r - groundR, pull: p.gravity });
     this._jumpKey = jumpKey;
     if (this.jets.kicks !== kicks) { this._nodVel -= 0.28; this.onKick?.(this.swimming); }
     if (this.jets.dry && !dry) this.onDry?.();
@@ -1217,7 +1227,7 @@ export class WalkControls {
       this.swimming = false;
       this._swimSurfaceR = NaN;
       this.vR += lift - p.gravity * dt;
-      if (this.grounded && keys.Space) {
+      if (this.grounded && keys.Space && !this.foothold.slips) {
         if (this.sliding) {
           this.sliding = false;
           this.onSlide?.('stop');
@@ -1227,7 +1237,7 @@ export class WalkControls {
         this.onJump?.();
       }
       r += this.vR * dt;
-      const snapTol = wasGrounded && this.vR <= 0 ? 0.24 : 0;
+      const snapTol = wasGrounded && this.vR <= 0 ? this.foothold.reach(this.hSpeed.length(), dt) : 0;
       if (r <= groundR + snapTol) { r = groundR; this.vR = 0; this.grounded = true; }
       else if (r > groundR + 0.01) this.grounded = false;
     }
@@ -1239,6 +1249,7 @@ export class WalkControls {
     // overhang, or replace the terrain floor with a walkable top face.
     this.headroomLimit = Infinity;
     this.resolveCollision?.(this, this.previousPosLocal);
+    this.onDeck = this.grounded && this.posLocal.length() > groundR + 0.05;
     // A deck or a rock under the feet ends the swim (the slipway of a
     // floating ship, a boulder in the shallows).
     if (this.grounded) this.swimming = false;

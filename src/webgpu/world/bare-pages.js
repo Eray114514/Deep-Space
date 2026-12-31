@@ -163,7 +163,7 @@ export class BarePages {
   update(eye, lod, focused, budget = 8) {
     if (!this.device || !eye || this.lost) return;
     const now = ++this.frame, atlas = this.atlas, stamp = performance.now(), r = eye.length(), focal = groundView.focal || lod.focalPx || 1100;
-    this.params.z = (stamp - this.born) / 1000; this.look(eye); this.follow(eye, stamp);
+    this.params.z = (stamp - this.born) / 1000; this.follow(eye, stamp);
     // threads often finish together: laid all at once their pages would hold up the frame
     while (this.arrived.length && performance.now() - stamp < 2) { const [p, made] = this.arrived.shift(); this.making.delete(p.key); if (made) this.lay(p, made); }
     if (this.R / r * focal < 5) { this.missing.length = 0; this.selected = stamp; return; }     // a dot needs none
@@ -199,7 +199,9 @@ export class BarePages {
     this.table[cell] = tag; this.table[cell + 1] = born; this.dirty.add(p.level); this.made++;
   }
 
-  // Where the eye stands, in texels of the finest level, whole ones and the rest
+  // Where the lens stands that draws the ground, which may be metres from whoever is
+  // travelling: it is told by the material, for each view (syncFloor in bare-ground-wgsl.js).
+  // In texels of the finest level, whole ones and the rest
   // kept apart: a float alone would place the ground underfoot to half a hand.
   look(eye) {
     const at = locate(eye.x, eye.y, eye.z, this.at ??= {}), size = PAGE * 2 ** (this.levels - 1), [a, b, c] = FACES[at.f], s = at.s * size, t = at.t * size, out = eye.x * c[0] + eye.y * c[1] + eye.z * c[2];

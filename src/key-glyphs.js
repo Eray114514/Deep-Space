@@ -125,10 +125,10 @@ function padFor(code) {
   // In the ship the triggers are the throttle (W / S, looked up below) and
   // the left stick lifts, rolls and strafes; on foot it walks.
   if (context === 'flight' && ['KeyA', 'KeyD', 'KeyR', 'KeyC', 'KeyQ', 'KeyE'].includes(code)) return padGlyph(null, { stick: 'L' });
-  if (context !== 'flight' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code)) return padGlyph(null, { stick: 'L' });
+  const play = padTable(context) ? context : 'flight';
+  if (context !== 'flight' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code) && !buttonForCode(code, play, bindings)) return padGlyph(null, { stick: 'L' });
   // A code with no button of its own in this context is reached through
   // the quick wheel, when the wheel offers it.
-  const play = padTable(context) ? context : 'flight';
   const button = buttonForCode(code, play, bindings)
     ?? (WHEEL_CODES.has(code) ? buttonForCode(WHEEL, play, bindings) : null);
   return button ? padGlyph(button) : null;
@@ -139,7 +139,8 @@ function glyph(token) {
   const t = token.trim();
   if (!t) return null;
   if (/^WASD$/i.test(t)) {
-    if (device === 'pad') return padGlyph(null, { stick: 'L' });
+    // (what is driven has its throttle on a trigger)
+    if (device === 'pad') return padGlyph(null, { stick: 'L' }) + (padContext() === 'rover' ? padFor('KeyW') + padFor('KeyS') : '');
     return ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((code) => cap(keyLabel(boundCode(code)))).join('');
   }
   if (/^(MOUSE|鼠标)$/i.test(t) && device === 'pad') return padGlyph(null, { stick: 'R' });
@@ -166,7 +167,7 @@ function glyph(token) {
 // "W/S", "SPACE / W", "RMB/Z/中键" -> glyphs joined by a thin slash; null if
 // any part is not a key (so "<b>1.5×</b>" stay text).
 function keyGroup(inner) {
-  const parts = inner.split('/');
+  const parts = inner.split(/^[WASD](?: [WASD])+$/.test(inner) ? ' ' : '/');
   const glyphs = parts.map(glyph);
   if (glyphs.some((g) => !g)) return null;
   // On a controller, W/S A/D pairs collapse to one stick glyph.
@@ -192,7 +193,7 @@ const STATIC_PAD = {
 // Legends shown during flight, not in a menu.
 const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX' };
 // Legends whose controller button is fixed by the screen they sit on.
-const STATIC_BUTTON = { '#sm-routeAction kbd': 'Y' };
+const STATIC_BUTTON = { '#sm-routeAction kbd': 'X' };
 const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
 
 function relabelStaticKeys(root = document) {

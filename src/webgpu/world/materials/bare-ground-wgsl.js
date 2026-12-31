@@ -875,8 +875,8 @@ export function portBareGround(material, planet) {
   const [kind, scans] = MAKES[spec.form] ?? [0, DUST], make = new THREE.Vector4(kind, ...scans.map(layerOf));
   const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0), floorCentre = new THREE.Vector2();
   const desc = {
-    // where the tufts about the walker stand (vegetation/woodland-floor.js)
-    syncFloor(eye) { if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre); else floorU.set(0, 0, 0, 0); },
+    // the ground is placed by the lens that draws it, and the tufts about the walker (vegetation/woodland-floor.js) with it
+    syncFloor(eye) { pages.look(eye); if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre); else floorU.set(0, 0, 0, 0); },
     ground: pages, landingPad, landingRadius, terrainCaster: true, gridShadowViewOnly: true, cascadeInvariant: true,
     code: programOf(kind, !!spec.options.lunar, spec.options.pans > 0, !!planet.bare.turf), layout: LAYOUT, bindingScope: 'pass', uniforms: {},
     attributes: [['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'], ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph']],

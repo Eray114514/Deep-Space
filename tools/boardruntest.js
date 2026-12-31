@@ -132,5 +132,13 @@ hold('Space'); let dark = 0; const quick = until(() => board.stage === 'ride', 1
 // ---- sent back: left lying, it is fetched -----------------------------------------------------
 until(() => !pool.flight, 20, 'the hoist goes'); assert.ok(outings.use()); until(() => !board.stage, 4, 'off'); stand(board.ground.toLocal(new V(0, 0, 70), new V())); first = true;
 until(() => board.where === 'orbit', 40, 'fetched'); assert.equal(pool.jobs.length, 4); assert.equal(board.spot(planet), null); assert.equal(outings.aboard, false);
+// ---- and stepped on as soon as it lies there, with the hoist still over it ----------------------
+stand(BEST); for (let i = 0; i < 40; i++) frame(); board.seen = null; first = true; board.call(); until(() => board.where === 'snow', 60, 'brought again');
+assert.ok(pool.flight && !board.near(), 'not while the straps are on it'); let waited = 0; while (board.held) { frame(); waited += DT; } assert.ok(waited < 1.2 && pool.flight, `free after ${waited.toFixed(2)} s`);
+beside(1.2, .2); assert.ok(board.near() && board.prompt((k) => k) === 'board.promptOn' && outings.use()); until(() => board.stage === 'on', 4, 'to it'); assert.ok(pool.flight, 'the hoist is still about');
+const under = until(() => board.stage === 'ride', 3, 'stepped on under the hoist'); assert.ok(under.step < 6 && under.turn < .12, `smoothly: ${under.step.toFixed(2)} m/s ${under.when}`); assert.ok(board.fold < .01 && seats[0].at(-1) < .01, 'and buckled');
+hold('KeyW'); until(() => !pool.flight, 20, 'it goes'); assert.ok(board.stage === 'ride' && board.ride.speed > 1, 'while they are away already'); hold('KeyS'); until(() => board.ride.speed < .3 && board.ride.grounded, 24, 'stood'); hold();
+assert.ok(board.haul(), 'and it comes again when it is asked'); until(() => board.stage === 'haul', 8, 'it comes');
+
 console.log('board run: ok');
 process.exit(0);

@@ -234,7 +234,7 @@ for (const failSetup of [false, true]) test(() => {
   const context = { THREE, scene: { fog }, portalView: { camera: {} }, universe: { nearStarsMesh: stars, backdropMesh: null,
     borrowArrivalSky() { skyBorrowed = true; return () => { skyBorrowed = false; }; },
     system: { starViews: [], planets: [{ group: source }], compactObjects: [], artificialSites: [{ parentBody: null, group: sourceOrphan }] }, fadingSystem: null },
-    ship: { group: group() }, weapons: {}, sunShadow: group(), headlamp: group(), skyDome: { mesh: group() }, hemi: group(), ambient: group(), scatter: { meshes: {} },
+    ship: { group: group() }, weapons: {}, sunShadow: group(), headlamp: group(), headbeam: group(), skyDome: { mesh: group() }, hemi: group(), ambient: group(), scatter: { meshes: {} },
     riftPortalAmbient: group(), riftRoute: { arrived: false }, riftFarBodyId: 'far-body', atmospherePass: { activePlanet: null } };
   context.riftPortalAmbient.visible = false;
   context.standaloneSiteGroups = load('standaloneSiteGroups', context);

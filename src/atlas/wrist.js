@@ -281,7 +281,8 @@ export class WristMap {
     scene.sheetShare = sheet ? ease(scene.sheetShare, 1, 7, dt) : ease(scene.sheetShare, 0, 14, dt);
     const summit = sheet && scene.sheetShare > 0.05 ? sheet.highest : chart.highest; scene.summit = scene.summit ? ease(scene.summit, summit, 6, dt) : summit;
     const lowest = sheet && scene.sheetShare > 0.05 ? sheet.lowest : chart.lowest; scene.sea = !!planet.hasLiquid; scene.floor = ease(scene.floor, scene.sea ? max(0, lowest) : lowest, 6, dt);
-    if (!this.open || !arm) { scene.count = 0; return; }
+    // (whoever has left the ground while it folds away stands nowhere on it)
+    if (!this.open || !arm || !game.planet()) { scene.count = 0; return; }
     scene.begin(this.camera, arm.frame, arm.picture);
     this.since -= dt; if (!this.model || this.since <= 0) { this.model = this.#compose({ ...here }); this.since = 0.25; }
     const self = this.model.marks.at(-1); self.dir = { ...here }; const f = game.facing(); self.way = { x: here.x + f.x * 0.1 / scene.zoom, y: here.y + f.y * 0.1 / scene.zoom, z: here.z + f.z * 0.1 / scene.zoom };

@@ -40,7 +40,8 @@ function weaponPage() {
 export function wheelPages(ctx) {
   if (ctx === pad.riding) {
     return [{ title: t('wheel.actions'), items: [
-      key(t('wheel.recall'), 'KeyT'), key(t('menu.starMap'), 'KeyM'), key(t('menu.photo'), 'KeyP'), key(t('wheel.view'), 'KeyV'), key(t('wheel.hideHud'), 'KeyH'), key(t('wheel.resetView'), 'Backspace'),
+      key(t('wheel.recall'), 'KeyT'), key(t('wheel.view'), 'KeyV'), key(t('wheel.lamp'), 'KeyL'), key(t('menu.starMap'), 'KeyM'), key(t('menu.radio'), 'KeyN'), key(t('wheel.radioNext'), 'BracketRight'),
+      key(t('menu.photo'), 'KeyP'), key(t('wheel.hideHud'), 'KeyH'), key(t('wheel.resetView'), 'Backspace'),
     ] }];
   }
   if (ctx === 'foot') {

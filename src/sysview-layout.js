@@ -14,7 +14,37 @@ export function planetRadius(body) {
   return giant ? Math.min(1.94, 0.84 + 0.46 * size) : Math.min(1.4, 0.43 + 0.56 * size);
 }
 
-export function chartOrbits(planets, binary, timeHours) {
+export const moonRadius = (moon) => 0.115 + Math.min(0.19, moon.radius / 750000);
+
+// The moons of a planet, { orbit (in radii of it), size }, by how far they stand off its surface:
+// the way they really do, all to one scale, or as close as they go without touching.
+const standOff = ({ orbit }) => 0.74 + 0.28 * orbit;
+const spread = (moons) => Math.max(0, ...moons.map((moon) => standOff(moon) + moon.size));
+const GAP = 0.6;   // (of a moon, between the tracks of two)
+const packed = (moons) => moons.reduce((edge, { size }) => edge + (2 + GAP) * size, moons.length ? 0.1 : 0);
+
+// Where a neighbour is too near on the chart, the whole family is drawn in, so that no moon
+// lies upon another world. houses: { at, extent, moons }; gives for each the orbits of its moons.
+export function moonLanes(houses) {
+  return houses.map((house) => {
+    const { moons } = house, wide = spread(moons), close = packed(moons), lanes = [];
+    let room = wide;
+    for (const other of houses) {
+      if (other === house || !moons.length) continue;
+      const spare = house.at.distanceTo(other.at) - house.extent - other.extent - 0.2 - close - packed(other.moons);
+      const wish = Math.max(0, wide - close), theirs = Math.max(0, spread(other.moons) - packed(other.moons));
+      room = Math.min(room, close + Math.max(0, spare) * wish / (wish + theirs || 1));
+    }
+    const order = moons.map((_, k) => k).sort((a, b) => moons[a].orbit - moons[b].orbit), scale = room / (wide || 1);
+    let edge = 0.1;
+    for (const k of order) { lanes[k] = Math.max(standOff(moons[k]) * scale, edge + moons[k].size); edge = lanes[k] + (1 + GAP) * moons[k].size; }
+    edge = Math.max(room, close);
+    for (const k of order.reverse()) { lanes[k] = Math.min(lanes[k], edge - moons[k].size); edge = lanes[k] - (1 + GAP) * moons[k].size; }
+    return lanes.map((d) => house.extent + d);
+  });
+}
+
+export function chartOrbits(planets, binary, timeHours, families = []) {
   const inner = binary ? 12.4 : 10.6;
   const span = Math.min(14, 8 + planets.length * 0.7);
   const placed = [];
@@ -22,7 +52,7 @@ export function chartOrbits(planets, binary, timeHours) {
     if (body.type === 'blackHole') return 0;
     const orbit = body.orbitSpec;
     const direction = orbitalPosition(orbit, timeHours, new THREE.Vector3()).divideScalar(orbit.renderRadius);
-    const radius = planetRadius(body) * (body.ringSystem?.present ? 2.12 : 1);
+    const radius = planetRadius(body) * (body.ringSystem?.present ? 2.12 : 1), moons = packed(families[i] ?? []);
     // Keep room for conjunctions without inflating every lane to the
     // diameter of its most distant moon.
     let lane = inner + span * i / Math.max(1, planets.length - 1);
@@ -30,10 +60,10 @@ export function chartOrbits(planets, binary, timeHours) {
       lane = Math.max(lane, other.lane + 1.35);
       const along = other.position.dot(direction) / direction.lengthSq();
       const miss = other.position.lengthSq() - along * along * direction.lengthSq();
-      const gap = (radius + other.radius + 1.12) ** 2 - miss;
+      const gap = (radius + other.radius + Math.max(1.12, moons + other.moons + 0.3)) ** 2 - miss;
       if (gap > 0) lane = Math.max(lane, along + Math.sqrt(gap / direction.lengthSq()));
     }
-    placed.push({ lane, radius, position: direction.multiplyScalar(lane) });
+    placed.push({ lane, radius, moons, position: direction.multiplyScalar(lane) });
     return lane;
   });
 }

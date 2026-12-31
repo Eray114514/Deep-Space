@@ -3,6 +3,7 @@
 // walker's eye (WalkControls), so all that follows the walker follows the driver.
 import * as THREE from 'three';
 import { movementIntent } from '../locomotion.js';
+import { pad } from '../pad-state.js';
 import { EYE } from './seat.js';
 
 const { clamp, lerp, smoothstep, smootherstep, damp } = THREE.MathUtils;
@@ -74,7 +75,8 @@ export class Ride {
   /** What the player asks for, into `input`. */
   command(keys, input) {
     if (this.stage !== 'drive') { input.throttle = 0; input.steer = 0; input.brake = 1; input.hand = true; input.boost = false; return; }
-    const want = movementIntent(keys);
+    const want = movementIntent(keys), pedal = pad.active && pad.context === 'rover' ? pad.pedal : 0;
+    if (Math.abs(pedal) > .04) want.forward = pedal;   // (a trigger has the say over the stick it steers with)
     input.throttle = clamp(want.forward, -1, 1);
     input.steer = clamp(want.side, -1, 1);
     input.boost = want.run && want.forward > .3;

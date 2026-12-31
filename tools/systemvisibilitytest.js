@@ -100,7 +100,7 @@ function farViewFixture() {
     },
   },
     riftRoute: { arrived: false }, riftFarBodyId: destination.body.bodyId, atmospherePass: { activePlanet: live },
-    ship: { group: group(true) }, weapons: { glowMesh: group(true), coreMesh: group(false) }, sunShadow: group(true), headlamp: group(false),
+    ship: { group: group(true) }, weapons: { glowMesh: group(true), coreMesh: group(false) }, sunShadow: group(true), headlamp: group(false), headbeam: group(false),
     skyDome: { mesh: group(true) }, hemi: group(true), ambient: group(false), riftPortalAmbient: group(false),
     scatter: { meshes: { grass: group(true) } } });
   return { context, source, fading, destination, scene, stars, backdrop, live };

@@ -1428,6 +1428,8 @@ export default {
     'map.lockSafe': 'Set course · Safe distance',
     'map.cancelCourse': 'Cancel course',
     'map.hint.point': 'Point at body',
+    'map.hint.nextPlace': 'Next place',
+    'map.hint.filter': 'Filter',
     'map.hint.select': 'Select',
     'map.hint.rotate': 'Rotate',
     'map.hint.pickAtReticle': 'Select star at reticle',

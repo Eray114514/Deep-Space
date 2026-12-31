@@ -425,8 +425,14 @@ scene.add(riftPortalAmbient);
 // Subtle personal suit work-light at night: illuminates immediate ground at
 // the player's boots without floodlighting HALCYON VII or washing out moonlight.
 const headlamp = new THREE.PointLight(0xffe6c4, 0, 26, 1.8);
+// The beam of that lamp, thrown from just before the face, so that it goes past the hands and the suit.
+// (headlamp itself is what spills about whoever wears it)
+const headbeam = new THREE.PointLight(0xfff1dd, 0, 160, 1.3);
+headbeam.userData.cone = new THREE.Vector3(0, 0, -1); headbeam.userData.half = 1.05;
+const BEAM = { light: 240, print: 400 };   // (and no brighter than the picture bears, however far that is opened up)
 let lampShare = 0, lampReach = 0;
-scene.add(ambient, hemi, headlamp);
+const _lampWay = new THREE.Vector3(), _lampUp = new THREE.Vector3();
+scene.add(ambient, hemi, headlamp, headbeam);
 
 // near a surface the (shadowless) point sun crossfades into this
 // shadow-casting directional light that follows the camera
@@ -1299,7 +1305,7 @@ function configureShipForegroundLightingLayers() {
   // and outdoor/space PMREM. Keeping world ambient, hemi, headlamp, terrain
   // shadow lights or star points on its foreground pass double-lights the hull
   // and makes shadowless sources flood the cabin.
-  for (const light of [ambient, hemi, headlamp]) {
+  for (const light of [ambient, hemi, headlamp, headbeam]) {
     light.layers.disable(SHIP_FOREGROUND_LAYER);
     light.layers.disable(SHIP_INTERIOR_LAYER);
   }
@@ -2046,11 +2052,13 @@ let envUnderwater = false;
 let envSubDepth = 0;
 let underwaterPlanetKey = null;
 let devHeadlampEnabled = true;
-// The lamp on the walker's head: dark until they put it on.
-let lampWanted = false, lampLit = 0;
+// The lamp on the walker's head. By itself it comes on only where the night is black, with no
+// moon up that is worth the name; whoever switches it has their way until the next day.
+let lampWanted = null, lampLit = 0, blackNight = false;
+const lampOn = () => lampWanted ?? blackNight;
 function switchLamp() {
   if (outings.aboard && !boardRun?.aboard || walkCtl.swimming) return;
-  lampWanted = !lampWanted; walkHud.calls.use('lamp'); audio.sfx?.play?.('rover_hook', { gain: .16, pitch: 2.3 });
+  lampWanted = !lampOn(); walkHud.calls.use('lamp'); audio.sfx?.play?.('rover_hook', { gain: .16, pitch: 2.3 });
 }
 const environmentState = createEnvironmentState();
 const lightingFrame = createLightingFrame();
@@ -2665,7 +2673,7 @@ if (qs.get('rover') !== '0') {
   outings.add('rover', motorPool, { call: () => motorPool.call(state), about(t) {
     const at = motorPool.spot(walkCtl.planet), { calling } = motorPool;
     return { name: t('wrist.rover'), label: t('wrist.rover'), note: calling === 'coming' ? t('wrist.coming') : at ? far(motorPool) : t('wrist.inOrbit'), can: calling === 'call' || calling === 'bring' };
-  } });
+  }, keys: 'rover' });
   boardRun = outings.add('board', new BoardRun({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees, tracks: groundTracks, pool: motorPool, ship: motorPool.parkedShip,
     slopes: (planet) => worldPlaces.runs(Places.key(universe.system?.star?.id, planet.bodyId)), cut: () => nodePipeline.invalidateTemporalHistory('board-view-cut'),
@@ -6390,7 +6398,7 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
       hide(body.group, riftRoute?.arrived || body === focusBody);
     }
     for (const group of standaloneSiteGroups(far)) hide(group, true);
-    for (const object of [ship.group, weapons.glowMesh, weapons.coreMesh, sunShadow, headlamp,
+    for (const object of [ship.group, weapons.glowMesh, weapons.coreMesh, sunShadow, headlamp, headbeam,
       skyDome.mesh, hemi, ambient]) hide(object);
     for (const mesh of Object.values(scatter?.meshes || {})) hide(mesh);
     hide(riftPortalAmbient, true);
@@ -6990,7 +6998,7 @@ function updateWalkHud(dt) {
       : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
     lift: boardRun?.lift(t) ?? null,
     // (offered once it is dark, and there while it burns)
-    lamp: walkCtl.swimming || riding && !boardRun?.aboard || !lampWanted && envDay > .16 ? null : { key: 'L', say: t(lampWanted ? 'walk.lampOff' : 'walk.lampOn') },
+    lamp: walkCtl.swimming || riding && !boardRun?.aboard || !lampOn() && envDay > .16 ? null : { key: 'L', say: t(lampOn() ? 'walk.lampOff' : 'walk.lampOn') },
     gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
       ? { key: 'G', say: t('walk.drawWeapon') } : null,
   };
@@ -8371,10 +8379,20 @@ function ambience(dt = 1 / 60) {
   const onBoard = boardRun?.aboard ? boardRun : null;
   lampShare = state !== 'walk' ? 0 : THREE.MathUtils.damp(lampShare, outings.aboard && !onBoard ? 0 : 1, 3, dt);
   lampReach = THREE.MathUtils.damp(lampReach, onBoard ? smoothstep(3, 16, onBoard.ride.speed) : 0, 1.2, dt);
-  if (onBoard) onBoard.lampAt(nav, headlamp.position); else headlamp.position.set(0, 0, 0);
+  const ahead = _lampWay.set(0, -.07, -1).normalize().applyQuaternion(nav.quat);
+  if (onBoard) onBoard.lampAt(nav, headlamp.position, ahead); else headlamp.position.set(0, 0, 0);
   headlamp.distance = 26 + 50 * lampReach;
-  lampLit = THREE.MathUtils.damp(lampLit, lampWanted ? 1 : 0, 9, dt);
-  headlamp.intensity = devHeadlampEnabled && day < 0.4 ? (0.4 - day) * 6.5 * lampShare * lampLit * (1 + 2.5 * lampReach) : 0;
+  if (day > .5) lampWanted = null;
+  blackNight = day < (blackNight ? .18 : .08) && lightingFrame.nightLight < (blackNight ? .32 : .26);
+  lampLit = THREE.MathUtils.damp(lampLit, lampOn() ? 1 : 0, lampWanted === null ? 2.2 : 9, dt);
+  headlamp.intensity = devHeadlampEnabled && day < 0.4 ? (0.4 - day) * 16 * lampShare * lampLit * (1 + 2.5 * lampReach) : 0;
+  const { cone } = headbeam.userData;
+  cone.lerp(ahead, lampLit < .02 ? 1 : 1 - Math.exp(-14 * dt)).normalize();
+  headbeam.position.copy(headlamp.position).addScaledVector(cone, .6);
+  // (looking at what is close before them the eyes narrow: it is not a white patch about the boots)
+  const steep = nearest ? -cone.dot(_lampUp.copy(nav.pos).sub(nearest.posUniv).normalize()) : 0;
+  const close = Math.min(1, .34 / Math.max(steep, .05)) ** 1.5;
+  headbeam.intensity = headlamp.intensity > 0 ? close * lampShare * lampLit * smoothstep(.4, .12, day) * (1 + lampReach) * Math.min(BEAM.light, BEAM.print / Math.max(renderer.toneMappingExposure, 1e-3)) : 0;
   const atmosphereRoot = Math.sqrt(Math.max(0, inAtmo));
   // Keep isotropic ambient minimal; directional hemi + IBL + GTAO provide sculptural fill
   const nightStarFloor = lightingFrame.night * smoothstep(0.35, 0.88, lightingFrame.proximity) * 0.016;
