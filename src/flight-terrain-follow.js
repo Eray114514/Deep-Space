@@ -1,11 +1,11 @@
-// Low-level terrain following for atmospheric flight: a cushion under the hull,
-// not a wall. The ship reads the ground ahead along its track (farther the
-// faster it goes), and before a bank or ridge arrives it lifts the flight path
-// smoothly and raises the nose a little; once the rise has passed the nose is
-// handed back to the attitude the pilot had. Only the minimum needed to keep
-// the keel above the ground is ever applied: climbing, hovering and the
-// scripted landing are untouched, and the swept 3 m camera clamp in main.js
-// stays as the last line of defence that ordinary flight should never reach.
+// Low-level terrain following for atmospheric flight: the ground bends the
+// ship's path, it never takes her way from her. Dived at, it is a pull-out: as
+// late as the engines allow, along an arc, and out over the ground with the
+// speed she came down with. Flown at, a hillside is climbed along its face. The
+// nose is brought round with the path, and the pilot still turns it as he likes.
+// Nothing is done before the arc is needed: climbing, hovering and the scripted
+// landing are untouched, and the swept 3 m camera clamp in main.js stays as the
+// last line of defence that ordinary flight should never reach.
 //
 // The same keel clearance feeds a low-altitude speed ceiling. Near the ground
 // the plants (ferns, flowers, grass, seen from 40 to 120 m) only stream in fast
@@ -17,56 +17,61 @@ import { clamp, smoothstep } from './noise.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 
 export const TERRAIN_FOLLOW_CONFIG = {
-  // --- cushion ---------------------------------------------------------
-  // Keel clearance the cushion holds: base + per (m/s) of ground speed.
+  // --- the path over the ground ----------------------------------------
+  // Keel clearance it is bent to keep: base + per (m/s) of ground speed.
   // 1.8 m + 0.035 s → 2.9 m at 30 m/s, 4.3 m at 70 m/s, 4.6 m at 80 m/s.
   keelClearanceBase: 1.8,
   keelClearancePerSpeed: 0.035,
+  // How hard she can pull out of a dive or into a climb: her whole speed in
+  // this many seconds, and never less than the least (m/s²). The arc is
+  // planned with a share of it, which leaves some for what comes over a crest.
+  pullTime: 1.6,
+  pullLeast: 30,
+  pullShare: 0.6,
+  pullSpare: 1.7,
+  pullEase: 9,                 // 1/s, how fast the pull comes on
   // Look-ahead along the ground track: seconds of travel, never shorter than
   // the minimum distance past the bow.
-  lookAheadTime: 1.7,
+  lookAheadTime: 2.8,
   lookAheadMin: 70,
-  lookAheadSamples: 10,
+  lookAheadSamples: 14,
   // A rise needed sooner than this is treated as needed at this time, so a
   // sample at the bow does not ask for an infinite climb rate.
   minLeadTime: 0.35,
-  // Settling onto the cushion from above: the descent toward the held height
-  // is bounded by a braking curve (this deceleration) and an exponential
-  // settle (this time constant), whichever is gentler.
-  settleDecel: 16,
-  settleTime: 0.55,
-  // Recovering when already below the held height.
+  // The last of the way down is eased out over this time constant.
+  settleTime: 0.35,
+  // Recovering when already below the held height, and how hard.
   recoverTime: 0.4,
-  // Vertical-speed command: response rate (1/s) and acceleration limits.
-  liftResponse: 9,
-  liftAccel: 26,
-  liftAccelUrgent: 70,
-  // Once a rise has passed, the climb the cushion lent the ship is taken back:
+  recoverPull: 90,
+  // Up a wall she goes at most this steeply, and at least at this pace.
+  steepest: 1.4,               // rad
+  climbLeast: 9,
+  // Of the way taken off a dive, what a nose straight down still makes good
+  // along the ground; one held 45 degrees down or less keeps it all.
+  keptLeast: 0.25,
+  // Once a rise has passed, the climb the ground lent the ship is taken back:
   // at this rate (1/s), never harder than liftRelease. Nothing else would stop
   // it, because a ship keeps the velocity it has.
   liftReturn: 5,
   liftRelease: 34,
-  // A rise steeper than this climb ratio cannot be taken at speed: the ship
-  // eases off along its track instead of meeting it.
-  maxClimbRatio: 1.1,
-  brakeDecel: 30,
-  // Active below this keel clearance (or speed × activeTime, if larger).
+  // Active below this keel clearance, or as high as the arc begins if higher.
   activeBelow: 420,
-  activeTime: 3,
-  // Engagement (pitch assist, crosshair approach relief) fades in between.
+  // How near the ground counts as low flight, for whoever asks (stats.engage).
   engageFull: 45,
   engageNone: 170,
 
   // --- pitch assist ----------------------------------------------------
-  // The nose is raised toward the needed climb angle, never pushed down
-  // below the pilot's own attitude. Rate-limited and smoothed so the camera
-  // only ever sees a gentle nod.
-  pitchAllowance: 0.1,         // the nose may sit this far (rad) below the climb path
-  pitchMaxAssist: 0.55,        // rad (~31°) of nose-up the assist may hold
+  // The nose is brought up to the path the ground bends, and never pushed
+  // down below the pilot's own attitude.
+  pitchAllowance: 0.12,        // the nose may sit this far (rad) below the path
+  pitchLead: 0.3,              // s it looks ahead along the arc
+  pitchMaxAssist: 1.0,         // rad (~57°) of nose-up over level the assist may hold
   pitchGain: 3.2,              // 1/s
-  pitchMaxRate: 0.42,          // rad/s
+  pitchMaxRate: 0.75,          // rad/s
+  pitchReturnRate: 0.42,       // rad/s, handing it back
   pitchRateSmoothing: 7,       // 1/s
   playerOverride: 1.2,         // pilot pitch input pays back assist at this ratio
+  playerAgainst: 0.3,          // rad/s of nose-down from the pilot at which the assist lets go
   pitchReturnRoom: 2.5,        // m of keel room above the held height before the nose is handed back
   noseRateSmoothing: 12,       // 1/s, filter on the measured nose pitch rate
 
@@ -161,9 +166,11 @@ export class TerrainFollow {
   constructor() {
     this.liftW = 0;
     this.lifting = false;
-    this.lentLift = 0;           // of the climb the ship has, what the cushion gave it (m/s)
+    this.pull = 0;               // m/s², how hard the path is being bent
+    this.bent = 0;               // 0..1, eased: whether it is
+    this.lentLift = 0;           // of the climb the ship has, what the ground gave it (m/s)
     this.spentSpeed = 0;         // the speed along the track it took for that
-    this.lastW = 0;
+    this.lastW = null;
     this.pitchDebt = 0;
     this.pitchRate = 0;
     this.lastNose = null;
@@ -181,9 +188,11 @@ export class TerrainFollow {
   reset() {
     this.liftW = 0;
     this.lifting = false;
-    this.lentLift = 0;           // of the climb the ship has, what the cushion gave it (m/s)
+    this.pull = 0;               // m/s², how hard the path is being bent
+    this.bent = 0;               // 0..1, eased: whether it is
+    this.lentLift = 0;           // of the climb the ship has, what the ground gave it (m/s)
     this.spentSpeed = 0;         // the speed along the track it took for that
-    this.lastW = 0;
+    this.lastW = null;
     this.pitchDebt = 0;
     this.pitchRate = 0;
     this.lastNose = null;
@@ -235,7 +244,8 @@ export class TerrainFollow {
 
     let w = _vel.dot(_up);
     _vh.copy(_vel).addScaledVector(_up, -w);
-    const s = _vh.length();
+    let s = _vh.length();
+    const v = Math.hypot(s, w), pull = Math.max(C.pullLeast, v / C.pullTime);
     if (s > 2) _hdir.copy(_vh).multiplyScalar(1 / s);
     else {
       _hdir.copy(_fwd).addScaledVector(_up, -_fwd.dot(_up));
@@ -261,7 +271,7 @@ export class TerrainFollow {
     let onLiquid = false;
     let frontH = -Infinity;
     let lowZ = 0;
-    let nowCmd = -Infinity;
+    let need = -Infinity;        // the least climb rate that keeps her clear
     let floorDeficit = -Infinity;
     for (let k = 0; k < HULL_KEEL_Z.length; k++) {
       _pt.set(hull.x, hull.y + KEEL_Y, hullZ + HULL_KEEL_Z[k]).applyQuaternion(_qLocal);
@@ -281,27 +291,13 @@ export class TerrainFollow {
       const deficit = floor - keelR;
       if (deficit > floorDeficit) onLiquid = liquidFloor >= ground + clearance;
       floorDeficit = Math.max(floorDeficit, deficit);
-      // settling curve when above the floor, recovery when below; the keel
-      // point moves vertically at w + noseRate·h, so ask nav for the rest
-      const need = deficit > 0
-        ? deficit / C.recoverTime
-        : -Math.min(Math.sqrt(2 * C.settleDecel * -deficit), -deficit / C.settleTime);
-      nowCmd = Math.max(nowCmd, need - this.noseRate * h);
+      // The keel point moves vertically at w + noseRate·h: ask nav for the rest.
+      const least = deficit > 0 ? deficit / C.recoverTime
+        : -Math.min(Math.sqrt(2 * C.pullShare * pull * -deficit), -deficit / C.settleTime);
+      need = Math.max(need, least - this.noseRate * h);
     }
 
-    // A steep boosted dive can outrun the lift servo. Reserve time to
-    // flare before the keel enters the cushion. Do not slow level passes
-    // or pull-ups. Only remove the inward component of velocity.
-    const room = Math.max(0, -floorDeficit);
-    // Begin braking early enough for a heavy hull. Ease off the
-    // deceleration for the last few seconds instead of snapping to zero.
-    const sinkLimit = Math.min(Math.sqrt(2 * 235 * room), room * .75);
-    if (w < -sinkLimit) {
-      _vel.addScaledVector(_up, -sinkLimit - w);
-      w = -sinkLimit;
-      planet.localOffsetToWorld(_vel, nav.vel);
-    }
-    const activeBelow = Math.max(C.activeBelow, s * C.activeTime);
+    const activeBelow = Math.max(C.activeBelow, 1.2 * w * w / (2 * C.pullShare * pull) + 60);
     this.stats.keelClearance = keelClearance;
     this.stats.groundClearance = groundClearance;
     // The ceiling exists for what grows on land: it follows the solid ground,
@@ -312,7 +308,8 @@ export class TerrainFollow {
       // Clear air: forget any assist without moving the nose.
       this.liftW = w;
       this.lifting = false;
-      this.lentLift = this.spentSpeed = 0;
+      this.pull = this.bent = this.lentLift = this.spentSpeed = 0;
+      this.lastW = null;
       this.pitchDebt = 0;
       this.pitchRate = 0;
       this.floatW = 0;
@@ -331,6 +328,9 @@ export class TerrainFollow {
       && floatGap < C.floatSettleRange;
     let afloat = 0;
     if (floating) {
+      // Come down hard on the water, she is caught before the hull goes under.
+      const sink = Math.sqrt(2 * 235 * Math.max(0, floatGap));
+      if (w < -sink) { _vel.addScaledVector(_up, -sink - w); w = -sink; }
       const weight = smoothstep(0.35, 0.75, floatK);
       // Down on its waterline the hull goes up and down with the swell under
       // it; the settling below only closes what is left of the gap.
@@ -375,7 +375,8 @@ export class TerrainFollow {
       }
       this.liftW = w;
       this.lifting = false;
-      this.lentLift = this.spentSpeed = 0;
+      this.pull = this.bent = this.lentLift = this.spentSpeed = 0;
+      this.lastW = null;
       this.pitchDebt = 0;
       this.pitchRate = 0;
       const st = this.stats;
@@ -393,114 +394,108 @@ export class TerrainFollow {
     this.floatLiquid = null;
     this.stats.afloat = 0;
 
-    // Look-ahead along the ground track, ahead of the bow.
-    let wCmd = nowCmd;
+    // The ground ahead of the bow, along the track. She has to be over each
+    // rise in time, pulling as hard as the arc is planned with from now on.
     let needSlope = 0;
     if (_hdir.lengthSq() > 0.5) {
       const L = Math.max(C.lookAheadMin, s * C.lookAheadTime);
-      const N = C.lookAheadSamples;
+      const N = C.lookAheadSamples, bend = 0.5 * C.pullShare * pull;
       for (let j = 1; j <= N; j++) {
         const x = L * Math.pow(j / N, 1.4);
         const along = frontH + x;
         _dir.copy(_up).addScaledVector(_hdir, along / r).normalize();
         const ground = planet.surfaceRadius(_dir);
         const deficit = Math.max(ground + clearance, liquidFloor) - lowZ - r;
-        const t = x / Math.max(s, 1e-3);   // at rest nothing ahead is coming closer
-        wCmd = Math.max(wCmd, deficit / Math.max(t, C.minLeadTime));
+        const t = Math.max(x / Math.max(s, 1e-3), C.minLeadTime);
+        need = Math.max(need, deficit / t - bend * t);
         if (deficit > 0) needSlope = Math.max(needSlope, deficit / Math.max(x, 1));
       }
     }
+    const wCmd = need;
+    need = Math.min(need, Math.max(C.climbLeast, v * Math.sin(C.steepest)));
 
-    // Vertical-speed command, smoothed and acceleration limited. Enforced
-    // every frame as a floor on the actual vertical speed, so the losses to
-    // aerodynamic alignment in the controller do not need to be re-earned.
     const engage = 1 - smoothstep(C.engageFull, C.engageNone, keelClearance);
     // What the ship has lost of its climb since the last frame, to the air or
     // to its pilot, comes off the loan first; a pilot who climbs keeps it all.
+    const lastW = this.lastW ?? w;
     if (liftCommand > 0.05) this.lentLift = this.spentSpeed = 0;
     else if (this.lentLift > 0) {
-      const left = clamp(Math.min(this.lentLift - Math.max(0, this.lastW - w), w), 0, this.lentLift);
+      const left = clamp(Math.min(this.lentLift - Math.max(0, lastW - w), w), 0, this.lentLift);
       this.spentSpeed *= left / this.lentLift;
       this.lentLift = left;
     }
-    if (!this.lifting) this.liftW = w;
-    if (wCmd > w) {
-      const urgent = floorDeficit > 0;
-      const limit = (urgent ? C.liftAccelUrgent : C.liftAccel) * dt;
-      const base = Math.max(this.liftW, w);
-      const step = (wCmd - base) * (1 - Math.exp(-dt * C.liftResponse));
-      this.liftW = base + Math.min(Math.max(step, 0), limit);
-      this.lifting = true;
-    } else this.lifting = false;
-    if (this.lifting && this.liftW > w) {
-      // Bend the path rather than add energy: trade along-track speed for the
-      // climb, keeping at least half of it.
-      const speed = _vel.length();
-      const wNew = this.liftW;
-      let k = 1;
-      if (s > 1e-3 && speed > Math.abs(wNew)) {
-        k = clamp(Math.sqrt(speed * speed - wNew * wNew) / s, 0.5, 1);
-      } else if (s > 1e-3) k = 0.5;
-      _vel.copy(_vh).multiplyScalar(k).addScaledVector(_up, wNew);
-      this.lentLift = Math.min(this.lentLift + wNew - w, Math.max(0, wNew));
-      this.spentSpeed += s * (1 - k);
-    } else if (this.lentLift > 0) {
-      // The rise has passed: give the path back, climb for speed, down to what
-      // the ground still asks for.
-      const back = Math.min(this.lentLift, w - wCmd);
-      const take = Math.min(back * (1 - Math.exp(-dt * C.liftReturn)), C.liftRelease * dt);
-      const share = take / this.lentLift;
-      _vel.addScaledVector(_up, -take);
-      if (s > 1) _vel.addScaledVector(_vh, this.spentSpeed * share / s);
-      this.spentSpeed *= 1 - share;
-      this.lentLift -= take;
-      if (this.lentLift < 0.02) this.lentLift = this.spentSpeed = 0;
-      this.liftW = w - take;
+    this.lifting = need > w + 1e-3;
+    let wNew = w, back = 0;      // back: speed along the track that a climb handed back returns
+    if (this.lifting) {
+      // The air turns the way of the ship after her nose, and so into the
+      // ground: that is undone first, and the arc is flown from there.
+      const base = Math.max(w, Math.min(lastW, need));
+      const most = floorDeficit > 0 ? Math.max(C.recoverPull, C.pullSpare * pull) : C.pullSpare * pull;
+      const wanted = Math.min((need - base) / dt, most);
+      this.pull = wanted < this.pull ? wanted : this.pull + (wanted - this.pull) * (1 - Math.exp(-dt * C.pullEase));
+      wNew = base + this.pull * dt;
+      this.lentLift = Math.min(this.lentLift + Math.max(0, wNew - Math.max(0, w)), Math.max(0, wNew));
+    } else {
+      this.pull = 0;
+      if (this.lentLift > 0) {
+        // The rise has passed: give the path back, climb for speed, down to
+        // what the ground still asks for.
+        const take = Math.min(Math.min(this.lentLift, w - need) * (1 - Math.exp(-dt * C.liftReturn)), C.liftRelease * dt);
+        wNew = w - take;
+        back = this.spentSpeed * take / this.lentLift;
+        this.spentSpeed -= back;
+        this.lentLift -= take;
+        if (this.lentLift < 0.02) this.lentLift = this.spentSpeed = 0;
+      }
     }
-    this.lastW = _vel.dot(_up);
-
-    // A rise steeper than the ship can climb at this speed: ease off along
-    // the track instead of meeting it.
-    let braking = 0;
-    if (needSlope > C.maxClimbRatio && s > 5) {
-      braking = Math.min(C.brakeDecel, (needSlope - C.maxClimbRatio) * s * 1.5);
-      const wv = _vel.dot(_up);
-      _vh.copy(_vel).addScaledVector(_up, -wv);
-      const sh = _vh.length();
-      if (sh > 1e-3) _vh.multiplyScalar(Math.max(0, sh - braking * dt) / sh);
-      _vel.copy(_vh).addScaledVector(_up, wv);
+    if (wNew !== w) {
+      // Bend the path and keep the pace: what comes off the way down goes along
+      // the ground, and a climb is paid out of what there is along it.
+      let along = this.lifting ? Math.sqrt(Math.max(0, v * v - wNew * wNew)) : s + back;
+      if (this.lifting && along < s) this.spentSpeed += s - along;
+      if (this.lifting && along > s) {
+        // where the nose is over the ground, once she has no way on along it
+        _dir.copy(_fwd).addScaledVector(_up, -_fwd.dot(_up));
+        const flat = _dir.length();
+        along = s + (along - s) * clamp(flat * 1.42, C.keptLeast, 1);
+        if (flat > 1e-3) _vh.addScaledVector(_dir, Math.max(1, along - s) / flat);
+      }
+      const now = _vh.length();
+      if (now > 1e-3) _vh.multiplyScalar(along / now);
+      _vel.copy(_vh).addScaledVector(_up, wNew);
+      s = along;
     }
+    this.lastW = wNew;
+    this.liftW = wNew;
     planet.localOffsetToWorld(_vel, nav.vel);
 
-    // Pitch assist: lift the nose toward the needed climb angle, give it back
-    // when the rise has passed. Debt is the nose-up the assist still holds.
+    // The nose goes round with the path. What it is raised over level is a
+    // loan, handed back past the rise; brought up out of a dive it stays up.
+    this.bent += ((this.lifting ? 1 : 0) - this.bent) * (1 - Math.exp(-dt * (this.lifting ? 9 : 4)));
     this.pitchDebt = Math.max(0, this.pitchDebt - Math.abs(playerPitchRate) * C.playerOverride * dt);
-    const baseAngle = noseAngle - this.pitchDebt;
-    let desiredDebt = 0;
-    if (wCmd > 0 && engage > 0.01) {
-      const climbAngle = Math.atan2(wCmd, Math.max(s, 8));
-      desiredDebt = clamp(climbAngle - C.pitchAllowance - baseAngle, 0, C.pitchMaxAssist) * engage;
+    let wanted = 0;
+    if (this.lifting) {
+      const soon = Math.min(Math.max(need, 0), wNew + this.pull * C.pitchLead);
+      const path = Math.atan2(soon, Math.max(s, 8)) - C.pitchAllowance;
+      // (not against the pilot's own hand, nor going backwards or sideways)
+      const against = (1 - clamp(-playerPitchRate / C.playerAgainst, 0, 1)) * smoothstep(0, 0.5, _hdir.dot(_fwd) / Math.max(1e-3, Math.cos(noseAngle)));
+      wanted = clamp((Math.min(path, C.pitchMaxAssist) - noseAngle) * C.pitchGain, 0, C.pitchMaxRate) * this.bent * against;
+    } else if (this.pitchDebt > 0 && floorDeficit < -C.pitchReturnRoom) {
+      wanted = -Math.min(this.pitchDebt * C.pitchGain, C.pitchReturnRate);
     }
-    if (engage <= 0.01 && this.pitchDebt > 0) {
-      this.pitchDebt = 0;
-      this.pitchRate = 0;
-    } else {
-      let wanted = clamp((desiredDebt - this.pitchDebt) * C.pitchGain, -C.pitchMaxRate, C.pitchMaxRate);
-      // Handing the nose back swings the hull down: only with room below it.
-      if (wanted < 0 && floorDeficit > -C.pitchReturnRoom) wanted = 0;
-      this.pitchRate += (wanted - this.pitchRate) * (1 - Math.exp(-dt * C.pitchRateSmoothing));
-      let delta = this.pitchRate * dt;
-      if (this.pitchDebt + delta < 0) { delta = -this.pitchDebt; this.pitchRate = 0; }
-      if (Math.abs(delta) > 1e-7) {
-        // Rotate about the horizontal axis across the nose so a banked ship
-        // still lifts its nose toward the sky.
-        _axis.crossVectors(_fwd, _up);
-        if (_axis.lengthSq() > 1e-6) {
-          _axis.normalize();
-          planet.localOffsetToWorld(_axis, _axis).normalize();
-          nav.quat.premultiply(_q.setFromAxisAngle(_axis, delta)).normalize();
-          this.pitchDebt += delta;
-        }
+    this.pitchRate += (wanted - this.pitchRate) * (1 - Math.exp(-dt * C.pitchRateSmoothing));
+    let delta = this.pitchRate * dt;
+    if (delta < 0) delta = Math.max(delta, -this.pitchDebt);
+    if (Math.abs(delta) > 1e-7) {
+      // Rotate about the horizontal axis across the nose so a banked ship
+      // still lifts its nose toward the sky.
+      _axis.crossVectors(_fwd, _up);
+      if (_axis.lengthSq() > 1e-6) {
+        _axis.normalize();
+        planet.localOffsetToWorld(_axis, _axis).normalize();
+        nav.quat.premultiply(_q.setFromAxisAngle(_axis, delta)).normalize();
+        this.pitchDebt = delta < 0 ? this.pitchDebt + delta
+          : this.pitchDebt + Math.max(0, noseAngle + delta) - Math.max(0, noseAngle);
       }
     }
 
@@ -509,10 +504,12 @@ export class TerrainFollow {
     st.engage = engage;
     st.floorDeficit = floorDeficit;
     st.wCmd = wCmd;
-    st.liftW = this.lifting ? this.liftW : w;
+    st.liftW = wNew;
     st.lentLift = this.lentLift;
     st.pitchDebt = this.pitchDebt;
-    st.braking = braking;
+    st.braking = 0;
+    st.pull = this.pull;
+    st.needSlope = needSlope;
     return st;
   }
 }
