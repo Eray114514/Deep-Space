@@ -9,7 +9,7 @@ import { SHINGLE_GROUND_WGSL, SHINGLE_TILE, STONE_WORDS, STONY_BEACH_WGSL } from
 // corners, which heaps lie on it, and then the ground at so many nodes a side. The
 // heaps come after all the tiles, each a grid of so many places a side.
 export const NODES = 5, HEAD = 4, PLACE = 4 + NODES * NODES, RUN = 256;
-export const TILES = 704, HEAPS = 48, HEAP_SIDE = 40, HEAP = 3 + HEAP_SIDE * HEAP_SIDE / 4;
+export const TILES = 1216, HEAPS = 48, HEAP_SIDE = 40, HEAP = 3 + HEAP_SIDE * HEAP_SIDE / 4;
 /** Up to so many metres, and from -1 to 1, in one number. */
 export const heapWord = (high, loose) => Math.min(4095, Math.max(0, Math.round(high / 0.00012))) * 4096 + Math.min(4095, Math.max(0, Math.round((loose + 1) / 0.0005)));
 const T = SHINGLE_TILE.toFixed(1), LAST = `${NODES - 1}`;
@@ -58,11 +58,11 @@ fn cleared(root: vec3f) -> bool {
   return false;
 }
 // How much of the ground is a bar: landCover's rule (materials/land-cover-wgsl.js), near by. y: the country it is in
-fn barAt(up: vec3f, R: f32, h: f32, rel: f32, river: f32, tilt: f32) -> vec2f {
+fn barAt(up: vec3f, R: f32, h: f32, rel: f32, river: f32, tilt: f32) -> vec2f {   // tilt: past how steeply the water falls
   if (river > 60.0 || h < 0.3) { return vec2f(0.0); }
   let p = up * R; let a = terrainField(p * 0.00041 + 5.3); let b = terrainField(p.yzx * 0.0027 + a * 1.6);
   let c = terrainField(p.zxy * 0.017 + b * 1.3); let d = terrainField(p * 0.094 + c * 1.1);
-  let top = 0.30 + 0.018 * clamp(river, 0.0, 45.0) + 0.5 * (c - 0.5) + 0.3 * (d - 0.5);
+  let top = max(0.30 + 0.018 * clamp(river, 0.0, 45.0) + 0.5 * (c - 0.5) + 0.3 * (d - 0.5), 0.12 - river);
   let bank = (rel + 0.018) / (max(river, 0.0) + 0.15) + 0.22 * (d - 0.5); let edge = smoothstep(-0.45, -0.10, rel);
   return vec2f((1.0 - smoothstep(top - 0.10, top + 0.16, rel)) * (1.0 - max(smoothstep(0.15, 0.31, bank), smoothstep(0.17, 0.32, tilt) * edge)), a);
 }
@@ -99,14 +99,16 @@ fn heapedAt(on: vec4f, place: vec3f, half: f32) -> Heaped {
   var place = T * (own.x + su.x) + B * (own.y + su.y) + N * ground.x; let away = distance(place, u.eye.xyz);
   var heap = heapedAt(places[t + 3u], place, size.x); let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, away); heap.lies.x *= stands;
   climb += vec2f(dot(heap.climb, T), dot(heap.climb, B)) * stands; place += N * heap.lies.x;
-  let grown = shingleGrown(size.y, away); if (grown <= 0.0) { return; }
+  let grown = shingleGrown(size.y, away) * smoothstep(0.0, 0.5, places[1].w - more.w); if (grown <= 0.0) { return; }
+  // (snow lies on some of them before it lies on all)
+  if (more.x > 0.0 && fract(f32(run.x + i) * 0.7548777) < smoothstep(0.08, 0.55, more.x)) { return; }
   let c = u.clip * vec4f(place, 1.0); let e = u.rowLengths * (1.3 * size.x + 0.12);
   if (any(abs(c.xy) > vec2f(c.w + e.w) + e.xy) || c.z < -e.z || behind(c, e)) { return; }
 
   let rel = ground.y; let up = normalize(u.origin.xyz + place); let beach = more.z > 0.5; var bar = vec2f(0.0);
-  if (beach) { let p = up * places[0].w; bar = vec2f(stonyBeach(p, rel, ground.w), terrainField(p * 0.00041 + 5.3)); } else { bar = barAt(up, places[0].w, more.y, rel, ground.z, ground.w); }
-  if (bar.x < 0.08) { return; }
   let corner = places[t + 2u]; let part = su / ${T}; let falls = mix(mix(corner.x, corner.y, part.x), mix(corner.z, corner.w, part.x), part.y);
+  if (beach) { let p = up * places[0].w; bar = vec2f(stonyBeach(p, rel, ground.w), terrainField(p * 0.00041 + 5.3)); } else { bar = barAt(up, places[0].w, more.y, rel, ground.z, ground.w - falls); }
+  if (bar.x < 0.08) { return; }
   let plot = own.zw + part; let lie = shingleHeaped(shingleLie(plot, rel, ground.z, falls, bar.x), plot, heap.lies); let over = max(lie.x, lie.y);
   // The ground that is drawn is what lies uppermost, and where a river runs its surface
   let under = select(max(-rel, 0.0), 0.0, beach); let gravel = run.w == 1u; let lift = select(0.0, lie.x, gravel); let sunk = max(over, 0.0) + under - lift;

@@ -183,6 +183,10 @@ export function whitewater(C, o, wild, steps, slope, half, v, stir) {
 // the further from it: that is a beach of stones on the inside of a bend, and
 // under a steep bank not a step.
 export const FLOOD = [0.30, 0.018, 45];
+// A brook in a torrent's hollow has not the water to sweep one: beside it the
+// ground counts as so many times higher over the water than it is, less so the
+// wider the brook is to either side, and not at all from the second of these on.
+export const UNSWEPT = [1.5, 0.6, 2.5];
 export const floodLine = (river) => FLOOD[0] + FLOOD[1] * Math.min(Math.max(river, 0), FLOOD[2]);
 
 // Height of the bed or the bank over the water, `off` metres from the middle of

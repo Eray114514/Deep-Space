@@ -299,6 +299,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     let washed = false;
     if (living && p.landform) {
       const { river, rel, gx, gy, gz } = p.groundAt(_up), tilt = Math.hypot(gx, gy, gz), over = h - p.seaLevel; washed = river < 45 && rel < .24 + .018 * Math.max(0, river);
+      if (washed && (role === 'barStone' || role === 'drift') && p.snowWeightAt(_up, h) > .28) return null;
       if (washed && UNWASHED.has(role) && !fell) return null;
       if (role === 'barStone' && (!washed || river < .5 || rel < .04 || tilt > .16)) return null;
       // (the branches that a flood has left lie along the line where it stood)

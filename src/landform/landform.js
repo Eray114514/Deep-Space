@@ -6,7 +6,7 @@ import { TerrainSimplex } from '../terrain-noise.js';
 import { cellIndex, hash3, JITTER, locate, place, STEP_I, STEP_J } from './lattice.js';
 import { NARROWEST, STEEPEST } from './build.js';
 import { outcrop, parting, Stripes } from './relief.js';
-import { bankHeight, CLIFF, course, descent, DRIFT, EDGE, EDGES, facing, floorOf, inside, LAKES, LOOP, MARSH, MERGE, nearest, pond, profile, RIM, STEPS, TORRENT, whitewater, windings } from './channel.js';
+import { bankHeight, CLIFF, course, descent, DRIFT, EDGE, EDGES, facing, floorOf, inside, LAKES, LOOP, MARSH, MERGE, nearest, pond, profile, RIM, STEPS, TORRENT, UNSWEPT, whitewater, windings } from './channel.js';
 import { swampGround } from './swamp.js';
 import { fallOf, gorge } from './falls.js';
 
@@ -773,7 +773,7 @@ export class Landform {
       to = F.level;
     }
     if (rel > 0) { to = Math.min(near, F.level + rel); to = Math.max(to, F.level + Math.min(rel, 0.35) - 0.12 * Math.max(0, edge - 3)); if (bog > 0) to = mix(to, F.level + rel, bog * (1 - gone)); }
-    out.river = Math.min(river, F.far); out.half = F.half; out.rel = rel; out.fall = F.fall; out.white = F.white; out.fx = F.x; out.fy = F.y; out.fz = F.z;
+    out.river = Math.min(river, F.far); out.half = F.half; out.rel = rel > 0 ? rel * (1 + UNSWEPT[0] * (1 - bog) * (1 - F.still) * (1 - smooth(UNSWEPT[1], UNSWEPT[2], F.half))) : rel; out.fall = F.fall; out.white = F.white; out.fx = F.x; out.fy = F.y; out.fz = F.z;
     return mix(near, to, much * (1 - gone));
   }
 

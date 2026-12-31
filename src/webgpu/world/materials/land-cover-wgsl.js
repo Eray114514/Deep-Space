@@ -143,13 +143,15 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   // stands low over the water. On the inside of a bend that is a whole beach
   // of stones, under a steep bank not a step (washed in river-bank.js).
   if (g.river < 60.0 && h > 0.3) {
-    let top = 0.30 + 0.018 * clamp(g.river, 0.0, 45.0) + 0.5 * (c - 0.5) + 0.3 * (d - 0.5); let far_ = 1.0 - smoothstep(30.0, 120.0, metres);
+    // (and whatever has water over it)
+    let top = max(0.30 + 0.018 * clamp(g.river, 0.0, 45.0) + 0.5 * (c - 0.5) + 0.3 * (d - 0.5), 0.12 - g.river); let far_ = 1.0 - smoothstep(30.0, 120.0, metres);
     // where it has cut into its bank bare earth hangs over it, not stones
     let bank_ = (g.rel + 0.018) / (max(g.river, 0.0) + 0.15) + 0.22 * (d - 0.5); let near_ = 1.0 - smoothstep(4.0, 12.0, metres);
     // (the edge itself is too narrow for the page, which has how steep it is there)
-    let edge_ = smoothstep(-0.45, -0.10, g.rel); let torn_ = max(smoothstep(0.50, 0.95, bank_), smoothstep(0.26, 0.42, tilt) * edge_) * (1.0 - smoothstep(0.9, 2.2, g.rel)) * near_;
+    // (and a torrent's bed is as steep as it falls)
+    let lean_ = tilt - g.fall; let edge_ = smoothstep(-0.45, -0.10, g.rel); let torn_ = max(smoothstep(0.50, 0.95, bank_), smoothstep(0.26, 0.42, lean_) * edge_) * (1.0 - smoothstep(0.9, 2.2, g.rel)) * near_;
     out.colour = mix(out.colour, U.uLand[LAND_EARTH] * (0.62 + 0.4 * d), 0.8 * torn_);
-    out.bar = (1.0 - smoothstep(top - 0.10, top + 0.16, g.rel)) * far_ * (1.0 - max(smoothstep(0.15, 0.31, bank_), smoothstep(0.17, 0.32, tilt) * edge_) * near_);
+    out.bar = (1.0 - smoothstep(top - 0.10, top + 0.16, g.rel)) * far_ * (1.0 - max(smoothstep(0.15, 0.31, bank_), smoothstep(0.17, 0.32, lean_) * edge_) * near_);
     // (by the sea there is mud, no stones, and little but silt and dead leaves where a wood
     // stands over slow water: pale stones there would line it like a road)
     out.silt = max(1.0 - smoothstep(1.2, 5.0, h), 0.85 * (1.0 - smoothstep(0.0015, 0.009, g.fall)) * smoothstep(0.10, 0.45, g.trees));

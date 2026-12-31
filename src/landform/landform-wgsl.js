@@ -6,7 +6,7 @@ import { JITTER, seams, STEP_I, STEP_J } from './lattice.js';
 import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
-import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT } from './channel.js';
+import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT, UNSWEPT } from './channel.js';
 import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
@@ -461,12 +461,15 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
 // wgsl.js), with 0.6 to 1.2 texels to its pixel, reads everywhere along it as
 // much water as there is. (Fine texels, which are also seen from nearer than
 // they are meant for until finer ones are made, keep a whole line at any size.)
+// Its bed is only so much wider that it does not break off between two texels:
+// or there would be a road of stones with a trickle down the middle.
 fn thinly(r: Water, edge: f32, rel: f32) -> vec2f {
   let wide = page.out_.w; let gone = edge - r.edge; if (wide < 0.7 || r.half_ >= 0.8 * wide || gone > 0.5 * r.half_ || r.half_ <= 0.0) { return vec2f(edge, rel); }
-  let away = abs(r.off) / wide; let part = r.half_ / wide; var line = 0.0;
-  if (wide < 5.0) { let m = 0.36 + 0.3 * part; line = 1.4 * wide * (select(away - 0.5, 0.5 * away * away, away < 1.0) - 0.5 * m * m); }
-  else { let t = min(away / 1.3, 1.0); line = wide * (2.4 * max(0.0, away - 1.3) - 0.88 * sin(asin(2.0 * min(1.6 * part * (1.0 - t * t), 1.0) - 1.0) / 3.0)); }
-  return vec2f(min(edge, line + gone), select(rel, min(rel, -0.8 * depthOf(r.half_)), away < 1.0));
+  let away = abs(r.off) / wide; let part = r.half_ / wide; var line = 0.0; var bed = 0.0;
+  if (wide < 5.0) { let m = 0.48 + 0.15 * part; line = 1.4 * wide * (select(away - 0.5, 0.5 * away * away, away < 1.0) - 0.5 * m * m);
+    let lies = 0.75 - 0.13 * smoothstep(2.0, 3.5, wide); let over = away * away / (lies * lies) - 1.0; bed = 0.8 * depthOf(r.half_) * over * select(1.0, 4.0, over > 0.0); }
+  else { let t = min(away / 1.3, 1.0); line = wide * (2.4 * max(0.0, away - 1.3) - 0.88 * sin(asin(2.0 * min(1.6 * part * (1.0 - t * t), 1.0) - 1.0) / 3.0)); bed = 0.3 * line; }
+  return vec2f(min(edge, line + gone), select(rel, min(rel, bed), away < 1.0));
 }
 
 // ---- gullies, joints and beds
@@ -620,7 +623,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
           let over = (r.level + 0.8 * bankHeight(r.half_) - v.h) * (1.0 - r.still) * (1.0 - bog); if (over > 0.0) { r.level -= over; } let gone = min(1.0, smoothstep(${f(GONE[0])}, ${f(GONE[1])}, (near - r.level) * (1.0 - bog)) + smoothstep(${f(GONE[2])}, ${f(GONE[3])}, over) + r.ends * (1.0 - smoothstep(-RIM, -0.6 * RIM, r.bog)) + r.calm * smoothstep(42.0, 58.0, v.floor_)); let rise = max(near - r.level - ${f(CLIFF)}, 0.12 * (v.floor_ - 35.0)); let bluff = r.calm * smoothstep(-3.0, 1.0, rise); var edge = r.edge + 2.2 * gone * (r.half_ + 3.0); edge = mix(edge, max(edge, 2.0 * rise), bluff);
           if (over > 0.0) { r.fall = max(r.fall, -dot(v.grad, r.way) * smoothstep(0.0, 0.5, over) * (1.0 - r.calm)); }
           var rel = mix(r.rel, max(r.rel, 0.5 * rise), bluff); var to = r.level; if (gone > 0.0) { rel = mix(rel, max(rel, 1.0), gone); } if (edge > 0.0) { rel = max(rel, 0.02); }
-          var seen = thinly(r, edge, rel); seen.x += r.near_ - r.edge;
+          var seen = thinly(r, edge, rel * select(1.0, 1.0 + ${f(UNSWEPT[0])} * (1.0 - bog) * (1.0 - r.still) * (1.0 - smoothstep(${f(UNSWEPT[1])}, ${f(UNSWEPT[2])}, r.half_)), rel > 0.0)); seen.x += r.near_ - r.edge;
           // the floor of a marsh lies as low as the water, and higher only by its hummocks
           if (r.bog > -RIM && gone < 1.0) {
             let hum = hummocks(d, r.level, r.bog, edge, r.rag, r.lay); rel += r.level - hum.y; seen.y += r.level - hum.y; r.level = hum.y; let dry = near - r.level; let carve = 0.05 * max(0.0, -r.bog) + 22.0 * smoothstep(0.4 * RIM, RIM, -r.bog); let lies = min(hum.x + carve, max(hum.x, dry));

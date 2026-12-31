@@ -262,7 +262,7 @@ export function* heapSteps(planet, rock, biome, under) {
   let strand = 0, stony = 0; if (planet.landform && planet.hasLiquid) { const h = foot.length() - planet.R - planet.seaLevel; if (h < 8) [strand, stony] = beachAt(planet, foot.x, foot.y, foot.z, h, tilt); }
   // (nor does snow lie in heaps where it is steep, or melting away)
   const wild = KIND_OF[biome] ?? 'soil', lies = wild === 'snow' && (tilt > 1.1 || biome === 'snow' && snowThere(planet, up) < 0.8) ? 'stony' : wild;
-  const kind = KINDS[river || strand * stony > 0.3 ? 'bar' : strand > 0.5 ? 'sand' : biome === 'shore' && planet.landform ? 'soil' : lies], seed = mixBits((Math.round(rock.bed) ^ Math.imul(Math.round(rock.cover) + 1, 0x9e3779b1)) >>> 0);
+  const kind = KINDS[(river || strand * stony > 0.3) && lies !== 'snow' ? 'bar' : strand > 0.5 ? 'sand' : biome === 'shore' && planet.landform ? 'soil' : lies], seed = mixBits((Math.round(rock.bed) ^ Math.imul(Math.round(rock.cover) + 1, 0x9e3779b1)) >>> 0);
   if (!kind.drifts && (asset.flat || asset.longest * rock.scale < LEAST)) return null;
   const round = 0.5 * Math.sqrt((highA - lowA) * (highB - lowB)), most = asset.flat ? 0.16 : clamp(1.35 * kind.wide * round, 0.14, 1.1) + (kind.tail ? 0.25 * round : 0), cell = clamp(Math.sqrt((highA - lowA + 2 * most) * (highB - lowB + 2 * most) / POINTS), 0.026, 0.12);
   const from = [lowA - most - cell, lowB - most - cell], na = Math.ceil((highA - lowA + 2 * most) / cell) + 3, nb = Math.ceil((highB - lowB + 2 * most) / cell) + 3, size = na * nb;
