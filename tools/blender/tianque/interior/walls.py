@@ -9,7 +9,8 @@ def build(k):
                 wall(k, side is None)
 
 
-POSTS = (10.02, 13.42, 16.90)    # middle of the posts that stand on the ledge
+END = 14.09                      # the cheek of the racks stands here, floor to ceiling
+POSTS = (10.32, END - .17)       # middle of the posts that stand on the ledge
 SHELF = 5.74, 5.98               # the ledge over the windows
 JOINT, EASE = .034, .024
 WASH = (.93, .97, 1.0)
@@ -17,13 +18,12 @@ WASH = (.93, .97, 1.0)
 
 def wall(k, right):
     z = WALL
-    u0, u1 = RING_U + .02, WALL_U
-    b0, b1 = BAY_U0, BAY_U1
-    # jambs of the recess and the lintel over it
-    k.field([rect(u0, .02, b0, BAY_Y), rect(b1, .02, u1, BAY_Y)], z, .05, 'shell', PANEL, gap=.012, bevel=.010)
-    k.field([rect(u0, BAY_Y, 9.32, 3.80), rect(9.32, BAY_Y, 11.86, 3.80), rect(11.86, BAY_Y, 14.40, 3.80), rect(14.40, BAY_Y, u1, 3.80)], z, .05, 'shell', [PANEL, PALE, PALE, PANEL], gap=JOINT, bevel=EASE)
+    u0, u1 = RING_U + .02, END
+    b0 = BAY_U0
+    # jamb of the recess and the lintel over it
+    k.field([rect(u0, .02, b0, BAY_Y)], z, .05, 'shell', PANEL, gap=.012, bevel=.010)
+    k.field([rect(u0, BAY_Y, 9.32, 3.80), rect(9.32, BAY_Y, 11.86, 3.80), rect(11.86, BAY_Y, u1, 3.80)], z, .05, 'shell', [PANEL, PALE, PALE], gap=JOINT, bevel=EASE)
     k.sheet(rect(u0 - .3, .0, b0 - .01, BAY_Y), z - .051, 'graphite', INK)
-    k.sheet(rect(b1 + .01, .0, u1, BAY_Y), z - .051, 'graphite', INK)
     lo, hi = 4.02, 5.66
     k.sheet(rect(u0 - .3, BAY_Y + .01, u1, lo - .01), z - .051, 'graphite', INK)
     # a dark sill runs under the glazing
@@ -33,10 +33,10 @@ def wall(k, right):
     upper(k, u0, u1, z)
     # light shelf over the recess: washes the desk front and the floor
     with k.overhead(BAY_Y - .004, z - .16):
-        k.channel_light(b0 + .3, -.05, b1 - .3, .05, 0, DAY, 420, depth=.03)
+        k.channel_light(b0 + .3, -.05, u1 - .2, .05, 0, DAY, 290, depth=.03)
     for w0, w1 in ((BAY_BACK, z - .23), (z - .09, z)):
-        k.box((b0, BAY_Y - .004, w0), (b1, BAY_Y, w1), 'graphite', GRAPHITE, only=['-y'])
-    for x0, x1 in ((b0, b0 + .3), (b1 - .3, b1)):
+        k.box((b0, BAY_Y - .004, w0), (u1, BAY_Y, w1), 'graphite', GRAPHITE, only=['-y'])
+    for x0, x1 in ((b0, b0 + .3), (u1 - .2, u1)):
         k.box((x0, BAY_Y - .004, z - .23), (x1, BAY_Y, z - .09), 'graphite', GRAPHITE, only=['-y'])
 
 
@@ -47,14 +47,14 @@ def upper(k, u0, u1, z):
     lip = z + .52
     k.prism_x([(y0 - .08, z - .42), (y0 - .08, z + .10), (y0, lip - .06), (y0 + .03, lip), (y1 - .02, lip), (y1, lip - .02), (y1, lip - .14), (y1 - .12, lip - .16), (y1 - .12, z - .42)],
               u0 - .02, u1, 'graphite', IRON)
-    cuts = [u0, POSTS[0], POSTS[1], POSTS[2] + .17]
+    cuts = [u0, POSTS[0], u1]
     with k.at(z=lip):
         for a, b in zip(cuts, cuts[1:]):
             m = (a + b) / 2
             k.field([rect(a, y0 + .045, m, y1 - .035), rect(m, y0 + .045, b, y1 - .035)], .035, .035, 'shell', PANEL, gap=JOINT, bevel=.016)
     # the glazing gets a little of it from the underside
     with k.frame((0, y0 - .04, z + .30), (1, 0, 0), (0, .20, 1)):
-        k.channel_light(u0 + .3, -.025, u1 - .4, .025, .012, DAY, 70, depth=.012, gain=.7)
+        k.channel_light(u0 + .3, -.025, u1 - .3, .025, .012, DAY, 48, depth=.012, gain=.7)
     for x in POSTS:
         post(k, x, z)
     for i, (a, b) in enumerate(zip((u0 - .17, *POSTS), POSTS)):
@@ -104,8 +104,8 @@ def panel(k, a, b, z, i):
     # wash from the trough in the ledge
     with k.frame(((a + b) / 2, SHELF[1] - .10, z + .27), (1, 0, 0), (0, 0, -1)):
         h = (b - a) / 2 - .16
-        k.sheet(rect(-h, -.06, h, .06), 0, 'lamp', tuple(q * .5 for q in WASH))
-        k.light('area', (0, 0, .02), (0, .28, 1), WASH, 24 * (b - a), size=2 * h, size_y=.10, spread=math.radians(140))
+        k.sheet(rect(-h, -.06, h, .06), 0, 'lamp', tuple(q * .36 for q in WASH))
+        k.light('area', (0, 0, .02), (0, .28, 1), WASH, 11 * (b - a), size=2 * h, size_y=.10, spread=math.radians(140))
     # air slot, and plain plates up to the ceiling
     k.plate(rect(a, y1 + .05, b, 9.42), z - .08, .22, 'graphite', IRON, .02, [rect(a + .14, y1 + .19, b - .14, 9.28)])
     k.louvre(a + .14, y1 + .19, b - .14, 9.28, z - .12, pitch=.10, depth=.09, col=IRON_PALE, blade=.014)
@@ -124,7 +124,7 @@ def window(k, u0, u1, y0, y1, z, right):
     k.box((u0, y0, z - d), (u1, y1, z - d + .01), 'shell', PANEL, only=['+z'])
     k.box((u0, y0 - .1, z - d), (u1, y0, z - .05), 'graphite', GRAPHITE, only=['+y'])
     k.box((u0, y1, z - d), (u1, y1 + .1, z - .05), 'graphite', GRAPHITE, only=['-y'])
-    n = 6
+    n = 5
     step = (u1 - u0) / n
     for i in range(n + 1):
         x = u0 + i * step
@@ -133,7 +133,7 @@ def window(k, u0, u1, y0, y1, z, right):
         a, b = u0 + i * step + .03, u0 + (i + 1) * step - .03
         k.quad((a, y0, z - .30), (b, y0, z - .30), (b, y1, z - .08), (a, y1, z - .08), 'glass', (.02, .03, .035))
     with k.overhead(y1 - .002, z - d + .35):
-        k.channel_light(u0 + .5, -.05, u1 - .5, .05, 0, WARM, 760, depth=.02)
+        k.channel_light(u0 + .4, -.05, u1 - .4, .05, 0, WARM, 520, depth=.02)
     # inside: cabinets along the back, a row of desks with their displays
     for i in range(n):
         a, b = u0 + i * step, u0 + (i + 1) * step

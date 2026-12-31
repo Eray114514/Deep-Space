@@ -100,7 +100,8 @@ def tidy(obj):
 def split(obj, shortest, rounds, step, ceiling, note):
     """Split edges across which the lamp light changes by more than `step`.
     An edge that runs in under another part is worth far less: its dark end is
-    never seen, and `uncover` lifts it."""
+    never seen, and `uncover` lifts it. An edge that runs along a crease, with
+    other light on either side of it than on itself, is cut as well."""
     for r in range(rounds):
         me = obj.data
         if len(me.polygons) > ceiling:
@@ -118,6 +119,10 @@ def split(obj, shortest, rounds, step, ceiling, note):
             a, b = lum[edge.verts[0].index], lum[edge.verts[1].index]
             if abs(a - b) > step * (max(a, b) + level) and edge.calc_length() > shortest * (3 if min(a, b) < dark else 1):
                 picked.append(edge)
+            elif edge.calc_length() > 2 * shortest and len(edge.link_faces) == 2 and min(a, b) > dark:
+                far = [lum[v.index] for f in edge.link_faces for v in f.verts if v not in edge.verts]
+                if len(far) == 2 and min(far) > dark and abs(a + b - sum(far)) / 2 > .5 * step * (max(a, b) + level):
+                    picked.append(edge)
         if not picked:
             bm.free()
             break

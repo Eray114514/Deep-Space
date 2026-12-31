@@ -33,7 +33,7 @@ from views import VIEWS
 COARSE = {'shell': .55, 'deck': .5, 'graphite': .7, 'soft': .4, 'print': .8, 'tread': .4, 'alloy': 1.2, 'steel': 1.2, 'seal': 1.2, 'gloss': 1.5, 'grille': 1.2}
 ADAPT = {'shell': (.10, 3, .16, 150000), 'deck': (.14, 3, .16, 90000), 'graphite': (.16, 2, .24, 190000), 'soft': (.08, 1, .2, 60000)}
 STORES = {'shell': 1.1, 'graphite': 1.8}
-STORES_ADAPT = {'shell': (.35, 1, .3, 110000), 'graphite': (.5, 1, .35, 150000)}
+STORES_ADAPT = {'shell': (.35, 2, .3, 110000), 'graphite': (.5, 1, .35, 150000)}
 
 
 class Gate(workshop.Room):

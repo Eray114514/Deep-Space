@@ -66,7 +66,7 @@ def shelf(k, a, y, j, i, s):
     if j:
         # light for the shelf below, thrown back at the faces of the load
         with k.frame((0, bottom - .002, t - .20), (1, 0, 0), (0, 0, 1)):
-            k.channel_light(-a + .35, -.03, a - .35, .03, 0, DAY, 22 if j < 3 else 26, depth=.02, gain=.55)
+            k.channel_light(-a + .35, -.03, a - .35, .03, 0, SHELF, 56 if j < 3 else 62, depth=.02, gain=.55)
 
 
 def head(k, a, i, s):
@@ -102,7 +102,7 @@ def load(k, row, seed):
         with k.at(x, 0, -.05 * (q % 3)):
             if kind in 'cC':
                 h = 1.95 if kind == 'C' else 1.42
-                freight.case(k, w, h, 2.5, (SLATE, PANEL, SLATE, SLATE, PANEL)[q % 5], q)
+                freight.case(k, w, h, 2.5, RUST if q % 11 == 4 else (SLATE, PANEL, TEAL, SLATE, SAND, TEAL, PANEL)[q % 7], q)
             elif kind == 'b':
                 freight.cylinders(k, w, 1.85, .95, q)
             else:

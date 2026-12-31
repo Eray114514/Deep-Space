@@ -56,6 +56,10 @@ RUBBER = (.018, .018, .020)
 CLOTH = (.060, .064, .070)
 # accents. Ochre marks what a hand may grab in an emergency, nothing else.
 OCHRE = (.560, .235, .035)
+# freight comes from elsewhere, and brings the only paint in the room
+TEAL = (.046, .082, .096)
+SAND = (.285, .245, .185)
+RUST = (.180, .080, .040)
 WHITE = (.680, .690, .690)     # print
 GREY = (.300, .308, .315)      # quiet print
 RED = (.420, .035, .022)
@@ -65,5 +69,6 @@ COOL = (.780, .900, 1.0)
 ICE = (.330, .740, 1.0)        # guidance
 RIM = (.440, .800, 1.0)        # the line of light round the gate
 WARM = (1.0, .720, .420)
+SHELF = (1.0, .835, .640)      # the slots over the freight
 GREEN = (.160, .900, .420)
 AMBER = (1.0, .470, .070)

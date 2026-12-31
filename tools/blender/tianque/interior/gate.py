@@ -208,12 +208,12 @@ def cornice(k):
 
 
 def lamps(k):
-    # A lamp bar hangs clear of the gate. It washes the front and throws a pool
+    # A lamp bar under the first girder. It washes the front and throws a pool
     # of light on the floor before it.
-    y, w = 9.35, 5.7
+    y, w = 9.22, 5.72
     k.prism_x([(y - .06, w - .10), (y - .075, w - .06), (y - .075, w + .10), (y + .05, w + .14), (y + .09, w + .06), (y + .06, w - .08)], -5.4, 5.4, 'graphite', GRAPHITE, caps=True)
     for x in (-4.6, 0, 4.6):
-        k.cyl((x, y + .05, w + .02), (x, y + 1.7, w + .02), .022, 'alloy', DARK_ALLOY, n=12)
+        k.cbox((x - .16, y + .02, w - .05), (x + .16, y + .19, w + .10), 'graphite', IRON_PALE, .015)
     with k.overhead(y - .078, w + .02):
-        k.channel_light(-5.3, -.045, 5.3, .045, 0, DAY, 460, depth=.012)
-    k.light('area', (0, y - .12, w - .14), (0, -.52, -.85), DAY, 330, size=10.6, size_y=.08, spread=math.radians(150))
+        k.channel_light(-5.3, -.045, 5.3, .045, 0, DAY, 640, depth=.012)
+    k.light('area', (0, y - .12, w - .14), (0, -.52, -.85), DAY, 450, size=10.6, size_y=.08, spread=math.radians(150))
