@@ -29,6 +29,17 @@ function gridKey(node, u0 = node.u0, v0 = node.v0) {
     p.depthField ? p.depthFreqAtLevel(level) : p.freqAtLevel(level)].join('/');
 }
 
+// Fix the anchor before either builder can subtract it from the vertices.
+// A cancelled survey or an odd grid still uses the original point sample.
+function settleCenter(node, samples) {
+  if (!node.waitingForCenter) return;
+  const p = node.lod.planet, n = p.gridCellsAtLevel(node.level);
+  const height = samples && n % 2 === 0 ? samples.heights[n / 2 * (n + 2)]
+    : p.height(node.centerDir, p.freqAtLevel(node.level));
+  node.centerPos.copy(node.centerDir).multiplyScalar(p.R + height);
+  node.waitingForCenter = false;
+}
+
 // Same-face neighbours at the same frequency share all boundary
 // queries, including the four height probes per intrinsic normal.
 // Transfer only the facing rows. The cached arrays remain owned here.
@@ -333,6 +344,7 @@ export class TerrainPrefetch {
   take(node) {
     const job = this.jobs.get(node);
     const values = job?.values;
+    settleCenter(node, values);
     // A timed-out worker may still beat the sliced foreground fallback.
     // Keep ownership until we actually take a result or release the node.
     if (values) {
@@ -576,6 +588,7 @@ export class TerrainPrefetch {
     } else if (!slot.next) slot.next = job;
     else slot.line.push(job);
     this.jobs.set(node, job);
+    settleCenter(node, samples);
     const vertices = vertexRequest(node);
     const transfer = letter?.transfer ?? [];
     if (vertices) transfer.push(vertices.parent.packed.buffer);

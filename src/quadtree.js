@@ -430,7 +430,7 @@ export function flushChunkQueue(budgetMs = 7, opening = false) {
   return built;
 }
 
-function makeNode(lod, face, level, ix, iy) {
+function makeNode(lod, face, level, ix, iy, source = null) {
   const span = 2 / (1 << level);
   const u0 = -1 + ix * span, v0 = -1 + iy * span;
   const node = {
@@ -450,9 +450,21 @@ function makeNode(lod, face, level, ix, iy) {
   };
   FACE_FN[face]((u0 + node.u1) / 2, (v0 + node.v1) / 2, node.centerDir);
   node.centerDir.normalize();
-  const centerFreq = lod.planet.freqAtLevel ? lod.planet.freqAtLevel(level) : 24;
-  node.centerPos.copy(node.centerDir)
-    .multiplyScalar(lod.planet.R + lod.planet.height(node.centerDir, centerFreq));
+  // While a tile is in the queue an ancestor already has a close estimate at
+  // its centre. The tile's own grid will supply the anchor before meshing.
+  while (source && !source.mesh && level - source.level < 3) source = source.parent;
+  const heights = source?.mesh?.geometry.attributes.aSurfaceHeight;
+  const divisions = heights ? 1 << (level - source.level) : 1;
+  const half = heights ? source.gridCells / (2 * divisions) : 0;
+  node.waitingForCenter = half > 0 && Number.isInteger(half);
+  let height;
+  if (node.waitingForCenter) {
+    const x = (2 * (ix % divisions) + 1) * half, y = (2 * (iy % divisions) + 1) * half;
+    height = heights.getX(y * (source.gridCells + 1) + x);
+  } else {
+    height = lod.planet.height(node.centerDir, lod.planet.freqAtLevel?.(level) ?? 24);
+  }
+  node.centerPos.copy(node.centerDir).multiplyScalar(lod.planet.R + height);
   return node;
 }
 
@@ -1249,9 +1261,10 @@ export class ChunkedLOD {
   createChildren(node) {
     this.foresight -= 4;
     node.children = [];
+    const source = !this.planet.depthField && prefetch.foretells(node) ? node : null;
     for (let dy = 0; dy < 2; dy++) {
       for (let dx = 0; dx < 2; dx++) {
-        const c = makeNode(this, node.face, node.level + 1, node.ix * 2 + dx, node.iy * 2 + dy);
+        const c = makeNode(this, node.face, node.level + 1, node.ix * 2 + dx, node.iy * 2 + dy, source);
         c.parent = node;
         c.childX = dx;
         c.childY = dy;
