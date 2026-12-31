@@ -593,11 +593,11 @@ export class UI {
   }
 
   setGraphicsSettings(settings, profile, device = {}) {
-    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id } = device;
+    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, renderScale } = device;
     const panel = this.els.graphicsPanel;
     if (!panel) return;
     this._graphicsArgs = [settings, profile, device];
-    this.graphicsMenu.configure(settings, recommendedQuality, classifyGpuTier(gpu) !== 'unknown');
+    this.graphicsMenu.configure(settings, recommendedQuality, classifyGpuTier(gpu) !== 'unknown', renderScale);
     this._setText(this.els.graphicsGpu, gpuModel(gpu) || t('perf.unknownGpu'));
     this._setText(this.els.graphicsBackend, `WebGPU   /   ${t('perf.recommended', { tier: QUALITY_PROFILES[recommendedQuality].label })}`);
     if (this.els.graphicsGpuAlert) {

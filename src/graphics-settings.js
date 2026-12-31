@@ -105,9 +105,9 @@ export function resolveSunCascades(profile, distance = profile.shadowDistance) {
   };
 }
 
-export function defaultAdaptation(quality, fsr) {
-  return quality === 'auto' ? 'full' : fsr === 'auto' ? 'resolution' : 'off';
-}
+// Set once at the start, the picture stays as it is: a frame rate that falls is
+// no reason to blur what the player looks at. Giving way is for who asks for it.
+export const defaultAdaptation = () => 'off';
 
 export function sanitizeGraphicsSettings(value = {}) {
   const quality = QUALITY_VALUES.has(value.quality) ? value.quality : 'auto';
@@ -125,9 +125,9 @@ export function sanitizeGraphicsSettings(value = {}) {
   }
   const policy = value.adaptive;
   return {
-    version: GRAPHICS_SETTINGS_VERSION, detailVersion: 2, renderer: 'auto', quality, fsr, overrides,
+    version: GRAPHICS_SETTINGS_VERSION, detailVersion: 3, renderer: 'auto', quality, fsr, overrides,
     adaptive: policy === 'off' || policy === 'full' || (policy === 'resolution' && fsr === 'auto')
-      ? policy : defaultAdaptation(quality, fsr),
+      ? policy : defaultAdaptation(),
     target: [30, 45, 60].includes(value.target) ? value.target : 0,
     sharpness: Number.isInteger(value.sharpness) && value.sharpness >= 0 && value.sharpness <= 100
       ? value.sharpness : 55,
@@ -141,20 +141,35 @@ export function needsGraphicsRebuild(key) {
   return key === 'quality' || key === 'method' || rebuildGroups.includes(key);
 }
 
-export function usesSpatialScaling(settings, tier) {
-  return tier === 'performance' && settings.fsr === 'auto';
-}
-
 export function presetRenderScale(settings, profile, stage = 0) {
   if (settings.fsr !== 'auto') return FSR_SCALES[settings.fsr] ?? 1;
   const ceiling = { performance: 0.5, balanced: 2 / 3, high: 0.83, ultra: 1 }[profile.id];
   return ceiling * FSR_SCALE_STEPS[Math.min(3, stage)];
 }
 
-export function graphicsRestartNeeded(before, after, recommendedTier) {
-  const tier = before.quality === 'auto' ? recommendedTier : before.quality;
-  const spatialChanged = usesSpatialScaling(before, tier) !== usesSpatialScaling(after, tier);
-  return spatialChanged || before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
+// The pixels a frame is drawn with under the automatic preset, for a card of the
+// score that goes with each. Past these a card has more to do than it can.
+const PIXEL_BUDGETS = { performance: [1.05e6, 9], balanced: [1.6e6, 12], high: [2.4e6, 17], ultra: [2.9e6, 22] };
+function pixelBudget(tier, score) {
+  const [pixels, usual] = PIXEL_BUDGETS[tier];
+  return pixels * (score ? Math.min(1.8, Math.max(0.75, score / usual)) : 1);
+}
+
+/** The one render scale a game is played at, unless the player has asked for it to give way. */
+export function steadyRenderScale(settings, profile, pixels = 0) {
+  const scale = presetRenderScale(settings, profile);
+  if (settings.fsr !== 'auto' || !profile.automatic || !pixels) return scale;
+  // Never under half, where fine leaves and grass can no longer be put together again.
+  const least = Math.min(scale, 0.5);
+  for (const share of fsrScaleSteps(pixels)) {
+    const step = Math.max(least, share * scale);
+    if (pixels * step * step <= profile.pixelBudget * 1.05) return step;
+  }
+  return least;
+}
+
+export function graphicsRestartNeeded(before, after) {
+  return before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
     || [...DETAIL_GROUPS, ...SWITCHES].some(key =>
       needsGraphicsRebuild(key) && before.overrides[key] !== after.overrides[key]);
 }
@@ -172,7 +187,8 @@ export function adaptationPlan(settings, useFsr, pixels = 0, profile = null) {
   const scale = useFsr && settings.fsr === 'auto' && settings.adaptive !== 'off';
   const full = settings.adaptive === 'full';
   const ceiling = profile ? presetRenderScale(settings, profile) : 1;
-  let steps = scale ? fsrScaleSteps(pixels) : [1];
+  if (!scale) return { scale, steps: [profile ? steadyRenderScale(settings, profile, pixels) : 1], maxStage: full ? 5 : 0, allowDprSteps: full && !useFsr };
+  let steps = fsrScaleSteps(pixels);
   // Large displays use the same absolute floor across all presets. Avoid
   // charging the governor for duplicate or unreachable steps.
   if (steps.length > FSR_SCALE_STEPS.length) {
@@ -213,6 +229,9 @@ export function readGraphicsSettings(storage = globalThis.localStorage) {
       parsed.overrides = { shrubs: o.grass, treeReach: o.reach, shadowRange: o.shadows,
         reflections: o.lighting, ...o };
     }
+    // Until version 3 giving way was the default, and stored as if it had been
+    // chosen. Only who also set a frame rate to hold has asked for it.
+    if (!(parsed.detailVersion >= 3) && !parsed.target) delete parsed.adaptive;
     return sanitizeGraphicsSettings(parsed);
   } catch {
     return sanitizeGraphicsSettings();
@@ -360,7 +379,7 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
     fineBlades: group('grass').id !== 'performance',
   });
   return Object.freeze({
-    ...base, requested, automatic, gpuVegetation,
+    ...base, requested, automatic, gpuVegetation, pixelBudget: pixelBudget(id, gpuScore(gpuName)),
     grassRadius: reach.grassRadius, grassDensity: grass.grassDensity, treeDensity: trees.treeDensity,
     leafMip: Number(trees.id === 'performance'),
     waterQuality: group('reflections').id, surfaceQuality: group('lighting').id, shadowQuality: group('shadows').id,

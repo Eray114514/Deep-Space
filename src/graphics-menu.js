@@ -193,7 +193,9 @@ export class GraphicsMenu {
   }
 
   // `known`: the advice comes from the graphics card and is no mere guess.
-  configure(settings, recommended, known = true) {
+  // `renderScale` gives the render scale of a draft on this screen, 0..1.
+  configure(settings, recommended, known = true, renderScale = null) {
+    this.renderScale = renderScale;
     this.saved = sanitizeGraphicsSettings(settings);
     this.recommended = recommended;
     this.known = known;
@@ -212,6 +214,12 @@ export class GraphicsMenu {
 
   get base() {
     return this.draft.quality === 'auto' ? this.recommended : this.draft.quality;
+  }
+
+  // What the automatic scale comes to, which nothing changes while playing.
+  autoScale() {
+    const { draft: d } = this, scale = d.adaptive === 'off' && this.renderScale?.({ ...d, fsr: 'auto' });
+    return scale ? t('settings.fsr.autoAt', { percent: Math.round(scale * 100) }) : t('settings.fsr.auto');
   }
 
   choices(key) {
@@ -234,10 +242,10 @@ export class GraphicsMenu {
       case 'target':
         return [[0, 30, 45, 60], [t('settings.target.preset'), '30 FPS', '45 FPS', '60 FPS'], d.target];
       case 'method':
-        return [['off', 'auto'], ['SMAA', this.base === 'performance' && d.fsr === 'auto' ? t('settings.method.spatial') : 'FSR 3.1'], d.fsr === 'off' ? 'off' : 'auto'];
+        return [['off', 'auto'], ['SMAA', 'FSR 3.1'], d.fsr === 'off' ? 'off' : 'auto'];
       case 'fsr':
         return [['auto', 'native', 'quality', 'balanced', 'performance'],
-          [t('settings.fsr.auto'), t('settings.fsr.native'), t('settings.fsr.quality'), t('settings.fsr.balanced'), t('settings.fsr.performance')], d.fsr === 'off' ? 'auto' : d.fsr];
+          [this.autoScale(), t('settings.fsr.native'), t('settings.fsr.quality'), t('settings.fsr.balanced'), t('settings.fsr.performance')], d.fsr === 'off' ? 'auto' : d.fsr];
       default:
         if (SWITCHES.includes(key)) return [[false, true], [t('common.off'), t('common.on')], d.overrides[key] ?? this.base !== 'performance'];
         return [tiers, [['lighting', 'reflections'].includes(key) ? t('common.off') : t('level.low'), t('level.medium'), t('level.high'), t('quality.ultra')], d.overrides[key] ?? this.base];
@@ -268,15 +276,13 @@ export class GraphicsMenu {
     if (key === 'quality') {
       d.quality = value;
       d.overrides = {};
-      d.adaptive = defaultAdaptation(value, d.fsr);
+      d.adaptive = defaultAdaptation();
     } else if (key === 'method' || key === 'fsr') {
       d.fsr = value;
       if (value !== 'auto' && d.adaptive === 'resolution') d.adaptive = 'off';
-      if (value === 'auto' && d.adaptive === 'off') d.adaptive = 'resolution';
     } else if (key === 'adaptive') {
       d.adaptive = value;
       if (value === 'resolution') d.fsr = 'auto';
-      if (value === 'off' && d.fsr === 'auto' && this.base === 'ultra') d.fsr = 'native';
     } else if (DETAIL_GROUPS.includes(key) || SWITCHES.includes(key)) {
       d.overrides[key] = value;
       if (value === (SWITCHES.includes(key) ? this.base !== 'performance' : this.base)) delete d.overrides[key];

@@ -150,7 +150,7 @@ import { airSampleShare } from './atmosphere-quadrature.js';
 import { materialBudget } from './webgpu/world/material-budget.js';
 import { groundView } from './webgpu/world/ground-pages.js';
 import { giantAtlas, SMALL } from './webgpu/world/giant-atlas.js';
-import { QUALITY_PROFILES, classifyGpuTier, adaptationPlan, presetRenderScale, usesSpatialScaling, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
+import { QUALITY_PROFILES, classifyGpuTier, adaptationPlan, steadyRenderScale, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, readGraphicsSettings, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
@@ -329,14 +329,12 @@ setTerrainScreenError(QUALITY_PROFILE.terrainScreenError, QUALITY_PROFILE.terrai
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
-const spatialScaling = usesSpatialScaling(graphicsSettings, QUALITY_PROFILE.id);
-const useFsr = !spatialScaling && graphicsSettings.fsr !== 'off';
-const scalesWithPreset = useFsr || spatialScaling;
+const useFsr = graphicsSettings.fsr !== 'off', scalesWithPreset = useFsr;
 const displayDpr = () => window.devicePixelRatio || 1;
 const displayPixels = () => window.innerWidth * window.innerHeight * displayDpr() ** 2;
 const startupStage = scalesWithPreset ? initialScaleStage(graphicsSettings, QUALITY_PROFILE, displayPixels()) : 0;
 let adaptation = adaptationPlan(graphicsSettings, scalesWithPreset, displayPixels(), QUALITY_PROFILE);
-let fsrScale = adaptation.steps[startupStage] ?? presetRenderScale(graphicsSettings, QUALITY_PROFILE);
+let fsrScale = adaptation.steps[startupStage] ?? adaptation.steps[0];
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
   if (scalesWithPreset) return Math.min(displayDpr(), 4096 / Math.max(width, height));
   const base = Math.min(Math.max(window.devicePixelRatio || 1, QUALITY_PROFILE.dprTarget), MAX_DPR);
@@ -3037,7 +3035,7 @@ const ui = new UI({
   onRouteCancel: () => clearPendingRoute(),
   onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
-    const restart = graphicsRestartNeeded(graphicsSettings, settings, RECOMMENDED_QUALITY);
+    const restart = graphicsRestartNeeded(graphicsSettings, settings);
     const saved = writeGraphicsSettings(settings);
     // An explicit player change takes precedence over a launch shortcut.
     const url = new URL(location.href);
@@ -3086,6 +3084,7 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   gpu: gpuName,
   lowPowerGpu: LOW_POWER_GPU,
   recommendedQuality: RECOMMENDED_QUALITY,
+  renderScale: (draft) => steadyRenderScale(draft, resolveQualityProfile(draft, gpuName, qualityDisplay), displayPixels()),
 });
 // The maps of worlds and the marks on them: one set, for the star map and for the wrist.
 const worldCharts = new Charts(new ChartCard(() => renderer.backend?.device ?? null)), worldPlaces = new Places();
@@ -9217,10 +9216,10 @@ const adaptiveGovernor = new AdaptiveQualityGovernor({
 // A window that grows to fill a large screen gets the lower render scales with
 // it, and loses them again. The effects given up so far stay as they are.
 window.addEventListener('resize', () => {
-  const before = adaptation.steps.length;
+  const before = adaptation.steps.length, scale = adaptation.steps[0];
   adaptation = adaptationPlan(graphicsSettings, scalesWithPreset, displayPixels(), QUALITY_PROFILE);
   const more = adaptation.steps.length - before;
-  if (!more) return;
+  if (!more && adaptation.steps[0] === scale) return;
   adaptiveGovernor.maxStage = adaptation.maxStage;
   applyAdaptiveStage(adaptiveStage >= before ? adaptiveStage + more : Math.min(adaptiveStage, adaptation.steps.length - 1), { defer: true });
 });
