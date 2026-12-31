@@ -68,9 +68,10 @@ fn flowPoint(p: vec3f, seed: vec3f, eye: vec3f) -> vec3f {
   let theta: f32 = p.z * 2.399963;
   let radius: f32 = 18.0 + 51.0 * hashFlow(p.z+33.0);
   let lengthZ: f32 = 2.0 + 6.0 * hashFlow(p.z+45.0);
-  let offset: f32 = (p.x-.5)*.11;
-  return vec3f(radius*cos(theta) - offset*sin(theta), radius*sin(theta) + offset*cos(theta),
-    -168.0 + phase*225.0 + t*lengthZ);
+  // A thread of light and not a slat, however near the eye it goes by
+  let at: vec3f = vec3f(radius*cos(theta), radius*sin(theta), -168.0 + phase*225.0 + t*lengthZ);
+  let side: vec3f = normalize(cross(vec3f(0.0, 0.0, 1.0), eye - at) + vec3f(1e-4, 0.0, 0.0));
+  return at + side*((p.x - .5)*clamp(.0030*distance(eye, at), .02, .16));
 }
 fn flowLight(p: vec3f, view: vec3f) -> vec4f {
   let time: f32 = U.uFlow.x;
@@ -89,7 +90,8 @@ fn flowLight(p: vec3f, view: vec3f) -> vec4f {
   if (p.z > 2.5) {
     let phase: f32 = fract(hashFlow(p.z) + time * (.52 + hashFlow(p.z+71.0)*.62));
     let line: f32 = sin(t*3.14159) * smoothstep(.0,.13,phase) * (1.0-smoothstep(.72,.96,phase));
-    return vec4f(.54,.77,1.0, .56 * line * U.uFlow.w);
+    let edge: f32 = max(0.0, 1.0 - abs(2.0*p.x - 1.0));
+    return vec4f(.54,.77,1.0, .95 * edge * line * smoothstep(7.0, 24.0, length(view)) * U.uFlow.w);
   }
   if (p.z > .5) {
     let azimuth: f32 = a + t * 5.0;
@@ -139,9 +141,9 @@ export function createFlightFlow(seeds = []) {
   return {
     mesh,
     update(dt, input, sweep) {
-      const { heat = 0, vapour = 0, field = 0 } = input || {};
+      const { heat = 0, vapour = 0, field = 0, ice = 1 } = input || {};
       mesh.visible = Math.max(heat, vapour, field) > .005;
-      flow.set(flow.x + dt, heat, vapour, field * Math.max(0, 1 - heat * 2.5));
+      flow.set(flow.x + dt, heat, vapour, field * ice * Math.max(0, 1 - heat * 2.5));
       state.x = THREE.MathUtils.degToRad(sweep);
     },
   };
