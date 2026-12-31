@@ -1,0 +1,103 @@
+/* 图库和踏勘册（src/album.js）。菜单语言：炭灰实底、白线、白底黑字反相选中；照片本身是唯一的颜色。 */
+.album { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 5vh 6vw; color: var(--menu-ink); background: rgb(10, 12, 14); font-family: var(--font-latin); animation: gfx-in .22s var(--ease-out) backwards; }
+.album.hidden { display: none; }
+body:has(#album:not(.hidden)) #pause-overlay { visibility: hidden; }
+.album-shell { position: relative; width: min(100%, 1640px); height: min(100%, 1060px); min-height: 0; display: flex; flex-direction: column; border-top: 3px solid var(--menu-ink); }
+.album button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: inherit; text-align: left; }
+.album button:disabled { cursor: var(--cursor); }
+.album kbd { min-width: 24px; padding: 4px 6px; color: var(--menu-dim); font: 600 12px/1 var(--font-hud); text-align: center; }
+
+.album-head { flex: none; display: flex; align-items: flex-end; justify-content: space-between; padding: clamp(16px, 2.8vh, 34px) 0 clamp(14px, 2.4vh, 28px); }
+.album-eyebrow { display: flex; align-items: center; gap: 12px; color: #a4aaad; font: 600 clamp(11px, .87vw, 15px)/1.3 var(--font-hud); letter-spacing: .21em; }
+.album-head h2 { margin: 8px 0 0; font: 500 clamp(28px, 2.6vw, 46px)/1.18 var(--font-latin); letter-spacing: .1em; }
+.album-standing { text-align: right; }
+.album-standing small { display: block; color: #a4aaad; font: 500 clamp(12px, .9vw, 15px)/1.3 var(--font-latin); letter-spacing: .14em; }
+.album-standing strong { display: block; margin-top: 4px; font: 600 clamp(28px, 2.5vw, 44px)/1.1 var(--font-hud); }
+
+.album-tabs { flex: none; display: flex; align-items: center; gap: min(1.8vw, 32px); border-block: 1px solid var(--menu-line-strong); }
+.album-tabs button { position: relative; display: flex; align-items: baseline; gap: .6em; height: clamp(46px, 6vh, 66px); line-height: clamp(46px, 6vh, 66px); padding: 0 .35em; color: #a0a5a9; font-size: clamp(15px, 1.13vw, 20px); font-weight: 500; letter-spacing: .09em; transition: color .14s; }
+.album-tabs button b { font: 600 .82em/1 var(--font-hud); letter-spacing: .02em; opacity: .72; }
+.album-tabs button::after { content: ''; position: absolute; inset: auto 0 -1px; height: 3px; background: currentColor; transform: scaleX(0); transition: transform .18s var(--ease-out); }
+.album-tabs button[aria-pressed=true]::after { transform: scaleX(1); }
+.album-tabs button:is(:hover, [aria-pressed=true]) { color: #fff; }
+.album-note { margin-left: auto; color: #b6bbbe; }
+
+.album-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #5b5e62 transparent; padding: clamp(14px, 2.6vh, 30px) 4px clamp(14px, 2.6vh, 30px) 0; }
+.album-roll + .album-roll { margin-top: clamp(20px, 3.4vh, 40px); }
+.album-roll h3 { display: flex; align-items: baseline; gap: 14px; margin: 0 0 12px; font: 500 clamp(15px, 1.15vw, 20px)/1.35 var(--font-latin); letter-spacing: .08em; }
+.album-roll h3 span { color: var(--menu-dim); font: 600 .82em/1 var(--font-hud); }
+.album-roll h3::after { content: ''; flex: 1; height: 1px; align-self: center; background: var(--menu-line-strong); }
+.album-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(190px, 17vw, 290px), 1fr)); gap: clamp(10px, 1vw, 16px); }
+
+/* 一张照片：图在上，拍到了什么在下；选中时整张反白 */
+.album-photo { display: block; min-width: 0; background: rgba(36, 39, 42, .9); transition: background .11s, color .11s; animation: gfx-content .2s var(--ease-out) backwards; }
+.album-photo img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; background: #07090a; }
+.album-photo span { display: block; padding: .62em .85em .68em; font-size: clamp(13px, .92vw, 16px); line-height: 1.35; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c3c8cb; }
+.album-photo:is(:hover, :focus-visible) { background: var(--menu-select); outline: 3px solid var(--menu-select); }
+.album-photo:is(:hover, :focus-visible) span { color: var(--menu-select-ink); }
+.album-empty { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; }
+.album-empty strong { font: 500 clamp(20px, 1.7vw, 30px)/1.3 var(--font-latin); letter-spacing: .1em; }
+.album-empty p { margin: 0; color: #a4aaad; font-size: clamp(14px, 1.05vw, 18px); letter-spacing: .04em; }
+
+/* 单张大图 */
+.album-view { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 19vw, 330px); gap: clamp(20px, 2.2vw, 40px); padding-top: clamp(14px, 2.4vh, 28px); background: rgb(10, 12, 14); animation: gfx-in .16s var(--ease-out) backwards; }
+.album-view figure { position: relative; margin: 0; min-width: 0; min-height: 0; background: #050607; }
+.album-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.album-view :is(.album-before, .album-after) { position: absolute; top: 0; bottom: 0; width: clamp(54px, 6vw, 96px); display: grid; place-items: center; opacity: .55; transition: opacity .14s, background .14s; }
+.album-before { left: 0; } .album-after { right: 0; }
+.album-view :is(.album-before, .album-after)::after { content: ''; width: 17px; height: 17px; border: solid #fff; border-width: 0 0 3px 3px; rotate: 45deg; margin-left: 8px; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .8)); }
+.album-view .album-after::after { rotate: 225deg; margin: 0 8px 0 0; }
+.album-view :is(.album-before, .album-after):is(:hover, :focus-visible) { opacity: 1; background: linear-gradient(90deg, rgba(0, 0, 0, .5), transparent); outline: none; }
+.album-view .album-after:is(:hover, :focus-visible) { background: linear-gradient(270deg, rgba(0, 0, 0, .5), transparent); }
+.album-view aside { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding-bottom: 2px; }
+.album-view aside > small { color: var(--menu-dim); font: 600 clamp(14px, 1vw, 17px)/1 var(--font-hud); letter-spacing: .06em; }
+.album-things { display: flex; flex-direction: column; gap: 2px; margin: 14px 0 clamp(16px, 2.6vh, 30px); font: 500 clamp(20px, 1.65vw, 29px)/1.4 var(--font-latin); letter-spacing: .05em; }
+.album-view dl { display: grid; grid-template-columns: auto 1fr; margin: 0; font-size: clamp(13px, .98vw, 17px); line-height: 1.4; }
+.album-view :is(dt, dd) { margin: 0; padding: .62em 0; border-top: 1px solid var(--menu-line); }
+.album-view dt { color: #a4aaad; padding-right: 1.4em; }
+.album-view dd { text-align: right; }
+.album-gap { flex: 1; min-height: 20px; }
+.album .album-act { flex: none; display: flex; align-items: center; justify-content: space-between; height: clamp(46px, 5.6vh, 60px); padding: 0 16px; margin-top: 4px; background: rgba(36, 39, 42, .9); font-size: clamp(15px, 1.1vw, 19px); font-weight: 500; letter-spacing: .06em; transition: background .11s, color .11s; }
+.album .album-act:is(:hover, :focus-visible) { background: var(--menu-select); color: var(--menu-select-ink); outline: none; }
+.album .album-act:is(:hover, :focus-visible) kbd { color: inherit; border-color: rgba(15, 17, 19, .35); }
+.album .album-act.is-armed { background: var(--menu-warn); color: #16110a; }
+.album .album-act.is-armed kbd { color: inherit; border-color: rgba(22, 17, 10, .4); }
+
+/* 踏勘册：左边是各颗星球，右边是这一页的格子 */
+.album-body[data-tab=survey]:has(.album-worlds) { display: grid; grid-template-columns: clamp(210px, 19vw, 330px) minmax(0, 1fr); gap: clamp(22px, 3vw, 56px); overflow: hidden; }
+.album-worlds, .album-page { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #5b5e62 transparent; }
+.album-worlds { display: flex; flex-direction: column; gap: 3px; }
+.album-worlds button { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: clamp(52px, 6.4vh, 70px); padding: 6px 16px; background: rgba(36, 39, 42, .9); font-size: clamp(15px, 1.12vw, 19px); font-weight: 500; letter-spacing: .05em; transition: background .11s, color .11s; }
+.album-worlds small { display: block; margin-top: 3px; color: var(--menu-dim); font: 500 clamp(12px, .8vw, 14px)/1.2 var(--font-latin); letter-spacing: .06em; }
+.album-worlds b { font: 600 clamp(15px, 1.05vw, 18px)/1 var(--font-hud); white-space: nowrap; color: #c3c8cb; }
+.album-worlds :is(.is-selected, button:focus-visible) { background: var(--menu-select); color: var(--menu-select-ink); outline: none; }
+.album-worlds :is(.is-selected, button:focus-visible) :is(small, b) { color: rgba(15, 17, 19, .66); }
+.album-worlds .is-selected:focus-visible { outline: 1px solid var(--menu-select-ink); outline-offset: -4px; }
+.album-page { padding: 3px 6px 3px 3px; }
+.album-page .album-sheet { grid-template-columns: repeat(auto-fill, minmax(clamp(120px, 11.4vw, 220px), 1fr)); }
+.album-page header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 18px; margin-bottom: clamp(12px, 2vh, 22px); }
+.album-page h3 { margin: 0; font: 500 clamp(21px, 1.75vw, 31px)/1.3 var(--font-latin); letter-spacing: .07em; }
+.album-page header strong { font: 600 clamp(20px, 1.6vw, 28px)/1.2 var(--font-hud); }
+.album-page header p { margin: 0 0 0 auto; color: #b6bbbe; font-size: clamp(14px, 1.02vw, 17px); letter-spacing: .03em; }
+.album-page h4 { margin: clamp(18px, 3vh, 34px) 0 12px; color: #afb4b7; font: 500 clamp(14px, 1vw, 17px)/1.35 var(--font-latin); letter-spacing: .1em; }
+.album .album-slot { position: relative; display: flex; flex-direction: column; justify-content: flex-end; aspect-ratio: 3 / 2; min-width: 0; padding: 13px 15px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .26); font-size: clamp(14px, 1.08vw, 19px); font-weight: 500; line-height: 1.35; letter-spacing: .05em; transition: background .11s, color .11s; }
+.album-slot b { margin-top: 3px; color: #b6bbbe; font: 600 .82em/1.3 var(--font-hud); letter-spacing: .03em; }
+.album-slot small { position: absolute; left: 15px; top: 13px; font-size: .8em; opacity: 0; }
+.album .album-slot.is-unknown { border-style: dashed; border-color: rgba(255, 255, 255, .15); color: var(--menu-dim); }
+.album .album-slot.is-got { border-color: transparent; background: rgba(36, 39, 42, .9); }
+.album-slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.album-slot.is-got:has(img)::before { content: ''; position: absolute; inset: 38% 0 0; z-index: 1; background: linear-gradient(transparent, rgba(6, 8, 10, .78)); }
+.album-slot.is-got span { position: relative; z-index: 1; padding-right: 26px; }
+.album-slot i { position: absolute; right: 13px; bottom: 14px; z-index: 1; width: 19px; height: 19px; }
+.album-slot svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; }
+.album .album-slot:enabled:not(.is-got):is(:hover, :focus-visible) { background: var(--menu-select); color: var(--menu-select-ink); outline: none; }
+.album-slot:enabled:not(.is-got):is(:hover, :focus-visible) b { color: rgba(15, 17, 19, .66); }
+.album-slot:enabled:is(:hover, :focus-visible) small { opacity: 1; }
+.album-slot.is-got:enabled:is(:hover, :focus-visible) { outline: 3px solid var(--menu-select); outline-offset: 0; }
+
+.album-foot { flex: none; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--menu-line-strong); padding-top: 1.8vh; }
+.album-foot button { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: clamp(14px, 1.02vw, 18px); letter-spacing: .06em; }
+.album-foot button:is(:hover, :focus-visible) kbd { color: var(--menu-select-ink); background: var(--menu-ink); }
+.album-foot button:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+@media (max-width: 900px), (max-height: 560px) { .album { padding: 2.4vh 3vw; } .album-view { grid-template-columns: minmax(0, 1fr) 210px; } }
+@media (prefers-reduced-motion: reduce) { .album, .album * { animation: none !important; transition: none !important; } }

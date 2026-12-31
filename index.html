@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="style.css?v=0.118.1" />
   <link rel="stylesheet" href="src/starmap.css?v=0.118.1" />
   <link rel="stylesheet" href="src/photo-mode.css?v=0.118.1" />
+  <link rel="stylesheet" href="src/field-camera.css?v=0.118.1" />
+  <link rel="stylesheet" href="src/album.css?v=0.118.1" />
   <link rel="stylesheet" href="src/radio.css?v=0.118.1" />
   <link rel="stylesheet" href="src/station/fleet.css?v=0.118.1" />
   <script>
@@ -671,10 +673,11 @@
           <button id="pause-map-btn" class="menu-item"><span data-i18n="menu.starMap" class="menu-item-label">银河星图</span><kbd>M</kbd></button>
           <button id="pause-radio-btn" class="menu-item" type="button"><span data-i18n="menu.radio" class="menu-item-label">舰载电台</span><kbd>N</kbd></button>
           <button id="pause-photo-btn" class="menu-item" type="button"><span data-i18n="menu.photo" class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
+          <button id="pause-album-btn" class="menu-item" type="button"><span data-i18n="menu.album" class="menu-item-label">图库与踏勘册</span></button>
           <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span data-i18n="menu.settings" class="menu-item-label">设置</span></button>
           <button id="pause-menu-btn" class="menu-item pause-quit" type="button"><span class="menu-item-label" data-i18n="menu.quit">返回主菜单</span><small></small></button>
         </section>
-        <p id="pause-wrist-note" class="pause-wrist-note" data-i18n-nodes="pause.wristNote" hidden><kbd>TAB</kbd> 手环：地图、电台、拍照、等待日出日落</p>
+        <p id="pause-wrist-note" class="pause-wrist-note" data-i18n-nodes="pause.wristNote" hidden><kbd>TAB</kbd> 手环：地图、相机、踏勘册、电台、等待日出日落</p>
         <section data-i18n-aria="warp.title" class="pause-time" aria-label="星历快进">
           <header><span data-i18n="warp.title">星历快进</span><small data-i18n="warp.note">恢复控制后实时推进</small></header>
           <button id="wait-sunrise-btn" class="menu-item"><i class="event-glyph sunrise"></i><span class="menu-item-label" data-i18n="warp.sunrise">下一次日出</span><small data-i18n="warp.horizonEvent">地平事件</small></button>

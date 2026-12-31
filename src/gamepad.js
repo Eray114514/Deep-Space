@@ -313,13 +313,13 @@ function focusables(scope) {
 
 function inScope(el, scope) { return !!el && el !== document.body && !!scope && (scope === el || scope.contains(el)); }
 
-function initialFocus(scope) {
+export function initialFocus(scope) {
   const pick = scope.querySelector('.menu-item.is-current, .gfx-row.selected, [aria-pressed="true"], [aria-selected="true"], .is-selected, [autofocus]');
   const list = focusables(scope);
   return (pick && list.includes(pick)) ? pick : list[0] || null;
 }
 
-function focusEl(el) {
+export function focusEl(el) {
   if (!el) return;
   el.focus({ preventScroll: true });
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -329,7 +329,7 @@ const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 // The nearest control in a direction, by edge distance with a penalty for
 // sideways offset, so a column walks down itself before jumping across.
-function spatialTarget(from, dir, scope) {
+export function spatialTarget(from, dir, scope) {
   const [dx, dy] = DIRS[dir];
   const a = from.getBoundingClientRect();
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2;

@@ -1,0 +1,67 @@
+/* 走动拍照（src/field-camera.js）：整个画面就是取景框。沿用 HUD 语言：没有底板，冷白线稿加深色光晕；
+   还没拍过的东西用米白。画面上只有四角、对焦框、认出的东西和镜头读数。 */
+#field-camera { --u: calc(1px * var(--ship-hud-scale, .8)); --line: rgba(236, 245, 247, .9); position: fixed; inset: 0; z-index: 13; pointer-events: none; overflow: hidden; visibility: hidden; font: 500 max(12px, calc(17px * var(--ship-hud-scale, .8)))/1.3 var(--font-hud); letter-spacing: .05em; color: rgba(226, 239, 242, .92); text-shadow: 0 0 2px rgba(0, 8, 12, 1), 0 0 4px rgba(0, 8, 12, .9), 0 0 10px rgba(0, 8, 12, .75), 0 0 20px rgba(0, 8, 12, .55); }
+#field-camera.is-on { visibility: visible; }
+.field-camera-up :is(#crosshair, #bottom, #interact-prompt, .wh-marks, #walk-place) { opacity: 0; transition: opacity .25s ease; }
+.fc-ice { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.is-open > .fc-ice { display: block; }
+
+/* 快门：眼前一黑，画面定住 */
+.fc-dark { position: absolute; inset: 0; background: #020304; opacity: 0; }
+.is-open > .fc-dark { animation: fc-blink .2s ease-out; }
+@keyframes fc-blink { 0% { opacity: 0; } 22% { opacity: .94; } 40% { opacity: .94; } 100% { opacity: 0; } }
+
+/* 取景 */
+.fc-live { position: absolute; inset: calc(34 * var(--u)); opacity: 0; scale: 1.05; transition: opacity .2s ease, scale .32s var(--ease-out); }
+.is-full > .fc-live { opacity: 1; scale: 1; }
+.is-open > .fc-live, .is-large > .fc-live { opacity: 0; transition-duration: .08s; }
+.fc-corner { position: absolute; width: calc(26 * var(--u)); height: calc(26 * var(--u)); border: solid var(--line); border-width: 1.5px 0 0 1.5px; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .8)) drop-shadow(0 0 5px rgba(0, 8, 12, .6)); }
+.fc-corner:nth-child(1) { left: 0; top: 0; }
+.fc-corner:nth-child(2) { right: 0; top: 0; rotate: 90deg; }
+.fc-corner:nth-child(3) { right: 0; bottom: 0; rotate: 180deg; }
+.fc-corner:nth-child(4) { left: 0; bottom: 0; rotate: 270deg; }
+.fc-focus { position: absolute; left: 50%; top: 50%; width: calc(66 * var(--u)); translate: -50% -50%; overflow: visible; fill: none; stroke: #f4fafb; stroke-width: 2.4; opacity: .8; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .95)) drop-shadow(0 0 5px rgba(0, 8, 12, .7)); transition: stroke .3s ease, scale .3s var(--ease-out); }
+.has-news .fc-focus { stroke: #ffe9b8; scale: .88; opacity: 1; }
+.fc-found { position: absolute; left: calc(40 * var(--u)); bottom: calc(34 * var(--u)); display: grid; justify-items: start; gap: calc(5 * var(--u)); }
+.fc-thing { display: inline-flex; align-items: center; font-size: 1.12em; white-space: nowrap; opacity: .86; }
+.fc-thing.is-new { color: #ffe9b8; opacity: 1; }
+.fc-thing.is-new::before { content: ''; width: .34em; height: .34em; margin-right: .55em; background: currentColor; rotate: 45deg; box-shadow: 0 0 8px rgba(0, 8, 12, .7); }
+.fc-optics { position: absolute; right: calc(40 * var(--u)); bottom: calc(38 * var(--u)); display: grid; grid-template-columns: auto auto; justify-content: end; align-items: baseline; gap: calc(8 * var(--u)) 1.2em; line-height: 1; }
+.fc-optics b { font: 600 1.5em/1 var(--font-hud); }
+.fc-ev { color: #ffe9b8; }
+.fc-scale { position: relative; grid-column: 1 / 3; justify-self: end; width: calc(190 * var(--u)); height: 6px; background: repeating-linear-gradient(90deg, rgba(226, 239, 242, .6) 0 1px, transparent 1px 9.9%); box-shadow: 0 1px 0 rgba(226, 239, 242, .45), 0 1px 5px rgba(0, 8, 12, .5); }
+.fc-scale i { position: absolute; bottom: -2px; width: 3px; height: 13px; margin-left: -1.5px; background: #f4f9fa; box-shadow: 0 0 5px rgba(0, 8, 12, .9); }
+
+/* 刚拍的那张，收进右边 */
+.fc-card { position: absolute; right: calc(74 * var(--u)); bottom: calc(142 * var(--u)); width: clamp(210px, 21vw, 460px); opacity: 0; translate: 24px 0; visibility: hidden; transition: opacity .3s ease, translate .35s ease-in, visibility 0s .35s; }
+.is-shot > .fc-card { opacity: 1; translate: 0 0; visibility: visible; transition: none; }
+.fc-hung { position: relative; margin: 0; transform-origin: 0 0; }
+.fc-card .fc-hung > * { display: block; width: 100%; height: auto; }
+.fc-card .fc-hung::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px rgba(236, 245, 247, .34); }
+.fc-card .fc-told { margin: 0; padding: calc(13 * var(--u)) calc(16 * var(--u)) calc(14 * var(--u)); background: rgba(6, 10, 13, .74); text-shadow: none; }
+.fc-told { display: grid; gap: calc(5 * var(--u)); margin-top: calc(12 * var(--u)); opacity: 0; translate: 0 6px; transition: opacity .3s ease .3s, translate .45s var(--ease-out) .3s; }
+.fc-told.is-in { opacity: 1; translate: 0 0; }
+.fc-names { display: flex; flex-wrap: wrap; gap: .2em 1.1em; }
+.fc-foot { display: flex; align-items: baseline; gap: 1.1em; white-space: nowrap; }
+.fc-gain { font-weight: 600; font-size: 1.3em; color: #fff6e0; }
+.fc-last { margin-left: auto; opacity: .84; }
+
+/* 翻看：放大的一张，四周还看得见外面 */
+.fc-large { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-bottom: 5vh; background: rgba(2, 5, 8, .66); opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s .2s; }
+.is-large > .fc-keys { bottom: 2.6vh; }
+.is-large > .fc-said { bottom: calc(2.6vh + 40 * var(--u)); }
+.is-large > .fc-large { opacity: 1; visibility: visible; transition: opacity .2s ease; }
+.fc-large .fc-hung, .fc-large .fc-told { width: min(82vw, 76vh * var(--ar, 1.7778)); }
+.fc-large .fc-hung { aspect-ratio: var(--ar, 1.7778); }
+.fc-large .fc-hung > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.fc-large .fc-told { transition-delay: 0s; }
+
+/* 底边的按键，和要说的话 */
+.fc-keys, .fc-said { position: absolute; left: 50%; bottom: calc(62 * var(--u)); translate: -50% 0; font: 500 max(12px, calc(17px * var(--ship-hud-scale, .8)))/1.6 var(--font-latin); letter-spacing: .08em; white-space: pre; color: rgba(236, 243, 244, .92); opacity: 0; transition: opacity .4s ease; }
+.fc-keys.is-on, .fc-said.is-on { opacity: 1; transition-duration: .2s; }
+.is-open > .fc-keys { opacity: 0; transition: none; }
+/* （雪地和亮卵石上也要读得清：字后面垫一团没有边的暗影） */
+:is(.fc-keys, .fc-said, .fc-found, .fc-optics)::before { content: ''; position: absolute; z-index: -1; inset: calc(-8 * var(--u)) calc(-22 * var(--u)); background: rgba(4, 9, 12, .42); filter: blur(calc(22 * var(--u))); }
+:is(.fc-keys, .fc-said, .fc-found):empty::before, .is-large > :is(.fc-keys, .fc-said)::before { content: none; }
+.fc-said { bottom: calc(104 * var(--u)); color: #ffe9b8; }
+@media (prefers-reduced-motion: reduce) { #field-camera * { transition-duration: .01s !important; transition-delay: 0s !important; animation: none !important; } }

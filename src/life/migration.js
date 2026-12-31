@@ -112,6 +112,7 @@ export class Migration {
         const distance = pos.length();
         const opacity = alpha*(1-ramp(690,1070,distance));
         if (opacity<=0.001) continue;
+        if (opacity>0.3) f.sighted.geese.push(pos.x,pos.y,pos.z);
         const d = distance*f.focal/b.size;
         if (d<94) this.draw.request(1);
         if (d<24) this.draw.request(2);

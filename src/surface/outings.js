@@ -40,8 +40,8 @@ export class Outings {
   /** Whatever is on a world that is no longer there goes back up. */
   leave(gone) { for (const { craft } of this.all) if (craft.planet && gone(craft.planet)) craft.stow(); }
 
-  /** The keys of a controller go with what is ridden. */
-  tell() { pad.riding = this.all.find(({ craft }) => craft.aboard)?.keys ?? null; }
+  /** The keys of a controller go with what is ridden, or else with what is in the hands. */
+  tell(held = null) { pad.riding = this.all.find(({ craft }) => craft.aboard)?.keys ?? held; }
 
   /** For the wrist: [{ id, label, note, can, dir }]; dir where it stands on that world. full: with whether it can be had here, which takes a look about. */
   gear(planet, t, full) {

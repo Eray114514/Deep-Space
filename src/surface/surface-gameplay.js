@@ -1208,6 +1208,7 @@ export class SurfaceGameplay {
 
   updateFirstPersonBody(dt, {
     departure = null,
+    finder = false,
     external = false,
     pilotOccluded = false,
     radiance = null,
@@ -1311,6 +1312,7 @@ export class SurfaceGameplay {
         state: 'walk',
         external,
         wrist,
+        foregroundArms: finder,      // (whoever takes a picture has no arms in it, but for their shadow)
         loose: skydiveCtl?.holding > 0 ? { grips: skydiveCtl.rig.jumper.grips, w: skydiveCtl.holding, eye: walkCtl.eyeHeight } : null,
         held: surfaceWeapons?.rig.visible ? curVm?.root : null,
         release: this.grenadeCooldown / .65,

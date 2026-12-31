@@ -64,6 +64,7 @@ function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1, airborne =
   }
 
   if (!f.sees(pos, 2)) return;
+  if (alpha > 0.3) f.sighted.birds.push(pos.x,pos.y,pos.z);
   const hawk = kind === HAWK, gull = kind === GULL;
   const hz = hawk ? 2.2 : gull ? 3.12 : kind === DUCK ? 5.3 : 6.7;
   const t = f.t / b.weight, phase = hz * tau * t + b.phase + 0.42 * sin(t*2.7 + b.phase);

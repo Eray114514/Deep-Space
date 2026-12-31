@@ -1,5 +1,7 @@
 import { lazyModule } from './binary-asset.js';
 import { buildDirector } from './flight-album.js';
+import { saveAs } from './survey/film.js';
+import { subjectName } from './survey/surveyor.js';
 import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import {
@@ -561,13 +563,14 @@ export class PhotoMode {
     captureBtn.type = 'button';
     captureBtn.append(createEl('span', null, () => t('photo.shoot')), createEl('kbd', null, 'ENTER'));
     captureBtn.addEventListener('pointerenter', () => playUi('ui_hover'));
-    captureBtn.addEventListener('click', () => void this.requestCapture({ download: true }).catch(() => {}));
+    captureBtn.addEventListener('click', () => void this.requestCapture().catch(() => {}));
 
     const footerActions = createEl('div', 'pm-footer-actions');
     const hideBtn = this._makeGhostButton(() => t('photo.hideUi'), 'H', () => this.toggleUiHidden());
     const resetBtn = this._makeGhostButton(() => t('photo.resetCamera'), 'R', () => this.resetCamera());
     const exitBtn = this._makeGhostButton(() => t('photo.exit'), 'ESC', () => this.host.onExit?.());
-    footerActions.append(hideBtn, resetBtn, exitBtn);
+    this._inHandBtn = this._makeGhostButton(() => t('photo.inHand'), 'V', () => this._takeInHand());
+    footerActions.append(this._inHandBtn, hideBtn, resetBtn, exitBtn);
     footer.append(quality, captureBtn, footerActions);
 
     panel.append(header, tabsEl, body, footer);
@@ -599,10 +602,22 @@ export class PhotoMode {
     const lbName = createEl('span', 'pm-lightbox-name');
     const lbDownload = createEl('button', 'pm-lightbox-btn is-primary', () => t('photo.download'));
     lbDownload.type = 'button';
-    lbDownload.addEventListener('click', () => {
-      if (!this._lightboxEntry) return;
+    lbDownload.addEventListener('click', async () => {
+      const entry = this._lightboxEntry;
+      if (!entry) return;
       playUi('ui_click');
-      this._triggerDownload(this._lightboxEntry.url, this._lightboxEntry.fileName);
+      const blob = await this.director.original(entry);
+      if (blob) saveAs(blob, entry.fileName);
+    });
+    const lbDelete = createEl('button', 'pm-lightbox-btn', () => t('photo.delete'));
+    lbDelete.type = 'button';
+    lbDelete.addEventListener('click', () => {
+      const entry = this._lightboxEntry;
+      if (!entry) return;
+      playUi('ui_click');
+      this._closeLightbox();
+      this._dropCaptureEntry(entry);
+      this.director.remove(entry);
     });
     const lbClose = createEl('button', 'pm-lightbox-btn', () => t('photo.close'));
     lbClose.type = 'button';
@@ -610,7 +625,7 @@ export class PhotoMode {
       playUi('ui_click');
       this._closeLightbox();
     });
-    lbBar.append(lbName, lbDownload, lbClose);
+    lbBar.append(lbName, lbDownload, lbDelete, lbClose);
     this.director = buildDirector(this, this._tabPanes.get('director'), lbBar);
     lightbox.append(lbImg, lbBar);
     lightbox.addEventListener('click', (e) => {
@@ -861,6 +876,11 @@ export class PhotoMode {
       this.toggleUiHidden();
       return;
     }
+    if (event.code === 'KeyV' && !event.repeat) {
+      event.preventDefault();
+      this._takeInHand();
+      return;
+    }
     if (event.code === 'KeyG' && !event.repeat) {
       event.preventDefault();
       this.cycleGrid();
@@ -873,7 +893,7 @@ export class PhotoMode {
     }
     if ((event.code === 'Enter' || event.code === 'KeyF') && !event.repeat) {
       event.preventDefault();
-      void this.requestCapture({ download: true }).catch(() => {});
+      void this.requestCapture().catch(() => {});
       return;
     }
     if (!event.repeat && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
@@ -917,7 +937,11 @@ export class PhotoMode {
     delete this._keys[event.code];
   }
 
+  /** Down on the ground again, to take pictures as one walks (src/field-camera.js). */
+  _takeInHand() { if (this.host.inHand?.()) { playUi('ui_click'); this.host.takeInHand(); } }
+
   open(snapshot = {}) {
+    this._inHandBtn.hidden = !this.host.inHand?.();
     this.director.reset();
     this.director.load();
     this._entryFov = clamp(Number(snapshot.fov) || 62, FOV_MIN, FOV_MAX);
@@ -1363,7 +1387,8 @@ export class PhotoMode {
     return p.ready;
   }
 
-  requestCapture({ download = true, clean = false } = {}) {
+  // It goes into the album. Whether it is to be a file as well is for the player to say, there.
+  requestCapture({ download = false, clean = false } = {}) {
     if (!this.active) return Promise.reject(new Error('Photo mode is not active'));
     // The encoder can still be writing a PNG after the draw is consumed.
     // Rapid repeat requests should all see the same finished frame.
@@ -1453,6 +1478,10 @@ export class PhotoMode {
     };
     const fileName = photoFileName(meta.context, new Date());
 
+    // What is in it is told from where the lens stands now, before anything moves.
+    const half = Math.tan((meta.fov * Math.PI) / 360) * (rect.h / canvas.height);
+    const seen = this.host.seen?.([half * (rect.w / rect.h), half]) ?? [];
+
     const fontReady = document.fonts?.ready
       ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 120))])
       : Promise.resolve();
@@ -1465,17 +1494,17 @@ export class PhotoMode {
           return;
         }
         this._triggerShutterFeedback();
-        const thumbUrl = URL.createObjectURL(blob);
-        const entry = { url: thumbUrl, fileName, width: rect.w, height: rect.h, blob, view: meta.view };
+        const entry = { url: URL.createObjectURL(blob), fileName, width: rect.w, height: rect.h, blob, view: meta.view };
+        this.totalCaptured += 1;
         this._addCaptureEntry(entry);
-        this.director.save(entry);
-        this._showToast(t('photo.saved', { name: fileName }));
-
-        if (pending.download) {
-          const dlUrl = URL.createObjectURL(blob);
-          this._triggerDownload(dlUrl, fileName);
-          setTimeout(() => URL.revokeObjectURL(dlUrl), 10000);
-        }
+        this.host.keep?.({ canvas: out, blob, fileName, view: meta.view, seen }).then(({ id, kept: stored, items, gain }) => {
+          entry.id = id;
+          this._showToast([
+            ...items.filter(({ fresh }) => fresh).map(({ kind }) => subjectName(kind)),
+            gain ? t('camera.gain', { n: gain }) : '', t(stored ? 'photo.saved' : 'camera.full'),
+          ].filter(Boolean).join(' · '));
+        }, () => this._showToast(t('photo.failed')));
+        if (pending.download) saveAs(blob, fileName);
 
         pending.resolve({ blob, width: rect.w, height: rect.h, fileName });
       }, 'image/png');
@@ -1535,16 +1564,6 @@ export class PhotoMode {
     ctx.restore();
   }
 
-  _triggerDownload(url, fileName) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
   _triggerShutterFeedback() {
     playUi('shutter');
     const flash = this._els.flash;
@@ -1563,12 +1582,17 @@ export class PhotoMode {
   }
 
   _addCaptureEntry(entry) {
-    this.totalCaptured += 1;
     this.captures.push(entry);
     while (this.captures.length > 6) {
       const removed = this.captures.shift();
       if (removed?.url) URL.revokeObjectURL(removed.url);
     }
+    this._renderStrip();
+  }
+
+  _dropCaptureEntry(entry) {
+    this.captures = this.captures.filter((other) => other !== entry);
+    URL.revokeObjectURL(entry.url);
     this._renderStrip();
   }
 
@@ -1597,6 +1621,17 @@ export class PhotoMode {
     this._lightboxEntry = entry;
     this._lightboxOpen = true;
     this._els.lbImg.src = entry.url;
+    // (what is kept in memory of older ones is small)
+    if (!entry.blob) {
+      void this.director.original(entry).then((blob) => {
+        if (!blob) return;
+        entry.blob = blob;
+        URL.revokeObjectURL(entry.url);
+        entry.url = URL.createObjectURL(blob);
+        if (this._lightboxEntry === entry) this._els.lbImg.src = entry.url;
+        this._renderStrip();
+      });
+    }
     this._els.lbName.textContent = `${entry.fileName} (${entry.width}×${entry.height})`;
     this._els.lightbox.classList.remove('hidden');
   }

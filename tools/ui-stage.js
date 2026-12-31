@@ -17,6 +17,9 @@ import { isChinese, t } from '../src/i18n/index.js';
 import { localName } from '../src/i18n/names.js';
 import { StarMap } from '../src/starmap.js';
 import { PhotoMode } from '../src/photo-mode.js';
+import { Album } from '../src/album.js';
+import { Surveyor } from '../src/survey/surveyor.js';
+import { Survey } from '../src/survey/record.js';
 import { ShipRadio } from '../src/radio.js';
 import { ShipRadioUI } from '../src/radio-ui.js';
 import { FleetViewer } from '../src/station/fleet.js';
@@ -208,7 +211,7 @@ function pause() {
 // On foot the map, the radio and the rest are on the wrist.
 function pauseFoot() {
   pause();
-  for (const id of ['pause-map-btn', 'pause-radio-btn', 'pause-photo-btn']) $(id).classList.add('hidden');
+  for (const id of ['pause-map-btn', 'pause-radio-btn', 'pause-photo-btn', 'pause-album-btn']) $(id).classList.add('hidden');
   document.querySelector('.pause-time').hidden = true;
   $('pause-wrist-note').hidden = false;
 }
@@ -256,6 +259,23 @@ function photo(tab) {
   } });
   mode.open({ position: new Vector3(), quaternion: new Quaternion(), up: new Vector3(0, 1, 0) });
   mode.selectTab(tab);
+}
+
+// A roll of the pictures the README shows, and the survey they would have made.
+const PICTURES = ['reeds', 'sunsea', 'halo', 'range', 'moon', 'cloudsea', 'shafts', 'ringrise', 'hero'];
+async function album(tab, { empty = false, one = false } = {}) {
+  const survey = new Survey(null), sheet = ['whole*', 'falls*', 'flowers*', 'rings*', 'lowsun*', 'peak', 'rainforest', 'moon', 'falling', 'birds', 'stars'].map(line => ({ line: line.replace('*', ''), stated: line.endsWith('*') }));
+  const shots = [['falls', 61], ['sunset'], ['whole'], ['stars'], ['peak', 3120], ['moon'], ['marsh'], ['birds']], roll = [];
+  const seen = kinds => kinds.map(([kind, figure]) => ({ kind, figure, dir: { x: 1, y: 0, z: 0 } }));
+  if (!empty) for (const [i, name] of PICTURES.entries()) {
+    const reply = await fetch(`/.github/readme/${name}.webp`); if (!reply.ok) continue;
+    const blob = await reply.blob(), map = await createImageBitmap(blob), far = i > 5, things = far ? [] : seen([shots[i], ...(i ? [] : [shots[1]])]);
+    if (far) survey.enter('b', seen([shots[i - 4]]), sheet.slice(0, 8), '居里星'); else survey.enter('a', things, sheet, '瑞亚星');
+    roll.push({ id: i + 1, blob, thumb: blob, width: map.width, height: map.height, key: far ? 'b' : 'a', world: far ? '居里星' : '瑞亚星', place: '河岸', hours: 9 + i, at: 1.79e12 + i * 4e6, things, gained: i % 3 ? 0 : 20, fileName: 'x.png' });
+  }
+  const book = new Album({ closed() {}, canGo: () => true, go() {} }, { surveyor: Object.assign(new Surveyor({ world: () => null }, { survey, roll: { list: async () => [...roll].reverse(), original: async id => roll.find(p => p.id === id)?.blob, remove: async () => {} } }),
+    { page: () => ({ key: 'a', name: '瑞亚星', sheet }) }) });
+  await book.open(tab); if (one) book.look(book.roll[3]);
 }
 
 function radio() {
@@ -315,6 +335,7 @@ const states = {
   starmap: () => starMap(false),
   'starmap-body': () => starMap(true),
   ...Object.fromEntries(['lens', 'color', 'frame', 'director'].map(tab => ['photo-' + tab, () => photo(tab)])),
+  'album-photos': () => album('photos'), 'album-photo': () => album('photos', { one: true }), 'album-survey': () => album('survey'), 'album-empty': () => album('photos', { empty: true }),
   radio,
   'ship-file': () => new FleetViewer({ ship: { def: HALCYON } }).open(),
   'mobile-gate': () => $('mobile-gate').classList.remove('hidden'),

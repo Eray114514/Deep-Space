@@ -112,6 +112,10 @@ import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
 import { WalkHud } from './walk-hud.js';
 import { WristInGame } from './atlas/in-game.js';
+import { FieldCamera } from './field-camera.js';
+import { Surveyor, subjectName } from './survey/surveyor.js';
+import { Album } from './album.js';
+import { sightOf } from './survey/sight.js';
 import { wayTo } from './atlas/wrist.js';
 import { ChartCard } from './atlas/chart-card.js';
 import { Charts } from './atlas/charts.js';
@@ -169,7 +173,7 @@ import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js'
 import { atmosphereBody } from './cloud/atmosphere-body.js';
 import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
 import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
-import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
+import { cropRect, photoFileName, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 import { onLanguageChange, say, t, words } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
@@ -1476,6 +1480,8 @@ let paused = false;
 let pointerLockRequest = null;
 let timeWarp = null;
 let photoEntry = null;
+// The lens at the walker's own eye, and whoever keeps what either lens takes (below, by the wrist's map)
+let fieldCamera = null, surveyor = null, album = null;
 const _photoCamWorld = new THREE.Vector3();
 const _photoCamQuat = new THREE.Quaternion();
 let boostVisual = 0;
@@ -1940,7 +1946,7 @@ const outings = new Outings();
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   cascadeShadows: Boolean(sunCascades),
   worldFill: { hemi, ambient },
-  canUse: () => state === 'walk' && !paused && !starMap?.isOpen && !outings.aboard && !outings.picking
+  canUse: () => state === 'walk' && !paused && !starMap?.isOpen && !outings.aboard && !outings.picking && !fieldCamera?.active
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
   // gunshot, reload foley and dry click are procedural synthesized sounds
   onEvent: (type, data, def) => audio.weaponEvent(type, data, def),
@@ -2310,7 +2316,7 @@ spaceCtl.onWheel = (e) => {
   return shipView.consumeWheel(e, { mode });
 };
 const walkCtl = new WalkControls(renderer.domElement, {
-  lookScale: () => surfaceWeapons.lookScale * shipView.fpLookScale(),
+  lookScale: () => surfaceWeapons.lookScale * shipView.fpLookScale() * (fieldCamera?.lookScale ?? 1),
   onLook: (movementX, movementY) => surfaceWeapons.onLookDelta(movementX, movementY),
   resolveCollision: (ctl, prev) => {
     resolveParkedShipCollision(ctl, prev);
@@ -2824,7 +2830,7 @@ window.addEventListener('keydown', (e) => {
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
     if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
       e.preventDefault();
-      enterPhotoMode();
+      takePictures(e);
       return;
     }
   }
@@ -3093,8 +3099,9 @@ radioButton?.addEventListener('click', () => {
 hoverButton.addEventListener('click', async () => {
   if (paused && await resumeGame()) tryLand({ hover: true });
 });
+document.getElementById('pause-album-btn')?.addEventListener('click', () => { if (paused) openAlbum('photos'); });
 photoButton?.addEventListener('click', () => {
-  if (paused) enterPhotoMode();
+  if (paused) takePictures();
 });
 
 function nearbyBlackHole(position = nav.pos) {
@@ -3324,7 +3331,7 @@ function validateScenery(v) {
   return localName(spec.name) + ' · ' + localName(target.name || v.body);
 }
 
-function shareScenery(full) {
+function shareScenery(full, fov = 62) {
   const body = photoEntry?.body || nearest;
   if (!body?.bodyId || SEED !== CANONICAL_WORLD_SEED) return null;
   const place = delta => body.worldPositionToLocal(viewScratch.copy(nav.pos).add(delta),new THREE.Vector3())
@@ -3334,7 +3341,7 @@ function shareScenery(full) {
   const include = full && ship.group.visible && ship.group.position.distanceTo(camera.position) < 8000;
   const data = {
     body: body.bodyId, system: universe.system.star.id, hours: celestialClock.hours,
-    eye: place(camera.position), q: orient(camera.quaternion), fov: full ? camera.fov : 62,
+    eye: place(camera.position), q: orient(camera.quaternion), fov: full ? camera.fov : fov,
     mode: full ? photoMode.shot.mode : 'free', target: full ? photoMode.shot.target : 'limb',
     phase: full ? photoMode.shot.phase : 0,
     weather: [weatherFilm.uFilm.value.x,weatherFilm.uGlassWet.value.x,weatherFilm.uRainBody.value.w,
@@ -3456,6 +3463,15 @@ function openVisit() {
   photoMode._showToast((v.build !== VERSION ? t('visit.otherBuild') : '') + t('visit.back'));
 }
 
+/** On foot the eye is the lens, and one walks with it; anywhere else, or asked for by name, it flies free. */
+function takePictures(event = null) {
+  if (!fieldCamera || !onFootWithHands()) return enterPhotoMode();
+  if (paused) { void resumeGame().then((ok) => { if (ok) fieldCamera.raise(); }); return true; }
+  return fieldCamera.key(event) || enterPhotoMode();
+}
+const onFootWithHands = () => state === 'walk' && !!walkCtl.planet && !departure && !arrival && !scenicVisit && !photoMode.active && !outings.aboard && !outings.picking && !boardRun?.stage
+  && !walkCtl.swimming && walkCtl.swimBlend < .05;
+
 function canEnterPhotoMode() {
   return loadingCleared
     && !document.body.classList.contains('hero-active')
@@ -3567,6 +3583,10 @@ const photoMode = new PhotoMode({
     hasPlayer: () => ['walk', 'skydive', 'shipwalk', 'landed'].includes(photoEntry?.state || state),
     hasShip: () => !ship.orbitalStandby,
     onExit: () => exitPhotoMode(),
+    inHand: () => photoEntry?.state === 'walk' && !!fieldCamera && !scenicVisit && !outings.aboard && !boardRun?.stage && !walkCtl.swimming,
+    takeInHand: () => exitPhotoMode(() => fieldCamera.raise()),
+    seen: (tan) => surveyor.seen(tan),
+    keep: (shot) => surveyor.keep(shot),
   },
 });
 
@@ -3656,7 +3676,8 @@ function enterPhotoMode() {
   return true;
 }
 
-function exitPhotoMode() {
+/** then: once the game goes on. */
+function exitPhotoMode(then = null) {
   if (!photoMode.active) return false;
   const entry = photoEntry;
   if (scenicVisit?.started) {
@@ -3692,7 +3713,7 @@ function exitPhotoMode() {
     if (!ok && paused) {
       pauseOverlay.classList.remove('hidden');
       ui.pauseMenu?.reset({ focus: true });
-    }
+    } else then?.();
   });
   return true;
 }
@@ -3899,7 +3920,7 @@ function describePause() {
   // On foot all but the game's own business is on the wrist.
   const onFoot = state === 'walk' && !outings.aboard, timeSection = document.querySelector('.pause-time');
   timeSection.hidden = Boolean(departure) || onFoot;
-  document.getElementById('pause-map-btn').classList.toggle('hidden', onFoot);
+  for (const id of ['pause-map-btn', 'pause-album-btn']) document.getElementById(id).classList.toggle('hidden', onFoot);
   if (onFoot) for (const button of [radioButton, photoButton]) button?.classList.add('hidden');
   document.getElementById('pause-wrist-note').hidden = !onFoot;
   for (const button of timeSection.querySelectorAll('button')) button.disabled = timeSection.hidden;
@@ -4134,7 +4155,7 @@ function updateTimeWarp() {
 
 document.addEventListener('pointerlockchange', () => {
   if (fleet.isOpen || fleetEscHeld || radioUI.isOpen || radioEscHeld) return;
-  if (!document.pointerLockElement && !window.NMS_NOLOCK && !document.hidden && wristMap.released()) return;
+  if (!document.pointerLockElement && !window.NMS_NOLOCK && !document.hidden && (wristMap.released() || fieldCamera?.released())) return;
   if (document.pointerLockElement === renderer.domElement && !paused && !starMap?.isOpen) {
     spaceCtl.enabled = state === 'space' && !arrival;
     return;
@@ -5413,7 +5434,7 @@ function updateMotorPool(dt) {
   roverScene.aboard = aboard;
   // in the cab its own instruments say it all
   roverScene.dash = aboard && motorPool.aboard && motorPool.ride.view === 'cab';
-  outings.tell();
+  outings.tell(state === 'walk' && fieldCamera?.wanted ? 'camera' : null);
 }
 // It is fetched once there is snow under one's boots, and is on the card before it is asked for.
 let boardWarm = false;
@@ -6982,14 +7003,14 @@ function updateWalkHud(dt) {
       weather: skyHere(planet) });
   }
 
-  const wrist = wristMap.map.wanted || wristMap.map.active;
+  const wrist = wristMap.map.wanted || wristMap.map.active || !!fieldCamera?.active;      // (either has the picture to itself)
   const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight;
   // Back beside it, or it beside the walker: the way in is worth a word again.
   if (recallInFlight || shipFar > BOARD_DISTANCE) shipLeft = true;
   const callShip = { key: 'T', say: t('walk.callShip'), far: parked ? shipFar : 0 };
   const rover = riding ? null : motorPool?.calling;
   if (surfaceWeapons.armed) walkHud.calls.use('gun');
-  if (wrist) walkHud.calls.use('wrist');
+  if (wristMap.map.wanted) walkHud.calls.use('wrist');
   const calls = cab || wrist ? {} : {
     wrist: aboard || walkCtl.swimming ? null : { key: 'Tab', say: t('wrist.open') },
     ship: recallInFlight ? { say: t('walk.shipComing'), coming: true }
@@ -7045,9 +7066,15 @@ const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
 const wristHere = new THREE.Vector3(), wristFacing = new THREE.Vector3(), wristSide = new THREE.Vector3(), wristUp = new THREE.Vector3();
 const _wristTurn = new THREE.Quaternion();
 const besideMe = (local) => ({ dir: local.clone().normalize() });
+function emptyHands() {
+  const vm = surfaceWeapons.models[surfaceWeapons.index]?.viewmodel;
+  if (surfaceWeapons.armed) surfaceWeapons.toggleHolster();
+  return !surfaceWeapons.armed && (!vm || vm.isHolstered());
+}
+function handsBusy() { keys.ShiftLeft = keys.ShiftRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; }
 const wristMap = new WristInGame({
   charts: worldCharts, places: worldPlaces,
-  starMap: () => openStarMap(), photo: () => enterPhotoMode(), callShip: () => recallShip(), callGear: (id) => outings.call(id) ?? false,
+  starMap: () => openStarMap(), photo: () => takePictures(), album: () => openAlbum('survey'), callShip: () => recallShip(), callGear: (id) => outings.call(id) ?? false,
   wait: (kind) => (kind === 'eclipse' ? waitForEclipse() : waitForSolarEvent(kind)),
   radio, hearRadio: unlockAudio, radioPanel: () => { unlockAudio(); radioUI.open(); },
   holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
@@ -7079,15 +7106,11 @@ const wristMap = new WristInGame({
       return wristFacing.multiplyScalar(Math.cos(walkCtl.yaw)).addScaledVector(wristSide, Math.sin(walkCtl.yaw));
     },
     ready: () => state === 'walk' && !paused && !departure && !arrival && !starMap?.isOpen && !radioUI.isOpen && !photoMode.active
-      && !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded,
+      && !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded && !fieldCamera?.active,
     holds: () => state === 'walk' && !paused && !starMap?.isOpen && !radioUI.isOpen && !photoMode.active && !outings.aboard && !boardRun?.stage && !outings.picking
       && !walkCtl.swimming && !walkCtl.sliding && !walkCtl.running && walkCtl.vR > -7,
-    empty() {
-      const vm = surfaceWeapons.models[surfaceWeapons.index]?.viewmodel;
-      if (surfaceWeapons.armed) surfaceWeapons.toggleHolster();
-      return !surfaceWeapons.armed && (!vm || vm.isHolstered());
-    },
-    raised() { keys.ShiftLeft = keys.ShiftRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; },
+    empty: emptyHands,
+    raised: handsBusy,
     arm: () => surfaceGameplay.fpBody?.wrist ?? null,
     gain: () => 1 / Math.max(renderer.toneMappingExposure, 1e-3),
     // when each thing that can be waited for comes: { id, note, dim }
@@ -7111,9 +7134,74 @@ const wristMap = new WristInGame({
       const far = parkedShipDistance(); if (ship.parkedPlanet !== walkCtl.planet || !ship.parkedLocal) return { can: true };
       return { ...besideMe(ship.parkedLocal), note: far < BOARD_DISTANCE ? t('wrist.aboard') : distanceText(far), can: far > BOARD_DISTANCE };
     },
+    // the page of this world in the survey: what has been photographed, and what is still to be
+    book() {
+      const page = surveyor.page(), { got, all, lines } = surveyor.survey.page(page?.key, page?.sheet ?? []);
+      return { name: localName(page?.name ?? ''), got, all, standing: surveyor.survey.standing, lines: lines.filter(({ stated }) => stated).map(({ line, by }) => ({ name: subjectName(by ?? line), got: !!by })) };
+    },
     gear: (full) => outings.gear(walkCtl.planet, t, full),
   },
 }, { camera, canvas: renderer.domElement });
+
+// ---- pictures taken on foot, and the survey (src/field-camera.js, src/survey/) --
+const surveyBody = () => (state === 'walk' && walkCtl.planet) || photoEntry?.body || nearest;
+surveyor = new Surveyor({
+  world() {
+    const planet = surveyBody(); if (!universe.system?.built || !planet || planet.isBlackHole || !planet.bodyId || nav.pos.distanceTo(planet.posUniv) > planet.R * 60) return null;
+    const key = Places.key(universe.system.star?.id, planet.bodyId), raw = !planet.isGasGiant && worldPlaces.needsSurvey(key);
+    if (raw) worldCharts.of(key, planet, true, true);
+    return { key, planet, system: universe.system, marks: worldPlaces.of(key), raw };
+  },
+  sight(tan) {
+    const planet = surveyBody(); if (!planet || planet.isBlackHole || !universe.system?.built) return null;
+    return sightOf({ camera, tan, planet, system: universe.system, nav: nav.pos, sky: planet === nearest ? skyHere(planet) : null, hidden: envEclipse, key: lightingFrame.keyIsMoon ? null : lightingFrame.keyDirectionWorld,
+      hour: localSolarTimeAt(planet, nav.pos) ?? 12, marks: planet.isGasGiant ? [] : worldPlaces.of(Places.key(universe.system.star?.id, planet.bodyId)), life: planetLife });
+  },
+  told() {
+    const planet = surveyBody(), foot = state === 'walk' && !!walkCtl.planet;
+    return { world: planet?.name || universe.system?.name || '', place: foot ? walkGround.place?.name ?? null : null, hours: planet && !planet.isGasGiant ? localSolarTimeAt(planet, nav.pos) : null };
+  },
+  meet: (key, thing) => { if (worldPlaces.meet(key, thing, thing.dir)) wristMap.map.model = null; },
+});
+// The album lies over everything, and the game waits under it: from the wrist it is gone back
+// to on foot, from the pause menu to the menu.
+let albumFrom = null;
+function openAlbum(tab) {
+  if (album.isOpen || photoMode.active || starMap?.isOpen || radioUI.isOpen || !loadingCleared || document.body.classList.contains('hero-active')) return;
+  albumFrom = paused ? 'pause' : 'game';
+  if (!paused) pauseGame({ overlay: false });
+  clearFlightInput(); if (document.pointerLockElement) document.exitPointerLock();
+  album.open(tab);
+}
+album = new Album({
+  closed(byEscape) {
+    if (albumFrom === 'pause') { ui.pauseMenu?.reset({ focus: true }); return; }
+    const on = () => resumeGame().then((ok) => { if (!ok && paused) { pauseOverlay.classList.remove('hidden'); ui.pauseMenu?.reset({ focus: true }); } });
+    // (the mouse is not to be had again while Escape is down)
+    if (!byEscape) on(); else window.addEventListener('keyup', on, { once: true });
+  },
+  canGo: (key, kind) => worldPlaces.of(key).some((p) => p.kind === kind),
+  go(key, kind) {
+    const up = wristMap.standing()?.self, list = worldPlaces.of(key).filter((p) => p.kind === kind), far = ({ dir }) => (up ? -(dir.x * up.x + dir.y * up.y + dir.z * up.z) : 0);
+    const place = list.sort((a, b) => far(a) - far(b))[0]; if (place) wristMap.goal({ key, kind, dir: place.dir });
+  },
+}, { surveyor });
+fieldCamera = new FieldCamera({
+  stopped: () => paused, stop: () => pauseGame(),
+  ready: () => onFootWithHands() && !paused && !starMap?.isOpen && !radioUI.isOpen && !wristMap.map.awake,
+  holds: () => onFootWithHands() && !starMap?.isOpen && !radioUI.isOpen && !pendingRoute,
+  empty: emptyHands, raised: handsBusy,
+  settled: () => photoReady(),        // (the ground has all it asked for; it does not move while nothing does)
+  freeLens: () => enterPhotoMode(),
+  gun: (index) => (index < 0 ? surfaceWeapons.toggleHolster() : surfaceWeapons.take(index)),
+  key: (code) => { if (!wristMap.key(code === 'KeyN' ? 'radio' : null) && code === 'KeyM') openStarMap(); },
+  holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
+  told: () => surveyor.g.told(),
+  share: (fov) => shareScenery(false, fov),
+  fileName: () => photoFileName({ system: localName(universe.system?.name || ''), body: localName(surveyBody()?.name || '') }, new Date()),
+  say: (words) => ui.setHint(words, false),
+  cue: (kind) => audio.playUi?.(kind === 'shutter' ? 'shutter' : kind === 'hover' ? 'ui_hover' : 'ui_click'),
+}, { canvas: renderer.domElement, surveyor });
 
 function updateWrist(dt) {
   camera.updateMatrixWorld();
@@ -8476,7 +8564,7 @@ function ambience(dt = 1 / 60) {
   renderer.toneMappingExposure *= 2 ** (gamePrefs.get().display.brightness / 20);
   if (photoMode.active) {
     renderer.toneMappingExposure *= photoMode.exposureScale();
-  }
+  } else if (fieldCamera?.active) renderer.toneMappingExposure *= fieldCamera.gain;
   // DEV optical A/B owns only the output exposure while held. The normal
   // radiance controller continues updating above and resumes on release.
   if (DEV_SERVER && devWaterWakeFixture?.held
@@ -8969,6 +9057,7 @@ function renderWorldFrame() {
       giantOcclusion.restore();
     }
     if (rendered && photoActive) photoMode.afterDraw(renderer.domElement);
+    else if (rendered && fieldCamera?.active) fieldCamera.afterDraw(renderer.domElement);
   });
   return rendered;
 }
@@ -9307,7 +9396,7 @@ function updateFrame(rafTs) {
   // Frames requested by a menu still take the normal render path with
   // simulation time frozen when paused.
   // The controller's quick wheel slows the world while it is open.
-  const rawDt = paused ? 0 : realDt * padState.timeScale;
+  const rawDt = paused || fieldCamera?.open ? 0 : realDt * padState.timeScale;     // (nothing stirs while the shutter is open)
   // Keep slow-frame input responsive without allowing a tab-resume spike to
   // tunnel through terrain. A 100 ms ceiling still gives stable collision at
   // the browser game's supported low-quality floor.
@@ -9987,6 +10076,8 @@ function updateFrame(rafTs) {
     });
   }
   // A walk starts with empty hands and its end puts any weapon away; pausing only freezes.
+  const walkFov = applyOpticalZoomFov(BASE_FOV + (motorPool?.ride.fov ?? 0) + (boardRun?.fov ?? 0), shipView.fpZoom) * wristMap.map.lens();
+  if (!paused) fieldCamera.update(dt, walkFov);
   surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25 && !outings.aboard, surfaceShotDistance, {
     paused,
     onFoot: state === 'walk',
@@ -9996,7 +10087,7 @@ function updateFrame(rafTs) {
     sprinting: walkCtl.running,
     crouching: walkCtl.crouching,
     move: walkCtl.moveInput,
-    baseFov: applyOpticalZoomFov(BASE_FOV + (motorPool?.ride.fov ?? 0) + (boardRun?.fov ?? 0), shipView.fpZoom) * wristMap.map.lens(),
+    baseFov: fieldCamera.active ? fieldCamera.fov : walkFov,
   });
   surfaceGameplay.update(dt, {
     state,
@@ -10374,6 +10465,7 @@ function updateFrame(rafTs) {
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
     departure,
+    finder: !!fieldCamera?.active,
     clouded: state === 'walk' && (explorerObserver || photoMode.active) ? cloudBeforeSun(walkCtl) : 0,
     external: externalView,
     pilotOccluded: chaseReady && shipView.canopyReveal <= .001,
@@ -13302,6 +13394,8 @@ window.NMS = {
   get _internals() {
     return {
       arrival,
+      fieldCamera,
+      surveyor,
       departure,
       glassRain,
       universe,

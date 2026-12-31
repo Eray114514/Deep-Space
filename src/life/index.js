@@ -38,6 +38,7 @@ export class PlanetLife {
     this.root.name = 'planet-life';
     this.enabled = lifeOptions(value);
     this.layers = {};
+    this.sighted = { birds: [], geese: [] };      // where each that is drawn is from the eye, three numbers to one (for the surveyor's camera)
     if (this.enabled.has('goose')) this.layers.goose = new Migration(this.root);
     if (features.birds.some(key=>key!=='goose' && this.enabled.has(key))) this.layers.birds = new Birds(this.root,this.enabled);
     if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root,this.enabled);
@@ -62,6 +63,7 @@ export class PlanetLife {
     this.plants = plants;
     this.capture = capture;
     this.root.visible = false;
+    this.sighted.birds.length = this.sighted.geese.length = 0;
     this.night?.hide();
     if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
     this.p = p;

@@ -97,7 +97,7 @@ export const PAD_ACTIONS = {
   ],
 };
 
-// What is ridden has a table of its own. An action that is also done on foot or
+// What is ridden, or held in both hands, has a table of its own. An action that is also done on foot or
 // in flight names it last, and stays on whatever button the player has that on:
 // a hand that knows one of them knows them all.
 export const PAD_RIDES = {
@@ -110,6 +110,25 @@ export const PAD_RIDES = {
     ['top', 'KeyR', 'X'],
     ['jets', 'ShiftLeft', 'RT'],
     ['brake', 'KeyS', 'LT'],
+  ],
+  // The camera (src/field-camera.js): the triggers do what they do with a gun, and the cross
+  // turns its rings, or goes through the pictures while one is up.
+  camera: [
+    ['shoot', LMB, 'RT', 'foot.fire'],
+    ['closer', RMB, 'LT', 'foot.aim'],
+    ['jump', 'Space', 'Y', 'foot.jump'],
+    ['crouch', 'KeyC', 'B', 'foot.crouch'],
+    ['sprint', 'ShiftLeft', 'LS', 'foot.sprint'],
+    ['away', 'KeyF', 'A', 'foot.interact'],
+    ['pictures', 'KeyR', 'X', 'foot.reload'],
+    ['map', 'KeyM', 'VIEW', 'foot.map'],
+    ['wheel', WHEEL, 'LB', 'foot.wheel'],
+    ['longer', 'Equal', 'UP'],
+    ['wider', 'Minus', 'DOWN'],
+    ['darker', 'KeyQ', 'LEFT'],
+    ['brighter', 'KeyE', 'RIGHT'],
+    ['free', 'KeyV', 'RS'],
+    ['discard', 'Backspace', 'RB'],
   ],
   rover: [
     ['throttle', 'KeyW', 'RT', 'flight.throttle'],

@@ -45,7 +45,7 @@ export class WristInGame {
       bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: placeName(c.kind) }) : t('wrist.unbound')); },
       radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
       do: {
-        map: () => g.starMap(), photo: () => { this.then = g.photo; }, ship: () => g.callShip(), gear: (id) => g.callGear(id), wait: (kind) => g.wait(kind),
+        map: () => g.starMap(), photo: () => { this.then = g.photo; }, album: () => { this.then = g.album; }, ship: () => g.callShip(), gear: (id) => g.callGear(id), wait: (kind) => g.wait(kind),
         radio: (id) => {
           const { radio } = g;
           if (id === 'list') { this.suitRadio = true; return g.radioPanel(); }

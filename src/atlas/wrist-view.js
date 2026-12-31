@@ -13,7 +13,7 @@ const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGH
 // The sheet: how it bends, half its width, and from the middle of the globe the lines
 // it hangs between and the row at its foot, in metres.
 export const BEND = 1.9, SHEET = { half: 0.31, top: 0.122, foot: -0.124, row: -0.1455 };
-const SIDE = 185, INNER = 125, MOST_FACTS = 4;    // a column at the side, and where it begins
+const SIDE = 185, INNER = 125, MOST_FACTS = 5;    // a column at the side, and where it begins
 const hud = (weight, size) => `${weight} ${size}px "Barlow Semi Condensed", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif`;
 const { min, max, PI, round } = Math;
 const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -30,6 +30,8 @@ const ICONS = {
   photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
   radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
   wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },
+  // a field book: its spine, its strap, and a line of hills on the cover
+  book(c) { c.rect(4.6, 3, 15.4, 18); c.moveTo(8, 3); c.lineTo(8, 21); c.moveTo(16.8, 3); c.lineTo(16.8, 21); c.moveTo(9.4, 14.6); c.lineTo(11.4, 11); c.lineTo(12.7, 13); c.lineTo(13.7, 11.8); c.lineTo(15.4, 14.6); },
   // a crate on two slings under a hook
   gear(c) { c.rect(4, 13.4, 16, 7.6); c.moveTo(4, 13.4); c.lineTo(12, 6.4); c.lineTo(20, 13.4); c.moveTo(12, 6.4); c.lineTo(12, 5.2); c.arc(12, 3.6, 1.6, PI / 2, -PI * 0.9, true); c.moveTo(9.4, 17.2); c.lineTo(14.6, 17.2); },
 };

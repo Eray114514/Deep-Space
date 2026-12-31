@@ -62,7 +62,7 @@ Leave Tianque Station in the HALCYON VII, drop through the clouds, skim the fore
 - **Chart a course.** Lock on to a destination on the two-level star map and press <kbd>G</kbd>. A neighbouring planet and another star are the same unbroken flight.
 - **Read the land on a map.** Every solid world on the star map can be zoomed from the globe down to its valleys. On foot, press <kbd>Tab</kbd> to raise your wrist and the same map stands before you as a hologram: turn it, pick where to go next, take a photo, play the radio or wait for sunset.
 - **Visit two orbital ports.** Leave Tianque Station above Rhea, fly between the construction arms of Zhenhai Shipyard above Curie and step out onto the deck at D04.
-- **Take photos.** Press <kbd>P</kbd> to freeze the moment, frame it freely, grade the colour, and raise the quality one step for the shot.
+- **Take pictures as you walk.** On foot, press <kbd>P</kbd> and your own eyes become the viewfinder: keep walking and shoot what you see. The waterfalls, rainbows and sunsets you catch fill a survey with a page for every world, and every picture stays in your album until you choose to download it. Press <kbd>V</kbd> for a free lens: freeze the moment, frame it from anywhere, grade the colour, and raise the quality one step for the shot.
 - **Chinese and English.** The game follows your browser and you can switch in the settings. Adding another language takes one translated file.
 
 ## Play
@@ -83,7 +83,7 @@ Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; des
 | Star map / wrist map (on foot) | <kbd>M</kbd> / <kbd>Tab</kbd> |
 | Fly to the locked destination / drop out | <kbd>G</kbd> |
 | Recall the ship / call the rover | <kbd>T</kbd> / <kbd>Y</kbd> |
-| Photo mode / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |
+| Take pictures / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |
 | Pause menu | <kbd>Esc</kbd> |
 
 You can rebind keys in the pause menu. Gamepads work too. The full list of controls is in the game.

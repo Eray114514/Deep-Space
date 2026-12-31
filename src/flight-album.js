@@ -1,32 +1,7 @@
 import { SHOTS, TARGETS, decodeView, viewLink } from './flight-shot.js';
 import { VERSION } from './version.js';
+import { film, saveAs } from './survey/film.js';
 import { onLanguageChange, say, t } from './i18n/index.js';
-
-// A small local film roll. PNGs stay in this browser, view links only carry
-// a camera description. Keep the last six originals even across sessions.
-async function filmStore(entry) {
-  const db = await new Promise((resolve,reject) => {
-    const req = indexedDB.open('deepspace.film',1);
-    req.onupgradeneeded = () => req.result.createObjectStore('photos',{ autoIncrement: true });
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  try {
-    return await new Promise((resolve,reject) => {
-      const tx = db.transaction('photos',entry ? 'readwrite' : 'readonly');
-      const photos = tx.objectStore('photos');
-      if (entry) {
-        const { url, ...record } = entry;
-        photos.add(record);
-        const keys = photos.getAllKeys();
-        keys.onsuccess = () => keys.result.slice(0,-6).forEach(id => photos.delete(id));
-      }
-      const result = entry ? null : photos.getAll();
-      tx.oncomplete = () => resolve(result?.result);
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally { db.close(); }
-}
 
 function button(label, fn) {
   const b = document.createElement('button');
@@ -130,7 +105,6 @@ export function buildDirector(pm, pane, bar) {
   });
   bar.insertBefore(back,bar.lastChild);
   bar.insertBefore(link,bar.lastChild);
-  let loaded = false;
   return {
     disarm() {
       pm.armed = false;
@@ -145,20 +119,31 @@ export function buildDirector(pm, pane, bar) {
     },
     set(shot) { pm.shot = shot; mode.value = shot.mode; target.value = shot.target; },
     async load() {
-      if (loaded) return;
-      loaded = true;
-      try {
-        const photos = await filmStore();
-        if (pm.captures.length) return;
-        for (const p of photos) pm._addCaptureEntry({ ...p, url: URL.createObjectURL(p.blob) });
-      } catch { /* Private windows still retain the current roll in memory. */ }
+      await this.refresh();
     },
-    save(entry) { filmStore(entry).catch(() => notify(t('view.albumFull'))); },
+    // The last few of the roll, whichever camera they were taken with.
+    async refresh() {
+      const roll = (await film.list().catch(() => [])).slice(0, 6).reverse(), had = pm.captures, before = had.length;
+      if (roll.length === had.length && roll.every(({ id }, i) => id === had[i].id)) return;
+      const next = [];
+      for (const p of roll) {
+        const small = p.thumb ?? await film.original(p.id);
+        if (small) next.push({ ...p, blob: null, url: URL.createObjectURL(small) });
+      }
+      // (one may have been taken while the disk was being read)
+      if (pm.captures !== had || had.length !== before) return;
+      for (const { url } of had) URL.revokeObjectURL(url);
+      pm.captures = next;
+      pm._renderStrip();
+    },
+    async original(entry) { return entry.blob ?? (entry.id == null ? null : film.original(entry.id).catch(() => null)); },
+    remove(entry) { if (entry.id != null) film.remove(entry.id).catch(() => {}); },
   };
 }
 
 async function collage(pm) {
   const photos = pm.captures.slice(-4);
+  for (const p of photos) p.blob ??= await pm.director.original(p);
   if (photos.length < 4) throw Error(t('view.needMore', { n: 4 - photos.length }));
   const c = document.createElement('canvas');
   const w = Math.min(2048, Math.max(...photos.map(p => p.width)));
@@ -177,7 +162,5 @@ async function collage(pm) {
   }
   const blob = await new Promise(resolve => c.toBlob(resolve));
   if (!blob) throw Error(t('view.collageFailed'));
-  const url = URL.createObjectURL(blob);
-  pm._triggerDownload(url,'deep-space-quad.png');
-  setTimeout(() => URL.revokeObjectURL(url),10000);
+  saveAs(blob,'deep-space-quad.png');
 }

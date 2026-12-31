@@ -148,7 +148,7 @@ export class WristMap {
     const { game } = this, [sort, id] = what.split(':'); this.game.cue('press'); this.model = null;
     if (sort === 'tile') {
       if (id === 'map' || id === 'photo') { this.close(); return game.do[id](); }
-      if (id === 'radio' || id === 'wait' || id === 'gear') { this.mode = this.mode === id ? null : id; return; }
+      if (id === 'radio' || id === 'wait' || id === 'gear' || id === 'book') { this.mode = this.mode === id ? null : id; return; }
       if (id === 'ship') { if (game.do[id]() !== false) this.close(); return; }
     }
     if (sort === 'row') {
@@ -162,6 +162,7 @@ export class WristMap {
       }
     }
     if (sort === 'act') {
+      if (id === 'album') { this.close(); return game.do.album(); }
       if (id === 'drop') { if (this.places.goal) { this.places.setGoal(null); game.bound(null); } return; }
       const c = this.#choice(); if (!c) { if (id === 'keep') this.places.toggle(this.key, null, null, game.here()); return; }
       if (id === 'go') { const bound = this.places.goalOn(this.key); const same = bound && angleTo(bound, c.dir) < 2e-4; this.places.setGoal(same ? null : { key: this.key, kind: c.kind, dir: c.dir }); game.bound(same ? null : c); }
@@ -204,6 +205,11 @@ export class WristMap {
       rows: r.on ? [{ id: 'next', label: t('wrist.next') }, { id: 'prev', label: t('wrist.previous') }, { id: 'list', label: t('wrist.allTracks') }, { id: 'power', label: t('wrist.turnOff') }] : [{ id: 'power', label: t('wrist.turnOn') }, { id: 'list', label: t('wrist.allTracks') }] }; }
     if (mode === 'wait') return { eyebrow: t('wrist.now', { time: clock(hourAt(here, planet.sunDirLocal)) }), title: t('wrist.waitUntil'), rows: game.waits().map((row) => ({ ...row, label: t('warp.' + row.id) })) };
     if (mode === 'gear') return { eyebrow: t('wrist.gear'), title: t('wrist.gearSend'), rows: game.gear(true).map(({ id, label, note, can }) => ({ id, label, note, dim: !can })) };
+    if (mode === 'book') {
+      const { name, got, all, lines, standing } = game.book();
+      return { eyebrow: `${t('album.survey')}  ·  ${t('album.standing')} ${standing}`, title: name, figure: all ? String(got) : null, unit: all ? `/ ${all}` : null,
+        facts: lines.slice(0, 5).map(({ name: label, got: is }) => ({ label, value: t(is ? 'wrist.shot' : 'wrist.unshot') })), actions: [{ id: 'album', label: t('wrist.openAlbum'), main: true }] };
+    }
     const c = this.#choice(), dir = c?.dir ?? here, h = planet.height(dir, min(planet.fullMaxFreq ?? 4096, 4096)), over = h - (planet.hasLiquid ? planet.seaLevel : 0);
     const country = groundName(planet, dir, h) ?? game.kind(planet);
     if (!c) return { eyebrow: t('wrist.youAreHere'), title: country, figure: String(Math.round(over)), unit: 'm', facts: this.#facts(dir, here, { self: true }), actions: [...(this.places.goal ? [{ id: 'drop', label: t('wrist.unsetGoal') }] : []), { id: 'keep', label: t(this.places.isKept(this.key, here) ? 'wrist.kept' : 'wrist.keep'), on: this.places.isKept(this.key, here) }] };
@@ -222,7 +228,7 @@ export class WristMap {
   }
 
   #compose(here) {
-    const { game, planet, places, key } = this, sun = planet.sunDirLocal, hour = hourAt(here, sun), ship = game.ship(), gear = game.gear(false), radio = game.radio(), out = gear.find((one) => one.dir) ?? null;
+    const { game, planet, places, key } = this, sun = planet.sunDirLocal, hour = hourAt(here, sun), ship = game.ship(), gear = game.gear(false), radio = game.radio(), book = game.book(), out = gear.find((one) => one.dir) ?? null;
     const { rise, set } = daylight(new Vector3(here.x, here.y, here.z), sun), day = hour > rise && hour < set, height = (d) => planet.height(d, 512), marks = [];
     const bound = places.goalOn(key);
     for (const p of places.of(key)) {
@@ -237,7 +243,8 @@ export class WristMap {
       name: game.name(planet), kind: game.kind(planet), clock: clock(hour), clockName: t('wrist.localTime'), where: whereabouts(here), marks, card: this.#card(here), list: this.#list(here, marks),
       day: this.mode === 'wait' ? { hour, rise, set, to: this.hot === 'row:sunrise' ? rise : this.hot === 'row:sunset' ? set : null } : null,
       tiles: [
-        { id: 'map', icon: 'map', label: t('wrist.starMap') }, { id: 'photo', icon: 'photo', label: t('menu.photo') },
+        { id: 'map', icon: 'map', label: t('wrist.starMap') }, { id: 'photo', icon: 'photo', label: t('wrist.photo') },
+        { id: 'book', icon: 'book', label: t('album.survey'), note: book.all ? `${book.got} / ${book.all}` : t('album.standing') + ' ' + book.standing, on: this.mode === 'book' },
         { id: 'radio', icon: 'radio', label: t('wrist.radio'), note: radio.on ? radio.title : t('wrist.off'), on: this.mode === 'radio' },
         { id: 'wait', icon: 'wait', label: t('wrist.wait'), note: t(day ? 'wrist.sunsetAt' : 'wrist.sunriseAt', { time: clock(day ? set : rise) }), on: this.mode === 'wait' },
         { id: 'ship', icon: 'ship', label: t('wrist.callShip'), note: ship?.note, dim: !ship?.can }, { id: 'gear', icon: 'gear', label: t('wrist.gear'), note: out ? `${out.name} · ${out.note}` : t('wrist.inOrbit'), on: this.mode === 'gear' },

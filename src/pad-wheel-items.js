@@ -38,6 +38,12 @@ function weaponPage() {
 }
 
 export function wheelPages(ctx) {
+  // Pictures are being taken on foot: what is not on its own buttons
+  if (ctx === 'camera') {
+    return [{ title: t('wheel.actions'), items: [
+      key(t('album.survey'), 'Tab'), key(t('menu.starMap'), 'KeyM'), key(t('menu.radio'), 'KeyN'), key(t('camera.free'), 'KeyV'), key(t('wheel.draw'), 'KeyG'), key(t('camera.away'), 'KeyP'),
+    ] }];
+  }
   if (ctx === pad.riding) {
     return [{ title: t('wheel.actions'), items: [
       key(t('wheel.recall'), 'KeyT'), key(t('wheel.view'), 'KeyV'), key(t('wheel.lamp'), 'KeyL'), key(t('menu.starMap'), 'KeyM'), key(t('menu.radio'), 'KeyN'), key(t('wheel.radioNext'), 'BracketRight'),

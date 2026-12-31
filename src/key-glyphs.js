@@ -64,7 +64,7 @@ const MOUSE = {
 };
 const NAMED = {
   SPACE: 'Space', 空格: 'Space', SHIFT: 'ShiftLeft', CTRL: 'ControlLeft', ALT: 'AltLeft', TAB: 'Tab',
-  ESC: 'Escape', ENTER: 'Enter', BACKSPACE: 'Backspace', '[': 'BracketLeft', ']': 'BracketRight',
+  ESC: 'Escape', ENTER: 'Enter', BACKSPACE: 'Backspace', DEL: 'Backspace', '[': 'BracketLeft', ']': 'BracketRight', '-': 'Minus', '=': 'Equal',
 };
 
 function codeFor(token) {
@@ -194,7 +194,7 @@ const STATIC_PAD = {
 const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX' };
 // Legends whose controller button is fixed by the screen they sit on.
 const STATIC_BUTTON = { '#sm-routeAction kbd': 'X' };
-const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
+const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #album kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
 
 function relabelStaticKeys(root = document) {
   for (const kbd of root.querySelectorAll?.('kbd.kc-static[data-pad]') || []) {
