@@ -163,11 +163,11 @@ fn leafWear(uv: vec2f, edge: f32, own: f32, away: f32, wet: f32) -> LeafWear {
 // Whether the leaves of a sprig are real, d metres from the eye. Each changes at
 // its own distance over the last fifth of the reach. The boughs in the shade
 // (lots below 0) come apart nearer by, and their twigs (below -1), which stand
-// about the middle of the bough and not in it, are there a step sooner.
+// about the middle of the bough and not in it, are there a step sooner. (A lot of 2: petals, always as they are.)
 export const LEAF_REAL_WGSL = /* wgsl */`
 fn leafIsReal(d: f32, lot: f32, reach: f32) -> bool {
   let to = select(reach, min(reach, 14.0) + select(0.0, 1.0, lot < -1.0), lot < 0.0);
-  return d < to * (0.8 + 0.2 * (lot - floor(lot)));
+  return lot < 1.0 && d < to * (0.8 + 0.2 * (lot - floor(lot)));
 }
 `;
 // (the table of vegetation/procgen/leaf-table.js)

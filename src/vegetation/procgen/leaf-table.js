@@ -42,6 +42,8 @@ function octahedral([x, y, z]) {
   return [u, v].map((c) => Math.round((c * 0.5 + 0.5) * 255));
 }
 
+const PICTURE = 2;      // the lot of a card that no leaves stand for (leafIsReal in webgpu/world/materials/leaf-wgsl.js)
+
 /**
  * from: the first vertex of the cards, `corners` to a card; cards: all cards of the
  * plant, list: those it wears, in the order they are meshed.
@@ -58,7 +60,9 @@ export function leafTable(kind, from, corners, cards, list, grow, describe) {
     const card = cards[ci], length = card.length * grow, wide = card.width / card.length, { tone, open, out, lot } = describe(card, ci), [u, v] = octahedral(out);
     const put = (row, base, long, axis, flip, face, tone, lot) => data.set([...base, long, ...axis, (flip ? -1 : 1) * wide,
       ...face, Math.round(255 * open) + 256 * u + 65536 * v, ...tone, lot], row * 16);
-    put(id, add(card.centre, card.axis, -length * 0.5), length, card.axis, card.flip, card.face, tone, card.bough ? lot - 1 : lot);
+    put(id, add(card.centre, card.axis, -length * 0.5), length, card.axis, card.flip, card.face, tone, card.hue ? PICTURE : card.bough ? lot - 1 : lot);
+    // (petals are no leaves: they stay as they are)
+    if (card.hue) return;
     if (!card.bough) byPicture[card.cell % 4].push([...card.centre, length, lot, id, 0, 0]);
     else if (apart) for (const twig of twigsOf(card, length, lot)) {
       put(next, twig.base, twig.length, twig.axis, twig.flip, twig.face, describe({ ...card, cell: twig.cell }, ci).tone, lot - 2);

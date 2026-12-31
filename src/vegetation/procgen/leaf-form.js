@@ -126,6 +126,21 @@ export const LEAF_FORMS = {
     rough: 0.36,
     lit: 0.3,
   },
+  // Small, thick and dull, round at the end and drawn in to the foot, its veins sunk where one hardly
+  // sees them: what grows by the sea and on dry hills, a lentisk or a sea grape.
+  paddle: {
+    frame: [-0.27, -0.04, 0.54, 1.1],
+    outline: [[0, 0.004], [0.026, 0.014], [0.066, 0.085], [0.116, 0.21], [0.163, 0.36], [0.2, 0.51], [0.22, 0.65], [0.214, 0.775], [0.176, 0.885], [0.112, 0.958], [0.05, 0.99], [0, 0.994]],
+    wander: 0.05,
+    teeth: { depth: 0.002, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { pairs: 6, first: 0.1, last: 0.84, rise: 0.16, arc: 0.05, forks: 1 },
+    ladder: { step: 0.05, bow: 0.012, even: 0.2, wave: 0.005 },
+    net: 0.015,
+    width: { rib: 0.013, side: 0.003, rung: 0.0009 },
+    swell: { side: 0.0026, sideOver: 0.05, rung: 0.0003, rungOver: 0.009, net: 0.0001, groove: 0.0012 },
+    rough: 0.5,
+    lit: 0.12,
+  },
   // A sword: broadest where it clasps the wood, stiff, whole, drawn out evenly to a point, its veins
   // running along it side by side with no midrib to speak of: a dragon tree.
   sword: {

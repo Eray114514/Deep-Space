@@ -738,7 +738,7 @@ export class SurfaceCells {
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(treeAge(sort,this.cells[c].seed,lane,stride,seed),crowd),individualRoll(sort,sample(11),crowd)) : 0;
         const height=form ? form.height : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
-        const plant={id,species,root:root.add(this.origin),up,
+        const plant={id,species,scrub:kind===2 && this.shrub ? scrubKindOf(offset) : -1,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation};
         // how the ground climbs there: what lies across the cell and up it (vegetation-cull-wgsl.js)
         if (kind===1) plant.slope=[0,1,2].map(k=>[d[base+4+k]+d[base+12+k]*t,d[base+8+k]+d[base+12+k]*s]);

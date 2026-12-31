@@ -12,8 +12,8 @@
 //   per      sprigs to a tuft of its skin
 //   open     degrees off the skin's normal of a tuft's innermost sprig and its outermost
 //   rise     how far the sprigs turn up to the sky, `comb` how far out from its middle
-//   fill     whole boughs just under its skin, where the tufts leave the widest gaps,
-//            and `patch` how long each is, in sprigs
+//   fill     whole boughs just under its skin, where the tufts leave the widest gaps, that come
+//            up from inside it, and `patch` how long each is, in sprigs
 //   rods     stems from its foot to its skin, `creep` how low they run on the way
 //   dry      [share, least, most]: tufts that are drying up, and how far they have
 //   dead     bare sticks that stand out of it, the least and the most
@@ -102,6 +102,15 @@ export function growCushion(habit, rng, { sink = 0.14 } = {}) {
       return [from[0] * a + bend[0] * b + q[0] * c + w * Math.sin(at), Math.max(-0.04, from[1] * a + bend[1] * b + q[1] * c), from[2] * a + bend[2] * b + q[2] * c - w * Math.cos(at)];
     });
   };
+  // a twig to `q` and on past it, from the stem that comes nearest
+  const reach = (q, dome, ...on) => {
+    let best = Infinity, from = 0, joint = 0;
+    for (const index of rods) stems[index].points.forEach((p, k) => { const d = len(sub(p, q)); if (k > 1 && k < stems[index].points.length - 1 && d < best) { best = d; from = index; joint = k; } });
+    const rod = stems[from], start = rod.points[joint], middle = madd(madd(start, sub(q, start), 0.5), UP, 0.12 * best * (1 - 2 * C.creep));
+    const twig = push([start, middle, q, ...on], 2, from, rod.arc[joint], domes.indexOf(dome));
+    twig.radii = [rod.radii[joint] * 0.62, rod.radii[joint] * 0.45, ...on.map(() => 0.004), 0.003];
+    return stems.length - 1;
+  };
   tufts.forEach((tuft, i) => {
     const q = madd(tuft.point, tuft.normal, -0.3 * leaves.size);
     if (i < C.rods) {
@@ -110,12 +119,7 @@ export function growCushion(habit, rng, { sink = 0.14 } = {}) {
       rods.push(stems.length - 1); tuft.stem = stems.length - 1;
       return;
     }
-    // the others leave the stem that comes nearest to them
-    let best = Infinity, from = 0, joint = 0;
-    for (const index of rods) stems[index].points.forEach((p, k) => { const d = len(sub(p, q)); if (k > 1 && k < stems[index].points.length - 1 && d < best) { best = d; from = index; joint = k; } });
-    const rod = stems[from], start = rod.points[joint], middle = madd(madd(start, sub(q, start), 0.5), UP, 0.12 * best * (1 - 2 * C.creep));
-    const twig = push([start, middle, q], 2, from, rod.arc[joint], domes.indexOf(tuft.dome));
-    twig.radii = [rod.radii[joint] * 0.62, rod.radii[joint] * 0.45, 0.003]; tuft.stem = stems.length - 1;
+    tuft.stem = reach(q, tuft.dome);
   });
   for (let k = Math.round(range(C.dead?.[0] ?? 0, C.dead?.[1] ?? 0)); k > 0; k--) {
     // (salt kills what the wind reaches first)
@@ -142,13 +146,15 @@ export function growCushion(habit, rng, { sink = 0.14 } = {}) {
     }
   }
   const away = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-  for (const spot of open) { spot.gap = Infinity; for (const tuft of tufts) { const d = away(spot.point, tuft.point); if (d < spot.gap) { spot.gap = d; spot.stem = tuft.stem; } } }
+  for (const spot of open) { spot.gap = Infinity; for (const tuft of tufts) spot.gap = Math.min(spot.gap, away(spot.point, tuft.point)); }
   for (let k = 0; k < C.fill; k++) {
-    const spot = open.reduce((a, b) => (b.gap > a.gap ? b : a)), { point, normal, dome, stem } = spot, length = leaves.size * C.patch * range(0.9, 1.1);
+    const spot = open.reduce((a, b) => (b.gap > a.gap ? b : a)), { point, normal, dome } = spot, length = leaves.size * C.patch * range(0.9, 1.1);
     for (const other of open) other.gap = Math.min(other.gap, away(other.point, point));
-    // it hangs down along the skin there
-    const down = norm(sub(scale(normal, normal[1]), UP), perpendicular(normal, rng() * TURN)), axis = rotate(down, normal, signed() * 0.8), q = madd(point, normal, -0.22 * leaves.size);
-    sprig([q[0] - axis[0] * 0.42 * length, Math.max(0.05, q[1] - axis[1] * 0.42 * length), q[2] - axis[2] * 0.42 * length], axis, across(normal, axis), length, domes.indexOf(dome), stem, 0, { bough: true });
+    // it comes out of the bush there and leans along the skin, any way but down. (Hung from the skin by
+    // its foot it had the cut end of a bare twig in the open and its leaves turned in)
+    const lean = perpendicular(normal, rng() * TURN), axis = norm([normal[0] * 0.72 + lean[0], Math.max(0.05, normal[1] * 0.72 + Math.abs(lean[1])), normal[2] * 0.72 + lean[2]]), q = madd(point, normal, -0.3 * leaves.size);
+    const base = [q[0] - axis[0] * 0.42 * length, Math.max(0.03, q[1] - axis[1] * 0.42 * length), q[2] - axis[2] * 0.42 * length];
+    sprig(base, axis, across(normal, axis), length, domes.indexOf(dome), reach(base, dome, madd(base, axis, 0.5 * length)), 0, { bough: true });
   }
   return { stems, cards, limbs: domes.length };
 }

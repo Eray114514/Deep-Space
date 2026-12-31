@@ -229,6 +229,48 @@ export const LEAF_SPRIGS = {
     bend: { fold: [0.02, 0.2], curl: [0, 0.2], arch: [0, 0.3], ripple: [0, 0.004], waves: [1, 2], twist: [-0.15, 0.15] },
     wood: [0.7, 0.6, 0.46], stalkColour: [1.1, 1.1, 0.6], forks: 0,
   },
+  // ---- and of the undergrowth in the open ----
+  // (`near`: stiff and small as these are, they pass for whole with fewer planes sooner than a tree's)
+  // small, hard and dark, in tufts at the ends of short stiff shoots
+  lentisk: {
+    span: 0.24, form: 'paddle', wide: 0.98, near: 0.6, card: { fold: 0.42, twist: 0.16 }, flakes: [96, 30, 14],
+    shoots: [5, 6], reach: [0.045, 0.1], angle: [0.55, 1.1], radius: [0.0019, 0.0008],
+    rosette: [5, 7], below: [2, 4], gap: [0.005, 0.01],
+    sound: 0.85, blade: [0.028, 0.05], half: 0.216, stalk: [0.003, 0.007], stalkRadius: 0.0005,
+    spread: [0.65, 1.4], face: 0.5, roll: 0.42, sag: [0, 0.45],
+    bend: { fold: [0.08, 0.42], curl: [0.05, 0.45], arch: [0.05, 0.6], ripple: [0.004, 0.018], waves: [1.4, 2.8], twist: [-0.35, 0.35] },
+    wood: [0.74, 0.56, 0.44], stalkColour: [1.5, 1.05, 0.72],
+  },
+  // broad stiff paddles, held up on short stalks by twigs that show between them
+  seagrape: {
+    span: 0.33, form: 'paddle', wide: 1.4, near: 0.45, card: { fold: 0.4, twist: 0.16 }, flakes: [96, 26, 12],
+    shoots: [5, 6], reach: [0.06, 0.13], angle: [0.55, 1.1], radius: [0.0028, 0.0012],
+    rosette: [4, 6], below: [2, 3], gap: [0.008, 0.017],
+    sound: 0.8, blade: [0.048, 0.086], half: 0.308, stalk: [0.005, 0.012], stalkRadius: 0.0008,
+    spread: [0.65, 1.35], face: 0.6, roll: 0.36, sag: [0, 0.4],
+    bend: { fold: [0.05, 0.36], curl: [0.05, 0.5], arch: [-0.1, 0.55], ripple: [0.004, 0.02], waves: [1.4, 2.8], twist: [-0.3, 0.3] },
+    wood: [0.78, 0.62, 0.5], stalkColour: [1.6, 1.0, 0.75],
+  },
+  // a crooked grey twig with a few pairs of leaves no longer than a fingernail
+  creosote: {
+    span: 0.17, form: 'beech', wide: 0.84, near: 0.5, card: { fold: 0.4, twist: 0.16 },
+    nodes: [8, 10], gap: [0.012, 0.017], zigzag: 0.3, bow: 0.4, radius: [0.0015, 0.0006],
+    spray: { shoots: [6, 7], from: 0.08, to: 0.86, leaves: [6, 4], angle: [0.6, 1.1] },
+    sound: 0.9, blade: [0.017, 0.031], half: 0.267, stalk: [0.001, 0.002], stalkRadius: 0.0004,
+    leave: [0.55, 1.1], face: 0.45, roll: 0.55, sag: [0, 0.5],
+    bend: { fold: [0.1, 0.45], curl: [0, 0.35], arch: [0, 0.5], ripple: [0, 0.01], waves: [1.4, 2.6], twist: [-0.3, 0.3] },
+    wood: [0.86, 0.78, 0.66], stalkColour: [1.2, 1.1, 0.7], forks: 0.6,
+  },
+  // needles all along twigs that lie over one another, too many and too small for more than two planes to each
+  juniper: {
+    span: 0.27, form: 'schefflera', wide: 0.68, card: { fold: 0.3, twist: 0.16 }, least: 0.24, flakes: [96, 72, 40],
+    nodes: [18, 20], gap: [0.0115, 0.014], zigzag: 0.08, bow: 0.34, radius: [0.0019, 0.0008], even: true,
+    spray: { shoots: [15, 17], from: 0.03, to: 0.94, leaves: [11, 6], angle: [0.5, 0.95] },
+    sound: 1, blade: [0.015, 0.026], half: 0.097, stalk: [0.0004, 0.0008], stalkRadius: 0.0004,
+    leave: [0.45, 0.95], face: 0.35, roll: 0.8, sag: [-0.2, 0.3],
+    bend: { fold: [0.2, 0.6], curl: [0, 0.15], arch: [-0.3, 0.3], ripple: [0, 0], waves: [1, 2], twist: [-0.3, 0.3] },
+    wood: [0.8, 0.56, 0.4], stalkColour: [1, 1, 0.6], forks: 0,
+  },
   // Part of a head of stiff swords, spread like a hand from the end of the wood they clasp
   dracaena: {
     span: 0.7, form: 'sword', card: { fold: 0.34, twist: 0.12 },

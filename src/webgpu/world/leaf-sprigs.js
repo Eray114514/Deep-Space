@@ -10,7 +10,7 @@
 // whole, at a distance of its own, so nothing is seen through a dither.
 import * as THREE from 'three';
 import { BLADE_LEVELS } from '../../vegetation/procgen/leaf-blade.js';
-import { formOf } from '../../vegetation/procgen/leaf-sprig.js';
+import { LEAF_SPRIGS, formOf } from '../../vegetation/procgen/leaf-sprig.js';
 import { leafMaps, loadLeafMaps, openLeafThreads, sprigOf } from '../../vegetation/leaf-maps.js';
 import { GROVE_SPREAD } from '../../vegetation/tree-lanes.js';
 import { LEAF_SLICE } from './materials/leaf-wgsl.js';
@@ -22,7 +22,7 @@ import { LEAF_LEVELS, LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWG
 // many pixels. A tree's leaves cast shadows of their own as far as `shade`.
 export const leafSprigs = {
   on: new URLSearchParams(globalThis.location?.search).get('leaves') !== 'cards',
-  reach: { tree: 72, hazel: 38, hopea: 38, schefflera: 38 },
+  reach: { tree: 72, shrub: 38, creosote: 26, juniper: 22 },
   shade: 18,
   levels: [1.6, 4, 9],
   pixels: [9, 5.5, 5.5],
@@ -70,8 +70,8 @@ function boxOf(places) {
 }
 
 // How far out a plant as large as it grew goes from each of its levels to the next.
-function stepsOf({ grain }) {
-  const { levels, pixels } = leafSprigs, large = Math.min(2, Math.max(0.6, grain[0] / COMMON)), steps = levels.map((d) => d * large);
+function stepsOf({ grain, sprigs: { kind } }) {
+  const { levels, pixels } = leafSprigs, { least = 0.6, near = 1 } = LEAF_SPRIGS[kind], large = near * Math.min(2, Math.max(least, grain[0] / COMMON)), steps = levels.map((d) => d * large);
   pixels.forEach((most, i) => { steps.push(Math.max(steps[2 + i] * 1.15, grain[i] * LENS / most)); });
   return steps;
 }
@@ -316,7 +316,7 @@ export class LeafSprigs {
         const finest = this.finestOf(world, plant), waits = finest === FINE && !plant.out && !plant.tree && Boolean(plant.levels & 1);
         if (finest !== plant.finest) plant.seen?.close.fill(LEAF_PLANTS);
         plant.finest = finest;
-        plant.reach = (plant.tree ? leafSprigs.reach.tree : leafSprigs.reach[sprigs.kind]) * this.lens;
+        plant.reach = (plant.tree ? leafSprigs.reach.tree : leafSprigs.reach[sprigs.kind] ?? leafSprigs.reach.shrub) * this.lens;
         // a tree has a reach of its own for shadows, where a shrub has the width of the widest slice that shows its leaves
         limit.set(ready && plant.levels && !waits ? plant.reach : 0, plant.tree ? Math.min(plant.reach, leafSprigs.shade * this.lens) : leafSprigs.shadowSlice, sprigs.from, sprigs.from + sprigs.count * sprigs.corners);
         plant.out = limit.x > 0;

@@ -3,7 +3,11 @@
 // the cards and the leaves have to tell the same plant.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, packTree, treeEntries, unpackTree } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, growOrder, packTree, treeEntries, unpackTree } from '../src/vegetation/tree-species.js';
+import { SHRUBS } from '../src/vegetation/procgen/shrubs.js';
+import { speciesByName } from '../src/vegetation/procgen/species.js';
+import { makeRng } from '../src/rng.js';
+import { growCushion } from '../src/vegetation/procgen/shrub-grower.js';
 import { LEAF_FORMS, LEAF_SHAPES, drawLeafForm } from '../src/vegetation/procgen/leaf-form.js';
 import { LEAF_SPRIGS, SPRIG_LEVELS, formOf, growLeafSprig, sprigMesh } from '../src/vegetation/procgen/leaf-sprig.js';
 
@@ -72,6 +76,21 @@ for (const kind of Object.keys(LEAF_FORMS)) {
   const first = sum(drawLeafForm(kind, 0, 96));
   assert.equal(sum(drawLeafForm(kind, 0, 96)), first);
   assert.notEqual(sum(drawLeafForm(kind, 1, 96)), first);
+}
+// Whatever stands no higher than one's eyes is leaves and not pictures of them, on wood of its own.
+// (reeds and the great leaves of a rainforest are meshes all the way, ./blade-grower.js)
+for (const [name, { individuals, crown }] of Object.entries(SHRUBS)) {
+  if (['blades', 'reeds'].includes(crown.form)) continue;
+  individuals.forEach((_, variant) => {
+    const { near } = growOrder({ name, stage: 'tall', variant, seed: `leaves:${name}:${variant}`, slot: 0, impostor: -1, bark: [0.12, 0.08, 0.05], barkTint: 1, leaf: [0.06, 0.1, 0.03] }).geometries, { sprigs } = near.userData;
+    assert.ok(sprigs, `${name} ${variant}: pictures of leaves up to the eye`);
+    const count = sprigs.places.length / 8; assert.ok(sprigs.loose <= 0.05 * count, `${name} ${variant}: ${sprigs.loose} of ${count} sprigs on no wood`);
+    if (process.env.TELL) console.log(name, variant, 'sprigs', count, 'loose', sprigs.loose, 'triangles', near.index.count / 3, 'cards', near.userData.cards / 6);
+    // none is hung up by its cut end: the great boughs of a cushion come out of it and lean along it
+    if (crown.form !== 'cushion') return;
+    const boughs = growCushion(speciesByName(name, 'tall', variant), makeRng(`boughs:${name}:${variant}`)).cards.filter((card) => card.bough), hung = boughs.filter(({ axis }) => axis[1] < -0.2);
+    assert.ok(boughs.length > 9 && !hung.length, `${name} ${variant}: ${hung.length} of ${boughs.length} boughs hang from the skin`);
+  });
 }
 // A plant grown in a thread (src/vegetation/tree-nursery.js) comes back with its leaves.
 {

@@ -7,7 +7,8 @@
 // undergrowth; `levels` is what those keep of it, over what ../tree-species.js says
 // for all of them. Each kind is grown as two or three `individuals`, numbers that
 // take the place of its own: put side by side they are different plants.
-// `leaves.wants` names the sprig it should wear once there is one.
+// `leaves.sprig` names the real leaves it wears close by (./leaf-sprig.js), `leaves.wants` what those
+// should be once somebody has grown them; without either it is pictures up to the eye.
 const ANY = { shrub: true, bark: 'beech', bole: 0, trunkTop: 1, profile: [1], limbs: { count: [1, 1], angle: [40, 20] } };
 const STILL = { clumps: 1, crook: 1, flat: 1 };   // (what ../tree-species.js varies in a crown made of clumps)
 
@@ -18,8 +19,8 @@ export const SHRUBS = {
     ...ANY, height: 1.2, width: 2.3, cards: 768,
     trunk: { radius: 0.04, flare: 0, gnarl: 0, lean: 0 },
     crown: { ...STILL, form: 'cushion', cushion: { domes: [8, 10], first: 0.44, size: [0.22, 0.4], tall: [0.35, 1], steep: 0.8, ragged: 0.5, bumpy: 0.34, per: 7, open: [6, 74], rise: 0.7, fill: 22, patch: 1.9, rods: 20, creep: 0.05, dry: [0.03, 0.3, 0.7], dead: [1, 3] } },
-    leaves: { card: 'fig', wants: 'lentisk', size: 0.24, width: 0.94, fold: 0.42, normals: 0.6, roll: 0.4, deep: 0.34, variants: [0.34, 0.36, 0.22, 0.08] },
-    levels: { near: { wood: 0.16 }, far: { keep: 0.178, grow: 2.15, wood: 0.05 } },
+    leaves: { card: 'fig', sprig: 'lentisk', size: 0.24, width: 0.94, fold: 0.42, normals: 0.6, roll: 0.4, deep: 0.34, variants: [0.34, 0.36, 0.22, 0.08] },
+    levels: { near: { wood: 0.42 }, far: { keep: 0.178, grow: 2.15, wood: 0.05 } },
     individuals: [
       {},
       { height: 1.75, width: 2.3, crown: { cushion: { domes: [7, 8], first: 0.46, size: [0.24, 0.4], tall: [0.4, 0.95] } } },
@@ -33,7 +34,7 @@ export const SHRUBS = {
     ...ANY, height: 1.6, width: 2.2, cards: 330,
     trunk: { radius: 0.038, flare: 0, gnarl: 0, lean: 0 },
     crown: { ...STILL, form: 'sparse', sparse: { stems: [10, 13], lean: [8, 62], node: 0.17, zig: 17, rise: 0.35, fork: [0.62, 0.55], angle: [28, 58], bare: 0.24, dead: 0.1, tone: [0.86, 1, 1.16] } },
-    leaves: { card: 'ash', wants: 'creosote', size: 0.17, width: 0.96, fold: 0.4, normals: 0.4, roll: 0.9, deep: 0.5, variants: [0.2, 0.34, 0.3, 0.16] },
+    leaves: { card: 'ash', sprig: 'creosote', size: 0.17, width: 0.96, fold: 0.4, normals: 0.4, roll: 0.9, deep: 0.5, variants: [0.2, 0.34, 0.3, 0.16] },
     levels: { near: { wood: 0.68 }, far: { keep: 0.3, grow: 1.7, wood: 0.5, minRadius: 0.004, upright: 0 } },
     individuals: [
       {},
@@ -49,7 +50,7 @@ export const SHRUBS = {
     ...ANY, height: 1.9, width: 1.6, bark: 'skin', cards: 170, bole: 0.44, pipe: 1.25,
     trunk: { radius: 0.27, flare: 0.1, gnarl: 0.1, lean: 0.12, sway: 0.1, taper: 0.2, roots: { reach: 0 }, upper: { from: -1, to: -0.9, tone: [0.80, 0.90, 1.04] } },
     crown: { ...STILL, form: 'umbrella', umbrella: { tips: 20, arms: [3, 5], wood: 0.27, girth: [1.6, 1.5, 1.12, 0.78, 0.62], rim: 0.3, round: 2, uneven: 0.3, even: 0.42, out: 0.5, knots: 0.05, twig: 0.024, bend: 0.12, leaves: [6, 9], lean: [16, 84], depth: 0.05, patch: 6, bloom: { share: 0.6, many: [3, 6], size: 0.07, hue: [0.5, 0.075, 0.19] } } },
-    leaves: { card: 'groundsel', size: 0.17, width: 0.9, fold: 0.4, normals: 0.5, roll: 0.3, deep: 0.2, variants: [0.34, 0.36, 0.22, 0.08] },
+    leaves: { card: 'groundsel', sprig: 'groundsel', size: 0.17, width: 0.9, fold: 0.4, normals: 0.5, roll: 0.3, deep: 0.2, variants: [0.34, 0.36, 0.22, 0.08] },
     levels: { near: { wood: 0.85, fine: true, stout: 11 }, far: { keep: 0.4, grow: 1.5, wood: 0.5, minRadius: 0.01, upright: 0, stout: 7 } },
     individuals: [
       {},
@@ -64,8 +65,8 @@ export const SHRUBS = {
     ...ANY, height: 0.46, width: 2.6, cards: 780,
     trunk: { radius: 0.03, flare: 0, gnarl: 0, lean: 0 },
     crown: { ...STILL, form: 'cushion', cushion: { domes: [4, 5], first: 0.7, size: [0.42, 0.58], tall: [0.55, 0.9], steep: 0.7, ragged: 0.34, bumpy: 0.36, per: 6, open: [24, 84], rise: 0.4, comb: 0.8, fill: 20, patch: 1.7, rods: 11, creep: 0.85, dry: [0.2, 0.15, 0.5], dead: [1, 3] } },
-    leaves: { card: 'spruce', wants: 'juniper', size: 0.27, width: 1.05, fold: 0.3, normals: 0.55, roll: 0.5, deep: 0.2, variants: [0.36, 0.34, 0.2, 0.1] },
-    levels: { near: { wood: 0.12 }, far: { keep: 0.176, grow: 2, wood: 0.02 } },
+    leaves: { card: 'spruce', sprig: 'juniper', size: 0.27, width: 1.05, fold: 0.3, normals: 0.55, roll: 0.5, deep: 0.2, variants: [0.36, 0.34, 0.2, 0.1] },
+    levels: { near: { wood: 0.3 }, far: { keep: 0.176, grow: 2, wood: 0.02 } },
     individuals: [
       {},
       // heather: many small tufts, half of them gone over
@@ -81,8 +82,8 @@ export const SHRUBS = {
     ...ANY, height: 1.15, width: 3.3, cards: 768,
     trunk: { radius: 0.045, flare: 0, gnarl: 0, lean: 0 },
     crown: { ...STILL, form: 'cushion', cushion: { domes: [5, 6], first: 0.7, size: [0.42, 0.6], tall: [0.75, 1], steep: 0.66, ragged: 0.26, bumpy: 0.16, per: 6, open: [16, 84], rise: 0.2, fill: 22, patch: 1.9, rods: 16, creep: 0.5, dry: [0.04, 0.3, 0.7], dead: [3, 5], wind: { low: 0.16, crest: 0.62, lee: 0.35, comb: 0.42 } } },
-    leaves: { card: 'fig', wants: 'seagrape', size: 0.33, width: 0.94, fold: 0.4, normals: 0.66, roll: 0.3, deep: 0.18, variants: [0.28, 0.36, 0.26, 0.1] },
-    levels: { near: { wood: 0.16 }, far: { keep: 0.178, grow: 2.15, wood: 0.05 } },
+    leaves: { card: 'fig', sprig: 'seagrape', size: 0.33, width: 0.94, fold: 0.4, normals: 0.66, roll: 0.3, deep: 0.18, variants: [0.28, 0.36, 0.26, 0.1] },
+    levels: { near: { wood: 0.42 }, far: { keep: 0.178, grow: 2.15, wood: 0.05 } },
     individuals: [
       {},
       { height: 0.7, width: 3, crown: { cushion: { domes: [6, 8], first: 0.6, size: [0.32, 0.5], tall: [0.65, 1], creep: 0.8, wind: { low: 0.3, crest: 0.4, lee: 0.2 } } } },
@@ -114,7 +115,7 @@ export const SHRUBS = {
       },
       // leaning out to a gap, with long feathers
       {
-        height: 4.9, width: 3.2, leaves: { card: 'ash', sprig: null, wants: 'legume', size: 0.84, fold: 0.16 }, cards: 480,
+        height: 4.9, width: 3.2, leaves: { card: 'ash', wants: 'legume', sprig: 'ash', size: 0.84, fold: 0.16 }, cards: 480,
         crown: { sapling: { stems: [8, 8], apart: [0.6, 2.1], tall: [0.3, 0.84], splay: 20, lean: 14, sway: 0.3, hang: 0.7, storeys: [{ at: 0.26, limbs: [3, 3], reach: 0.8, rise: 8, sag: 0.5, sprigs: 7 }, { at: 0.46, limbs: [3, 3], reach: 0.9, rise: 14, sag: 0.5, sprigs: 7 }, { at: 0.66, limbs: [3, 3], reach: 0.85, rise: 20, sag: 0.5, sprigs: 7 }, { at: 0.86, limbs: [3, 3], reach: 0.8, rise: 28, sag: 0.5, sprigs: 7 }, { at: 1, whorl: 6 }] } },
         levels: { far: { keep: 0.268, grow: 1.9 } },
       },
