@@ -35,7 +35,6 @@ export const KIND = Object.fromEntries(STUFF.map(([name], i) => [name, i]));
 // what glows on the projector while it is at rest; each entry
 // is thrown on to the suit from a point in the bind pose along a direction.
 const PAGE = [1024, 1024];
-const S = Math.SQRT1_2;
 const front = [[-1, 0, 0], [0, 1, 0]], rear = [[1, 0, 0], [0, 1, 0]];
 const DARK = [.035, .042, .046], PALE = [.52, .51, .47], SIGNAL = [.62, .13, .02];
 // (on the projector in its own axes, metres)
@@ -44,12 +43,12 @@ const onDevice = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(device).to
 export const PRINT = [
   // centre, [u, v], width, height, [x, y, w, h] on the page, paint, what it goes on
   { at: [.072, 1.300, -.15], axes: front, size: [.074, .0185], on: 'pearl', box: [0, 0, 512, 128], paint: DARK },
-  { at: [0, 1.292, .235], axes: rear, size: [.046, .0115], on: 'pearl', box: [512, 0, 512, 128], paint: DARK },
+  { at: [.060, 1.457, .195], axes: rear, size: [.050, .0125], on: 'pearl', box: [512, 0, 512, 128], paint: DARK },
   { at: [-.270, 1.535, 0], axes: [[0, 0, 1], [.62, .78, 0]], size: [.046, .046], on: 'pearl', box: [0, 128, 256, 256], paint: DARK },
   { at: [.270, 1.540, 0], axes: [[0, 0, -1], [-.62, .78, 0]], size: [.046, .0345], on: 'pearl', box: [256, 128, 256, 192], paint: DARK },
-  { at: [.155, 1.315, .115], axes: [[-S * .6, 0, -.8], [0, 1, 0]], size: [.050, .050], on: 'sand', box: [512, 128, 256, 256], paint: DARK },
-  { at: [-.155, 1.315, .115], axes: [[-S * .6, 0, .8], [0, 1, 0]], size: [.050, .050], on: 'sand', box: [768, 128, 256, 256], paint: DARK },
-  { at: [0, 1.122, .235], axes: rear, size: [.044, .022], on: 'sand', box: [0, 384, 512, 256], paint: SIGNAL },
+  { at: [.147, 1.226, .148], axes: [[0, 0, -1], [0, 1, 0]], size: [.030, .030], on: 'pearl', box: [512, 128, 256, 256], paint: DARK },
+  { at: [-.147, 1.226, .148], axes: [[0, 0, 1], [0, 1, 0]], size: [.030, .030], on: 'pearl', box: [768, 128, 256, 256], paint: DARK },
+  { at: [.041, 1.170, .185], axes: rear, size: [.034, .017], on: 'petrol', box: [0, 384, 512, 256], paint: PALE },
   { at: [-.118, 1.626, .000], axes: [[0, 0, 1], [0, 1, 0]], size: [.046, .0115], on: 'petrol', box: [512, 384, 512, 128], paint: PALE },
   { at: [.118, 1.626, .000], axes: [[0, 0, -1], [0, 1, 0]], size: [.046, .0115], on: 'petrol', box: [512, 384, 512, 128], paint: PALE },
   { at: [.0785, 1.3885, -.15], axes: front, size: [.078, .0098], on: 'pearl', box: [512, 512, 512, 64], paint: DARK },

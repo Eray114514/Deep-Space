@@ -7,14 +7,14 @@ game is given the same places as named nodes. Made for the right and mirrored.
 import inspect
 from field import *
 import crisp, make
-from torso import pack
+from torso import BORE, ENGINE
 from soma import leg
 from limbs import JET, calf_form
 
 PARTS, MADE = {}, {}
 MOUNTS = {
     # the middle of its mouth, the way it blows, the scale of its cup, and the bone that carries it
-    'back': dict(at=(.0600, 1.0890, .1760), way=(.10, -1, .24), size=1., bone='chest'),
+    'back': dict(at=(.0902, 1.0830, .1507), way=tuple(np.subtract(ENGINE[1], ENGINE[0]) + (.045, 0, .050)), size=1.22, bone='chest'),
     'calf': JET,
 }
 
@@ -39,19 +39,17 @@ def bored(d, q, r, deep):
     return smax(d, -np.maximum(np.hypot(q[:, 0], q[:, 2]) - F(r), -q[:, 1] - F(deep)), .0008)
 
 
-@part('pack-jet-shroud', 'graphite', (.012, 1.06, .10), (.12, 1.17, .235), 4200, 'chest')
+@part('pack-jet-shroud', 'graphite', (.035, 1.055, .09), (.145, 1.15, .215), 4600, 'chest')
 def shroud(p):
-    """The floor of the pack drawn down round the cup, flat toward the wearer's back."""
+    """The collar an engine ends in, notched where the nozzle is let go."""
     q = FRAMES['back'].to(p)
     r, t = np.hypot(q[:, 0], q[:, 2]), q[:, 1]
-    # eight-sided, wider where it leaves the pack
-    a, b = np.abs(q[:, 0]), np.abs(q[:, 2])
-    flat = np.maximum(np.maximum(a, b), (a + b) * F(.7071) * F(1.02))
-    d = smax(flat - F(.0318) + F(.16) * np.minimum(t + F(.004), 0), t + F(.0035), .0016)
-    d = cmax(d, -t - F(.055), .002, .001)
-    d = seam(d, t + F(.0150), .0016, .0022)
-    d = np.maximum(d, -(pack(p) + F(.0120)))
-    return bored(d, q, .0262, .0400)
+    d = smax(r - F(BORE - .0016) + F(.10) * np.maximum(t + F(.018), 0), t + F(.0035), .0016)
+    d = cmax(d, -t - F(.050), .002, .001)
+    a = np.arctan2(q[:, 0], q[:, 2]) / F(np.pi / 6)
+    d = cut(d, np.maximum(np.abs(a - np.round(a)) * F(np.pi / 6) * r - F(.0032), np.abs(t + F(.0150)) - F(.0062)), .0030, .0008)
+    d = seam(d, t + F(.0275), .0018, .0026)
+    return bored(d, q, .0322, .0440)
 
 
 @part('calf-jet-pod', 'petrol', (.125, .235, -.035), (.195, .425, .070), 5200, 'shin')

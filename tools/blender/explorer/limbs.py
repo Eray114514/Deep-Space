@@ -2,7 +2,7 @@
 import inspect
 from field import *
 import crisp, make
-from soma import ARM, UPPER, FORE, HIP, KNEE, ANKLE, soma, arm, leg
+from soma import curve, ARM, UPPER, FORE, HIP, KNEE, ANKLE, soma, arm, leg
 
 PARTS, MADE = {}, {}
 
@@ -30,65 +30,81 @@ def along(p):
 
 
 # Shoulder ------------------------------------------------------------------
+MUSCLE = [(-.10, .020), (-.08, .036), (-.06, .0525), (-.04, .0615), (-.02, .0665), (0, .0685), (.02, .0692), (.04, .0690), (.06, .0675), (.08, .0630), (.10, .0605), (.13, .0580)]
+
+
+def sweeps(q, k=0.):
+    """The shell of the shoulder, close over its muscle the whole way in to the neck: a band
+    over the top and one down before and behind, each a sweep, with a crease between."""
+    x, t, az = q[:, 0], q[:, 1], np.abs(q[:, 2])
+    r = curve(MUSCLE, t)[0]
+    lean = np.sqrt(1 + ((curve(MUSCLE, t + F(.002))[0] - r) / F(.002))**2)
+    out = []
+    for deg, more in ((0, .0115), (64, .0110), (122, .0100)):
+        c, n = F(np.cos(np.radians(deg))), F(np.sin(np.radians(deg)))
+        u, v = x * c + az * n, az * c - x * n
+        out.append((u - r - F(more + k) + F(3.2) * v * v) / lean)
+    return out
+
+
 def cap(q, k=0.):
-    """The shell of the shoulder, close over its muscle."""
-    k = k - .0145
-    s = np.stack([q[:, 0], q[:, 1], np.abs(q[:, 2])], 1)
-    return facets(s, [
-        ((1, .12, 0), .0960 + k, .012),
-        ((.80, .10, .60), .0990 + k, .012),
-        ((.22, .06, .97), .0890 + k, .012),
-        ((.72, -.68, .12), .0900 + k, .014),
-        ((.45, -.55, .70), .1000 + k, .014),
-    ], .010, .5)
+    a, b, c = sweeps(q, k)
+    return smax(smax(a, b, .0030), c, .010)
 
 
-@part('pauldron', 'pearl', (.13, 1.36, -.11), (.38, 1.62, .11), 8000, .0012, 'shoulder')
+def around(q):
+    return np.arctan2(np.abs(q[:, 2]), q[:, 0]) * F(.090)
+
+
+PLATE = [(-.0440, -.4), (-.0440, .0420), (-.0300, .0880), (.0040, .1240), (.0300, .1240), (.0560, .0800), (.0720, .0300), (.0720, -.4)]
+
+
+@part('pauldron', 'pearl', (.13, 1.36, -.11), (.38, 1.62, .11), 9000, .0011, 'shoulder')
 def pauldron(p):
     q, x, t, z = along(p)
-    az = np.abs(z)
-    d = cap(q)
-    a = np.arctan2(az, x) * F(.090)
-    edge = rounded(t, a, [(-.078, -.4), (-.078, .104), (-.045, .164), (.008, .168), (.050, .130), (.076, .048), (.076, -.4)], .004)
-    d = cmax(d, edge, .0040, .0012)
-    d = cmax(d, F(.132) - p[:, 0], .0030, .0010)
-    # a raised crest, lower toward the neck
-    crest = rounded(t, az, [(-.048, -.2), (-.048, .023), (-.033, .036), (.026, .034), (.056, .013), (.056, -.2)], .003)
-    d = raised(d, np.maximum(crest, F(.03) - x), .0034, .0026, .0010)
-    d = seam(d, np.where(x > .02, path(t, az, [(-.10, .052), (-.030, .052), (.010, .060), (.10, .064)]), .05), .0022, .0042)
-    d = cut(d, np.maximum(rounded(t, z, [(.030, -.0050), (.052, -.0050), (.052, .0050), (.030, .0050)], .002), F(.05) - x), .0030, .0008)
-    return smax(d, -(cap(q, -.0052)), .001)
+    a, b, _ = sweeps(q)
+    d = cmax(cap(q), rounded(t, around(q), PLATE, .004), .0036, .0010)
+    # its joint goes by the crease, as those of the helmet do
+    d = seam(d, np.where(x > .02, a - b - F(.0085), .05), .0020, .0036)
+    d = seam(d, np.where(b > a - F(.0060), t - F(.0180) - (around(q) - F(.05)) * F(.45), .05), .0020, .0034)
+    d = cut(d, np.maximum(rounded(t, z, [(.0490, -.0050), (.0655, -.0050), (.0655, .0050), (.0490, .0050)], .002), F(.05) - x), .0026, .0008)
+    return smax(d, -(cap(q, -.0046)), .001)
 
 
-@part('pauldron-pad', 'canvas', (.13, 1.38, -.11), (.26, 1.62, .11), 2600, .0012, 'shoulder')
+@part('pauldron-pad', 'rubber', (.12, 1.36, -.11), (.38, 1.62, .11), 3600, .0012, 'shoulder')
 def pad(p):
-    """The bolster the shell rests on, which closes its side toward the neck."""
+    """The lining the shells rest on: a lip of it shows all round."""
     q, x, t, z = along(p)
-    az = np.abs(z)
-    a = np.arctan2(az, x) * F(.090)
-    edge = rounded(t, a, [(-.074, -.4), (-.074, .104), (-.043, .165), (.011, .169), (.030, .150), (.030, -.4)], .006)
-    d = smax(cap(q, -.0056), edge, .006)
-    d = smax(d, F(.1450) - p[:, 0], .010)
-    d = seam(d, az - F(.040), .0018, .0026)
-    return smax(d, p[:, 0] - F(.215), .004)
+    a = around(q)
+    edge = np.minimum(rounded(t, a, PLATE, .004), rounded(t, a, NECK, .004)) - F(.0024)
+    d = smax(cap(q, -.0054), edge, .0036)
+    return np.maximum(d, F(.0010) - soma(p))
 
 
-@part('pauldron-lame', 'petrol', (.18, 1.34, -.10), (.40, 1.56, .10), 4000, .0012, 'shoulder')
+NECK = [(-.0670, -.4), (-.0670, .0300), (-.0560, .0720), (-.0260, .1060), (-.0060, .1060), (-.0060, -.4)]
+
+
+@part('pauldron-neck', 'petrol', (.12, 1.38, -.11), (.30, 1.62, .11), 4000, .0011, 'shoulder')
+def neck_lame(p):
+    """A plate that slides in under it on the side of the neck."""
+    q, x, t, z = along(p)
+    d = cmax(cap(q, -.0050), rounded(t, around(q), NECK, .003), .0028, .0009)
+    return smax(d, -(cap(q, -.0088)), .001)
+
+
+@part('pauldron-lame', 'petrol', (.18, 1.34, -.10), (.40, 1.56, .10), 4500, .0011, 'shoulder')
 def lame(p):
     q, x, t, z = along(p)
-    az = np.abs(z)
-    d = cap(q, -.0062)
-    a = np.arctan2(az, x) * F(.090)
-    edge = rounded(t, a, [(.024, -.4), (.024, .160), (.057, .152), (.092, .096), (.103, .035), (.103, -.4)], .003)
-    d = cmax(d, edge, .0034, .0010)
-    d = seam(d, t - F(.0885) + az * .32, .0018, .0030)
-    return smax(d, -(cap(q, -.0110)), .001)
+    d = cap(q, -.0048)
+    d = cmax(d, rounded(t, around(q), [(.0200, -.4), (.0200, .1180), (.0480, .1120), (.0860, .0700), (.0980, .0280), (.0980, -.4)], .003), .0030, .0009)
+    d = seam(d, t - F(.0850) + around(q) * F(.22), .0016, .0024)
+    return smax(d, -(cap(q, -.0094)), .001)
 
 
-@part('arm-tag', 'orange', (.20, 1.40, -.02), (.40, 1.60, .02), 300, .0009, 'shoulder')
+@part('arm-tag', 'orange', (.20, 1.38, -.02), (.40, 1.58, .02), 300, .0009, 'shoulder')
 def tag(p):
     q, x, t, z = along(p)
-    d = np.maximum(cap(q) - F(.0024), rounded(t, z, [(.0315, -.0036), (.0505, -.0036), (.0505, .0036), (.0315, .0036)], .001))
+    d = np.maximum(cap(q) - F(.0014), rounded(t, z, [(.0505, -.0036), (.0640, -.0036), (.0640, .0036), (.0505, .0036)], .001))
     return np.maximum(np.maximum(d, F(.05) - x), -(cap(q) + F(.003)))
 
 

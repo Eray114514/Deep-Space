@@ -30,7 +30,7 @@ SECTION = {'helmet': 'upper', 'collar': 'upper', 'neck': 'upper', 'pack': 'pack'
 
 
 # What is knocked against things loses its paint; the broad plates hardly do.
-KNOCKED = {'pauldron': 1., 'pauldron-lame': .9, 'elbow': 1., 'gauntlet': 1., 'knee': 1., 'knee-lames': .8, 'shin': .9, 'boot-shell': 1., 'pack-base': .8, 'tank': .7}
+KNOCKED = {'pauldron': .8, 'pauldron-lame': .9, 'elbow': 1., 'gauntlet': 1., 'knee': 1., 'knee-lames': .8, 'shin': .9, 'boot-shell': 1., 'pack-side': .7, 'tank-cowl': .8, 'tank-hood': .7}
 PAINTED = ('pearl', 'petrol', 'sand', 'orange', 'graphite')
 # And where one kneels, and what is kicked against stones, has it off the flats too.
 FRONT = {
@@ -41,7 +41,7 @@ FRONT = {
 
 
 # In the dark until the head goes back or the chin comes up.
-UNDER = ('helmet-seal', 'helmet-core', 'collar-inner', 'neck-ring', 'helmet-band', 'collar')
+UNDER = ('helmet-seal', 'helmet-core', 'collar-inner', 'neck-ring', 'helmet-band', 'collar', 'collar-base')
 
 
 STILL = [INDEX[b] for b in ('chest', 'shin:left', 'shin:right')]
@@ -117,7 +117,7 @@ def flexed(v):
     return soft(v * field.V(.0, 1, .0) + field.V(.0, 0, 0))
 
 
-SOFT = {'suit', 'braces', 'brace-buckles', 'arm-band', 'elbow-strap', 'thigh-straps', 'knee-strap', 'harness', 'belt', 'zip', 'zip-teeth', 'cinch', 'thigh-pocket'}
+SOFT = {'suit', 'braces', 'brace-buckles', 'arm-band', 'elbow-strap', 'thigh-straps', 'knee-strap', 'harness', 'harness-bridge', 'belt', 'zip', 'zip-teeth', 'cinch', 'thigh-pocket'}
 
 
 def hinged(v, down, above, on, below, side, share):
@@ -274,7 +274,7 @@ def pressed(c, over):
         near = np.flatnonzero(((v > lo) & (v < hi)).all(1))
         if not len(near):
             continue
-        far, more = (.026, .0045) if o['key'].startswith('pauldron') else (.011, .0012)
+        far, more = (.022, .0045) if o['key'].startswith('pauldron') else (.011, .0012)
         tree = BVHTree.FromPolygons(o['v'].tolist(), o['f'].tolist(), all_triangles=True)
         was = need.copy()
         for i in near:

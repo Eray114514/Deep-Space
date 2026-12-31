@@ -1,8 +1,11 @@
-"""The helmet: long folded planes from brow to nape, a kite of dark visor, and
-one band of second shell running from the chin round to the back."""
+"""The helmet. Three sweeps make its form: a crown that runs brow to nape in one line, and
+two sides that lean in to it and draw together behind. Where they meet is its one crease,
+and every joint of the shell is laid by that. A kite of dark visor, a jaw that sweeps back
+under the ear, and down the middle of the head a channel for what is mounted there."""
 import inspect
 import field
 from field import *
+from soma import curve
 import crisp, make
 
 PARTS, MADE = {}, {}
@@ -33,26 +36,34 @@ def wrapped(p):
     return np.arctan2(ax, -z + .012) * F(.125), y
 
 
+# The skull from the side: how far out it is at each angle round from straight up, to the
+# back. One line, over the crown, round the occiput and in under it to the nape.
+KEEL = [(-76, .1640), (-62, .1535), (-45, .1430), (-25, .1345), (0, .1300), (25, .1315), (50, .1360), (72, .1372), (90, .1335), (106, .1250), (122, .1155), (138, .1085), (158, .1060), (180, .1085)]
+TURN = np.concatenate([[-180, -110], np.linspace(-76, 180, 513)])
+OUT = np.concatenate([[.30, .30], curve(KEEL, np.linspace(-76, 180, 513))[0]])
+
+
+def crown(p):
+    """The band down the middle of the head, brow to nape: how far off its surface, and
+    how far along it from the top (metres, backward)."""
+    q, ax, y, z = local(p)
+    a = np.degrees(np.arctan2(z, y))
+    r = np.interp(a, TURN, OUT).astype(F)
+    return np.hypot(y, z) - r + F(2.4) * ax * ax * ramp(168, 112, np.abs(a)), np.radians(a).astype(F) * F(.133)
+
+
+def flank(p):
+    """The two sides, which lean in to the crown and draw together behind."""
+    q, ax, y, z = local(p)
+    back, high, low = np.maximum(z + F(.012), 0), np.maximum(y, 0), np.maximum(-y - F(.01), 0)
+    return (ax - F(.1210) + F(3.7) * back * back + F(1.0) * np.minimum(z + F(.012), 0)**2 + F(2.8) * high * high + F(2.6) * low * low) / np.sqrt(1 + (F(7.4) * back)**2 + (F(5.6) * high)**2 + (F(5.2) * low)**2)
+
+
 def body(p):
-    """The whole form before anything is cut into it."""
+    """The whole form before anything is cut into it: two sides and a crown, each one sweep
+    of its own, that meet in a single line from the brow back to the nape."""
     q, ax, y, z = local(p)
     s = np.stack([ax, y, z], 1)
-    top = facets(s, [
-        ((.10, .992, -.075), .1300),
-        ((.0, .803, -.596), .1400),
-        ((.42, .70, -.58), .1452),
-        ((.734, .680, .02), .1220, .009),
-        ((.52, .60, .61), .1395, .008),
-        ((.0, .756, .655), .1420),
-    ], .006, .22)
-    side = facets(s, [
-        ((.998, .05, .0), .1200),
-        ((.832, .0, .555), .1322, .009),
-        ((.0, -.11, .994), .1268, .008),
-        ((.60, -.30, .742), .1285, .008),
-        ((.0, -.339, .941), .1250, .008),
-        ((.916, -.401, .02), .1212, .008),
-    ], .007, .18)
     face = facets(s, [
         ((.0, .092, -.9957), .1536),
         ((.693, .07, -.717), .1372, .007),
@@ -60,14 +71,19 @@ def body(p):
         ((.0, -.456, -.889), .1587, .006),
         ((.55, -.42, -.72), .1498, .007),
     ], .007, .12)
-    d = smax(top, side, .007)
-    d = smax(d, face, .006)
+    d = smax(crown(p)[0], flank(p), .0050)
+    d = smax(d, face, .016)
     return smax(d, plane(s, (0, -.993, .115), .1085), .005)
+
+
+def crease(p):
+    """Off the line where crown and side meet: over nought on the crown."""
+    return crown(p)[0] - flank(p)
 
 
 # Outlines on the unrolled shell (s, y) --------------------------------------
 VISOR = [(-.2, .064), (0, .064), (.044, .064), (.096, .049), (.146, .031), (.133, .002), (.0885, -.038), (.042, -.090), (.023, -.0985), (0, -.0985), (-.2, -.0985)]
-BAND = [(-.2, -.1055), (0, -.1055), (.0265, -.1055), (.0475, -.0960), (.0945, -.0420), (.1400, -.0010), (.1555, .0330), (.1780, .0500), (.3050, .0330), (.42, .0290), (.42, -.4), (-.2, -.4)]
+BAND = [(-.2, -.1055), (0, -.1055), (.0265, -.1055), (.0475, -.0960), (.0945, -.0420), (.1400, -.0010), (.1555, .0330), (.1780, .0480), (.2080, .0420), (.2420, .0060), (.2800, -.0420), (.3150, -.0660), (.42, -.0700), (.42, -.4), (-.2, -.4)]
 
 
 def visor_region(p):
@@ -86,9 +102,13 @@ def lamp_region(p):
     return rounded(s, y, [(-.2, .0735), (.0270, .0735), (.0370, .0820), (.0300, .0990), (-.2, .0990)], .0015)
 
 
-def rail_region(p):
+# The channel, laid out along the crown (metres back from the top, half its width)
+CHANNEL = [(-.0980, -.2), (-.0980, .0130), (-.0840, .0190), (.0400, .0165), (.0880, .0190), (.1100, .0270), (.1980, .0250), (.2130, .0190), (.2130, -.2)]
+
+
+def channel_region(p):
     q, ax, y, z = local(p)
-    return np.maximum(np.maximum(ax - F(.0125) - .006 * ramp(.0, .10, z), np.abs(z - F(.026)) - F(.0880)), -y)
+    return np.maximum(rounded(crown(p)[1], ax, CHANNEL, .003), -z - F(.13))
 
 
 @part('helmet-core', 'graphite', (-.14, 1.58, -.18), (.14, 1.88, .16), 4500, .0012)
@@ -102,24 +122,32 @@ def core(p):
     return smax(d, -np.maximum(ball, y + F(.060)), .002)
 
 
-@part('helmet-shell', 'pearl', (-.14, 1.58, -.18), (.14, 1.88, .16), 13000)
+@part('helmet-shell', 'pearl', (-.14, 1.58, -.18), (.14, 1.88, .18), 15000)
 def shell(p):
     q, ax, y, z = local(p)
     s, yy = wrapped(p)
-    d = body(p)
-    d = cut(d, visor_region(p) - F(.0052), .03, .0012)
-    d = cut(d, band_region(p) - F(.0011), .03, .0012)
+    whole = body(p)
+    c, t = crease(p), crown(p)[1]
+    # a brow that stands out over the glass, and runs back along the jaw's joint
+    brow = np.maximum(visor_region(p) - F(.0150), F(-.004) - yy)
+    d = raised(whole, brow, .0030, .0032, .0012)
+    d = cut(d, visor_region(p) - F(.0052), .03, .0014)
+    d = cut(d, band_region(p) - F(.0012), .03, .0014)
     d = cut(d, lamp_region(p) - F(.0010), .0060, .0009)
-    d = cut(d, rail_region(p) - F(.0010), .0050, .0009)
-    # three seams: across behind the brow, and one down either flank
-    d = seam(d, path(z, y, [(-.0660, .20), (-.0660, .118), (-.0480, .085), (-.0480, .030)]), .0020, .0036)
-    flank = path(z, y, [(-.0480, .085), (.0640, .092), (.0900, .070), (.0900, .020)])
-    d = seam(d, np.where(ax > .03, flank, .05), .0020, .0036)
-    for z0, y0 in ((-.0570, .0560), (.0790, .0580), (-.0400, .0950)):
-        c = np.where(ax > .03, np.hypot(z - F(z0), y - F(y0)), .05)
-        d = cut(d, c - F(.0034), .0016, .0005)
-        d = smin(d, np.maximum(body(p) + F(.0004), c - F(.0022)), .0004)
-    return smax(d, -(body(p) + F(.0060)), .0010)
+    d = cut(d, channel_region(p) - F(.0010), .03, .0014)
+    # the crown is a plate by itself: its joint keeps a finger's breadth in from the crease
+    plate = smax(F(.0085) - c, F(-.0640) - t, .010)
+    d = seam(d, plate, .0022, .0040)
+    # the side, broken once behind the ear, square to the crease
+    d = seam(d, np.where((c < .0085) & (ax > .03), z - F(.0500) - y * F(.35), .05), .0022, .0040)
+    # and pressed in a little ahead of that, as a panel is to stiffen it
+    dent = smax(smax(c + F(.0110), z - F(.0400) - y * F(.35), .006), smax(F(-.0560) - z + y * F(.45), F(.0100) - band_region(p), .006), .006)
+    d = cut(d, dent, .0016, .0016)
+    for z0, y0 in ((-.0480, .0840), (.0600, .0850)):
+        r = np.where(ax > .03, np.hypot(z - F(z0), y - F(y0)), .05)
+        d = cut(d, r - F(.0032), .0016, .0005)
+        d = smin(d, np.maximum(whole + F(.0004), r - F(.0020)), .0004)
+    return smax(d, -(whole + F(.0060)), .0010)
 
 
 def visor(detail=1.):
@@ -202,13 +230,11 @@ def band(p):
     d = raised(d, pod, .0042, .0030, .0009)
     d = cut(d, np.maximum(np.hypot(z - .004, y - .008) - F(.0128), F(.045) - ax), .0034, .0008)
     d = cut(d, np.maximum(rounded(z, y, [(.0290, .0260), (.0540, .0240), (.0600, .0195), (.0330, .0165)], .0012), F(.045) - ax), .0026, .0006)
-    # seams, and the exhaust behind
+    # seams: down behind the hinge, and either side of the nape
     d = seam(d, np.where(z > -.03, path(z, y, [(.0160, -.0180), (.0300, -.0560), (.0300, -.2)]), .05), .0020, .0036)
-    d = seam(d, np.where(z > .03, np.abs(ax - F(.0330)), .05), .0020, .0036)
-    for k in range(4):
-        yk = F(.008 - .0125 * k)
-        w = F(.0230 - .0012 * k)
-        d = cut(d, np.maximum(np.maximum(np.abs(y - yk) - F(.0026), ax - w), F(.05) - z), .0060, .0007)
+    d = seam(d, np.where(z > .03, np.abs(ax - F(.0360)), .05), .0020, .0036)
+    # a groove that goes with its upper edge
+    d = seam(d, np.where((z > .012) & (ax > .038), band_region(p) + F(.0095), .05), .0016, .0014)
     return smax(d, -(body(p) + F(.0052)), .0010)
 
 
@@ -309,17 +335,41 @@ def eye(p):
     return np.maximum(d, -(body(p) - F(.0005)))
 
 
-@part('helmet-rail', 'graphite', (-.04, 1.78, -.08), (.04, 1.88, .14), 3600, .0009)
-def rail(p):
-    """A mounting rail along the crown."""
+def along_crown(p):
     q, ax, y, z = local(p)
-    d = cmax(body(p) - F(.0030), rail_region(p), .0022, .0007)
-    tee = np.maximum(ax - F(.0065), np.abs(z - F(.026)) - F(.0720))
-    d = raised(d, tee, .0040, .0016, .0006)
-    k = (z + F(.046)) / F(.0120)
-    slots = np.maximum(np.maximum(np.abs(k - np.round(k)) * F(.0120) - F(.0030), tee - F(.0006)), np.abs(z - F(.026)) - F(.0640))
-    d = cut(d, slots, .0034, .0006)
-    return np.maximum(d, -(body(p) + F(.0046)))
+    return ax, crown(p)[1], z
+
+
+@part('helmet-rail', 'graphite', (-.045, 1.66, -.12), (.045, 1.88, .18), 6500, .0009)
+def rail(p):
+    """The floor of the channel, and what stands in it: a rail over the crown, and behind
+    it the housing that scrubs the air."""
+    ax, t, z = along_crown(p)
+    whole = body(p)
+    d = cmax(whole + F(.0030), channel_region(p), .0014, .0006)
+    tee = rounded(t, ax, [(-.0700, -.2), (-.0700, .0050), (-.0640, .0075), (.0820, .0075), (.0880, .0050), (.0880, -.2)], .001)
+    d = raised(d, tee, .0052, .0016, .0006)
+    k = (t + F(.0030)) / F(.0120)
+    slots = np.maximum(np.maximum(np.abs(k - np.round(k)) * F(.0120) - F(.0026), tee - F(.0008)), np.abs(t - F(.009)) - F(.0680))
+    d = cut(d, slots, .0018, .0005)
+    pod = rounded(t, ax, HOUSING, .003)
+    d = raised(d, pod, .0092, .0040, .0010)
+    for n in range(5):
+        at = F(.1300 + .0092 * n)
+        d = cut(d, np.maximum(np.abs(t - at) - F(.0022), ax - F(.0165 - .0006 * n)), .0080, .0006)
+    d = seam(d, np.where(ax < .03, t - F(.1825), .05), .0014, .0020)
+    return np.maximum(d, -(whole + F(.0062)))
+
+
+HOUSING = [(.1080, -.2), (.1080, .0150), (.1180, .0215), (.1880, .0200), (.2010, .0130), (.2010, -.2)]
+
+
+@part('helmet-beacon', 'orange', (-.02, 1.70, .09), (.02, 1.76, .17), 500, .0006)
+def beacon(p):
+    """What is pulled to have the helmet off."""
+    ax, t, z = along_crown(p)
+    d = cmax(body(p) - F(.0138), rounded(t, ax, [(.1862, -.2), (.1862, .0085), (.1945, .0070), (.1945, -.2)], .0008), .0008, .0004)
+    return np.maximum(d, -(body(p) - F(.0080)))
 
 
 @part('helmet-seal', 'rubber', (-.11, 1.535, -.11), (.11, 1.65, .11), 3600, .0010)
