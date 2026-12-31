@@ -57,8 +57,10 @@ fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
     if (smallK > 0.0) { let t = snowTongues(snowCell(at, tile, SNOW_LONG2, SNOW_WIDE2), 112u, much * 0.9); high += 0.013 * t.z; slope += (t.x * vec2f(SNOW_LONG2) + t.y * vec2f(SNOW_WIDE2)) * (0.013 / SAND_TILE * smallK); }
     lost = much * (0.030 * (1.0 - bigK * bigK) + 0.012 * (1.0 - smallK * smallK));
   }
-  // ---- where none stand, low ripples across the wind
-  let rippleHigh = 0.0050 * (1.0 - snow.calm) * snow.deep * (1.0 - smoothstep(0.62, 0.95, fall_)) * saturate(1.0 - 1.6 * much) * saturate(0.6 + 2.0 * pace.z); let rippleK = sandShows(0.10, foot);
+  // ---- low ripples across the wind, in patches between those, where it lies nearly level. None of
+  // them runs far, and one gives out where the next goes on: whole slopes of them look combed.
+  let patch_ = smoothstep(0.02, 0.30, 0.8 * reach.z + 0.45 * land.z + 0.35 * pace.z) * smoothstep(-0.12, 0.22, lump.z + 0.5 * pace.z);
+  let rippleHigh = 0.0050 * (1.0 - snow.calm) * snow.deep * (1.0 - smoothstep(0.18, 0.42, fall_)) * saturate(1.0 - 1.6 * much) * patch_; let rippleK = sandShows(0.10, foot);
   if (rippleHigh > 0.0003 && rippleK > 0.0) { let r = sandRipples(spot.at, tile, 1.0, 0.0); let c = sandCrest(r.turns, 0.0); high += rippleHigh * r.whole * c.x * rippleK; slope += r.run * (rippleHigh * r.whole * c.y * rippleK); }
   // ---- who stands in whose light
   let sunRun = max(length(spot.sun.xy), 0.02); let steep = spot.sun.z / sunRun; let way = spot.sun.xy / sunRun; var lit = 1.0;
