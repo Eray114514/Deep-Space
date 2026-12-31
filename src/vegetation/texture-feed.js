@@ -8,6 +8,7 @@
 const line = [], made = new WeakSet(), whole = new WeakSet(), spent = new WeakSet();
 const finished = new Set();
 let fed = false;
+let packed = new Uint8Array(0);
 
 // Whether textures go up a few rows a frame, and so in parts.
 export const texturesFed = () => fed;
@@ -70,8 +71,19 @@ export function feedTextures(renderer, budget = 4 << 20) {
     }
     const [level, x, y, width, height] = pieces[0], { data } = levels[level], stride = levels[level].width * 4;
     const rows = Math.min(height - job.row, Math.max(1, Math.floor(budget / (width * 4)))), start = (y + job.row) * stride + x * 4;
-    device.queue.writeTexture({ texture: backend.get(texture).texture, mipLevel: level, origin: [x, y + job.row] },
-      data.subarray(start, start + (rows - 1) * stride + width * 4), { bytesPerRow: stride }, [width, rows]);
+    const pitch = width * 4, target = { texture: backend.get(texture).texture, mipLevel: level, origin: [x, y + job.row] };
+    // A narrow strip can span most of the atlas in the browser's staging copy.
+    // writeTexture snapshots its input before returning, so one strip suffices.
+    if (pitch <= 1024 && stride >= 2 * pitch && (rows - 1) * stride >= 65536) {
+      const bytes = pitch * rows;
+      if (packed.length < bytes) packed = new Uint8Array(bytes);
+      for (let i = 0, at = start; i < rows; i++, at += stride) {
+        packed.set(data.subarray(at, at + pitch), i * pitch);
+      }
+      device.queue.writeTexture(target, packed.subarray(0, bytes), { bytesPerRow: pitch }, [width, rows]);
+    } else {
+      device.queue.writeTexture(target, data.subarray(start, start + (rows - 1) * stride + pitch), { bytesPerRow: stride }, [width, rows]);
+    }
     budget -= rows * width * 4;
     job.row += rows;
     if (job.row < height) continue;
