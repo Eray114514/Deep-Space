@@ -30,6 +30,7 @@ const REACH = 2.4;                              // metres from it at which it ca
 const ON = 2.6, OFF = 2.05, BESIDE = .40;       // seconds to step on and off; metres behind it where one stands
 const LET = 1.6;                                // so slow, or slower, one may step off
 const TOO = 46, WAITS = 90;                     // metres one goes from it, or seconds one leaves it, before it is fetched
+const STEEP = 1.15;                             // metres to a metre: steeper than that it is not set down
 const HIGHER = 40, FARTHEST = 12000, NEAR_TOP = 60;
 const AGAIN = 160;                              // metres from where one stepped off it, within which it is the same run still
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'Space'];
@@ -120,26 +121,47 @@ export class BoardRun {
 
   #ask(kind) { this.due = kind; if (!this.pool.free) this.say('board.busy'); }
 
-  /** Room for it some paces off, and over it for the hoist: { at (planet-local), nose (planet-local direction) }. */
+  /**
+   * Room for it some paces off, and over it for the hoist: { at (planet-local), nose (planet-local direction) }. Before
+   * whoever asked, the nearer the better, where they walk to it without a climb; behind them only if there is nothing ahead.
+   */
   #site() {
     const { walk, scout } = this, { planet } = walk, up = _a.copy(walk.posLocal).normalize().clone(), east = new V(), north = new V(), ship = this.parkedShip(), car = this.pool.where === 'ground' && this.pool.patch.planet === planet ? this.pool.stand.local : null;
     walk.frame(up, east, north);
-    for (const far of [8.5, 11, 14, 18, 24, 31, 40]) for (const turn of [0, .45, -.45, .9, -.9, 1.5, -1.5, 2.2, -2.2, 3]) {
+    const spots = []; for (const far of [7, 8.5, 10.5, 13, 16, 20]) for (const turn of [0, .3, -.3, .6, -.6, .95, -.95, 1.4, -1.4, 2, -2, 2.6, -2.6, PI]) spots.push({ far, turn, cost: far + 5 * abs(turn) + 9 * smoothstep(abs(turn), 1.2, 2) });
+    spots.sort((a, b) => a.cost - b.cost); let best = null;
+    for (const { far, turn, cost } of spots) {
+      if (best && cost >= best.cost) break;
       const a = walk.yaw + turn, way = new V().copy(north).multiplyScalar(cos(a)).addScaledVector(east, sin(a)), dir = new V().copy(walk.posLocal).addScaledVector(way, far).normalize();
       if (groundUnder(planet, dir).ground !== 'snow') continue;
       const at = dir.clone().multiplyScalar(planet.surfaceRadius(dir));
       if (car && car.distanceTo(at) < 8 || ship?.planet === planet && ship.local.distanceTo(at) < 26) continue;
       scout.lay(planet, at, way); scout.gather(0, 0, 0, ship);
       const h = (x, z) => scout.height(x, z), fall = new V(h(-1, 0) - h(1, 0), 0, h(0, -1) - h(0, 1)).multiplyScalar(.5), steep = fall.length();
-      if (steep > .78 || scout.water(0, 0) - h(0, 0) > .02) continue;
+      if (steep > STEEP || scout.water(0, 0) - h(0, 0) > .02) continue;
       if (scout.trunks.some((t) => hypot(t.x, t.z) < 6.5) || scout.stones.some((s) => hypot(s.x, s.z) < 1.5 + Math.sqrt(s.reach)) || scout.logs.some((l) => hypot(l.x, l.z) < 4)) continue;
       // the bridge of it: no hump under the middle, no hole
       let rough = 0; for (const [x, z] of [[.8, 0], [-.8, 0], [0, .8], [0, -.8]]) rough = max(rough, abs(h(x, z) - h(0, 0) + fall.x * x + fall.z * z)); if (rough > .22) continue;
+      const hard = this.#wayTo(planet, dir, far); if (!Number.isFinite(hard)) continue;
+      const whole = cost + hard + 14 * max(0, steep - .55); if (best && whole >= best.cost) continue;
       // across the hill, and who stands on it looks down it; where it is level, away from whoever asked
       if (steep > .07) fall.setY(0).normalize(); else fall.set(0, 0, -1);
-      return { at, nose: new V(fall.z, 0, -fall.x).applyQuaternion(scout.turn) };
+      best = { at, nose: new V(fall.z, 0, -fall.x).applyQuaternion(scout.turn), cost: whole };
     }
-    return null;
+    return best;
+  }
+
+  /** What it takes to walk there: no gully between, nothing to climb over, no wall. The more it goes up, the more it costs. */
+  #wayTo(planet, dir, far) {
+    const from = _d.copy(this.walk.posLocal).normalize(), n = Math.ceil(far / 1.2), highs = [];
+    for (let i = 0; i <= n; i++) highs.push(planet.surfaceRadius(_e.copy(from).lerp(dir, i / n).normalize()));
+    const first = highs[0], last = highs[n]; let up = 0;
+    for (let i = 1; i <= n; i++) {
+      const rise = highs[i] - highs[i - 1], line = lerp(first, last, i / n), pace = far / n;
+      if (rise > 1.15 * pace || -rise > 1.7 * pace || highs[i] - line > 1.6 || line - highs[i] > 1.6) return Infinity;
+      up += max(0, rise);
+    }
+    return 1.5 * up;
   }
 
   // ---- what the hoist does for it ----------------------------------------------------
@@ -185,6 +207,7 @@ export class BoardRun {
     if (at(kind === 'bring' ? when.free : when.taut)) this.sound.hook();
     if (kind === 'fetch' && t >= when.taut) this.where = 'slung';
     if (kind === 'bring' && t >= when.free) this.where = 'snow';
+    if (kind === 'bring' && at(when.down)) this.trail.rests(ride, this.ground);
     const hung = kind === 'bring' ? 1 - smoothstep(t, when.down - .35, when.down) : smoothstep(t, when.taut, when.taut + .5);
     ride.update(dt, NOTHING);                                       // (how it lies)
     if (hung > 0) {
@@ -289,7 +312,8 @@ export class BoardRun {
     const want = atan2(way.dot(east), way.dot(north)), turn = wrap(want - walk.yaw); walk.yaw += clamp(turn, -3.2 * dt, 3.2 * dt) * min(1, .25 + abs(turn)); walk.pitch = damp(walk.pitch, -.80, 3, dt);
     const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < 1.1;
     walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
-    if (this.arrived && abs(turn) < .12 || this.t > 4.5 && far < .8) this.#board();
+    // (and shown stepping on from the same frame: how one stands on it already is not seen yet)
+    if (this.arrived && abs(turn) < .12 || this.t > 4.5 && far < .8) { this.#board(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
     else if (this.t > 6 || this.distance() > REACH + 1.5) { this.stage = null; this.arrived = false; }
     return true;
   }
@@ -525,7 +549,7 @@ export class BoardRun {
     const down = slow && this.stage !== 'haul' ? hypot(_a.x, _a.z) > .06 ? _b.set(_a.x, -hypot(_a.x, _a.z), _a.z) : _b.set(0, 0, -1).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS)) : null;
     if (this.stage === 'haul') { ride.travel.set(-sin(this.yawed), 0, -cos(this.yawed)); }
     const flying = this.stage === 'haul' && hypot(ride.pos.x, ride.pos.z) > 40;
-    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => ground.height(x, z), down: down?.clone() });
+    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => ground.height(x, z), down: down?.clone(), still: this.stage === 'haul' });
     if (this.stage === 'on' && this.fromEye) { const k = smootherstep(this.t, 0, .7); if (k < 1) eye.quaternion.slerpQuaternions(this.fromEye.quat, _q.copy(eye.quaternion), k); }
     // (and by the time they have stepped off it is held level, as a walker's is)
     if (this.stage === 'off' && this.t > 1.1) {

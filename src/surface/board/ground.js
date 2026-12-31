@@ -8,6 +8,7 @@ const { clamp, lerp } = THREE.MathUtils;
 const WIDE = 4, SIDE = 128, MASK = SIDE - 1;      // the coarse net: metres, crossings
 const RELAY = 160;                                 // metres from its middle before the frame is laid anew
 const SOFT = .05, SINKS = .010;                    // of what a boot sinks by, a board does, and the most: it lies on the snow
+const SKIMS = .05, WADES = .40;                     // metres of water a board goes over, no deeper than the first; from the second on it goes under
 const LOW = .20;                                   // a stone no higher over the snow is ridden over
 
 export class SnowGround extends GroundPatch {
@@ -21,6 +22,7 @@ export class SnowGround extends GroundPatch {
   lay(planet, at, ahead) { super.lay(planet, at, ahead); this.farKeys.fill(0x7fffffff); this.boulders.length = 0; }
   /** How far it may go; the bend of a small world is less patient. */
   get relay() { return Math.min(RELAY, .004 * this.planet.R); }
+  wades(deep) { return Math.min(deep, SKIMS + 3 * Math.max(0, deep - WADES)); }
   sinks(whole) { return Math.min(SINKS, whole * SOFT); }
 
   #far(ix, iz) {

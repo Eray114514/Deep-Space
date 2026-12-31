@@ -68,4 +68,5 @@ try {
     console.log('done', name, ((Date.now() - began) / 1000).toFixed(0) + ' s'); since = Date.now();
   }
 } finally { await browser.close(); server.close(); server.closeAllConnections?.(); }
-if (errors) { console.error(errors + ' errors'); process.exitCode = 1; }
+if (errors) console.error(errors + ' errors');
+process.exit(errors ? 1 : 0);          // (whatever the server still holds open)

@@ -274,7 +274,7 @@ function laidRope(wide) {
 
 // ---- the hoist ---------------------------------------------------------------
 export { DOCK };
-const CABLE = .017, LINE_WIDE = .0062, STRAP_WIDE = .008;
+const CABLE = .017, LINE_WIDE = .0101, STRAP_WIDE = .008;
 const CLIP = .72, ENDS = .386;                               // the hook of the middle line beside those of a car's; how far over its eye that goes into the line
 const LAID = 2.6, LAY = .052, STRANDS = 6;                   // metres of that line which are seen from near: each strand of it, once round in so far
 const LIFTS = [[.845, 2.565, -1.02], [.885, 2.322, 2.18]];  // eyes on the rover's roof

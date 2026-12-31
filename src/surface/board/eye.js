@@ -60,14 +60,15 @@ export class BoardEye {
   }
 
   /**
-   * floor(x, z): how high the ground is; down: the way the hill falls, while hardly anything moves.
+   * floor(x, z): how high the ground is; down: the way the hill falls, while hardly anything moves;
+   * still: on its way into the helmet, it does not go round them as well.
    */
-  update(dt, ride, pose, { floor, down = null }) {
+  update(dt, ride, pose, { floor, down = null, still = false }) {
     const now = this.fresh; this.fresh = false;
     const slow = 1 - smoothstep(ride.speed, .8, 3), flat = _a.copy(ride.travel).setY(0).normalize();
     if (down && slow > 0) flat.lerp(_b.copy(down).setY(0).normalize(), slow * .999); if (flat.lengthSq() < .01) flat.copy(this.back).negate(); flat.setY(0).normalize();
     if (ride.down > 0) flat.copy(this.back).negate();
-    const swing = ride.grounded ? lerp(3.4, 1.3, slow) : 1.6;
+    const swing = still && this.inside < .98 ? 0 : ride.grounded ? lerp(3.4, 1.3, slow) : 1.6;
     if (now) this.back.copy(flat).negate(); else {
       const from = atan2(this.back.x, this.back.z), to = atan2(-flat.x, -flat.z), at = from + atan2(sin(to - from), cos(to - from)) * (1 - exp(-swing * dt)); this.back.set(sin(at), 0, cos(at));
     }

@@ -42,13 +42,15 @@ fn trackHalf(kind: f32, at: vec4f, d: vec2f) -> f32 {
   let from_ = ${RUT_FADE.toFixed(2)} + ${RUT_LEAN} * a; let to = 2.0 * long - ${RUT_FADE.toFixed(2)} - ${RUT_LEAN} * b; let t = saturate((run - from_) / max(to - from_, 0.02)); return mix(a, b, t * t * (3.0 - 2.0 * t));
 }
 fn trackSmooth(kind: f32) -> bool { return u32(kind - 4.0) >= ${RUT_KIND}u; }
+// How long a board's mark takes to run out at an open end: as far as the board lies over it, along it or across.
+fn trackEnd(half_: f32) -> f32 { return mix(0.75, 0.26, smoothstep(0.20, 0.50, half_)); }
 // A length of rut: how far on from where the wheel stood at its beginning, how far aside, how deep there, and which part of its
 // whole depth that is: an open end runs out as round as the wheel, and less far under its shoulders. torn: how much shorter still
 fn trackRut(at: vec4f, kind: f32, d: vec2f, torn: f32) -> vec4f {
   let n = u32(kind - 4.0); let long = f32(n & ${RUT_ENDS - 1}u) * ${RUT_STEP}; let deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let run = dot(d, e) + long; if (run < 0.0 || run > 2.0 * long) { return vec4f(0.0, 9.0, 0.0, 0.0); }
   let open = vec2<bool>((n & ${RUT_ENDS}u) != 0u, (n & ${2 * RUT_ENDS}u) != 0u); let ends = select(vec2f(9.0), vec2f(run, 2.0 * long - run), open); let round_ = sqrt(max(${2 * WHEEL} * deep, 1e-6)); let v = dot(d, vec2f(-e.y, e.x)); let aside = v * 0.185 / trackHalf(kind, at, d); let t = saturate((min(ends.x, ends.y) - torn) / round_ - 11.0 * aside * aside);
   // (where one goes over into the next neither has an end to be seen)
-  var part = t * (2.0 - t); if (trackSmooth(kind)) { let fade = clamp(select(vec2f(run, 2.0 * long - run) / ${RUT_FADE.toFixed(2)}, vec2f(1.0), open), vec2f(0.0), vec2f(1.0)); let f = min(fade.x, fade.y); part *= f * f * (3.0 - 2.0 * f); }
+  var part = t * (2.0 - t); if (trackSmooth(kind)) { let out_ = saturate((min(ends.x, ends.y) - torn) / min(trackEnd(trackHalf(kind, at, d)), 2.0 * long)); part = out_ * out_ * (3.0 - 2.0 * out_); let fade = clamp(select(vec2f(run, 2.0 * long - run) / ${RUT_FADE.toFixed(2)}, vec2f(1.0), open), vec2f(0.0), vec2f(1.0)); let f = min(fade.x, fade.y); part *= f * f * (3.0 - 2.0 * f); }
   return vec4f(run - select(${RUT_LAP}, round_, open.x), v, vec2f(deep, 1.0) * part);
 }
 // How high the ground stands there, and how much is left of what lay on it before

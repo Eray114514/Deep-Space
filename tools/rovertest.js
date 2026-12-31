@@ -1,9 +1,9 @@
 // ARGALI on made-up ground: it settles, drives, climbs, swims and never blows up.
 import assert from 'node:assert/strict';
-import { Quaternion, Vector3 } from 'three';
+import { Matrix3, Quaternion, Vector3 } from 'three';
 import { Chassis, RADIUS } from '../src/rover/chassis.js';
 import { Ruts } from '../src/rover/ruts.js';
-import { GroundTracks } from '../src/ground-tracks.js';
+import { GroundTracks, trackUniforms } from '../src/ground-tracks.js';
 import { WheelDust } from '../src/rover/dust.js';
 import { registerWebGPUPort } from '../src/webgpu/registry.js';
 import { WHEEL } from '../src/webgpu/world/materials/track-wgsl.js';
@@ -424,6 +424,10 @@ for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
   assert.equal(WHEEL, RADIUS);
   const soft = .1, base = 2.5e6, turn = new Quaternion().setFromAxisAngle(new Vector3(.6, .48, .64), .9), origin = new Vector3(0, base, 0).applyQuaternion(turn), back = turn.clone().invert();
   const scene = () => {
+    // told once and never again, as what a board lies in is: every number of it has to be one
+    const once = new GroundTracks(), { out } = trackUniforms(); once.setPlanet('p');
+    once.rut({ from: new Vector3(), way: new Vector3(0, 0, 1), long: 1.6, open: [true, true], ground: 'snow', wide: 4, press: .03 });
+    once.fill(new Vector3(), new Matrix3(), 'p', out); assert.equal(out.count, 1); assert.ok(out.kind[0] > 4 && out.at.every(Number.isFinite), `a rut laid at one go is drawn: ${out.kind[0]}`);
     const tracks = new GroundTracks(), ruts = new Ruts(tracks), c = make(flat), been = [];
     const patch = { planet: { bodyId: 'a' }, under: 'snow', rise: Infinity, soft, turn, lift: 0, toLocal: (p, out) => { out.copy(p); out.y += patch.lift; return out.applyQuaternion(turn).add(origin); } };
     c.settle(0, 0, 0);

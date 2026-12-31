@@ -1,12 +1,13 @@
 // What a board leaves in the snow, told to the ground that keeps it (ground-tracks.js): as
 // wide as itself where it runs flat, one thin line under an edge, a broad swept place where it
-// slides. Lengths of it begin behind the tail, never under who rides. Places are the planet's own.
+// slides. It runs out under the board (trackEnd in track-wgsl.js): where it ended behind the tail, an
+// edge went across the snow after them. Places are the planet's own.
 import { MathUtils, Vector3 } from 'three';
 import { RUT_WIDE } from '../../webgpu/world/materials/track-wgsl.js';
 import { BOARD } from './ride.js';
 
 const { clamp, lerp, smoothstep } = MathUtils;
-const { abs, cos, max, sign, sin } = Math;
+const { abs, max, sign, sin } = Math;
 const MOST = 2.6, SAG = .016, EVERY = .09, TURN = .55;   // metres: of one length, its middle off a bend, from one look to the next, over what it grows wider
 const _a = new Vector3(), _up = new Vector3();
 
@@ -25,6 +26,15 @@ export class Trail {
   /** It has left the snow, or is somewhere else. */
   end() { this.rut = null; this.line.length = 0; this.gone = this.laid = 0; }
 
+  /** Set down with nobody on it: it lies in a print of its own, not with the drifts across it. */
+  rests(ride, ground) {
+    if (!this.tracks?.rut || ground.under !== 'snow' || !ground.planet) return;
+    const way = _a.set(0, 0, -1).applyQuaternion(ride.turn).setY(0).normalize(), at = (d) => { const p = _up.copy(way).multiplyScalar(d).add(ride.pos); p.y = ground.height(p.x, p.z); return ground.toLocal(p, new Vector3()); };
+    const from = at(-BOARD.half - .10), to = at(BOARD.half + .06), long = to.distanceTo(from);
+    this.tracks.setPlanet(ground.planet.bodyId || ground.planet.seed);
+    this.tracks.rut({ from, way: to.sub(from).divideScalar(long), long, open: [true, true], ground: 'snow', wide: 4, press: .034, rise: Infinity });
+  }
+
   update(ride, ground) {
     if (!this.tracks?.rut) return;
     if (!ride.grounded || ground.under !== 'snow' || ride.hung) { if (this.line.length) { this.#lay(this.gone); this.end(); } return; }
@@ -33,8 +43,8 @@ export class Trail {
     if (!last) { this.gone = this.laid = 0; line.push({ s: 0, at, wide: m.wide, deep: m.deep }); return; }
     const far = at.distanceTo(last.at); if (far < EVERY) return; if (far > 6) { this.end(); return; }
     this.gone += far; line.push({ s: this.gone, at, wide: m.wide, deep: m.deep }); this.ground = ground; this.planet = ground.planet;
-    // (only as far as the tail has gone over it: lying across, half its width)
-    this.#lay(this.gone - lerp(BOARD.half * abs(cos(ride.slip)) + BOARD.wide * abs(sin(ride.slip)), .20, smoothstep(abs(ride.edge), .2, .6) * (1 - abs(sin(ride.slip)))));
+    // (as far as the middle of it; lying across, as far as the edge that goes ahead)
+    this.#lay(this.gone + BOARD.wide * smoothstep(abs(sin(ride.slip)), .3, .9));
     while (line.length > 2 && line[1].s < this.laid - .4) line.shift();
   }
 

@@ -6,12 +6,22 @@ import { smoothstep } from './noise.js';
 
 const THIN = 0.018, WHOLE = 0.165, FROST = 0.034;
 
+// Where so much snow lies, rivers and lakes are shut: ice has grown over them and it snows on that
+// as on the land (as drawn: "Where snow lies the water is shut" in terrain-wgsl.js).
+const SHUT = 0.5;
+export const frozenOver = (planet, dir, h) => !planet.bare && (planet.snowWeightAt?.(dir, h) ?? 0) > SHUT;
+function overWater(planet, dir) {
+  if (!planet.landform || !planet.hasLiquid || !planet.groundAt || planet.liquid === 'lava') return false;
+  const { rel, h } = planet.groundAt(dir, planet.fullMaxFreq); return rel < 0 && h > planet.seaLevel;
+}
+
 /** Metres a boot sinks at a planet-local direction; h: height of the ground there. */
 export function snowSink(planet, dir, h) {
   if (!planet) return 0;
   if (planet.bare) return planet.bare.spec?.form === 'ice' ? FROST : 0;
   if (planet.hasLiquid && planet.liquid !== 'lava' && h < planet.seaLevel + 0.3) return 0;
   const lies = planet.snowWeightAt?.(dir, h) ?? 0; if (!(lies > 0.35)) return 0;
+  if (lies > SHUT && overWater(planet, dir)) return FROST;
   const k = planet.R / 5.5, packed = planet.nD ? 0.5 + 0.5 * planet.nD.noise(dir.x * k, dir.y * k, dir.z * k) : 0.5;
   return THIN * smoothstep(0.35, 0.5, lies) + (WHOLE - THIN) * smoothstep(0.50, 0.92, lies) * (0.74 + 0.40 * packed);
 }

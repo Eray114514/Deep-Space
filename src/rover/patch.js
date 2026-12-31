@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { topAt } from '../rock-surface.js';
 import { groundUnder } from '../tread-ground.js';
-import { WHEEL_SINKS, snowHeld, snowSink } from '../snow-depth.js';
+import { WHEEL_SINKS, frozenOver, snowHeld, snowSink } from '../snow-depth.js';
 import { SNAP } from '../vegetation/tree-strikes.js';
 import { ShipContact } from './ship-contact.js';
 
@@ -146,6 +146,9 @@ export class GroundPatch {
     this.heaved = this.lift - was;
   }
 
+  /** How far under water so deep it stands: on the bed. */
+  wades(deep) { return deep; }
+
   land(x, z) {
     const { planet } = this;
     const dir = _d.set(x, 0, z).applyQuaternion(this.turn).add(this.origin).normalize();
@@ -153,9 +156,9 @@ export class GroundPatch {
     this.wet = false;
     if (planet.landform && planet.hasLiquid && planet.groundAt && planet.liquid !== 'lava') {
       const g = planet.groundAt(dir, planet.fullMaxFreq);
-      // a river tells of its surface; its bed is what there is to stand on
-      this.wet = g.rel < 0 && g.h > planet.seaLevel;
-      r = planet.R + g.h - (this.wet ? -g.rel : 0);
+      // a river tells of its surface; its bed is what there is to stand on, unless it is frozen over
+      this.wet = g.rel < 0 && g.h > planet.seaLevel && !frozenOver(planet, dir, g.h);
+      r = planet.R + g.h - (this.wet ? this.wades(-g.rel) : 0);
     } else r = planet.R + planet.height(dir, planet.fullMaxFreq);
     return Math.sqrt(Math.max(0, r * r - x * x - z * z)) - this.base;
   }
@@ -261,7 +264,7 @@ export class GroundPatch {
     if (live?.wet && Number.isFinite(live.surfaceRadius)) { this.level = flat(live.surfaceRadius); return; }
     if (planet.landform && planet.groundAt) {
       const g = planet.groundAt(_d.copy(at).normalize(), planet.fullMaxFreq);
-      if (g.rel < 0 && g.h > planet.seaLevel) this.level = flat(planet.R + g.h);
+      if (g.rel < 0 && g.h > planet.seaLevel && !frozenOver(planet, _d, g.h)) this.level = flat(planet.R + g.h);
     }
   }
 

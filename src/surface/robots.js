@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { createRobotFleet, ROBOT_TUNE } from './robots-engine.js';
 import { SOUND_TABLE } from '../audio/sfx-generators.js';
 import { registerPadSurface } from '../pad-state.js';
+import { frozenOver } from '../snow-depth.js';
 
 const NOOP = () => {};
 const MAX_SLOPE_RISE = 0.65;
@@ -186,7 +187,7 @@ export class SurveyUnits {
     const p = this.planet;
     if (!p.landform || !p.hasLiquid) return 0;
     const ground = p.groundAt(dir, p.fullMaxFreq);
-    return ground.rel < 0 && ground.h > p.seaLevel ? -ground.rel : 0;
+    return ground.rel < 0 && ground.h > p.seaLevel && !frozenOver(p, dir, ground.h) ? -ground.rel : 0;
   }
 
   // That place, or the next one round the pad that is out of deep water. A

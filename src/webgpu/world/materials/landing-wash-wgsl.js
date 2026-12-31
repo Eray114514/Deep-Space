@@ -71,10 +71,10 @@ fn puff(p: vec3f, lod: f32) -> Puff {
   let top = clamp((1.12 - y + (lobe - 0.52) * 2.4 * rough) * 1.25, 0.0, 1.0);
   let body = top * top * (3.0 - 2.0 * top) * mix(1.0, 0.18 + 2.6 * lobe * lobe, rough);
   // thin fast lines along the ground, before there is a cloud and under it
-  let line = smoothstep(0.52, 0.86, n.b * 0.6 + n.a * 0.5) * exp(-max(0.0, p.y - ground) * 2.4) * U.uKind.y;
+  let line = smoothstep(0.52, 0.86, n.b * 0.6 + n.a * 0.5) * exp(-max(0.0, p.y - ground) * 2.4) * U.uKind.y * (1.0 - under.a);
   o.wet = under.g;
   // (what has come as far as it is followed thins out there: the box has no sides to be seen)
-  let column = ring.x * smoothstep(0.002, 0.009, ring.x) * (1.0 - smoothstep(0.80, 0.99, max(abs(p.x), abs(p.z)) / U.uSpan.x));
+  let column = ring.x * under.b * smoothstep(0.002, 0.009, ring.x) * (1.0 - smoothstep(0.80, 0.99, max(abs(p.x), abs(p.z)) / U.uSpan.x));
   o.density = column * (body / ring.y + line * 0.35) * mix(1.0, U.uSkyE.w, o.wet);
   o.lobe = lobe; o.height = max(y, 0.0); o.column = ring.x; o.at = c;
   return o;

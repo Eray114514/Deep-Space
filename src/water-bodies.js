@@ -8,6 +8,7 @@
 // are carried along without turning, so that they stay put on the water.
 import * as THREE from 'three';
 import { RIPPLE_SIZES, RIPPLE_WRAP, MOST_BODIES } from './webgpu/world/water-ripples.js';
+import { frozenOver } from './snow-depth.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, Y = new V(0, 1, 0);
 const { clamp, smoothstep } = THREE.MathUtils;
@@ -25,7 +26,7 @@ export function waterAt(planet, local, out = {}) {
   }
   if (!planet.landform || !planet.groundAt) return null;
   const g = planet.groundAt(_d.copy(local).normalize(), planet.fullMaxFreq);
-  if (!(g.rel < 0 && g.h > planet.seaLevel)) return null;
+  if (!(g.rel < 0 && g.h > planet.seaLevel) || frozenOver(planet, _d, g.h)) return null;
   // as fast as the ripples on it go (streamSurface in terrain-wgsl.js)
   const sure = Math.hypot(g.fx, g.fy, g.fz) || 0, run = Math.min(.4 + 7 * Math.sqrt(Math.max(0, g.fall || 0)), 2.6) * smoothstep(sure, .1, .4);
   out.radius = planet.R + g.h; out.depth = -g.rel; out.river = true;

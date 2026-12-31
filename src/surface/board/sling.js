@@ -15,9 +15,11 @@ const LEAN = .50, LEGS = .955, SOLE = .021 + REST.ankle.y, SET_BACK = .035;     
 /** How far up the line from the hook each hand is, the left one over the right. */
 export const HOLDS = [.505, .380], TAKES = [.480, .340];                         // there; and while they stand with it in the belt
 const STANDS = { lean: .14, high: .90, fore: .02 };                              // back from upright; the hips over the soles, and before them
-const PALM = .032;                                                               // from the middle of a hand to the line in it
+// The line in a hand: that far out of the palm and back from the middle of it, and so much aslant across it. Which way the hands
+// go round it, from straight ahead inward, so that neither wrist is bent aside
+const PALM = .030, BACK = .007, SLANT = Math.atan(.22), ROUND = [1.48, 1.40];
 
-const _a = new V(), _b = new V(), _c = new V(), _p = new V(), _q = new Q(), _r = new Q(), _yaw = new Q(), _sway = new Q(), _torso = new Q(), _back = new Q();
+const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _p = new V(), _q = new Q(), _r = new Q(), _yaw = new Q(), _sway = new Q(), _torso = new Q(), _back = new Q();
 
 /** Where the ring is with the body in that pose, in the body's own space. */
 export const ringOf = (pose, out) => out.subVectors(RING, REST.pelvis).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
@@ -92,11 +94,12 @@ export class Sling {
     const into = _back.copy(turn).invert(), yaw = _r.copy(into).multiply(_yaw);
     for (let i = 0; i < 2; i++) {
       if (!(much[i] > .002)) continue; const s = i ? 1 : -1;
-      // round it from outside and a little from below, the thumb up
-      const fingers = _a.set(-s * .62, .20, -.76).normalize(), back = _b.set(s * .76, .10, -.60).normalize(), grip = _c.copy(up).multiplyScalar(from[i]).add(hook).sub(at).applyQuaternion(into);
-      fingers.applyQuaternion(yaw); back.applyQuaternion(yaw); grip.addScaledVector(back, PALM).addScaledVector(fingers, .008);
+      // from outside, the thumb up; as it lies in a shut hand it goes from the root of the first finger to the heel
+      const along = _d.copy(up).applyQuaternion(into), across = _e.set(-s * sin(ROUND[i]), 0, -cos(ROUND[i])).applyQuaternion(yaw); across.addScaledVector(along, -along.dot(across)).normalize();
+      const fingers = _a.copy(across).multiplyScalar(cos(SLANT)).addScaledVector(along, sin(SLANT)), thumb = _b.copy(along).multiplyScalar(cos(SLANT)).addScaledVector(across, -sin(SLANT));
+      const back = thumb.cross(fingers).multiplyScalar(-s), grip = _c.copy(up).multiplyScalar(from[i]).add(hook).sub(at).applyQuaternion(into).addScaledVector(back, PALM).addScaledVector(fingers, -BACK);
       handTo(pose, i, grip, much[i], { fingers, back, curl: 1, elbow: ELBOW[i] });
     }
   }
 }
-const ELBOW = [new V(-.55, -1, .15), new V(.62, -1, .25)];
+const ELBOW = [new V(-1.4, -1, .2), new V(1.4, -1, .2)];

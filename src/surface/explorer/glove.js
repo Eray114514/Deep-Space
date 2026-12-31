@@ -39,7 +39,8 @@ export const POSES = {
   // a loop of webbing or a small handle
   handle: pose([[.05, .74, 1.10, .62], [.010, .82, 1.16, .66], [-.030, .88, 1.16, .66], [-.085, .94, 1.08, .62]], [[-.58, -.62, -.53], [.02, -.80, -.60], [.42, -.70, -.58], [-.90, -.20, .20]]),
   // a line under a load: shut all the way round it, the thumb down over the fingers
-  line: pose([[.03, 1.32, 1.76, 1.25], [.006, 1.36, 1.74, 1.22], [-.022, 1.40, 1.70, 1.18], [-.06, 1.42, 1.66, 1.05]], [[-.50, -.62, -.60], [0, -.64, -.77], [.58, -.46, -.67], [-.75, -.64, 0]]),
+  // (every bone lies on one of 21 mm that goes aslant across the palm)
+  line: pose([[.03, .86, 1.83, .62], [.006, 1.21, 1.63, .88], [-.022, 1.26, 1.54, .88], [-.05, 1.00, 1.50, .52]], [[-.33, -.75, -.57], [.13, -.71, -.69], [.09, -.13, -.99], [-.72, -.60, .34]]),
   // the edge of a board across the roots of the fingers: they are flat under it, the thumb over the top
   edge: pose([[.04, 1.30, .34, .12], [.010, 1.36, .30, .12], [-.025, 1.36, .32, .12], [-.065, 1.30, .36, .14]], [[-.30, -.74, -.60], [-.12, -.90, -.42], [.02, -.95, -.30], [-.86, .20, .46]]),
   // through the water: the fingers together and a little hollow

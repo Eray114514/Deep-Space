@@ -454,7 +454,7 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   const wash = new LandingWash(new THREE.Scene(), 1);
   const pad = new THREE.Vector3(0, 100000, 0), forward = new THREE.Vector3(0, 0, -1);
   const copy = (p, out) => out.copy(p);
-  const planet = { localOffsetToWorld: copy, localPositionToWorld: copy, height: () => 0,
+  const planet = { localOffsetToWorld: copy, localPositionToWorld: copy, worldOffsetToLocal: copy, height: () => 0, R: 100000,
     surfaceRadius: () => pad.length(), colorAt: () => {}, atmoDensity: 1, gravity: 9.81 };
   const ctx = { ship: { group: new THREE.Group() }, nav: { pos: pad }, inFront: true,
     light: { sun: forward, sky: new THREE.Color(), key: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 } };

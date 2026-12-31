@@ -46,21 +46,21 @@ export class GroundTracks {
   }
   /**
    * A length of rut: from a planet-local place on the ground, along a level direction. half: half its width.
-   * open: whether it runs out, before its start and past its end, as round as the wheel that stood there, or is
+   * open: whether it runs out, before its start and past its end, as round as the wheel that stood there (a board's: up to there), or is
    * gone on with by another. mark: one laid before, that has got longer or deeper since. wide, next: which of RUT_WIDE at its beginning and at its end; press: how deep, if it is known.
    */
   rut({ from, way, long, open = [false, false], half = 0.19, ground = 'sand', rise = Infinity, slip = 0, sunk = 0, wide = 0, next = wide, press = 0, mark = null }) {
     const wet = typeof ground === 'number' ? Math.min(Math.max(ground, 0), 1) : 0, a = typeof ground === 'number' ? GROUND.sand : GROUND[ground]; if (!a) return null; const ends = [wide, next].map((k) => RUT_WIDE[k]); if (wide) half = Math.max(...ends);
     const mix = (k) => a[k] + (GROUND.damp[k] - a[k]) * wet, deep = press ? press : sunk > 0.045 ? sunk * (1.06 + 0.3 * slip) : Math.min(mix('deep') * (1.45 + 0.8 * slip), 0.041);
     // (told in whole steps: what is over goes to the far end, and the near one stays where it is)
-    const [back, on] = open.map((v, i) => v ? Math.sqrt(2 * WHEEL * deep) : wide ? RUT_FADE + RUT_LEAN * ends[i] : RUT_LAP), whole = Math.min(Math.max(Math.ceil((long + back + on) / 2 / RUT_STEP), 1), RUT_ENDS - 1) * RUT_STEP, mid = whole - back;
+    const [back, on] = open.map((v, i) => v ? wide ? 0 : Math.sqrt(2 * WHEEL * deep) : wide ? RUT_FADE + RUT_LEAN * ends[i] : RUT_LAP), whole = Math.min(Math.max(Math.ceil((long + back + on) / 2 / RUT_STEP), 1), RUT_ENDS - 1) * RUT_STEP, mid = whole - back;
     const now = { place: [from.x + way.x * mid, from.y + way.y * mid, from.z + way.z * mid], point: [way.x, way.y, way.z], kind: 0, long: whole, open: [...open], half, wide, next, deep, crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: whole + half };
     if (!(mark?.gone < 4)) return this.press(now);
     this.revision++; return Object.assign(mark, now, { age: 0, gone: 0 });
   }
   press(mark) {
     // (deep snow closes round the leg: the hole opens as the boot is drawn out of it)
-    mark.age = 0; mark.gone = 0; mark.open = 1; if (Math.abs(mark.kind) === 1 && mark.deep > 0.05) { mark.open = 0; this.stands ??= {}; this.stands[mark.kind] = mark; }
+    mark.age = 0; mark.gone = 0; if (!mark.long) mark.open = 1; if (Math.abs(mark.kind) === 1 && mark.deep > 0.05) { mark.open = 0; this.stands ??= {}; this.stands[mark.kind] = mark; }
     this.marks.push(mark); if (this.marks.length > this.cap) this.marks.shift().gone = Infinity; this.revision++; return mark;
   }
 

@@ -7,11 +7,13 @@ import { webgpuPort } from './webgpu/registry.js';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
 import { clamp, smoothstep } from './noise.js';
 import { WASH_HEIGHT } from './ship-landing.js';
+import { sunOver } from './hill-shade.js';
 import { LIFT_MOUTHS } from './halcyon/ship/lift-shape.js';
 
 export const WASH_REACH = 88;            // metres the sheet is followed outward
 const CELLS = 44, CELL = WASH_REACH / CELLS, STEP = 1 / 60;
 const GRID = 33;                         // heights of the ground across twice the reach
+const FALLS = 0.62, CLIMBS = 0.95;       // metres to a metre that the sheet goes down a hill with the ground, and up one
 const BITS = 320;                        // blades, leaves, grit and drops big enough to see one by one
 const JET = 60, SPREAD = 9;              // m/s under the hull, and how soon that fans out
 const VISIBLE = 0.002;                   // same column cutoff as puff() in the shader
@@ -242,7 +244,7 @@ export class LandingWash {
     this.frameLocal.setFromRotationMatrix(_m.makeBasis(_x, up, _z));
     this.kind = afloat ? (this.colour.setRGB(...SPRAY), 'water') : looseGround(planet, up, this.colour);
     this.flow.reset(this.kind); this.time = 0; this.active = true; this.standing = 0;
-    this.row = 0; this.low = 0; this.top = 0; this.heights.fill(0);
+    this.row = 0; this.low = 0; this.top = 0; this.heights.fill(0); this.floors.fill(0); this.sunlit = -1;
     this.bits.reset(this.kind, Math.floor(this.seed * 9973) + 1, this.floorAt);
     const [a, b] = this.bits.kind.colours || [[this.colour.r, this.colour.g, this.colour.b], [this.colour.r * 0.55, this.colour.g * 0.55, this.colour.b * 0.55]];
     this.uniforms.uTintA.value.set(...a, this.bits.kind.long); this.uniforms.uTintB.value.set(...b, this.bits.kind.round);
@@ -261,10 +263,11 @@ export class LandingWash {
   #build() {
     if (this.mesh) return;
     const ring = new THREE.DataTexture(this.ringData = new Uint16Array(CELLS * 4), CELLS, 1, THREE.RGBAFormat, THREE.HalfFloatType);
-    // height, and 1 on water
-    const ground = new THREE.DataTexture(this.groundData = new Uint16Array(GRID * GRID * 2), GRID, GRID, THREE.RGFormat, THREE.HalfFloatType);
+    // what the sheet goes over, 1 on water, and how much of it is left there
+    const ground = new THREE.DataTexture(this.groundData = new Uint16Array(GRID * GRID * 4), GRID, GRID, THREE.RGBAFormat, THREE.HalfFloatType);
+    for (let k = 0; k < GRID * GRID; k++) this.groundData[4 * k + 2] = THREE.DataUtils.toHalfFloat(1);
     for (const t of [ring, ground]) { t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; }
-    this.heights = new Float32Array(GRID * GRID); this.ring = ring; this.ground = ground;
+    this.heights = new Float32Array(GRID * GRID); this.floors = new Float32Array(GRID * GRID); this.ring = ring; this.ground = ground;
     const V = () => ({ value: new THREE.Vector4() });
     this.uniforms = { uRing: { value: ring }, uGround: { value: ground }, uNoise: { value: liteCloudNoiseTexture() },
       uSpan: V(), uSun: V(), uSunE: V(), uSkyE: V(), uGroundE: V(), uDust: V(), uKind: V(), uShipX: V(), uShipY: V(), uShipZ: V(), uLamp: V(), uGlow: V(), uTintA: V(), uTintB: V() };
@@ -311,10 +314,30 @@ export class LandingWash {
         _v.normalize();
         // the box is flat and the world is not
         const land = p.surfaceRadius(_v), sea = p.hasLiquid ? p.seaRadius : 0, k = this.row * GRID + i;
-        const y = clamp(Math.max(land, sea) - base - far, -30, 30), wet = p.liquid !== 'lava' && (land < sea || p.landform && p.hasLiquid && p.groundAt(_v).river < 0);
-        this.heights[k] = y; this.groundData[2 * k] = THREE.DataUtils.toHalfFloat(y); this.groundData[2 * k + 1] = THREE.DataUtils.toHalfFloat(wet ? 1 : 0);
-        this.low = Math.min(this.low, y); this.top = Math.max(this.top, y);
+        const y = clamp(Math.max(land, sea) - base - far, -90, 60), wet = p.liquid !== 'lava' && (land < sea || p.landform && p.hasLiquid && p.groundAt(_v).river < 0);
+        this.heights[k] = y; this.groundData[4 * k + 1] = THREE.DataUtils.toHalfFloat(wet ? 1 : 0);
       }
+    }
+    if (this.row === GRID) this.#lies();
+  }
+
+  // Blown over an edge it goes on through the air and thins out there, and against a wall it is
+  // stopped: only where the ground is no steeper than that does it lie on the ground.
+  #lies() {
+    const { heights, floors, groundData } = this, mid = (GRID - 1) / 2, cell = 2 * WASH_REACH / (GRID - 1), left = new Float32Array(GRID * GRID).fill(1);
+    const at = (field, x, z) => { const i = Math.min(GRID - 2, Math.floor(x)), j = Math.min(GRID - 2, Math.floor(z)), a = x - i, b = z - j, k = j * GRID + i; return (field[k] * (1 - a) + field[k + 1] * a) * (1 - b) + (field[k + GRID] * (1 - a) + field[k + GRID + 1] * a) * b; };
+    floors.set(heights);
+    // (from the pad outward, ring by ring: each has the one within it done)
+    for (let ring = 1; ring <= mid; ring++) for (let j = -ring; j <= ring; j++) for (let i = -ring; i <= ring; i++) {
+      if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+      const k = (j + mid) * GRID + i + mid, back = 1 - 1 / ring, x = mid + i * back, z = mid + j * back, run = cell * Math.hypot(i, j) / ring, before = at(floors, x, z), y = heights[k];
+      const floor = clamp(y, before - FALLS * run, before + CLIMBS * run), aloft = floor - y, wall = y - floor;
+      floors[k] = floor; left[k] = Math.min(at(left, x, z), 1) * Math.exp(-Math.max(0, aloft - 2) * 0.055 * run / cell - Math.max(0, wall - 1) * 0.35);
+    }
+    this.low = this.top = 0;
+    for (let k = 0; k < GRID * GRID; k++) {
+      groundData[4 * k] = THREE.DataUtils.toHalfFloat(floors[k]); groundData[4 * k + 2] = THREE.DataUtils.toHalfFloat(left[k]); groundData[4 * k + 3] = THREE.DataUtils.toHalfFloat(clamp((floors[k] - heights[k]) / 3, 0, 1));
+      this.low = Math.min(this.low, floors[k]); this.top = Math.max(this.top, floors[k]);
     }
     this.ground.needsUpdate = true;
   }
@@ -339,6 +362,7 @@ export class LandingWash {
       this.time += dt;
     }
     if (this.row < GRID) this.#survey();
+    this.#shaded(dt, light.sun);
     this.#throttle(dt, script?.lift ?? 0, ship);
     // nozzles above the pad, from where the hull is: callers measure height in their own ways
     planet.localOffsetToWorld(_v.set(0, 1, 0).applyQuaternion(this.frameLocal), _y);
@@ -369,11 +393,11 @@ export class LandingWash {
     u.uSpan.value.set(span, low, high, this.time);
     const inv = _q.copy(mesh.quaternion).invert(), local = (v, out, w) => { _v.copy(v).applyQuaternion(inv); out.set(_v.x, _v.y, _v.z, w); };
     local(light.sun, u.uSun.value, this.seed);
-    u.uSunE.value.set(light.key.r, light.key.g, light.key.b, flow.airless ? 1 : 0);
+    const { sunlit } = this; u.uSunE.value.set(light.key.r * sunlit, light.key.g * sunlit, light.key.b * sunlit, flow.airless ? 1 : 0);
     // (how much more spray there is over water than dust over the ground here)
     u.uSkyE.value.set(light.sky.r, light.sky.g, light.sky.b, Math.min(3, KINDS.water.gives / flow.kind.gives)); u.uGroundE.value.set(light.bounce.r, light.bounce.g, light.bounce.b, 0);
     // (what lies all round there is snow as well, and not the brown of the land)
-    const snowy = flow.kind === KINDS.snow ? 1 : 0; if (snowy) { const up = 0.80 * Math.max(0, Math.min(1, light.sun.dot(_y))); u.uGroundE.value.set(...['r', 'g', 'b'].map((c, i) => light.key[c] * up + (0.80 + 0.03 * i) * light.sky[c]), 0); }
+    const snowy = flow.kind === KINDS.snow ? 1 : 0; if (snowy) { const up = 0.80 * sunlit * Math.max(0, Math.min(1, light.sun.dot(_y))); u.uGroundE.value.set(...['r', 'g', 'b'].map((c, i) => light.key[c] * up + (0.80 + 0.03 * i) * light.sky[c]), 0); }
     u.uDust.value.set(this.colour.r, this.colour.g, this.colour.b, WASH_REACH);
     u.uKind.value.set(flow.kind.rough, flow.kind.lines * flow.push, snowy, 0);
     // hull coordinates of a point in the cloud, for the shadow it stands in
@@ -382,6 +406,13 @@ export class LandingWash {
     _v.copy(mesh.position).addScaledVector(_y, -low).sub(g.position).applyQuaternion(_q.copy(g.quaternion).invert());
     u.uShipX.value.set(e[0], e[4], e[8], _v.x); u.uShipY.value.set(e[1], e[5], e[9], _v.y); u.uShipZ.value.set(e[2], e[6], e[10], _v.z);
     u.uLamp.value.set(1, 0.92, 0.8, light.lamp * 54); u.uGlow.value.set(0.35, 0.62, 1, (34 - 22 * this.day) * this.thrust * this.thrust);
+  }
+
+  // A hill before the sun leaves it the light of the sky, as it does the ground under it.
+  #shaded(dt, sun) {
+    this.asked = this.sunlit < 0 ? 0 : (this.asked ?? 0) - dt;
+    if (this.asked <= 0) { this.asked = 1.5; this.sunTo = sunOver(this.planet, this.padLocal, this.planet.worldOffsetToLocal(sun, _v), 6); }
+    this.sunlit = this.sunlit < 0 ? this.sunTo : this.sunlit + (this.sunTo - this.sunlit) * Math.min(1, dt);
   }
 
   // The shutters open first; what is left of the thrust dies away with the pumps.
