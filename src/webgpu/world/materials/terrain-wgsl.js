@@ -414,6 +414,8 @@ var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
 var<private> gCraggy: f32 = 0.0;         // share of it that is rock, broken as crag-wgsl.js has it
 var<private> gCragHeld: f32 = 0.0;       // what lies there in a joint, if one is open
+var<private> gSnowOver: f32 = 0.0;       // 0 where snow gives out, 1 a little way in from there
+var<private> gFromFar: vec3f;            // the place under this one at the planet's own radius, from uEyeFar
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
 ${SWARD_GROUND_WGSL}
@@ -1525,6 +1527,7 @@ override fromOrbit: bool = false;
     var landSteam = 0.0;         // how far this is rainforest country, its clearings with it: nothing here goes to straw
     var landHigh = 0.0;          // above the meadows: bare ground of the high country
     var cragK = 0.0;             // bedrock that cragAt gives its shape
+    var nest = 0.0;
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
 //#land
       base = seaFloor(nd, normalize(vLocalNrm), U.uT0 - hgt, pixelMetres, saturate(ground.shore / ${ASHORE}.0) * step(ground.shore, 900.0) * (1.0 - smoothstep(4.0, 6.5, U.uT0 - hgt)));
@@ -1553,9 +1556,8 @@ override fromOrbit: bool = false;
 //#end
     } else {
 //#land
-      // A cliff is over within a cell or two of the mesh, and the normals of its corners, that are drawn out over the face, are now those of
-      // the wall and now those of the ground above it. What lies there goes by the face itself, or snow and rock would take turns along it.
-      var rise = normalize(vLocalNrm); { let sheer = dot(facing_, nd); rise = normalize(mix(rise, facing_, (1.0 - smoothstep(0.44, 0.64, sheer)) * smoothstep(0.0, 0.12, dot(rise, nd) - sheer) * (1.0 - smoothstep(0.6, 2.0, pixelMetres)))); }
+      // (never the face of the triangle itself: snow would end along its sides, in straight lines and points)
+      let rise = normalize(vLocalNrm);
       let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
       let craggy = max(smoothstep(0.12, 0.40, ground.rock), smoothstep(0.36, 0.62, climb)) * U.uNearReady;
       var crag = Crag(vec3f(0.0), 1.0); let lineHere = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(nd.y)) - 0.33 * smoothstep(0.88, 0.99, abs(nd.y))); gCragFrost = smoothstep(0.66, 0.90, (hgt - U.uT0) / lineHere); var shelf = vec3f(0.0); var hollow = 0.0;
@@ -1568,6 +1570,9 @@ override fromOrbit: bool = false;
           gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
+        // How far a place lies under the rock around it: snow gives out on its bosses first and stays in its joints
+        let told = 1.0 - smoothstep(0.028, 0.075, gCragSeen);   // (cragMet lets its depths go with distance: this goes with them)
+        nest = craggy * (clamp(2.6 * (0.62 - crag.open), -0.40, 0.95) + select(0.0, told * clamp(4.5 * (gCragFace.deep / max(told, 0.02) - 0.13), -0.30, 0.90), gCraggy > 0.0));
         // Snow lies on ledges and in hollows of a pace and more, whatever chips there are in them, and next to nothing hangs on a wall
         // (near by its small chips count for little, or the edge of the snow sparkles)
         shelf = crag.tilt * (0.55 * craggy * mix(0.25, 1.0, smoothstep(0.02, 0.14, pixelMetres)));
@@ -1577,6 +1582,7 @@ override fromOrbit: bool = false;
         }
       } }
       if (!fromOrbit) { gCragHeld = cragHeld(gCragFace, gCragTile) * craggy; }
+      gFromFar = terrainDetailPosition() + U.uEyeNear - nd * vSurfaceHeight;
       cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + shelf), nd, max(hollow, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep))))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
@@ -2306,15 +2312,15 @@ override fromOrbit: bool = false;
       let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
       let seen = 1.0 - smoothstep(vec4f(1.6, 0.8, 0.4, 0.12), vec4f(6.0, 3.0, 1.5, 0.45), vec4f(pixelMetres));
       let waves = snowDrifts(q);
-      let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen);
+      let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen) + nest * select(1.0, smoothstep(0.01, 0.06, cover.snow), nest > 0.0);
       let soft = 0.10 + 0.75 * (1.0 - dot(seen, vec4f(0.42, 0.30, 0.18, 0.10)));
       let lain = smoothstep(-soft, soft, lies);
       gSnowW = max(lain, min(-in.vFoot.y, 1.0)); ends = lies;
       // What thaws at the edge of a patch soaks the ground there. The patch is a hand or two thick, highest
       // in the middle, and the last of the snow is old and grey
       let last_ = seen.z * (1.0 - smoothstep(0.40, 0.80, cover.snow)); gBankWet = max(gBankWet, 0.85 * last_ * smoothstep(-0.36, -0.04, lies) * (1.0 - lain));
-      if (last_ * lain > 0.01) {
-        gThaw.z = last_ * mix(0.70, 1.0, 1.0 - smoothstep(0.0, 0.45, lies)); let here = terrainDetailPosition(); let all_ = dot(waves, vec4f(1.0)); let clear = last_ * (1.0 - smoothstep(0.05, 0.20, pixelMetres));
+      if (last_ > 0.01) {   // (what its ragged edge has out beyond the drift is as old)
+        gThaw.z = last_ * mix(0.70, 1.0, 1.0 - smoothstep(0.0, 0.45, lies)); let here = terrainDetailPosition(); let all_ = dot(waves, vec4f(1.0)); let clear = last_ * (1.0 - smoothstep(0.05, 0.20, pixelMetres)) * smoothstep(0.0, 0.2, lain);
         if (clear > 0.0) { gThaw = vec3f((vec2f(dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[0], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0)), dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[1], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0))) - all_) / 0.12 * (0.46 * clear * exp(-2.4 * max(lies + 0.1, 0.0))), gThaw.z); }
       }
     } }   // (blown in against a stone: ground-heaps.js)
@@ -2322,6 +2328,7 @@ override fromOrbit: bool = false;
       let a = length(scanDx); let b = length(scanDy); let foot = pow(max(min(a, b), 1e-5), 0.35) * pow(max(a, b), 0.65); let near_ = 1.0 - smoothstep(0.45, 0.9, pixelMetres);
       let edge = snowEdge(ends, scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, foot); gSnowW = mix(gSnowW, max(edge.share, min(-in.vFoot.y, 1.0)), near_); gSnowRim = edge.slope * near_;
     } }
+    gSnowOver = smoothstep(-0.04, 0.10, ends);
     diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW] * mix(vec3f(1.0), SNOW_OLD, gThaw.z), gSnowW), diffuseColor.a);
 
 //#old
@@ -3368,7 +3375,7 @@ override fromOrbit: bool = false;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     let k = saturate(gSnowy) * (1.0 - gCanopyFar); var snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
     // (down in a joint it has the shade of the joint, but where it lies all about that is full to the brim)
-    if (gCragHeld > 0.0) { let sunk = smoothstep(0.0, 0.3, gCragHeld) * smoothstep(0.62, 0.95, length(spot.down)); snow.sun *= mix(1.0, gCragFace.sun, sunk); snow.sky *= mix(1.0, gCragFace.sky, sunk); }
+    if (gCragHeld > 0.0 && gSnowOver < 1.0) { let sunk = smoothstep(0.0, 0.3, gCragHeld) * smoothstep(0.62, 0.95, length(spot.down)) * (1.0 - gSnowOver); snow.sun *= mix(1.0, gCragFace.sun, sunk); snow.sky *= mix(1.0, gCragFace.sky, sunk); }
     var tone = snow.colour;
     if (gThaw.z > 0.01) {
       // (needles, bark and dust come out of it as it goes, and stay on top)

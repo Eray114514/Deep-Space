@@ -30,6 +30,14 @@ fn shed(v: f32, lo: f32, hi: f32, metres: f32) -> f32 { return (v - 0.5) * (1.0 
 
 // \`n\` the ground's normal and \`up\` the vertical, both in the world's frame;
 // \`metres\` what one pixel spans.
+// terrainField, told where it is in two parts: by whole steps of 4096 metres, as uEyeFar has them (step_: how many of its cells
+// one of those is, and what is over), and from there. In one number a place is off by a hand or two, each pixel its own way.
+fn fieldBy(near: vec3f, far: vec3f, step_: vec2f) -> f32 {
+  let n = round(far / 4096.0); let q = near + n * step_.y; let on = floor(q); let f = q - on; let cell = n * step_.x + on; let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let lo = vec4f(terrainHash(cell), terrainHash(cell + vec3f(0.0, 1.0, 0.0)), terrainHash(cell + vec3f(0.0, 0.0, 1.0)), terrainHash(cell + vec3f(0.0, 1.0, 1.0)));
+  let hi = vec4f(terrainHash(cell + vec3f(1.0, 0.0, 0.0)), terrainHash(cell + vec3f(1.0, 1.0, 0.0)), terrainHash(cell + vec3f(1.0, 0.0, 1.0)), terrainHash(cell + vec3f(1.0)));
+  let x = mix(lo, hi, w.x); let y = mix(x.xz, x.yw, w.y); return mix(y.x, y.y, w.z);
+}
 fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandCover {
   var out: LandCover; let p = up * U.uPlanetR;
   let level = max(dot(n, up), 0.05); let tilt = sqrt(max(0.0, 1.0 - level * level)) / level;
@@ -40,8 +48,8 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   let afar = smoothstep(110.0, 420.0, metres); let orbit = smoothstep(700.0, 2600.0, metres);
   var a = terrainFieldGradient(p * 0.00041 + 5.3); a = mix(a, vec4f(0.0, 0.0, 0.0, 0.5), orbit);
   var b = 0.5; if (afar < 1.0) { b = mix(terrainField(p.yzx * 0.0027 + a.w * 1.6), 0.5, afar); }
-  var c = 0.5; if (!fromOrbit) { if (metres < 45.0) { c = mix(terrainField(p.zxy * 0.017 + b * 1.3), 0.5, smoothstep(12.0, 45.0, metres)); } }
-  var d = 0.5; if (!fromOrbit) { if (metres < 9.0) { d = mix(terrainField(p * 0.094 + c * 1.1), 0.5, smoothstep(2.0, 9.0, metres)); } }
+  var c = 0.5; if (!fromOrbit) { if (metres < 45.0) { c = mix(fieldBy(gFromFar.zxy * 0.017 + b * 1.3, U.uEyeFar.zxy, vec2f(69.0, 0.632)), 0.5, smoothstep(12.0, 45.0, metres)); } }
+  var d = 0.5; if (!fromOrbit) { if (metres < 9.0) { d = mix(fieldBy(gFromFar * 0.094 + c * 1.1, U.uEyeFar, vec2f(385.0, 0.024)), 0.5, smoothstep(2.0, 9.0, metres)); } }
   let broken = (b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45;
   // Provinces of rock and soil, a hundred kilometres and more across: what is
   // left of the ground's variety from orbit (landColourAt has the same two).
