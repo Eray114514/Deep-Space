@@ -16,6 +16,7 @@ import {
 } from './landing-dynamics.js';
 import { LandingCamera, canopyOf, chooseObserver, handheld, hiddenShare, isWood } from './landing-camera.js';
 import { galeAt, laidFlat, takes, wayOver } from './landing-clearing.js';
+import { frozenOver } from './snow-depth.js';
 import { GEAR_PADS } from './vegetation/ship-hull-shape.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -225,7 +226,7 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
 function toRiver(planet, dir) {
   if (!planet.landform || !planet.hasLiquid || !planet.groundAt) return 1e3;
   const { river, h } = planet.groundAt(dir);
-  return river < 45 && planet.snowWeightAt?.(dir, h) > 0.4 ? 1e3 : river;
+  return river < 45 && frozenOver(planet, dir, h) ? 1e3 : river;
 }
 /** The three shoes and the end of the ramp that would stand in one. */
 function wetFeet(planet, { padLocal, parkedLocalQuat }) {

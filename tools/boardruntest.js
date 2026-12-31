@@ -11,6 +11,8 @@ const { ACROSS } = await import('../src/surface/board/stance.js');
 const { HANG, Haul, LINE } = await import('../src/surface/board/lift.js');
 const { Outings } = await import('../src/surface/outings.js');
 const { runFrom } = await import('../src/atlas/slopes.js');
+const { snowThere } = await import('../src/rock-paint.js');
+const { frozenOver } = await import('../src/snow-depth.js');
 
 const V = THREE.Vector3, loud = process.argv.includes('-v'), say = (...a) => loud && console.log(...a);
 const { spec, tuning } = canonicalHomeBody(), planet = new Planet({ ...spec, tuning, posUniv: new V(), deferRoots: true });
@@ -128,6 +130,23 @@ until(() => board.mayJump, 30, 'may be skipped');
   say('looked round', (round * 57.3).toFixed(0), 'deg, the most in a frame', (most * 57.3).toFixed(1)); assert.ok(Math.abs(round) > 5.6 && most < .12);
 }
 hold('Space'); let dark = 0; const quick = until(() => board.stage === 'ride', 14, 'skipped', () => { hold(); dark = Math.max(dark, board.black); }); assert.ok(heard.includes('cut') && dark > .98 && quick.took < 12); for (let i = 0; i < 90; i++) frame(); assert.equal(board.black, 0, 'light again'); assert.ok(!board.eye.first && board.eye.inside < .05, 'and seen as they were before');
+
+// ---- over a river: where ice is seen it is ice, and where it is not the board floats ------------
+{
+  const to = (dir) => { const { ground, ride } = board; ground.lay(planet, dir.clone().multiplyScalar(planet.surfaceRadius(dir))); ground.gather(0, 0, 0, null, 0); board.eye.fresh = true; ride.parked = false; ride.reset(0, 0, 0); ride.update(1e-3, { steer: 0 }); first = true; };
+  const over = () => { const { ride, ground } = board, d = ground.toLocal(ride.pos, new V()).normalize(), g = planet.groundAt(d, planet.fullMaxFreq); return { g: { ...g }, by: ground.toLocal(ride.pos, new V()).length() - planet.R - Math.max(g.h, planet.seaLevel) }; };
+  until(() => !pool.flight, 20, 'the hoist goes'); let shut = 0, open = 0;
+  // frozen as drawn (snowThere is the picture's own arithmetic), though the line for whole countries lies higher; a thread
+  // that stays open amid the ice; and a river of a warmer country
+  for (const [x, y, z, ice, white = ice] of [[-.0619794, -.8571724, -.5112866, true], [-.5245794, .8509879, -.0252204, false, true], [.4702404, .8167962, -.3342425, false]]) {
+    const dir = new V(x, y, z).normalize(), { h, rel } = planet.groundAt(dir, planet.fullMaxFreq); assert.ok(rel < -1.5 && h > planet.seaLevel, 'a river');
+    assert.equal(snowThere(planet, dir) > .9, white); assert.equal(frozenOver(planet, dir, h), ice); if (ice) assert.ok(planet.snowWeightAt(dir, h) < .5);
+    hold('KeyS'); to(dir); for (let i = 0; i < 240; i++) frame(); hold(); assert.equal(board.stage, 'ride', 'nobody is put off it'); assert.ok(Math.abs(over().by) < .09, `on top: ${over().by.toFixed(2)} m`);
+    if (ice) { shut++; assert.ok(board.ground.kind === 'snow' && board.ride.rough < .2, 'it glides'); assert.ok(outings.use()); until(() => !board.stage, 3, 'off on the ice'); assert.ok(!walk.swimming && walk.waterDepth < .05); assert.ok(outings.use()); until(() => board.stage === 'ride', 9, 'and on again'); for (let i = 0; i < 120; i++) frame(); assert.equal(board.stage, 'ride'); }
+    else { open++; assert.ok(outings.use()); assert.equal(board.stage, 'ride', 'not into deep water'); assert.equal(board.words.key, 'board.ashore'); hold('KeyW', 'ShiftLeft'); let fast = 0; for (let i = 0; i < 90; i++) { frame(); fast = Math.max(fast, board.ride.speed); } hold(); say('afloat', fast.toFixed(1), 'm/s'); assert.ok(fast > 1.2, `its engine moves it: ${fast.toFixed(2)} m/s`); }
+  }
+  assert.ok(shut === 1 && open === 2); hold('KeyS'); to(BEST); until(() => board.ride.speed < .3 && board.ride.grounded, 24, 'back'); hold();
+}
 
 // ---- sent back: left lying, it is fetched -----------------------------------------------------
 until(() => !pool.flight, 20, 'the hoist goes'); assert.ok(outings.use()); until(() => !board.stage, 4, 'off'); stand(board.ground.toLocal(new V(0, 0, 70), new V())); first = true;

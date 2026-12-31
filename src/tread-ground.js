@@ -1,15 +1,16 @@
 // A step of the walker, told to the ground that keeps it (ground-tracks.js).
 import * as THREE from 'three';
 import { groundTracks } from './ground-tracks.js';
-import { snowSink } from './snow-depth.js';
+import { snowLies, snowSink } from './snow-depth.js';
 
+const SNOWY = 0.35;      // from here on it keeps a print (snowSink)
 const _up = new THREE.Vector3(), _way = new THREE.Vector3(), _foot = new THREE.Vector3();
 
 /** What of it keeps a print at this place: 'dust', 'snow', a number from dry (0) to damp (1) sand, or null. And how far over the sea. */
 export function groundUnder(planet, dir) {
   const h = planet.height(dir, planet.fullMaxFreq), rise = planet.hasLiquid && planet.liquid !== 'lava' ? h - planet.seaLevel : Infinity;
   if (planet.bare) return { ground: planet.bare.spec?.form === 'ice' ? 'snow' : 'dust', rise: Infinity };
-  const biome = planet.biomeAt?.(dir, h); if (biome === 'snow') return { ground: 'snow', rise };
+  if (planet.landform && planet.fieldAt ? snowLies(planet, dir, h) > SNOWY : planet.biomeAt?.(dir, h) === 'snow') return { ground: 'snow', rise };
   // (a shore dries over the first half metre: sandLaid in sand-wgsl.js)
   return { ground: Math.min(Math.max((0.55 - rise) / 0.35, 0), 1), rise };
 }

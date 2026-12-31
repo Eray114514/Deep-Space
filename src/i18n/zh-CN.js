@@ -1157,6 +1157,7 @@ export default {
     'board.hoist': '吊运艇正来接你上坡顶',
     'board.atTop': '附近没有更高的雪坡了',
     'board.stopFirst': '停稳后再下板',
+    'board.ashore': '这里水太深，先开到岸边',
     'board.promptOn': '[F] 上板',
     'board.promptOff': '[F] 下板',
     'board.promptStill': '[R] 吊上坡顶 · [F] 下板',

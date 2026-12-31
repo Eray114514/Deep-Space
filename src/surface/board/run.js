@@ -29,6 +29,8 @@ const V = THREE.Vector3, Q = THREE.Quaternion, UP = new V(0, 1, 0), ACROSS_BACK 
 const REACH = 2.4;                              // metres from it at which it can be stepped on
 const ON = 2.6, OFF = 2.05, BESIDE = .40;       // seconds to step on and off; metres behind it where one stands
 const LET = 1.6;                                // so slow, or slower, one may step off
+const AFLOAT = .7;                              // how much of what drives it the water takes: less than its engine gives
+const WADES = .9;                               // metres of water one still steps down into
 const TOO = 46, WAITS = 90;                     // metres one goes from it, or seconds one leaves it, before it is fetched
 const LOOSE = .7;                               // seconds after the straps let go of it: they have folded away, and it lies still
 const STEEP = 1.15;                             // metres to a metre: steeper than that it is not set down
@@ -293,6 +295,7 @@ export class BoardRun {
   use() {
     if (this.stage === 'ride') {
       if (this.ride.speed > LET || !this.ride.grounded || this.ride.down) { this.say('board.stopFirst'); return true; }
+      if (this.ground.deep(this.ground.toLocal(this.ride.pos, _a).normalize()) > WADES) { this.say('board.ashore'); return true; }
       this.#leave(); return true;
     }
     if (this.stage) return true;
@@ -300,7 +303,7 @@ export class BoardRun {
     this.stage = 'walk'; this.t = 0; this.due = null; return true;
   }
   /** Whether it is at hand. */
-  near() { return this.where === 'snow' && !this.stage && !this.held && this.distance() < REACH; }
+  near() { return this.where === 'snow' && !this.stage && !this.held && !this.walk.swimming && this.distance() < REACH; }
 
   /** Where one stands behind it, in the axes of the ground; and the way one looks from there. */
   #beside(out, back = BESIDE) { return out.set(0, 0, back).applyQuaternion(_q.copy(this.ride.turn).multiply(ACROSS)).add(this.ride.at); }
@@ -431,13 +434,12 @@ export class BoardRun {
     const { ride, ground } = this;
     // stone, turf and sand under it hold it; so does water
     const wet = ground.water(ride.pos.x, ride.pos.z) - ground.height(ride.pos.x, ride.pos.z), bare = ground.kind === 'snow' ? 0 : 1; this.stone = damp(this.stone, ride.grounded ? bare : 0, 9, dt);
-    ride.rough = max(this.stone * 1.1, wet > .04 ? 2.4 : 0);
+    ride.rough = wet > .02 ? AFLOAT : this.stone * 1.1;
     ride.update(dt, this.#asks());
     this.#strikes();
     for (const e of ride.events.splice(0)) this.#happens(e);
     // (stood on stone it does not go on by itself)
-    this.stuck = (bare || wet > .04) && ride.speed < .8 && ride.grounded ? (this.stuck || 0) + dt : 0;
-    if (wet > .25 && ride.grounded && ride.speed < 3) { this.#leave(); return; }
+    this.stuck = (bare || wet > .02) && ride.speed < .8 && ride.grounded ? (this.stuck || 0) + dt : 0;
     if (hypot(ride.pos.x, ride.pos.z) > ground.relay) this.#lay(ride.pos);
     this.trail.update(ride, ground);
   }

@@ -1157,6 +1157,7 @@ export default {
     'board.hoist': 'The hoist is coming to lift you up the hill',
     'board.atTop': 'There is no higher snow nearby',
     'board.stopFirst': 'Stop before stepping off',
+    'board.ashore': 'Too deep here. Ride ashore first',
     'board.promptOn': '[F] Step on',
     'board.promptOff': '[F] Step off',
     'board.promptStill': '[R] Lift up the hill · [F] Step off',

@@ -3,12 +3,13 @@
 // climb them; and with the country farther off in coarse, for one who is in the air.
 import * as THREE from 'three';
 import { GroundPatch } from '../../rover/patch.js';
+import { frozenOver } from '../../snow-depth.js';
 
 const { clamp, lerp } = THREE.MathUtils;
 const WIDE = 4, SIDE = 128, MASK = SIDE - 1;      // the coarse net: metres, crossings
 const RELAY = 160;                                 // metres from its middle before the frame is laid anew
 const SOFT = .05, SINKS = .010;                    // of what a boot sinks by, a board does, and the most: it lies on the snow
-const SKIMS = .05, WADES = .40;                     // metres of water a board goes over, no deeper than the first; from the second on it goes under
+const SKIMS = .05;                                 // metres of water it draws: it floats, whoever stands on it, and its engine brings it ashore
 const LOW = .20;                                   // a stone no higher over the snow is ridden over
 
 export class SnowGround extends GroundPatch {
@@ -22,7 +23,18 @@ export class SnowGround extends GroundPatch {
   lay(planet, at, ahead) { super.lay(planet, at, ahead); this.farKeys.fill(0x7fffffff); this.boulders.length = 0; }
   /** How far it may go; the bend of a small world is less patient. */
   get relay() { return Math.min(RELAY, .004 * this.planet.R); }
-  wades(deep) { return Math.min(deep, SKIMS + 3 * Math.max(0, deep - WADES)); }
+  wades(deep) { return Math.min(deep, SKIMS); }
+  /** The sea bears it as well. (Of a river `land` tells the surface already) */
+  land(x, z) {
+    const y = super.land(x, z), { planet } = this; if (!planet.hasLiquid || planet.liquid === 'lava' || this.wet) return y;
+    const r = planet.R + planet.seaLevel - SKIMS; return Math.max(y, Math.sqrt(Math.max(0, r * r - x * x - z * z)) - this.base);
+  }
+  /** Metres of water at a planet-local direction. */
+  deep(dir) {
+    const { planet } = this; if (!planet.hasLiquid || planet.liquid === 'lava') return 0;
+    const g = planet.landform && planet.groundAt ? planet.groundAt(dir, planet.fullMaxFreq) : null; if (g && g.rel < 0 && g.h > planet.seaLevel) return frozenOver(planet, dir, g.h) ? 0 : -g.rel;
+    return Math.max(0, planet.seaLevel - planet.height(dir, planet.fullMaxFreq));
+  }
   sinks(whole) { return Math.min(SINKS, whole * SOFT); }
 
   #far(ix, iz) {
