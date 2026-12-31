@@ -243,7 +243,7 @@ class Track {
 // Who rides -----------------------------------------------------------------------
 class Figure {
   constructor() {
-    this.root = new THREE.Group(); this.rig = new Rig(); this.root.add(...this.rig.bones); this.pose = new Pose(); this.rider = new Rider(); this.material = explorerSuitMaterial(); this.material.envMap = env; this.material.envMapIntensity = 1.4; { const { light: l } = this.material.userData; l.room.value = 1; l.sun.value = 1; for (const k of ['fill', 'rim', 'sky', 'gnd']) l[k].value.set(0, 0, 0); } this.meshes = {}; this.gloves = [];
+    this.root = new THREE.Group(); this.rig = new Rig(); this.root.add(...this.rig.bones); this.pose = new Pose(); this.rider = new Rider(); this.material = explorerSuitMaterial(); this.material.envMap = env; this.material.envMapIntensity = 1.4; { const { light: l } = this.material.userData; l.room.value = 1; l.sun.value = 1; for (const k of ['fill', 'rim', 'sky', 'gnd']) l[k].value.set(0, 0, 0); l.land.value.set(.80, .84, .90); } this.meshes = {}; this.gloves = [];
     scene.add(this.root);
     this.ready = explorerModel().then((parts) => {
       for (const name of ['lower', 'arms', 'upper', 'pack']) {

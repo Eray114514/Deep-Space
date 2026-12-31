@@ -265,6 +265,16 @@ fn placeOnChart(place: vec3f) -> vec2f {
   let size = 1.0 / max(length(U.uWoodStandU.xyz), 1e-7);
   return vec2f(dot(U.uWoodStandU, vec4f(place, 1.0)), dot(U.uWoodStandV, vec4f(place, 1.0))) * size;
 }
+// Whether the ground about is in the sun, or a mountain stands before it. In the
+// shade it gives back the sky alone, and is as cold as the sky is.
+var<private> gSunny: f32 = 1.0;
+fn groundLight(hemi: HemisphereLight) -> vec3f {
+  let known = step(1e-3, dot(U.land, vec3f(1.0)));
+  let sunlit = hemi.groundColor * U.share;
+  // (the sky of the hemisphere is whitened for the looks of things; that of the land is not)
+  let cold = hemi.skyColor * vec3f(0.70, 0.96, 1.36) * mix(vec3f(0.14), U.land, known);
+  return mix(cold + sunlit * 0.06, sunlit, gSunny);
+}
 fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, rough: f32) -> vec3f {
   let up = U.uWoodUp;
   let rise = dot(ray, up);
@@ -274,7 +284,7 @@ fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, r
   let hemi = lights.hemisphereLights[0];
   let skyline = skyToward(normalize(along + up * 0.06), 0.2);
   // what the ground gives back of the sun, and of the sky when there is none
-  let bounce = hemi.groundColor * U.share * (1.0 - 0.60 * U.cloud);
+  let bounce = hemi.groundColor * U.share * (1.0 - 0.60 * U.cloud) * mix(0.15, 1.0, gSunny);
   let weights = vec3f(0.2126, 0.7152, 0.0722);
   var earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8) * min(dot(U.share, weights), 4.0));
   let known = dot(U.land, weights);
@@ -670,11 +680,12 @@ ${glove ? /* wgsl */`  // the way the picture leans is told along the slopes of 
       thrown = U.tint * (U.beam.w * asked * 0.26 * smoothstep(0.0, 0.1, dot(to, back)) * exp(-past * past * 75.0));
     }
   }
+  if (U.room < 0.5 && lights.numDirectionalShadows > 0u) { gSunny = sunOnRoof(in.vDirectionalShadowCoord0); }
   var iblIrradiance = vec3f(0.0);
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
     var hemi = lights.hemisphereLights[i];
-    hemi.groundColor *= U.share;
+    hemi.groundColor = groundLight(hemi);
     irradiance += getHemisphereLightIrradiance(hemi, geometryNormal);
   }
   var radiance = vec3f(0.0);
@@ -693,7 +704,8 @@ ${glove ? /* wgsl */`  // the way the picture leans is told along the slopes of 
     let side = dot(geometryNormal, normalize(toSun * 0.8 + woodUp * 0.5));
     irradiance *= mix(mix(0.90, 0.60, saturate(in.vRoof * 1.5)), 1.15, smoothstep(-0.9, 1.0, side));
     let below = 0.5 - 0.5 * dot(geometryNormal, woodUp);
-    irradiance += lights.hemisphereLights[0].groundColor * sqrt(U.share) * (1.5 * below * (0.4 + 0.6 * below) * wood.sky);
+    let much = max(dot(U.share, vec3f(0.2126, 0.7152, 0.0722)), 1e-3);
+    irradiance += lights.hemisphereLights[0].groundColor * (U.share / sqrt(much)) * (gSunny * 1.5 * below * (0.4 + 0.6 * below) * wood.sky);
   }
   irradiance += lit;
   iblIrradiance *= wood.sky;
