@@ -530,11 +530,43 @@ export function createTreeAtlas(seed, styles, weights = []) {
 // entry: { width, height, impostor: { clumps, footprint, trunk } }
 export function paintImpostors(atlas, index, entry) {
   const data = atlas.mipmaps[0].data, cell = index % IMPOSTORS, seed = (atlas.userData.seed | 0) + index;
-  if (!data || atlas.userData.gone) return; // sent off for good, by a renderer that has pictures of the trees instead; or its planet was left while the tree grew
-  const { clumps, trunk, footprint: { x, z, span } } = entry.impostor;
-  const first = atlas.userData.firstMip, stride = atlas.mipmaps[0].width, size = SMALL >> first;
+  if (!data || atlas.userData.gone) { entry.impostor.baked = null; return; } // sent off for good, by a renderer that has pictures of the trees instead; or its planet was left while the tree grew
+  const first = atlas.userData.firstMip, size = SMALL >> first;
   const corner = (i) => smallCorner(i).map((v) => v >> first);
   const [x0, y0] = corner(cell), [x1, y1] = corner(IMPOSTORS + cell);
+  const baked = entry.impostor.baked;
+  if (baked && baked.first === first && baked.seed === seed) {
+    // The two views travel stacked together but have separate cells on the card.
+    for (let level = 0; level < baked.levels.length; level++) {
+      const target = atlas.mipmaps[level], pixels = baked.levels[level], n = size >> level;
+      for (let y = 0; y < n; y++) {
+        const row = y * n * 4, below = row + n * n * 4;
+        target.data.set(pixels.subarray(row, row + n * 4), (((y0 >> level) + y) * target.width + (x0 >> level)) * 4);
+        target.data.set(pixels.subarray(below, below + n * 4), (((y1 >> level) + y) * target.width + (x1 >> level)) * 4);
+      }
+    }
+  } else {
+    drawImpostors(atlas, entry, seed, size, x0, y0, x1, y1);
+  }
+  entry.impostor.baked = null;
+  sendTexture(atlas, { keep: !atlas.userData.whole, parts: [[x0, y0, size, size], [x1, y1, size, size]] });
+}
+
+// Growing the crown already needs a worker. Rasterise its silhouettes there too,
+// so crossing the approach threshold only copies finished rows into the atlas.
+export function bakeImpostors(entry, planetSeed, first) {
+  const size = SMALL >> first, seed = (planetSeed | 0) + entry.impostor.index;
+  const mipmaps = Array.from({ length: LEVELS - first }, (_, level) => {
+    const width = size >> level;
+    return { width, data: new Uint8Array(width * width * 8) };
+  });
+  drawImpostors({ mipmaps }, entry, seed, size, 0, 0, 0, size);
+  return { first, seed, levels: mipmaps.map(mip => mip.data) };
+}
+
+function drawImpostors(atlas, entry, seed, size, x0, y0, x1, y1) {
+  const { data, width: stride } = atlas.mipmaps[0];
+  const { clumps, trunk, footprint: { x, z, span } } = entry.impostor;
   for (let side = 0; side < 2; side++) {
     const left = x0 + side * size / 2, painter = silhouettePainter(data, stride, left, y0, size / 2, size);
     painter.fill(120, 140, 105);
@@ -553,5 +585,4 @@ export function paintImpostors(atlas, index, entry) {
   dilate(data, stride, x1, y1, size, size, 5);
   shrink(atlas, x0, y0, size, size);
   shrink(atlas, x1, y1, size, size);
-  sendTexture(atlas, { keep: !atlas.userData.whole, parts: [[x0, y0, size, size], [x1, y1, size, size]] });
 }

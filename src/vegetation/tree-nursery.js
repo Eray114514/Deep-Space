@@ -3,6 +3,7 @@
 // second's work: on the main thread the ship would hang in the air for ten seconds.
 import { growOrder, planTrees, unpackTree } from './tree-species.js';
 import { prepareTreeAtlas } from './tree-atlas.js';
+import { materialBudget } from '../webgpu/world/material-budget.js';
 
 const hands = () => Math.min(5, Math.max(1, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 4)));
 const begun = new WeakMap();   // planet -> { done, promise }
@@ -42,7 +43,9 @@ export function raiseTrees(planet, prepareLeaves = false) {
         while (sent.length < depth && waiting.length) {
           const order = waiting.shift();
           sent.push(order);
-          worker.postMessage(order);
+          worker.postMessage(order.impostor >= 0
+            ? { ...order, atlasSeed: planet.intSeed | 0, firstMip: materialBudget.leafMip }
+            : order);
         }
         if (!sent.length) retire();
       };
