@@ -63,6 +63,7 @@ RED = (.420, .035, .022)
 DAY = (1.0, .965, .915)        # main light, about 5200 K
 COOL = (.780, .900, 1.0)
 ICE = (.330, .740, 1.0)        # guidance
+RIM = (.440, .800, 1.0)        # the line of light round the gate
 WARM = (1.0, .720, .420)
 GREEN = (.160, .900, .420)
 AMBER = (1.0, .470, .070)

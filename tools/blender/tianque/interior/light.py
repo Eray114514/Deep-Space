@@ -46,6 +46,57 @@ def tones(me, seed):
     return 1 + (rnd[root] - .5) * .075
 
 
+def unsliver(bm, thin=2e-4):
+    """Turn the long edge of every triangle without height. Cutting an edge of
+    a leaning face leaves such triangles along it; their normal points anywhere,
+    and what they bake smears over the good triangles at the same corners."""
+    tint = bm.loops.layers.float_color.get('Base')
+    turned = 0
+    for _ in range(6):
+        bm.faces.ensure_lookup_table()
+        found = []
+        for f in bm.faces:
+            if len(f.verts) == 3:
+                e = max(f.edges, key=lambda e: e.calc_length())
+                if 2 * f.calc_area() < thin * e.calc_length():
+                    found.append((f, e))
+        busy, n = set(), 0
+        for f, e in found:
+            if not f.is_valid or not e.is_valid or len(e.link_faces) != 2:
+                continue
+            other = next(g for g in e.link_faces if g is not f)
+            if f in busy or other in busy or len(other.verts) != 3:
+                continue
+            value = other.loops[0][tint].copy() if tint else None
+            smooth, slot = other.smooth, other.material_index
+            new = bmesh.utils.edge_rotate(e, False)
+            if new is None:
+                continue
+            for g in new.link_faces:
+                g.smooth, g.material_index = smooth, slot
+                if tint:
+                    for loop in g.loops:
+                        loop[tint] = value
+                g.normal_update()
+                busy.add(g)
+            n += 1
+        turned += n
+        if not n:
+            break
+    return turned
+
+
+def tidy(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    n = unsliver(bm)
+    if n:
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    bm.free()
+    return n
+
+
 def split(obj, shortest, rounds, step, ceiling, note):
     """Split edges across which the lamp light changes by more than `step`.
     An edge that runs in under another part is worth far less: its dark end is
@@ -72,6 +123,7 @@ def split(obj, shortest, rounds, step, ceiling, note):
             break
         bmesh.ops.subdivide_edges(bm, edges=picked, cuts=1)
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+        unsliver(bm)
         bm.to_mesh(me)
         bm.free()
         me.update()
@@ -130,7 +182,8 @@ def _bake(scene, objects, lamps, room, out, draft, note):
     for obj in objects:
         table = {**room.coarse, **room.coarse_in.get(obj['group'], {})}
         yard.refine(obj, table.get(obj['finish'], 1e9) * (room.draft if draft else 1))
-    note('refined', sum(len(o.data.polygons) for o in objects), 'triangles')
+    turned = sum(tidy(o) for o in lit)
+    note('refined', sum(len(o.data.polygons) for o in objects), 'triangles,', turned, 'slivers turned')
     if not draft:
         for obj in lit:
             table = room.adapt_in.get(obj['group'], room.adapt)

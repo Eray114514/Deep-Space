@@ -5,7 +5,7 @@ from forge import *
 W0 = 4.0 + .04                    # w where the stores begin in front of the gate
 
 
-def seam(k, x0, y0, x1, y1, width=.012, col=INK):
+def seam(k, x0, y0, x1, y1, width=.022, col=INK):
     """A joint filled with dark sealant, flush with the floor."""
     if abs(x1 - x0) > abs(y1 - y0):
         o = rect(x0, y0 - width / 2, x1, y0 + width / 2)
@@ -14,16 +14,39 @@ def seam(k, x0, y0, x1, y1, width=.012, col=INK):
     k.sheet(o, .0008, 'print', col)
 
 
-def drain(k, x, w0, w1, width=.20):
-    """Slotted drain in two steel edges."""
+def drain(k, x, w0, w1, width=.24):
+    """Slot drain: two long dark slots in a frame of steel. Short bars across
+    it would flicker from where the game opens."""
     h = width / 2
     k.sheet(rect(x - h, w0, x + h, w1), .001, 'graphite', INK)
     for s in (-1, 1):
-        k.box((x + s * h - .014, w0, -.01), (x + s * h + .014, w1, .004), 'steel', ALLOY, only=['+z', '+x', '-x'])
-    n = int((w1 - w0) / .075)
-    for i in range(n):
-        y = w0 + (w1 - w0) * (i + .5) / n
-        k.box((x - h + .016, y - .021, 0), (x + h - .016, y + .021, .0032), 'grille', DARK_ALLOY, only=['+z', '+y', '-y'])
+        k.box((x + s * h - .016, w0, -.01), (x + s * h + .016, w1, .004), 'steel', DARK_ALLOY, only=['+z', '+x', '-x'])
+    k.box((x - .034, w0, 0), (x + .034, w1, .0034), 'grille', DARK_ALLOY, only=['+z', '+x', '-x'])
+    n = max(1, round((w1 - w0) / 1.2))
+    for i in range(n + 1):
+        y = w0 + .06 + (w1 - w0 - .12) * i / n
+        k.box((x - h, y - .06, 0), (x + h, y + .06, .0036), 'grille', DARK_ALLOY, only=['+z', '+y', '-y'])
+
+
+def hatch(k, x, y, w, l):
+    """Flush cover over the services under the floor: the joint round it, a
+    thin frame of steel, its lifting points. The cover keeps the floor's coat."""
+    o = cut(x - w / 2, y - l / 2, x + w / 2, y + l / 2, .22)
+    k.sheet(o, .0010, 'print', INK, [offset(o, .034)])
+    k.sheet(offset(o, .034), .0022, 'steel', DARK_ALLOY, [offset(o, .062)])
+    seam(k, x, y - l / 2 + .06, x, y + l / 2 - .06)
+    for s in (-1, 1):
+        for t in (-1, 1):
+            u, v = x + s * w * .25, y + t * (l / 2 - .22)
+            k.plate(rounded(u - .13, v - .045, u + .13, v + .045, .02), .0045, .004, 'steel', DARK_ALLOY, .003, [rounded(u - .10, v - .022, u + .10, v + .022, .015)])
+            k.sheet(rounded(u - .10, v - .022, u + .10, v + .022, .015), .0014, 'void', INK)
+
+
+def cup(k, x, y):
+    """Lashing point let into the floor."""
+    k.lathe((x, y, 0), (0, 0, 1), [(.115, 0), (.112, .004), (.085, .004), (.080, .0012), (0, .0012)], 'steel', DARK_ALLOY, n=28)
+    k.sheet(circle(x, y, .078, 24), .0016, 'void', INK)
+    k.box((x - .078, y - .013, .0016), (x + .078, y + .013, .0036), 'steel', ALLOY, only=['+z', '+y', '-y'])
 
 
 def guide(k, x, w0, w1, colour=ICE, watts=1.2):
@@ -69,6 +92,11 @@ def stores(k):
             a = y0 + (y1 - y0) * j / rows
             b = y0 + (y1 - y0) * (j + 1) / rows
             drain(k, s * 6.5, a + .03, b - .03)
+        for j in range(rows):
+            y = y0 + length * (j + .5)
+            hatch(k, s * 4.55, y, 2.3, 1.55)
+            for t in (-1, 1):
+                cup(k, s * 6.02, y + t * 1.55)
         # one quiet line marks the walking lane
         k.sheet(rect(s * 2.52 - .03, y0, s * 2.52 + .03, y1), .0011, 'print', GREY)
         for j in range(9):

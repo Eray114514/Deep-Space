@@ -52,6 +52,8 @@ LEAN = .240                         # how far it stands out there
 BAY = (5.15, 1.075, 5.93, 1.725)    # control bay
 PULL = (5.44, .690, 5.64, .730)     # finger slot of the service cover
 TILT = 9                            # degrees the console leans back
+SIGHT = (4.99, 2.36, 5.98, 3.94)     # opening in the main cover: the drive of the bolts
+GAP = .014                          # half a joint: it has to show from the far end of the stores
 
 
 def build(k):
@@ -141,7 +143,7 @@ def frames(k):
     # inner frame: back edge, land behind the plates
     run(k, [(LOCK_BACK, -.05), (LOCK_BACK + .05, 0), (INNER[0], 0), (INNER[0], -.05)], 0, None, 'graphite', [SLATE, GRAPHITE, INK])
     # front frame: guide light and splay
-    lamp = tuple(c * .62 for c in ICE)
+    lamp = RIM
     run(k, [(OUTER[1], -.05), (OUTER[1], 0), (3.00, 0), (3.02, -.02), (3.08, -.02), (3.10, 0), (3.14, 0), (FRONT, -.16)], 0, None,
         ['graphite', 'graphite', 'graphite', 'lamp', 'graphite', 'graphite', 'graphite'], [INK, GRAPHITE, INK, lamp, INK, GRAPHITE, SLATE])
     k.light('area', (3.05, 3.05, .004), (0, 0, 1), ICE, 60, size=.05, size_y=5.9, spread=math.radians(170))
@@ -327,29 +329,71 @@ def keeper(k, name):
 def front(k, mark):
     # kick, set back
     k.box((OPEN_U + .15, 0, -.30), (RING_U - .03, KICK + .02, -.055), 'graphite', GRAPHITE, only=['+z'])
-    k.sheet(rect(OPEN_U + .15, KICK, U1 + .006, TOP + .05), -.061, 'graphite', INK, [rect(*BAY)])
+    k.sheet(rect(OPEN_U + .15, KICK, U1 + .006, TOP + .05), -.061, 'graphite', INK, [rect(*BAY), rect(*SIGHT)])
     # the tread plate and its edge run on to the foot of the splay
     with k.lying(0, 0, -FRONT):
         k.sheet([(OPEN_U + .06, -FRONT + .02), (U0, -FRONT + .02), (U0, -FRONT + .10), (OPEN_U + .06, -FRONT + .16)], 0, 'tread', DARK_ALLOY)
         k.box((OPEN_U + .06, -FRONT - .015, -.01), (U0, -FRONT + .055, .005), 'steel', ALLOY, only=['+z', '-y', '+y'])
     # service cover of the lock drive
-    y0, y1 = KICK, COVER0 - .012
-    k.plate(rect(U0, y0, SEAM[0][0] - .006, y1), 0, .055, 'shell', PANEL, .008, [offset(rect(*PULL), -.003)], edge=('graphite', INK))
+    y0, y1 = KICK, COVER0 - 2 * GAP
+    k.plate(rect(U0, y0, SEAM[0][0] - GAP, y1), 0, .055, 'shell', PANEL, .014, [offset(rect(*PULL), -.003)], edge=('graphite', INK))
     # main cover, in one piece
     x0, y0, x1, y1 = BAY
     bay = cut(x0, y0, x1, y1, .040)
-    j = [(a - .006, b) for a, b in SEAM[1:3]]
-    k.plate([(U0, COVER0), (SEAM[0][0] - .006, COVER0), j[0], j[1], (j[1][0], COVER1), (U0, COVER1)], 0, .055, 'shell', PALE, .009, [offset(bay, -.006)], edge=('graphite', INK))
+    j = [(a - GAP, b) for a, b in SEAM[1:3]]
+    sight = cut(*SIGHT, .12, '0011')
+    k.plate([(U0, COVER0), (SEAM[0][0] - GAP, COVER0), j[0], j[1], (j[1][0], COVER1), (U0, COVER1)], 0, .055, 'shell', PALE, .014, [offset(bay, -.006), sight], edge=('graphite', INK))
     # edge strip
-    e = [(a + .006, b) for a, b in SEAM[1:3]]
-    k.plate([(e[0][0], KICK), (U1, KICK), (U1, COVER1), (e[1][0], COVER1), e[1], e[0]], 0, .055, 'shell', SLATE, .009, edge=('graphite', INK))
-    for x, y in [(U0 + .065, COVER0 + .065), (SEAM[0][0] - .071, COVER0 + .065), (U0 + .065, 2.52), (SEAM[-1][0] - .071, 2.52), (U0 + .065, COVER1 - .065),
-                 (SEAM[-1][0] - .071, COVER1 - .065), (U0 + .065, COVER0 - .077), (SEAM[0][0] - .071, COVER0 - .077)]:
+    works(k, sight)
+    e = [(a + GAP, b) for a, b in SEAM[1:3]]
+    k.plate([(e[0][0], KICK), (U1, KICK), (U1, COVER1), (e[1][0], COVER1), e[1], e[0]], 0, .055, 'shell', SLATE, .014, edge=('graphite', INK))
+    for x, y in [(U0 + .065, COVER0 + .065), (SEAM[0][0] - .071, COVER0 + .065), (U0 + .065, 2.20), (SEAM[-1][0] - .085, 2.42), (U0 + .065, COVER1 - .065),
+                 (SEAM[-1][0] - .085, COVER1 - .065), (U0 + .065, COVER0 - .077), (SEAM[0][0] - .071, COVER0 - .077)]:
         latch(k, x, y)
     k.text('LOCK DRIVE  /  SERVICE', .024, 'print', GRAPHITE, x=U0 + .110, y=COVER0 - .086, z=0, spacing=1.06)
     k.tray(rect(*PULL), 0, .030, 'graphite', INK, lip=.005, lipcol=DARK_ALLOY)
     k.text('A01', .070, 'print', GRAPHITE, font='latin', x=x0 + .004, y=y1 + .060, z=0)
     k.text('GATE LOCK  ' + mark, .034, 'print', GRAPHITE, font='light', x=x1 - .004, y=y1 + .061, z=0, align='r', spacing=1.06)
+
+
+def works(k, outline):
+    """Behind the opening of the main cover: the pump of the lock, the two
+    accumulators that throw the bolts when the power fails, their lines."""
+    x0, y0, x1, y1 = SIGHT
+    k.band(outline, outline, -.02, -.30, 'graphite', IRON)
+    k.sheet(outline, -.30, 'graphite', IRON)
+    # frame on the cover, screwed down
+    rim = offset(outline, -.055)
+    k.plate(rim, .022, .022, 'graphite', IRON_PALE, .010, [offset(outline, .004)])
+    for x, y in ((x0 - .027, y0 + .30), (x0 - .027, y1 - .30), (x1 + .027, y0 + .30), (x1 + .027, y1 - .30), (x0 + .30, y0 - .027), (x1 - .30, y0 - .027), (x0 + .30, y1 + .027), (x1 - .30, y1 + .027)):
+        k.screw(x, y, .022, .013)
+    # accumulators
+    for x, foot in ((x0 + .21, 2.66), (x0 + .47, 2.66)):
+        k.lathe((x, foot, -.15), (0, 1, 0), [(0, -.02), (.075, 0), (.095, .05), (.095, .80), (.075, .86), (.035, .89), (.035, .95), (0, .95)], 'graphite', IRON_PALE, n=28)
+        k.cyl((x, foot + .60, -.15), (x, foot + .625, -.15), .0962, 'shell', OCHRE, n=28, caps=(False, False))
+        for v in (.16, .66):
+            k.cyl((x, foot + v, -.15), (x, foot + v + .035, -.15), .100, 'alloy', DARK_ALLOY, n=28)
+        k.box((x - .11, foot + .14, -.30), (x + .11, foot + .22, -.17), 'graphite', IRON_PALE)
+        k.box((x - .11, foot + .64, -.30), (x + .11, foot + .72, -.17), 'graphite', IRON_PALE)
+        k.cyl((x, 3.58, -.15), (x, 3.74, -.15), .016, 'alloy', ALLOY, n=10)
+        k.cyl((x, 2.45, -.15), (x, foot, -.15), .020, 'alloy', ALLOY, n=10)
+    k.cbox((x0 + .10, 3.72, -.25), (x1 - .08, 3.82, -.07), 'graphite', IRON_PALE, .015)
+    k.cbox((x0 + .06, 2.40, -.27), (x1 - .06, 2.52, -.05), 'graphite', IRON_PALE, .015)
+    # pump and its motor
+    x = x1 - .22
+    k.cbox((x - .13, 2.55, -.28), (x + .13, 2.86, -.04), 'graphite', IRON_PALE, .025)
+    k.lathe((x, 2.86, -.15), (0, 1, 0), [(.105, 0), (.105, .42), (.09, .45), (0, .45)], 'graphite', IRON, n=28)
+    for i in range(7):
+        k.cyl((x, 2.90 + i * .052, -.15), (x, 2.918 + i * .052, -.15), .118, 'graphite', IRON_PALE, n=28)
+    k.lathe((x, 2.705, -.04), (0, 0, 1), [(.075, 0), (.075, .016), (.064, .022), (.060, .012), (0, .012)], 'alloy', ALLOY, n=28)
+    k.sheet(circle(x, 2.705, .058, 24), -.026, 'gloss', INK)
+    k.sheet(rect(x - .004, 2.70, x + .004, 2.752), -.0255, 'print', WHITE)
+    for dx, col in ((-.055, ALLOY), (.055, DARK_ALLOY)):
+        k.cyl((x + dx, 3.30, -.16), (x + dx, 3.74, -.16), .018, 'alloy', col, n=10)
+    k.sheet(rect(x - .09, 2.575, x - .03, 2.595), -.0395, 'signal', GREEN)
+    with k.overhead(y1 - .002):
+        k.sheet(rect(x0 + .16, -.10, x1 - .16, -.07), 0, 'lamp', tuple(c * .6 for c in DAY))
+        k.light('area', ((x0 + x1) / 2, -.085, .01), (0, 0, 1), DAY, 14, size=x1 - x0 - .34, size_y=.03, spread=math.radians(170))
 
 
 def latch(k, x, y, r=.017):
@@ -367,9 +411,21 @@ def hood(k):
     y1 = length - .010
     x1 = RING_U
     with k.pitched(0, HOOD, LEAN, math.degrees(a)):
-        vent = rect(U0 + .30, .34, x1 - .34, .86)
-        k.plate(rect(U0, 0, x1, y1), 0, .040, 'shell', PANEL, .009, [offset(vent, -.003)], edge=('graphite', GRAPHITE))
-        k.louvre(vent[0][0], vent[0][1], vent[2][0], vent[2][1], -.012, pitch=.052, depth=.05, col=GRAPHITE)
+        # a heavy lower plate with the inlet, a lid over it
+        split = 1.06
+        vent = cut(U0 + .22, .30, x1 - .26, .80, .10)
+        k.plate(cut(U0, 0, x1, split - GAP, .12, '1100'), .035, .075, 'shell', PANEL, .022, [vent], edge=('graphite', GRAPHITE))
+        k.louvre(U0 + .20, .28, x1 - .24, .82, .020, pitch=.090, depth=.05, col=IRON_PALE, blade=.022)
+        k.sheet(rect(U0 + .004, 0, x1 - .002, y1), -.041, 'graphite', INK, [offset(vent, -.04)])
+        lid = [(U0, split + GAP), (x1, split + GAP), (x1, y1 - GAP), (U0, y1 - GAP)]
+        inner = cut(U0 + .16, split + .16, x1 - .20, y1 - .16, .09)
+        k.plate(lid, 0, .040, 'shell', PALE, .018, [inner], edge=('graphite', GRAPHITE))
+        k.plate(offset(inner, .014), -.012, .026, 'shell', SLATE, .010)
+        for x, y in ((U0 + .08, split + .10), (x1 - .10, split + .10), (U0 + .08, y1 - .09), (x1 - .10, y1 - .09)):
+            k.screw(x, y, 0, .018)
+        for x in (U0 + .11, x1 - .13):
+            for y in (.18, split - .16):
+                k.screw(x, y, .035, .020)
     # cheeks and underside
     for x, d in ((U0 + .004, (-1, 0, 0)), (x1 - .002, (1, 0, 0))):
         k.face([(x, HOOD + .004, -.06), (x, HOOD + .004, LEAN - .012), (x, TOP - .02, -.010), (x, TOP - .02, -.06)], d, 'graphite', GRAPHITE)

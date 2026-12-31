@@ -31,3 +31,9 @@ carries in its alpha is its place in the list of `finish.py`.
 The mesh, lamp and bake code is shared with `../../zhenhai/hangar`; its look is
 not. The yardstick is the ship: large calm surfaces, real thin joints, narrow
 chamfers, detail gathered where a hand or a machine needs it.
+
+The game opens at the far end of the stores, eighteen metres from the gate, where
+a pixel is about two centimetres. What stands in that picture needs steps of ten
+centimetres and more, joints of three, dark structure between pale plates and
+light that falls off across them; a joint of a centimetre is not there. Look at
+`--shots spawn` first, then from close by.
