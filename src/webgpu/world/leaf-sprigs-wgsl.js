@@ -1,8 +1,6 @@
 // Which sprigs of which plants stand as real leaves (leaf-sprigs.js).
-//   gather  the plants a view shows that are within reach of the eye, a list
-//           of them for every level of detail some of their leaves may have
-//   choose  for one sprig at one level of detail: the cards it stands for that
-//           are in view, as instances of its leaves
+// The eye and each cascade choose a sprig's level once. Adjacent levels
+// share the same plant and have disjoint distance ranges.
 import { LEAF_LANE_WGSL, LEAF_REAL_WGSL } from './materials/leaf-wgsl.js';
 import { BLADE_LEVELS } from '../../vegetation/procgen/leaf-blade.js';
 import { SPRIG_LEVELS } from '../../vegetation/procgen/leaf-sprig.js';
@@ -10,7 +8,7 @@ import { behindDepthWGSL } from './occlusion-depth.js';
 
 export const LEAF_PLANTS = 256;       // most plants with real leaves at a time, of one kind and size
 export const LEAF_LEVELS = SPRIG_LEVELS;
-export const LEAF_VIEW_BYTES = 192;
+export const LEAF_VIEW_BYTES = 208;
 
 const VIEW = /* wgsl */`
 struct View {
@@ -22,6 +20,7 @@ struct View {
   plant: vec4f,       // as grown: height, how far a crown spreads in a grove, how far wind may carry it; 0 for a shrub, 1 for a tree, 2 where struck trees have their second pose
   low: vec4f,         // the box its sprigs stand in, as grown; how much further than it has got the eye may get before this is asked again
   high: vec4f,        // and the finest level there is
+  cuts: vec4u,        // starts of variants 1..3 and the levels with draws
 }
 @group(0) @binding(0) var<uniform> u: View;
 // the level of a sprig d metres away, on a plant of that size
@@ -37,7 +36,7 @@ fn levelAt(d: f32, size: f32, finest: f32) -> u32 {
 export const leafGatherWGSL = /* wgsl */`${VIEW}
 @group(0) @binding(1) var<storage, read> plants: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> shown: array<u32>;
-struct Close { count: array<atomic<u32>, 8>, rows: array<vec2u, ${LEAF_PLANTS * LEAF_LEVELS}> }      // which they are, and their colour
+struct Close { count: array<atomic<u32>, 8>, rows: array<vec4u, ${LEAF_PLANTS * LEAF_LEVELS}> }      // which they are, and their colour
 @group(0) @binding(3) var<storage, read_write> close: Close;
 // since it was last read: the most plants in reach at a time for each level, and which levels are about to have one
 struct Tally { close: array<atomic<u32>, 7>, near: atomic<u32> }
@@ -70,26 +69,30 @@ struct Tally { close: array<atomic<u32>, 7>, near: atomic<u32> }
   let struck = u.plant.w > 0.5 && m[3].w < 0.0;
   if (struck) { atomicOr(&tally.near, ${2 ** LEAF_LEVELS - 1}u); }
   let end = select(levelAt(last, up, u.high.w), ${LEAF_LEVELS - 1}u, struck);
+  var mask = 0u;
   for (var level = select(levelAt(first, up, u.high.w), levelAt(0.0, up, u.high.w), struck); level <= end; level++) {
     let slot = atomicAdd(&close.count[level], 1u);
-    atomicMax(&tally.close[level], slot + 1u);
-    if (slot < ${LEAF_PLANTS}u) { close.rows[level * ${LEAF_PLANTS}u + slot] = vec2u(id.x, c.r | (c.g << 10u) | (c.b << 20u)); }
+    if (slot < ${LEAF_PLANTS}u) { mask |= 1u << level; }
   }
+  if ((mask & u.cuts.w) == 0u) { return; }
+  let index = atomicAdd(&close.count[7], 1u);
+  atomicMax(&tally.close[0], index + 1u);
+  close.rows[index] = vec4u(id.x, c.r | (c.g << 10u) | (c.b << 20u), mask & u.cuts.w, 0u);
 }
 `;
 
 export const leafChooseWGSL = /* wgsl */`${VIEW}
-struct Pick { first: u32, count: u32, level: u32, room: u32 }
-@group(0) @binding(1) var<uniform> pick: Pick;
+struct Pick { base: u32, room: u32, counter: u32, feedback: u32 }
+@group(0) @binding(1) var<uniform> picks: array<Pick, ${4 * LEAF_LEVELS}>;
 @group(0) @binding(2) var<storage, read> places: array<vec4f>;     // two to a sprig: middle and length, lot and number
 @group(0) @binding(3) var<storage, read> close: array<u32>;
 @group(0) @binding(4) var<storage, read> plants: array<mat4x4f>;
 @group(0) @binding(5) var<storage, read> before: array<mat4x4f>;   // the same a frame ago
 @group(0) @binding(6) var<storage, read_write> now: array<mat4x4f>;
 @group(0) @binding(7) var<storage, read_write> then: array<mat4x4f>;
-@group(0) @binding(8) var<storage, read_write> draw: array<atomic<u32>, 5>;
+@group(0) @binding(8) var<storage, read_write> draw: array<atomic<u32>>;
 @group(0) @binding(9) var pyramid: texture_2d<f32>;
-@group(0) @binding(10) var<storage, read_write> most: atomic<u32>;      // how full this draw has been
+@group(0) @binding(10) var<storage, read_write> most: array<atomic<u32>>;      // how full this draw has been
 @group(0) @binding(11) var strikes: texture_2d<f32>;       // of trees (vegetation/tree-strikes.js)
 // How far from the eye a sprig of a struck tree is, that grew p from its root: as
 // near as its stem tells (struckTree and struckVertex in tree-strike-wgsl.js).
@@ -102,11 +105,9 @@ fn struckAway(lane: f32, root: vec3f, p: vec3f) -> f32 {
 }
 ${behindDepthWGSL}
 ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
-@compute @workgroup_size(64) fn choose(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= pick.count || id.y >= min(close[pick.level], ${LEAF_PLANTS}u)) { return; }
-  let a = places[2u * (pick.first + id.x)];
-  let b = places[2u * (pick.first + id.x) + 1u];
-  let own = 8u + 2u * (pick.level * ${LEAF_PLANTS}u + id.y);
+fn sprig(index: u32, own: u32) {
+  let a = places[2u * index];
+  let b = places[2u * index + 1u];
   let row = close[own];
   var m = plants[row];
   var at = a.xyz;
@@ -126,7 +127,11 @@ ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
     // what sweeps over the lens itself would only blind it
     if (away < 0.75) { return; }
   }
-  if (levelAt(away, size, u.high.w) != pick.level) { return; }
+  let level = levelAt(away, size, u.high.w);
+  if ((close[own + 2u] & (1u << level)) == 0u) { return; }
+  let variant = dot(select(vec3u(0u), vec3u(1u), vec3u(index) >= u.cuts.xyz), vec3u(1u));
+  let pick = picks[4u * level + variant];
+  if (pick.room == 0u) { return; }
   // While the blades of a kind are still being made ready it is all flakes, which are not to be seen against the lens
   if (u.high.w > ${BLADE_LEVELS.length - 1}.5 && u.viewport.w < 0.5 && away < 1.4 + 0.5 * a.w * size) { return; }
   // a tree that was struck stands somewhere else than it grew: leave it in
@@ -137,9 +142,10 @@ ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
     if (abs(c.x) > c.w + e.w + e.x || abs(c.y) > c.w + e.w + e.y || c.w + e.w < 0.0) { return; }
     if (behind(c, e)) { return; }
   }
-  let slot = atomicAdd(&draw[1], 1u);
-  if (4u * slot >= 3u * pick.room) { atomicMax(&most, slot + 1u); }
-  if (slot >= pick.room) { atomicSub(&draw[1], 1u); return; }
+  let atSlot = atomicAdd(&draw[pick.counter], 1u);
+  if (4u * atSlot >= 3u * pick.room) { atomicMax(&most[pick.feedback], atSlot + 1u); }
+  if (atSlot >= pick.room) { atomicSub(&draw[pick.counter], 1u); return; }
+  let slot = pick.base + atSlot;
   let lane = leafLane(u32(b.y), select(0.0, m[0].w, u.plant.w > 0.5));
   m[0].w = lane;
   if (u.plant.w < 0.5) {
@@ -153,5 +159,11 @@ ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
   var old = before[row];
   old[0].w = lane;
   then[slot] = old;
+}
+// A delayed estimate only sets the width of the dispatch. Even after a
+// fast turn, every row found in this view is visited before drawing.
+@compute @workgroup_size(64) fn choose(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+  if (id.x >= arrayLength(&places) / 2u) { return; }
+  for (var row = id.y; row < close[7]; row += groups.y) { sprig(id.x, 8u + 4u * row); }
 }
 `;

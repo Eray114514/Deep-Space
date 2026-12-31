@@ -86,7 +86,7 @@ export class TemporalGeometry {
     }
     const group = this.device.createBindGroup({ layout: this.layout,
       entries: [batch.buffer, positions, instances, morphs].map((buffer, binding) => ({ binding,
-        resource: binding === 0 ? { buffer, size: this.objectBytes } : { buffer } })),
+        resource: binding === 0 ? { buffer, size: this.objectBytes } : binding === 2 && buffer.buffer ? buffer : { buffer } })),
     });
     if (groups.length === 2) groups.shift();
     groups.push({ objects: batch.buffer, positions, instances, morphs, group });

@@ -40,6 +40,7 @@ const ROOM = [128, 512, 1024, 1024, 1024, 2048, 2048];
 // The GPU tells which kinds of plant have one in reach some frames later. A
 // step of more metres than this is a leap, after which it has to be asked anew.
 const LEAP = 30;
+const REPORT = 32 + 4 * LEVELS * VARIANTS; // The gather and all draws share a single readback.
 
 const templates = new Map();
 function template(kind, variant, level, soon) {
@@ -77,7 +78,7 @@ function stepsOf({ grain, sprigs: { kind } }) {
 }
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), at = new THREE.Vector3();
-const view = new Float32Array(LEAF_VIEW_BYTES / 4);
+const view = new Float32Array(LEAF_VIEW_BYTES / 4), cuts = new Uint32Array(view.buffer, 192, 4);
 
 export class LeafSprigs {
   constructor(device) {
@@ -96,12 +97,13 @@ export class LeafSprigs {
     port.uniforms.leafTable.value = sprigs.texture;
     // (levels: a bit for each that has a leaf to draw, or will have before the next answer is in)
     const plant = { mesh, sprigs, form, port, fine: { material, ready: false, from: 0, to: FINE }, even: { material: flakes, ready: false, from: FINE, to: LEVELS }, draws: [], reach: 0, tree: Boolean(mesh.geometry.attributes.aRand),
-      grain: [0, 0, 0], long: 0, eye: new THREE.Vector3(), eager: 0, seen: null, levels: 0, most: new Array(LEVELS).fill(0), asking: null, wait: 2, age: 0, box: boxOf(sprigs.places) };
+      grain: [0, 0, 0], long: 0, eye: new THREE.Vector3(), eager: 0, seen: null, levels: 0, batches: [], asking: null, wait: 2, age: 0, box: boxOf(sprigs.places) };
     for (let i = 3; i < sprigs.places.length; i += 8) plant.long += sprigs.places[i] / (sprigs.places.length / 8);
     mesh.userData.leaves = plant;
     const drop = () => {
       mesh.removeEventListener('dispose', drop);
-      for (const leaves of plant.draws) { mesh.remove(leaves); leaves.dispose(); leaves.userData.pick?.destroy(); leaves.userData.most?.destroy(); }
+      for (const leaves of plant.draws) { mesh.remove(leaves); leaves.dispose(); }
+      for (const batch of plant.batches) batch.dispose();
       material.dispose();
       flakes.dispose();
       for (const buffer of Object.values(plant.buffers || {})) buffer.destroy();
@@ -134,8 +136,6 @@ export class LeafSprigs {
       leaves.matrixWorld.copy(mesh.matrixWorld);
       if (level >= FINE) plant.grain[level - FINE] = Math.max(plant.grain[level - FINE], geometry.userData.grain * plant.long);
       leaves.userData.room = 0;
-      leaves.userData.pick = this.buffer(plant, `pick ${level}${variant}`, 16, GPUBufferUsage.UNIFORM, new Uint32Array([...span, level, 0]));
-      leaves.userData.most = this.buffer(plant, `most ${level}${variant}`, 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       plant.draws.push(leaves);
       return false;
     });
@@ -184,23 +184,64 @@ export class LeafSprigs {
     plant.buffers = {
       view: make('view', LEAF_VIEW_BYTES, UNIFORM),
       places: make('places', plant.sprigs.places.byteLength, STORAGE, plant.sprigs.places),
-      close: make('plants', 32 + 8 * LEAF_PLANTS * LEVELS, STORAGE),
-      tally: make('tally', 32, STORAGE | COPY_SRC),
-      told: device.createBuffer({ label: `${plant.mesh.name} leaves told`, size: 32 + 4 * LEVELS * VARIANTS, usage: GPUBufferUsage.MAP_READ | COPY_DST }),
+      close: make('plants', 32 + 16 * LEAF_PLANTS * LEVELS, STORAGE),
+      tally: make('tally', REPORT, STORAGE | COPY_SRC),
+      told: device.createBuffer({ label: `${plant.mesh.name} leaves told`, size: REPORT, usage: GPUBufferUsage.MAP_READ | COPY_DST }),
     };
     return plant.buffers;
   }
 
-  /** Room for the instances of a draw, or more of it. */
-  makeRoom(leaves, record, room) {
-    const { device } = this, usage = GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE;
-    record.matrix?.destroy();
-    record.prior?.destroy();
-    record.matrix = device.createBuffer({ label: `${leaves.name} now`, size: room * 64, usage });
-    record.prior = device.createBuffer({ label: `${leaves.name} before`, size: room * 64, usage });
-    record.groups = new Map();
-    device.queue.writeBuffer(leaves.userData.pick, 12, new Uint32Array([room]));
-    leaves.userData.room = leaves.userData.want = room;
+  // Variants of a plant share its placement, strikes, visibility and history.
+  // Repack only on growth. A draw's vertex and previous-pose bindings must
+  // move together, even when both still fit in the old allocation.
+  pack(plant, records) {
+    const { device } = this, { VERTEX, STORAGE, UNIFORM } = GPUBufferUsage;
+    const limit = Math.floor(device.limits.maxStorageBufferBindingSize / 64);
+    const align = Math.max(1, device.limits.minStorageBufferOffsetAlignment / 64);
+    const old = plant.batches, batches = plant.batches = [];
+    for (const leaves of plant.draws) {
+      const { room, level, variant } = leaves.userData;
+      if (!room) continue;
+      const record = records.get(leaves), args = record.args.buffer;
+      const slots = Math.ceil(room / align) * align;
+      let batch = batches.find(b => b.args === args && b.end + slots <= limit);
+      if (!batch) {
+        batch = old.pop() ?? {
+          picks: this.buffer(plant, 'ranges', LEVELS * VARIANTS * 16, UNIFORM),
+          table: new Uint32Array(LEVELS * VARIANTS * 4), groups: new Map(),
+          dispose() { this.matrix?.destroy(); this.prior?.destroy(); this.picks.destroy(); },
+        };
+        batch.args = args;
+        batch.groups.clear();
+        batch.table.fill(0);
+        batch.end = batch.levels = 0;
+        batch.draws = [];
+        batches.push(batch);
+      }
+      const share = VARIANTS / APART[level];
+      for (let i = 0; i < share; i++) {
+        batch.table.set([batch.end, room, record.args.offset / 4 + 1, 8 + level * VARIANTS + variant],
+          4 * (level * VARIANTS + variant * share + i));
+      }
+      batch.draws.push({ record, offset: batch.end * 64, size: room * 64 });
+      batch.levels |= 1 << level;
+      batch.end += slots;
+    }
+    for (const batch of old) batch.dispose();
+    for (const batch of batches) {
+      if (!batch.matrix || batch.matrix.size < batch.end * 64) {
+        batch.matrix?.destroy();
+        batch.prior?.destroy();
+        const size = Math.min(limit, 2 ** Math.ceil(Math.log2(batch.end))) * 64;
+        batch.matrix = this.buffer(plant, 'now', size, VERTEX | STORAGE);
+        batch.prior = this.buffer(plant, 'before', size, STORAGE);
+      }
+      for (const { record, offset, size } of batch.draws) {
+        record.matrix = batch.matrix;
+        record.prior = record.block = { buffer: batch.prior, offset, size };
+      }
+      device.queue.writeBuffer(batch.picks, 0, batch.table);
+    }
   }
 
   /** Where the eye has got to, and what is known of the plants about it from there. */
@@ -221,7 +262,7 @@ export class LeafSprigs {
     if (!seen) plant.levels = 0;
     else if (gone < seen.eager) plant.levels = seen.near;
     else if (plant.levels) plant.levels = ALL;
-    for (let level = 0; level < LEVELS; level++) plant.most[level] = gone < 4 ? Math.min(LEAF_PLANTS, Math.ceil(seen.close[level] * 1.25) + 8) : LEAF_PLANTS;
+    plant.rows = gone < 4 ? Math.min(32, seen.close[0] + 1) : 8;
   }
 
   /**
@@ -232,12 +273,8 @@ export class LeafSprigs {
     const { tally, told } = plant.buffers, { asking } = plant;
     if (plant.wait > 0) plant.wait--;
     else if (!asking) {
-      encoder.copyBufferToBuffer(tally, 0, told, 0, 32);
+      encoder.copyBufferToBuffer(tally, 0, told, 0, REPORT);
       encoder.clearBuffer(tally);
-      for (const { userData: { most, level, variant, room } } of plant.draws) if (room > 1) {
-        encoder.copyBufferToBuffer(most, 0, told, 32 + 4 * (level * VARIANTS + variant), 4);
-        encoder.clearBuffer(most);
-      }
       plant.asking = { encoder, eye: plant.eye.clone(), eager: plant.eager, age: plant.age };
     } else if (asking.encoder && asking.encoder !== encoder) {
       // (what that encoder held has been submitted since)
@@ -326,7 +363,9 @@ export class LeafSprigs {
       const shows = ({ level }) => (wanted && level >= finest && plant.levels >> (level === finest ? 0 : level) & (level === finest ? (2 << level) - 1 : 1));
       // (one whose pipelines are not made yet is drawn without a leaf, to have them made)
       const asks = ({ level }) => { const look = level < FINE ? plant.fine : plant.even; return level >= coarser && !look.ready && !look.lit && look.asked; };
+      plant.active = 0;
       if (plant.items.length) {
+        let changed = false;
         for (const leaves of draws) {
           const record = records.get(leaves), draw = leaves.userData;
           draw.shown = Boolean(record && shows(draw));
@@ -336,15 +375,17 @@ export class LeafSprigs {
             record.words.set([leaves.geometry.index.count]);
             device.queue.writeBuffer(record.ranges, record.args.offset, record.words);
           }
-          const room = draw.shown ? Math.max(draw.want || 0, Math.min(ROOM[draw.level], draw.span[1] * LEAF_PLANTS)) : 1;
-          if (room > draw.room) this.makeRoom(leaves, record, room);
+          plant.active |= 1 << draw.level;
+          const room = Math.max(draw.want || 0, Math.min(ROOM[draw.level], draw.span[1] * LEAF_PLANTS));
+          if (room > draw.room) { draw.room = draw.want = room; changed = true; }
         }
+        if (changed) this.pack(plant, records);
         drawn.push(...plant.items.filter((item) => { const draw = (item.mesh || item).userData; return draw.shown || asks(draw); }));
       }
       plant.items.length = 0;
       // (where it has none in this view the eye alone asks whether it will)
       if (!shadow || wanted) grown.push(plant);
-      if (wanted) chosen.push(plant);
+      if (plant.active) chosen.push(plant);
     }
     items.unshift(...drawn);
     if (!grown.length) return;
@@ -362,12 +403,14 @@ export class LeafSprigs {
       view.set([...stepsOf(plant).map((d) => d * this.lens), 1e9, 1e9], 28);
       view.set([port.uniforms.uTreeSize?.value.x ?? 0, tree ? GROVE_SPREAD : 0, tree ? 0.5 : 0.2, tree ? 1 + (port.uniforms.uStrikeTurn?.value ?? 0) : 0], 36);
       view.set([...plant.box.low, plant.eager, ...plant.box.high, plant.finest], 40);
+      const { spans } = plant.sprigs;
+      cuts[0] = spans[1][0]; cuts[1] = spans[2][0]; cuts[2] = spans[3][0]; cuts[3] = plant.active;
       device.queue.writeBuffer(buffers.view, 0, view);
       if (plant.gatheredFrom !== source.matrix) {
         plant.gatheredFrom = source.matrix;
         plant.gather = device.createBindGroup({ layout: this.gatherPipeline.getBindGroupLayout(0),
           entries: [buffers.view, source.matrix, source.args, buffers.close, buffers.tally, source.aux].map((buffer, binding) => ({ binding, resource: binding === 2 ? source.args : { buffer } })) });
-        for (const leaves of plant.draws) records.get(leaves)?.groups?.clear();     // (none, where it has not been drawn yet)
+        for (const batch of plant.batches) batch.groups.clear();
       }
       pass.setBindGroup(0, plant.gather);
       pass.dispatchWorkgroups(Math.ceil(source.capacity / 64));
@@ -377,21 +420,19 @@ export class LeafSprigs {
     for (const plant of chosen) {
       const { mesh, buffers, port } = plant, source = records.get(mesh);
       const struck = plant.tree && port.uniforms.uStrikes?.value, strikes = struck ? world.gpuTexture(struck, true) : world.emptyTexture('unfilterable-float', '2d');
-      for (const leaves of plant.draws) {
-        const record = records.get(leaves), { pick, most, level, span, shown } = leaves.userData;
-        if (!record?.matrix || !shown) continue;
-        let group = record.groups.get(depths);
-        if (!group) {
-          const list = [buffers.view, pick, buffers.places, buffers.close, source.matrix, source.prior, record.matrix, record.prior, record.args];
-          group = device.createBindGroup({ layout: this.choosePipeline.getBindGroupLayout(0),
-            entries: [...list.map((buffer, binding) => ({ binding, resource: binding === 8 ? record.args : { buffer } })), { binding: 9, resource: depths }, { binding: 10, resource: { buffer: most } }, { binding: 11, resource: strikes.createView() }] });
-          if (record.groups.size >= 3) record.groups.clear();
-          record.groups.set(depths, group);
+      for (const batch of plant.batches) {
+        if (!(batch.levels & plant.active)) continue;
+        let group = batch.groups.get(depths);
+        if (!group || group.strikes !== strikes) {
+          const list = [buffers.view, batch.picks, buffers.places, buffers.close, source.matrix, source.prior, batch.matrix, batch.prior, batch.args];
+          const binding = device.createBindGroup({ layout: this.choosePipeline.getBindGroupLayout(0),
+            entries: [...list.map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 9, resource: depths },
+              { binding: 10, resource: { buffer: buffers.tally } }, { binding: 11, resource: strikes.createView() }] });
+          if (batch.groups.size >= 3) batch.groups.clear();
+          batch.groups.set(depths, group = { binding, strikes });
         }
-        pass.setBindGroup(0, group);
-        // (sized here and not by the GPU: each indirect dispatch is checked by
-        // one more, and none of them could run beside another)
-        pass.dispatchWorkgroups(Math.ceil(span[1] / 64), plant.most[level]);
+        pass.setBindGroup(0, group.binding);
+        pass.dispatchWorkgroups(Math.ceil(plant.sprigs.places.length / (8 * 64)), plant.rows || 8);
       }
     }
     pass.end();

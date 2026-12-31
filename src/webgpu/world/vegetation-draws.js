@@ -118,11 +118,11 @@ export class VegetationDraws {
       if (!cache) byEntry.set(entry, cache = { vertices: [] });
     } else cache = entry.plantCommands ??= { vertices: [] };
     const indices = world.gpuBuffer(index, GPUBufferUsage.INDEX);
-    const { matrix, args } = record, material = entry.materialGroup;
+    const { matrix, args, block } = record, material = entry.materialGroup;
     let changed = cache.first !== first || cache.shade !== shade || cache.frame !== frame ||
       cache.layout !== layout || cache.slot !== slot || cache.objectGroup !== objectGroup ||
       cache.material !== material || cache.indices !== indices || cache.type !== type ||
-      cache.matrix !== matrix || cache.tint !== tint || cache.args !== args;
+      cache.matrix !== matrix || cache.block !== block || cache.tint !== tint || cache.args !== args;
     for (const update of layout.updates) update();
     for (let i = 0; i < layout.sources.length; i++) {
       const source = layout.sources[i];
@@ -138,7 +138,7 @@ export class VegetationDraws {
     if (changed) {
       cache.vertices.length = layout.sources.length;
       Object.assign(cache, { layout, first, shade, frame, slot, objectGroup, material,
-        indices, type, matrix, tint, args, draw: null, late: null });
+        indices, type, matrix, tint, args, block, draw: null, late: null });
       return null;
     }
     if (!cache.draw) {
@@ -154,7 +154,7 @@ export class VegetationDraws {
         encoder.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
         encoder.setBindGroup(2, material);
         for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
-        encoder.setVertexBuffer(layout.instanceSlot, matrix);
+        encoder.setVertexBuffer(layout.instanceSlot, matrix, block?.offset ?? 0, block?.size);
         if (tint) encoder.setVertexBuffer(layout.instanceSlot + 1, tint);
         encoder.setIndexBuffer(indices, type);
         encoder.drawIndexedIndirect(args.buffer, args.offset);

@@ -186,6 +186,7 @@ export class VegetationVisibility {
   }
 
   release(record) {
+    if (record.block) record.block = record.matrix = record.prior = null; // Shared by several draws.
     for (const key of ['matrix','prior','aux','born','show']) { record[key]?.destroy(); record[key] = null; }
     if (record.uniform) record.uniform.page.free.push(record.uniform.slot);
     record.uniform=null;

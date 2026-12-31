@@ -1640,7 +1640,8 @@ export class WgslWorldRenderer {
       pass.setVertexBuffer(layout.instanceSlot + 1, plants?.aux || this.gpuBuffer(color, GPUBufferUsage.VERTEX));
     }
     if (instances <= 0) return;
-    if (instanced) pass.setVertexBuffer(layout.instanceSlot, plants?.matrix || this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
+    if (instanced) pass.setVertexBuffer(layout.instanceSlot, plants?.matrix || this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX),
+      plants?.block?.offset ?? 0, plants?.block?.size);
     const range = geometry.drawRange;
     const start = Math.max(range.start, group?.start ?? 0);
     const total = geometry.index?.count ?? geometry.attributes.position.count;

@@ -47,6 +47,36 @@ globalThis.GPUBuffer ??= class {};
   draws.dispose();
 }
 
+// A flake may stand for two variants. Sharing output must keep each one's
+// previous transform beside its current one, including after growth.
+{
+  const draws = new VegetationDraws(device), records = new Map(), args = {};
+  const plant = { mesh: { name: 'leaf' }, batches: [], draws: [] };
+  const make = (level, variant, room, buffer) => {
+    const mesh = { userData: { level, variant, room } };
+    const record = { args: { buffer, offset: records.size * 256 } };
+    records.set(mesh, record);
+    plant.draws.push(mesh);
+    return record;
+  };
+  const a = make(4, 1, 125, args), b = make(6, 1, 256, args), c = make(6, 0, 64, {});
+  draws.leaves.pack(plant, records);
+  assert.equal(plant.batches.length, 2);
+  assert.equal(a.matrix, b.matrix);
+  assert.notEqual(a.matrix, c.matrix);
+  assert.equal(a.prior.buffer, b.prior.buffer);
+  assert.equal(b.prior.offset, 128 * 64);
+  const table = plant.batches[0].table;
+  assert.deepEqual([...table.slice(104)], [128, 256, 65, 33, 128, 256, 65, 33]);
+  assert.equal(table[4 * 17 + 1], 125);
+  plant.draws[0].userData.room = 512;
+  draws.leaves.pack(plant, records);
+  assert.equal(b.prior.offset, 512 * 64);
+  assert.ok(b.matrix.size >= b.prior.offset + b.prior.size);
+  for (const batch of plant.batches) batch.dispose();
+  draws.dispose();
+}
+
 // Every tree of a wood of one kind has its place in the list of that kind.
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 1e5), vectors = { uCamL: { value: new THREE.Vector3() } };
 for (const trees of [70, 5000, 131072, 131073, 180000, 420000, 700000]) {
