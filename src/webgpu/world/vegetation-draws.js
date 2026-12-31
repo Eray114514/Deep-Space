@@ -3,10 +3,35 @@
 import { VegetationVisibility } from './vegetation-visibility.js';
 import { LeafSprigs } from './leaf-sprigs.js';
 
+// Dawn validates indirect draws together when they share an argument buffer.
+// Stable slots let bundles survive field growth and changes of view. A copy of
+// the draw ranges resets every instance count before the next visibility pass.
+const SLOTS = 4096;
+class DrawPage {
+  constructor(device) {
+    const alignment = device.limits.minStorageBufferOffsetAlignment;
+    this.stride = Math.ceil(20 / alignment) * alignment;
+    const size = SLOTS * this.stride;
+    const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
+    this.buffer = device.createBuffer({ label: 'plant draws', size, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC });
+    this.ranges = device.createBuffer({ label: 'plant draw ranges', size, usage: COPY_DST | COPY_SRC });
+    this.free = [];
+    this.end = 0;
+  }
+
+  claim() {
+    const offset = this.free.pop() ?? this.end++ * this.stride;
+    const words = new Uint32Array(5);
+    words[0] = 0xffffffff; // A reused slot may still hold another mesh's range.
+    return { args: { buffer: this.buffer, offset, size: 20 }, ranges: this.ranges, words };
+  }
+}
+
 export class VegetationDraws {
   constructor(device) {
     this.device = device;
     this.meshes = new WeakMap();
+    this.pages = [];
     this.sources = new WeakSet();
     this.disposals = new Set();
     this.leaves = new LeafSprigs(device);
@@ -14,9 +39,9 @@ export class VegetationDraws {
 
   register(mesh) {
     if (this.meshes.has(mesh)) return;
-    const args = this.device.createBuffer({ label: mesh.name + ' indirect', size: 20,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    const draw = { args, words: new Uint32Array(5) };
+    let page = this.pages.find(p => p.free.length || p.end < SLOTS);
+    if (!page) this.pages.push(page = new DrawPage(this.device));
+    const draw = page.claim();
     for (const attr of [mesh.instanceMatrix, mesh.instanceColor, mesh.geometry.attributes.aRand, mesh.geometry.attributes.aBorn]) {
       if (attr) this.sources.add(attr);
     }
@@ -25,7 +50,7 @@ export class VegetationDraws {
     const dispose = () => {
       this.disposals.delete(dispose);
       this.visibility?.release(draw);
-      args.destroy();
+      page.free.push(draw.args.offset);
       this.meshes.delete(mesh);
       mesh.removeEventListener('dispose', dispose);
     };
@@ -42,6 +67,8 @@ export class VegetationDraws {
   dispose() {
     for (const release of this.disposals) release();
     this.visibility?.dispose();
+    for (const page of this.pages) { page.buffer.destroy(); page.ranges.destroy(); }
+    this.pages.length = 0;
   }
 
   visibilityPass() {
@@ -58,6 +85,9 @@ export class VegetationDraws {
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
     // real leaves are chosen from the plants this view has just found visible
     const plants = this.leaves.take(items, projection, shadow), visibility = this.visibilityPass();
+    for (const page of this.pages) {
+      if (page.free.length < page.end) encoder.copyBufferToBuffer(page.ranges, 0, page.buffer, 0, page.end * page.stride);
+    }
     visibility.prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
     if (plants?.length) this.leaves.choose(world, encoder, items, plants, camera, projection, viewport,
       depth && camera.reversedDepth ? visibility.depth.view : null, temporal, shadow);
@@ -127,7 +157,7 @@ export class VegetationDraws {
         encoder.setVertexBuffer(layout.instanceSlot, matrix);
         if (tint) encoder.setVertexBuffer(layout.instanceSlot + 1, tint);
         encoder.setIndexBuffer(indices, type);
-        encoder.drawIndexedIndirect(args, 0);
+        encoder.drawIndexedIndirect(args.buffer, args.offset);
         return encoder.finish();
       };
       cache.draw = encode(first);
@@ -138,7 +168,7 @@ export class VegetationDraws {
 
   draw(pass, mesh) {
     const { args } = this.meshes.get(mesh);
-    if (mesh.geometry.index) pass.drawIndexedIndirect(args, 0);
-    else pass.drawIndirect(args, 0);
+    if (mesh.geometry.index) pass.drawIndexedIndirect(args.buffer, args.offset);
+    else pass.drawIndirect(args.buffer, args.offset);
   }
 }

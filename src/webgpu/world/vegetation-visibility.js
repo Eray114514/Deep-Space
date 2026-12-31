@@ -221,12 +221,12 @@ export class VegetationVisibility {
       const sphere = mesh.geometry.boundingSphere, geo = mesh.geometry, len = geo.index?.count ?? geo.attributes.position.count;
       out[23] = sphere.center.length() + sphere.radius + 1; out[31] = record.capacity; out.set(mesh.userData.stageScale, 32); words[40] = span.first; words[41] = span.runs;
       this.device.queue.writeBuffer(record.show, 0, out);
-      if (record.words[0] !== len) { record.words.set([len, 0, 0]); this.device.queue.writeBuffer(record.args, 0, record.words); }
+      if (record.words[0] !== len) { record.words.set([len, 0, 0]); this.device.queue.writeBuffer(record.ranges, record.args.offset, record.words); }
       const z = pyramid || this.emptyView; let binding = record.groups.get(z);
       if (!binding || binding.listed !== trees.listed || binding.boxes !== boxes || binding.matrix !== record.matrix) {
         const buffers = [record.show, trees.pool, trees.listed, trees.placed, record.matrix, record.prior, record.args, null, this.strikes, boxes];
         binding = { listed: trees.listed, boxes, matrix: record.matrix, group: this.device.createBindGroup({ layout: kit.show.getBindGroupLayout(0),
-          entries: buffers.map((buffer, binding) => ({ binding, resource: buffer ? { buffer } : z })) }) };
+          entries: buffers.map((buffer, binding) => ({ binding, resource: binding === 6 ? record.args : buffer ? { buffer } : z })) }) };
         if (record.groups.size >= 3) record.groups.clear();
         record.groups.set(z, binding);
       }
@@ -237,10 +237,6 @@ export class VegetationVisibility {
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
     let pass, pyramid, activePipeline, wooded = false, distant = null;
     const reads = [];
-    for (const item of items) {
-      const mesh=item.mesh||item, record=mesh.count && mesh.userData.vegetationKind && world.vegetation.meshes.get(mesh);
-      if (record) encoder.clearBuffer(record.args,4,4);
-    }
     for (const item of items) {
       const mesh = item.mesh || item;
       const kind = mesh.userData.vegetationKind;
@@ -274,7 +270,7 @@ export class VegetationVisibility {
         || (source && (binding.woodStand !== this.woodStand || binding.woodBed !== this.woodBed))) {
         const {page,slot}=record.uniform;
         const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,source ? this.shelter : record.born,record.args,record.prior];
-        const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
+        const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:binding === 7 ? record.args : {buffer}}] : []);
         entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
         entries.push({binding:9,resource:z});
         const {woodStand,woodBed} = this;
@@ -371,7 +367,7 @@ export class VegetationVisibility {
       const start = geo.drawRange.start, len = Math.min(n-start,geo.drawRange.count);
       if (record.words[0]!==len || record.words[2]!==start) {
         record.words.set([Math.max(0,len),0,start]);
-        this.device.queue.writeBuffer(record.args,0,record.words);
+        this.device.queue.writeBuffer(record.ranges,record.args.offset,record.words);
       }
       const {page,slot}=record.uniform;
       page.data.set(scratch,slot*page.stride/4);
@@ -404,7 +400,7 @@ export class VegetationVisibility {
     }
     for (const {mesh,record,count} of reads) {
       const staging = this.device.createBuffer({size:4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-      encoder.copyBufferToBuffer(record.args,4,staging,0,4);
+      encoder.copyBufferToBuffer(record.args.buffer,record.args.offset+4,staging,0,4);
       record.reading = true;
       queueMicrotask(async () => {
         try {

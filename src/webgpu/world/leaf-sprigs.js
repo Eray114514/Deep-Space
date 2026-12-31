@@ -334,11 +334,10 @@ export class LeafSprigs {
           if (!draw.shown) continue;
           if (!record.matrix) {
             record.words.set([leaves.geometry.index.count]);
-            device.queue.writeBuffer(record.args, 0, record.words);
+            device.queue.writeBuffer(record.ranges, record.args.offset, record.words);
           }
           const room = draw.shown ? Math.max(draw.want || 0, Math.min(ROOM[draw.level], draw.span[1] * LEAF_PLANTS)) : 1;
           if (room > draw.room) this.makeRoom(leaves, record, room);
-          encoder.clearBuffer(record.args, 4, 4);
         }
         drawn.push(...plant.items.filter((item) => { const draw = (item.mesh || item).userData; return draw.shown || asks(draw); }));
       }
@@ -367,7 +366,7 @@ export class LeafSprigs {
       if (plant.gatheredFrom !== source.matrix) {
         plant.gatheredFrom = source.matrix;
         plant.gather = device.createBindGroup({ layout: this.gatherPipeline.getBindGroupLayout(0),
-          entries: [buffers.view, source.matrix, source.args, buffers.close, buffers.tally, source.aux].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+          entries: [buffers.view, source.matrix, source.args, buffers.close, buffers.tally, source.aux].map((buffer, binding) => ({ binding, resource: binding === 2 ? source.args : { buffer } })) });
         for (const leaves of plant.draws) records.get(leaves)?.groups?.clear();     // (none, where it has not been drawn yet)
       }
       pass.setBindGroup(0, plant.gather);
@@ -385,7 +384,7 @@ export class LeafSprigs {
         if (!group) {
           const list = [buffers.view, pick, buffers.places, buffers.close, source.matrix, source.prior, record.matrix, record.prior, record.args];
           group = device.createBindGroup({ layout: this.choosePipeline.getBindGroupLayout(0),
-            entries: [...list.map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 9, resource: depths }, { binding: 10, resource: { buffer: most } }, { binding: 11, resource: strikes.createView() }] });
+            entries: [...list.map((buffer, binding) => ({ binding, resource: binding === 8 ? record.args : { buffer } })), { binding: 9, resource: depths }, { binding: 10, resource: { buffer: most } }, { binding: 11, resource: strikes.createView() }] });
           if (record.groups.size >= 3) record.groups.clear();
           record.groups.set(depths, group);
         }
@@ -408,7 +407,7 @@ export class LeafSprigs {
     if (!reads.length) return out;
     const staging = device.createBuffer({ size: reads.length * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const encoder = device.createCommandEncoder();
-    reads.forEach(({ record }, i) => encoder.copyBufferToBuffer(record.args, 4, staging, i * 4, 4));
+    reads.forEach(({ record }, i) => encoder.copyBufferToBuffer(record.args.buffer, record.args.offset + 4, staging, i * 4, 4));
     device.queue.submit([encoder.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const drawn = new Uint32Array(staging.getMappedRange().slice(0));

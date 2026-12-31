@@ -6,19 +6,51 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 for (const name of ['GPUBufferUsage', 'GPUShaderStage', 'GPUTextureUsage', 'GPUMapMode']) globalThis[name] ??= new Proxy({}, { get: () => 1 });
+const { VegetationDraws } = await import('../src/webgpu/world/vegetation-draws.js');
 const { VegetationVisibility } = await import('../src/webgpu/world/vegetation-visibility.js');
 const { VoxelTrees } = await import('../src/webgpu/world/voxel-trees.js');
 const { roomFor } = await import('../src/webgpu/world/plant-voxels.js');
 
 const anything = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : anything()), apply: () => anything() });
-const device = { limits: { maxStorageBufferBindingSize: 2 ** 31 - 4, maxBufferSize: 2 ** 31 - 4, minUniformBufferOffsetAlignment: 256 }, features: new Set(), queue: anything(),
+const device = { limits: { maxStorageBufferBindingSize: 2 ** 31 - 4, maxBufferSize: 2 ** 31 - 4, minUniformBufferOffsetAlignment: 256, minStorageBufferOffsetAlignment: 256 }, features: new Set(), queue: anything(),
   createBuffer: ({ size }) => ({ size, destroy() {}, mapAsync: () => new Promise(() => {}) }), createBindGroup: () => ({}), createShaderModule: anything, createComputePipeline: anything, createTexture: anything, createSampler: anything, createBindGroupLayout: anything, createPipelineLayout: anything };
 globalThis.GPUBuffer ??= class {};
+
+// A camera and a cascade reuse the slots, never the counts. Returning a slot
+// must leave every other mesh's bindings and recorded draws intact.
+{
+  const draws = new VegetationDraws(device), copies = [], used = [];
+  draws.visibility = { prepare() {}, dispose() {}, release() {} };
+  const make = () => {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 1);
+    draws.register(mesh);
+    return mesh;
+  };
+  const a = make(), b = make(), ra = draws.meshes.get(a), rb = draws.meshes.get(b);
+  assert.equal(ra.args.buffer, rb.args.buffer);
+  assert.notEqual(ra.args.offset, rb.args.offset);
+  assert.equal(rb.args.offset % device.limits.minStorageBufferOffsetAlignment, 0);
+  const encoder = { copyBufferToBuffer(...args) { copies.push(args); } };
+  const pass = { drawIndexedIndirect(...args) { used.push(args); } };
+  for (const sun of [true, false]) {
+    draws.prepare({}, encoder, [a, b], null, null, null, null, null, sun);
+    draws.draw(pass, b);
+  }
+  assert.equal(copies.length, 2);
+  assert.ok(copies.every(([src, from, dst, to, bytes]) =>
+    src === rb.ranges && !from && dst === rb.args.buffer && !to && bytes >= rb.args.offset + 20));
+  assert.deepEqual(used, Array(2).fill([rb.args.buffer, rb.args.offset]));
+  a.dispose();
+  const c = make();
+  assert.equal(draws.meshes.get(c).args.offset, ra.args.offset);
+  assert.equal(draws.meshes.get(b).args, rb.args);
+  draws.dispose();
+}
 
 // Every tree of a wood of one kind has its place in the list of that kind.
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 1e5), vectors = { uCamL: { value: new THREE.Vector3() } };
 for (const trees of [70, 5000, 131072, 131073, 180000, 420000, 700000]) {
-  const record = { capacity: 0, words: new Uint32Array(5), args: {} };
+  const record = { capacity: 0, words: new Uint32Array(5), args: { buffer: {}, offset: 256, size: 20 }, ranges: {} };
   const mesh = Object.assign(new THREE.Mesh(new THREE.BoxGeometry(), { userData: { wgslWorld: { uniforms: vectors } } }), { name: 'oaks' });
   Object.assign(mesh.userData, { treePick: 0, stageScale: [1, 1, 1, 1], distant: { device, kit: { show: anything() }, field: {}, cut: 0, listed: {}, gather: () => Array(32).fill({ first: 0, runs: 1, trees }) } });
   const pass = Object.assign(Object.create(VegetationVisibility.prototype), { device, empty: {}, strikes: {}, emptyView: {} });
