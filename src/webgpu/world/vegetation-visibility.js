@@ -11,6 +11,7 @@ import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-ligh
 import { SHOW_BYTES } from './distant-plants-wgsl.js';
 import { pickedKind } from '../../vegetation/tree-lanes.js';
 import { standHeights, standStrength } from '../../vegetation/stand-tone.js';
+import { FieldBatches } from './field-batches.js';
 import { PlantVoxels } from './plant-voxels.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
@@ -66,6 +67,7 @@ export class VegetationVisibility {
     this.emptyView = this.emptyDepth.createView();
     this.depth = new OcclusionDepth(device, 'vegetation');
     this.fields=new Map();
+    this.batches = new FieldBatches(device);
     this.pages=[];
   }
 
@@ -162,13 +164,16 @@ export class VegetationVisibility {
     this.release(record);
     const d = this.device;
     // (doubling would take tens of megabytes at a time for a wood of a single kind)
-    const cap = record.capacity = mesh.userData.distant && n > 131072 ? Math.ceil(n / 65536) * 65536 : 2 ** Math.ceil(Math.log2(Math.max(n,64))), placed = mesh.plantField || mesh.userData.distant;
+    const cap = record.capacity = mesh.userData.distant && n > 131072 ? Math.ceil(n / 65536) * 65536 : 2 ** Math.ceil(Math.log2(Math.max(n,64))), placed = mesh.userData.distant;
+    if (mesh.plantField || mesh.userData.plantRoom) {
+      this.batches.allocate(record, cap);
+      return;
+    }
     const vertex = (label,size) => d.createBuffer({label:mesh.name+' '+label,size,
       usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     record.matrix = vertex('visible',cap*64);
     record.prior = vertex('previous',cap*64);
-    const colorBytes = mesh.plantField?.kind === 0 ? 16 : 12;
-    record.aux = vertex('attributes',tree ? (placed ? 4 : cap*4) : cap*colorBytes);
+    record.aux = vertex('attributes',tree ? (placed ? 4 : cap*4) : cap*12);
     record.born = placed ? null : vertex('reveal',tree ? cap*4 : 4);
     record.uniform = mesh.userData.distant ? null : this.claimUniform();
     record.groups = new Map();
@@ -186,6 +191,7 @@ export class VegetationVisibility {
   }
 
   release(record) {
+    if (record.region) this.batches.release(record);
     if (record.block) record.block = record.matrix = record.prior = null; // Shared by several draws.
     for (const key of ['matrix','prior','aux','born','show']) { record[key]?.destroy(); record[key] = null; }
     if (record.uniform) record.uniform.page.free.push(record.uniform.slot);
@@ -255,34 +261,7 @@ export class VegetationVisibility {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
       }
-      const pipeline = source ? this.placement() : this.pipeline;
       if (source && !wooded) { this.syncWood(world); this.syncStrikes(); wooded = true; }
-      // Scans are consecutive in the field. Only a switch between
-      // procedural placement and uploaded instances changes this pipeline.
-      if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-      const vertex = a => world.gpuBuffer(a, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
-      const field=source && this.fieldBuffers(source.field);
-      const matrix = field?.cells ?? vertex(mesh.instanceMatrix);
-      const aux = field?.boxes ?? vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
-      const born = field?.soil ?? (tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty);
-      const z = pyramid || this.emptyView;
-      let binding = record.groups.get(z);
-      if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born
-        || (source && (binding.woodStand !== this.woodStand || binding.woodBed !== this.woodBed))) {
-        const {page,slot}=record.uniform;
-        const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,source ? this.shelter : record.born,record.args,record.prior];
-        const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:binding === 7 ? record.args : {buffer}}] : []);
-        entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
-        entries.push({binding:9,resource:z});
-        const {woodStand,woodBed} = this;
-        if (source) entries.push({binding:10,resource:{buffer:this.wood}}, {binding:11,resource:woodStand.createView()},
-          {binding:12,resource:this.woodSampler}, {binding:13,resource:woodBed.createView()},
-          {binding:14,resource:{buffer:this.strikes}});
-        binding = { matrix, aux, born, woodStand, woodBed,
-          group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };
-        if (record.groups.size >= 3) record.groups.clear();
-        record.groups.set(z,binding);
-      }
       viewLocal.multiplyMatrices(camera.matrixWorldInverse,mesh.matrixWorld);
       clip.multiplyMatrices(projection,viewLocal);
       clip.toArray(scratch);
@@ -370,17 +349,38 @@ export class VegetationVisibility {
         record.words.set([Math.max(0,len),0,start]);
         this.device.queue.writeBuffer(record.ranges,record.args.offset,record.words);
       }
-      const {page,slot}=record.uniform;
-      page.data.set(scratch,slot*page.stride/4);
-      page.first=Math.min(page.first,slot); page.last=Math.max(page.last,slot);
-      pass.setBindGroup(0,binding.group);
-      pass.dispatchWorkgroups(Math.ceil(count/64));
+      if (source) {
+        this.batches.stage(this.fieldBuffers(source.field), record, scratch, count);
+      } else {
+        if (!activePipeline) pass.setPipeline(activePipeline = this.pipeline);
+        const vertex = a => world.gpuBuffer(a, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
+        const matrix = vertex(mesh.instanceMatrix);
+        const aux = vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
+        const born = tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty;
+        const z = pyramid || this.emptyView, { page, slot } = record.uniform;
+        let binding = record.groups.get(z);
+        if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
+          const buffers = [page.buffer, matrix, aux, born, record.matrix, record.aux, record.born, record.args, record.prior];
+          const entries = buffers.map((buffer, binding) => ({ binding, resource: binding === 7 ? record.args : { buffer } }));
+          entries[0].resource = { buffer: page.buffer, offset: slot * page.stride, size: scratch.byteLength };
+          entries.push({ binding: 9, resource: z });
+          binding = { matrix, aux, born, group: this.device.createBindGroup({ layout: this.pipeline.getBindGroupLayout(0), entries }) };
+          if (record.groups.size >= 3) record.groups.clear();
+          record.groups.set(z, binding);
+        }
+        page.data.set(scratch, slot * page.stride / 4);
+        page.first = Math.min(page.first, slot);
+        page.last = Math.max(page.last, slot);
+        pass.setBindGroup(0, binding.group);
+        pass.dispatchWorkgroups(Math.ceil(count / 64));
+      }
       if ((this.debug || mesh.sampleVegetation) && !shadow && performance.now() >= (record.nextRead || 0) && !record.reading) {
         mesh.sampleVegetation=false;
         record.nextRead = performance.now()+400;
         reads.push({mesh,record,count});
       }
     }
+    if (wooded) this.batches.dispatch(pass, this.placement(), this, pyramid || this.emptyView);
     if (distant) {
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
@@ -432,6 +432,7 @@ export class VegetationVisibility {
     this.fields.clear();
     for (const page of this.pages) page.buffer.destroy();
     this.pages.length=0;
+    this.batches.dispose();
     this.voxels?.dispose();
     this.depth.dispose();
     this.shelter.destroy();

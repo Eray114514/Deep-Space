@@ -47,6 +47,37 @@ globalThis.GPUBuffer ??= class {};
   draws.dispose();
 }
 
+// A sparse field can cross a table boundary. A reused range must not move
+// any of the other views' instance or colour streams.
+{
+  const { FieldBatches, FIELD_ROWS } = await import('../src/webgpu/world/field-batches.js');
+  const batches = new FieldBatches(device), field = {}, buffer = {}, rows = [], calls = [];
+  const view = new Float32Array(64);
+  for (let i = 0; i < FIELD_ROWS + 1; i++) {
+    const row = { args: { buffer, offset: i * 256 } };
+    batches.allocate(row, 64);
+    batches.stage(field, row, view, 97);
+    rows.push(row);
+  }
+  assert.equal(rows[1].region.aux.offset, 64 * 16);
+  assert.equal(rows[1].region.matrix.offset, 64 * 64);
+  assert.equal(rows[1].prior.offset, rows[1].region.matrix.offset);
+  assert.equal(rows[1].run.words[68 + 64], 64);
+  assert.equal(rows[1].run.words[68 + 65], 65);
+  const pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups(...size) { calls.push(size); } };
+  batches.dispatch(pass, anything(), anything(), {});
+  assert.deepEqual(calls, [[2, FIELD_ROWS], [2, 1]]);
+  const next = {}, kept = rows[3].region;
+  for (const i of [1, 0, 2]) batches.release(rows[i]);
+  batches.allocate(next, 192);
+  assert.equal(next.matrix, rows[3].matrix);
+  assert.equal(next.region.first, 0);
+  assert.equal(kept, rows[3].region);
+  batches.release(next);
+  for (const row of rows.slice(3)) batches.release(row);
+  assert.equal(batches.pages.length, 0);
+}
+
 // A flake may stand for two variants. Sharing output must keep each one's
 // previous transform beside its current one, including after growth.
 {

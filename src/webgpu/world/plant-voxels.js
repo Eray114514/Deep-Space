@@ -63,7 +63,7 @@ export class PlantVoxels {
   #speciesOf(world, grove, mesh) {
     const record = world.vegetation.meshes.get(mesh); if (!record?.matrix) return null;
     const { plants, voxels: set, treeLod } = mesh.userData; let known = grove.species.get(mesh);
-    if (known?.own.matrices !== record.matrix) { known?.own.dispose(); grove.species.set(mesh, known = { own: grove.trees.species({ matrices: record.matrix, drawn: record.args.buffer, drawOffset: record.args.offset, most: record.capacity }), said: '', stands: [], revision: -1 }); }
+    if (known?.own.matrices !== record.matrix || known.region !== record.region) { known?.own.dispose(); grove.species.set(mesh, known = { region: record.region, own: grove.trees.species({ matrices: record.matrix, range: record.region?.matrix, drawn: record.args.buffer, drawOffset: record.args.offset, most: record.capacity }), said: '', stands: [], revision: -1 }); }
     if (known.revision !== set.revision) { known.revision = set.revision; known.stands = set.standsOf(plants); known.said = ''; }
     if (!known.stands.length) return null;
     const begins = treeLod.x, shift = mesh.position.clone().sub(set.screen.position).toArray(), said = [begins, ...shift].join();

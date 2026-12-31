@@ -1637,7 +1637,8 @@ export class WgslWorldRenderer {
     if (layout.instanceColor) {
       const color = mesh.instanceColor;
       instances = Math.min(instances, color.count);
-      pass.setVertexBuffer(layout.instanceSlot + 1, plants?.aux || this.gpuBuffer(color, GPUBufferUsage.VERTEX));
+      pass.setVertexBuffer(layout.instanceSlot + 1, plants?.aux || this.gpuBuffer(color, GPUBufferUsage.VERTEX),
+        plants?.region?.aux.offset ?? 0, plants?.region?.aux.size);
     }
     if (instances <= 0) return;
     if (instanced) pass.setVertexBuffer(layout.instanceSlot, plants?.matrix || this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX),

@@ -77,10 +77,10 @@ export class VoxelTrees {
   // A species as the claim finds it: `matrices` and `drawn`, the instances that placement left for it, at most `most`, and their draw arguments.
   // write: `stages`, how many of its plants are grown, half grown and young; `stands`, of each of those in turn { pack, wide, tall }, its width
   // and height over those the matrices give (treeImpostors in tree-impostor.js); `begins`, for `own`; `shift`, from their frame to that of the clip matrix
-  species({ matrices, drawn, drawOffset = 0, most }) {
+  species({ matrices, range, drawn, drawOffset = 0, most }) {
     const { device } = this, data = new Float32Array(KIND_BYTES / 4), words = new Uint32Array(data.buffer), uniform = this.#buffer('species', KIND_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const group = device.createBindGroup({ layout: this.kit.layouts.kind, entries: [
-      { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: { buffer: matrices } },
+      { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: range ?? { buffer: matrices } },
       { binding: 2, resource: { buffer: drawn, offset: drawOffset } },
     ] });
     return { most, group, matrices, dispose: () => uniform.destroy(), write({ stages, stands, begins = 0, shift = [0, 0, 0] }) {

@@ -155,7 +155,7 @@ export class VegetationDraws {
         encoder.setBindGroup(2, material);
         for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
         encoder.setVertexBuffer(layout.instanceSlot, matrix, block?.offset ?? 0, block?.size);
-        if (tint) encoder.setVertexBuffer(layout.instanceSlot + 1, tint);
+        if (tint) encoder.setVertexBuffer(layout.instanceSlot + 1, tint, record.region?.aux.offset ?? 0, record.region?.aux.size);
         encoder.setIndexBuffer(indices, type);
         encoder.drawIndexedIndirect(args.buffer, args.offset);
         return encoder.finish();

@@ -15,6 +15,7 @@ import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
 import { BAND_THIN, SWARD_GROUND_WGSL, packLie } from './sward-band-wgsl.js';
 import { GUST_WGSL } from './grass-wind.js';
 import { LOST } from '../../rock-reach.js';
+import { FIELD_ROWS } from './field-batches.js';
 import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
@@ -29,6 +30,7 @@ struct View {
   lod: vec4f,
   stage: vec4f,
   ${placed ? 'coverPhase: vec4f, scars: array<vec4f, 3>,' : ''}
+  ${placed ? 'output: vec4u,' : ''}
 }
 ${placed ? GROUND_COVER_WGSL + SWARD_GROUND_WGSL + GUST_WGSL + `
 // Grass has two phases, times and flutter offsets in these twelve words;
@@ -44,7 +46,8 @@ fn withGust(m: mat4x4f, phase: vec4f, time: f32, flutter: f32, gust: f32,
   result[3].w = wind.y;
   return result;
 }` : ''}
-@group(0) @binding(0) var<uniform> u: View;
+${placed ? `@group(0) @binding(0) var<uniform> views: array<View, ${FIELD_ROWS}>;
+var<private> u: View;` : '@group(0) @binding(0) var<uniform> u: View;'}
 ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> aux: array<f32>;
 @group(0) @binding(3) var<storage, read> reveal: array<f32>;`}
@@ -74,6 +77,7 @@ ${behindDepthWGSL}
 ${placed ? FOOT_LANE_WGSL : ''}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
+  ${placed ? 'u = views[id.y];' : ''}
   let i = id.x;
   if (i >= u.config.x) { return; }
   ${placed ? generatePlant : /* wgsl */`let m = source[i];
@@ -177,9 +181,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   ${placed ? `// a tree that broke is drawn twice, for what stands and for what fell
   let meshed=((u.config.w>>12u)&15u)!=0u;
   let halves=select(1u,2u,meshed && (struck&2048u)!=0u);
-  let slot = atomicAdd(&args[1],halves);
-  let capacity=u32(u.previousOriginDelta.w);
-  if (slot+halves>capacity) { atomicMin(&args[1],capacity); if (slot>=capacity) { return; } }`
+  let first = u.output.x;
+  let counter = u.output.y;
+  let slot = first + atomicAdd(&args[counter],halves);
+  let room = u32(u.previousOriginDelta.w);
+  let capacity = first + room;
+  if (slot+halves>capacity) { atomicMin(&args[counter],room); if (slot>=capacity) { return; } }`
     : 'let slot = atomicAdd(&args[1],1u);'}
   var placedMatrix = m;
   ${placed ? `if (tree) {
@@ -241,7 +248,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }` : ''}
   if (!tree) {
     let stride = ${placed ? 'select(3u,4u,u.config.y==0u)' : '3u'};
-    for (var j=0u;j<3u;j++) { attributes[slot*stride+j] = attr[j]; }
+    let start = ${placed ? '4u * first + (slot - first) * stride' : 'slot * stride'};
+    for (var j=0u;j<3u;j++) { attributes[start+j] = attr[j]; }
   }
 }
 `; }

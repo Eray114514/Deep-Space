@@ -406,10 +406,13 @@ export class LeafSprigs {
       const { spans } = plant.sprigs;
       cuts[0] = spans[1][0]; cuts[1] = spans[2][0]; cuts[2] = spans[3][0]; cuts[3] = plant.active;
       device.queue.writeBuffer(buffers.view, 0, view);
-      if (plant.gatheredFrom !== source.matrix) {
-        plant.gatheredFrom = source.matrix;
+      const from = source.region?.matrix ?? source.matrix;
+      if (plant.gatheredFrom !== from) {
+        plant.gatheredFrom = from;
         plant.gather = device.createBindGroup({ layout: this.gatherPipeline.getBindGroupLayout(0),
-          entries: [buffers.view, source.matrix, source.args, buffers.close, buffers.tally, source.aux].map((buffer, binding) => ({ binding, resource: binding === 2 ? source.args : { buffer } })) });
+          entries: [{ buffer: buffers.view }, source.region?.matrix ?? { buffer: source.matrix }, source.args,
+            { buffer: buffers.close }, { buffer: buffers.tally }, source.region?.aux ?? { buffer: source.aux }]
+            .map((resource, binding) => ({ binding, resource })) });
         for (const batch of plant.batches) batch.groups.clear();
       }
       pass.setBindGroup(0, plant.gather);
@@ -425,8 +428,10 @@ export class LeafSprigs {
         let group = batch.groups.get(depths);
         if (!group || group.strikes !== strikes) {
           const list = [buffers.view, batch.picks, buffers.places, buffers.close, source.matrix, source.prior, batch.matrix, batch.prior, batch.args];
+          const entries = list.map((buffer, binding) => ({ binding, resource: { buffer } }));
+          if (source.region) { entries[4].resource = source.region.matrix; entries[5].resource = source.prior; }
           const binding = device.createBindGroup({ layout: this.choosePipeline.getBindGroupLayout(0),
-            entries: [...list.map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 9, resource: depths },
+            entries: [...entries, { binding: 9, resource: depths },
               { binding: 10, resource: { buffer: buffers.tally } }, { binding: 11, resource: strikes.createView() }] });
           if (batch.groups.size >= 3) batch.groups.clear();
           batch.groups.set(depths, group = { binding, strikes });

@@ -14,6 +14,7 @@ try {
     const T=await import('three');
     const {SurfaceCells}=await import('/src/vegetation/surface-cells.js');
     const {COVER_WAVES,coverPhase,meadowTurns}=await import('/src/terrain-detail-frame.js');
+    const {FIELD_ROWS}=await import('/src/webgpu/world/field-batches.js');
     const {buildVegetationCull}=await import('/src/webgpu/world/vegetation-cull-wgsl.js');
     const field=new SurfaceCells(true,100);
     // Two species: the first in two mature individuals and one younger model, the second in one model for every stage.
@@ -44,16 +45,19 @@ try {
     const lanes=field.stride**2;
     p[23]=2; p.set([0,1e6,1,field.stride,1024,1024,0,0],24); p[35]=64;
     const storage=GPUBufferUsage.STORAGE;
-    const out=make(new Float32Array(64*16),storage|GPUBufferUsage.COPY_SRC);
-    const args=make(new Uint32Array(5),storage|GPUBufferUsage.COPY_SRC);
-    const params=make(p,GPUBufferUsage.UNIFORM);
+    const out=make(new Float32Array(2*64*16),storage|GPUBufferUsage.COPY_SRC);
+    const args=make(new Uint32Array(128),storage|GPUBufferUsage.COPY_SRC);
+    // Read the second species, after a vacant first range.
+    const table=new Float32Array(68*FIELD_ROWS), words=new Uint32Array(table.buffer);
+    words.set([64,65],68+64);
+    const params=make(table,GPUBufferUsage.UNIFORM);
     const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const {SHELTER_SIZE}=await import('/src/vegetation/scrub-contact.js');
     const {STRIKE_SLOTS}=await import('/src/vegetation/tree-strikes.js');
     const shelter=new Uint8Array(32+SHELTER_SIZE**2);
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
-      make(new Float32Array(256),storage|GPUBufferUsage.COPY_SRC),make(shelter,storage),args,make(new Float32Array(1024),storage|GPUBufferUsage.COPY_SRC)];
+      make(new Float32Array(512),storage|GPUBufferUsage.COPY_SRC),make(shelter,storage),args,make(new Float32Array(2048),storage|GPUBufferUsage.COPY_SRC)];
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
@@ -67,19 +71,21 @@ try {
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});   // (no tree has been struck)
     let partial = 0, grassColors;
     async function readMatrices() {
-      device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
+      table.set(p,68);
+      device.queue.writeBuffer(params,0,table); device.queue.writeBuffer(args,0,new Uint32Array(128));
       const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
-      pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
+      pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1,2); pass.end();
       const read=device.createBuffer({size:out.size*2+buffers[5].size+4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-      encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,4,read,out.size,4);
+      encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,65*4,read,out.size,4);
       encoder.copyBufferToBuffer(buffers[8],0,read,out.size+4,out.size);
       encoder.copyBufferToBuffer(buffers[5],0,read,2*out.size+4,buffers[5].size);
       device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);
       const raw=read.getMappedRange(), drawn=new Uint32Array(raw,out.size)[0];
-      const matrix=new Float32Array(raw,0,drawn*16).slice();
+      if (new Uint32Array(raw,0,64*16).some(x=>x)) throw Error('A field draw wrote into its neighbour');
+      const matrix=new Float32Array(raw,64*64,drawn*16).slice();
       if (new Uint32Array(p.buffer)[37]===0) {
-        const prior=new Float32Array(raw,out.size+4,drawn*16);
-        const colors=new Float32Array(raw,2*out.size+4,drawn*4);
+        const prior=new Float32Array(raw,out.size+4+64*64,drawn*16);
+        const colors=new Float32Array(raw,2*out.size+4+64*16,drawn*4);
         grassColors=colors.slice();
         for (let i=0;i<drawn;i++) {
           // the roof in the low six bits, and above them how the sward lies there, five bits each way (packLie)
