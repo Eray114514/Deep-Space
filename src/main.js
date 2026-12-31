@@ -153,6 +153,7 @@ import { SuitPlumes, SuitWash } from './surface/suit-plumes.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { TreeDebris } from './vegetation/tree-debris.js';
 import { TreesFelt } from './vegetation/trees-felt.js';
+import { RingEncounter } from './ring-encounter.js';
 import { woodCharts } from './vegetation/understorey-light.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
@@ -7810,6 +7811,7 @@ function stageApproachResources(ports, world, planet, alt) {
     const volume = prepareGiantVolume(body);
     if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
+  if (inFlight() && ringEncounter.glow.mesh) prepareExterior(ringEncounter.glow.mesh);
   const ringed = inFlight() && universe.system?.planets.find(body => body.ring?.debris.mesh.visible);
   if (ringed && ringed.ring.debris.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
@@ -8677,6 +8679,7 @@ function updateSurfaceInteraction(dt) {
 // asks for is where the ship really is this frame.
 const hullLocal = new THREE.Vector3(), hullTurnLocal = new THREE.Quaternion(), eyeLocal = new THREE.Vector3();
 const treeDebris = new TreeDebris(scene), treesFelt = new TreesFelt(audio);
+const ringEncounter = new RingEncounter(scene, audio, treesFelt, SHIP_FOREGROUND_LAYER);
 function strikeTrees(dt) {
   const { trees } = vegetationDisturbance, p = nearest;
   const flying = p && !p.isGasGiant && p.type !== 'artificialHabitat' && ship.group.visible;
@@ -8707,6 +8710,12 @@ function strikeTrees(dt) {
     p.localPositionToWorld(anchor, mesh.position).sub(nav.pos);
     mesh.quaternion.copy(p.frameOrientation); mesh.updateMatrixWorld(true);
   });
+  // and against the rocks of a ring
+  const free = inFlight() && ship.group.visible && !spaceCtl.fieldSpeed && !spaceCtl.voyage?.flying;
+  ringEncounter.update(paused ? 0 : dt, universe.planets(), { ship: ship.group, nav, hull: flightPose(), free, inside,
+    right: _v2.setFromMatrixColumn(camera.matrixWorld, 0) });
+  if (ringEncounter.events.length && shipView.helm) shipView.syncAnchor(nav);
+  if (!flying && !inside && ringEncounter.last) treesFelt.knock(ship.group);
 }
 
 // ---- main loop --------------------------------------------------------------------
@@ -10752,7 +10761,7 @@ function updateFrame(rafTs) {
     t.speed = ship.parkedLocal && !ship.landingPose ? 0 : spd;
     t.alt = telemetryAltitude;
     t.heading = (Math.atan2(_shipFwd.x, -_shipFwd.z) * 180 / Math.PI + 360) % 360;
-    t.shield = t.gun = t.hull = 1;
+    t.shield = ringEncounter.shield.level; t.gun = t.hull = 1;
     t.body = telemetryBody?.name || '';
     t.system = universe.system?.name || '';
     t.mode = shipView.helm ? 'auto' : state;
@@ -10812,15 +10821,16 @@ function updateFrame(rafTs) {
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds
   // never paste over the moving hull, while retaining the opaque scene depth
   // buffer so mountains, ridges and trees still properly occlude the ship.
-  // Flying through a wood is the same: what stands before the hull or falls over it hides it.
+  // Flying through a wood or a ring is the same: what stands before the hull or falls over it hides it.
   // And so is the ramp, let down on the ground.
-  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (inFlight() && vegetationDisturbance.trees.near.length > 0)
+  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (inFlight() && (vegetationDisturbance.trees.near.length > 0 || ringEncounter.among))
       || (aboardOnPad && shipView.rampT > 0.01))
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
     && (state === 'hangar' || state === 'walk' || state === 'skydive' || !shipView.isCockpit());
   const keepSceneDepth = keepSceneDepthForShip || washInFront && !nodePipeline.portalComposite.enabled && !nodePipeline.warp.enabled;
   foregroundPass.clearDepth = !keepSceneDepth;
+  ringEncounter.front(keepSceneDepth && foregroundPass.enabled ? SHIP_FOREGROUND_LAYER : 0);
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
   roverScene.front = keepSceneDepth && foregroundPass.enabled;
   // Keep the seat and glazing together when a scripted camera takes over.

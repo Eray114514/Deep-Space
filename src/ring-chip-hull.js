@@ -7,7 +7,7 @@ export const FAR_RATIO = 250;
 // How far off, in its own radii, each step of detail begins. A step starts out exactly in
 // the shape of the coarser one and grows into its own, so no change of mesh is ever seen.
 export const DETAIL = [FAR_RATIO, 88, 36, 14.5, 6.2];
-export const HULLS = 6;
+export { HULL_COUNT as HULLS } from './ring-rock-form.js';
 
 // A lump of ice that has been broken more than once: flat faces where it split, dents
 // where it was struck, and the roughness of its grain on top.

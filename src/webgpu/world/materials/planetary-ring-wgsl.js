@@ -1,10 +1,11 @@
 import { MIST_REACH, RING_LAYOUT, RING_MAP, ringLightWGSL, ringPlaceWGSL, ringRockWGSL, ringSheetWGSL, ringUniforms } from '../../../ring-optics.js';
 import { REACH } from '../../../ring-rocks.js';
 import { FAR_RATIO } from '../../../ring-chip-hull.js';
+import { portRingWreck, WRECK } from './ring-wreck-wgsl.js';
 // The rings of planets and giants (src/rings.js, src/ring-debris.js): the sheet, the
 // haze near the eye, and the rocks. All of them read one description of the ring.
 
-const head = (more = '') => /* wgsl */`
+export const head = (more = '') => /* wgsl */`
 ${more || ringUniforms('RingUniforms')}
 @group(2) @binding(0) var<uniform> U: RingUniforms;
 @group(2) @binding(1) var ringMap: texture_2d<f32>;
@@ -12,7 +13,7 @@ fn ringPixel() -> f32 { return 2.0 / (frame.projectionMatrix[1][1] * max(frame.v
 `;
 
 const sheetLayout = [...RING_LAYOUT, ['uArc', 'f32']];
-const uniformsOf = (layout) => `struct RingUniforms {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
+export const uniformsOf = (layout) => `struct RingUniforms {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 export const planetaryRingWGSL = /* wgsl */`
 ${head(uniformsOf(sheetLayout))}
@@ -250,7 +251,7 @@ fn rockStretch(chance: vec4u) -> vec3f {
   return out;
 }
 `;
-const hullWGSL = (fine, vertex = rockVertexWGSL, layout = hullLayout, least = 1.2) => /* wgsl */`
+export const hullWGSL = (fine, vertex = rockVertexWGSL, layout = hullLayout, least = 1.2) => /* wgsl */`
 ${head(uniformsOf(layout))}
 @group(2) @binding(2) var rockColor: texture_2d<f32>;
 @group(2) @binding(3) var rockColorSampler: sampler;
@@ -327,12 +328,13 @@ fn rockSun(n: vec3f, bent: vec3f, toEye: vec3f, sun: vec3f, clean: f32, gloss: f
 }
 `;
 
-const ROCK_MAPS = [
+export const ROCK_MAPS = [
   { binding: 2, uniform: 'rockColor', sampler: { binding: 3 } },
   { binding: 4, uniform: 'rockNormal', sampler: { binding: 5 } },
 ];
 
 export function portRingDebris(material, kind = 'far') {
+  if (WRECK.includes(kind)) return portRingWreck(material, kind);
   material.userData.wgslWorld = kind === 'far' ? {
     code: farWGSL, layout: RING_LAYOUT, uniforms: material.uniforms, textures: [RING_MAP],
     attributes: [['position', 'vec3f'], ['block', 'u32'], ['broken', 'vec2u']], phase: 'transparent', castShadow: false,

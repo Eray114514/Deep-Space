@@ -177,6 +177,7 @@ try {
   }
   assert.ok(longest < 60, `A grant took ${longest.toFixed(1)} ms`);
   assert.ok(!field.nextHull() && field.parts.flat().every(part => !part.visible));
+  assert.ok(field.wreck.parts.length > 2 && field.wreck.parts.every(part => !part.visible), 'What flies from a struck rock is ready before the first is struck');
   assert.equal(queued.length, 0);
   assert.equal(field.stageApproach(() => true, () => assert.fail('Neutral scans')), false);
   const scans = field.scans;

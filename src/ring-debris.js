@@ -3,6 +3,7 @@ import { textureLoader } from './binary-asset.js';
 import { DETAIL, FAR_RATIO, HULLS, HullSet } from './ring-chip-hull.js';
 import { MIST_REACH } from './ring-optics.js';
 import { BLOCK, REACH, RingRocks, SIZES, place } from './ring-rocks.js';
+import { RingWreck } from './ring-wreck.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 const TAU = Math.PI * 2, SIDE = 2 * REACH / BLOCK + 1;
@@ -61,6 +62,7 @@ export class RingDebrisField {
     this.hulls = []; this.parts = [];       // [step][hull] -> mesh
     this.pending = null;
     this.hazeReady = false;
+    this.wreck = new RingWreck(this);
   }
 
   // Where the eye is in the lattices, for every shader of this ring.
@@ -247,6 +249,7 @@ export class RingDebrisField {
   // The shapes, a little in each idle moment, all of them before the first rock is near.
   *making() {
     for (let next; (next = this.nextHull());) { const hull = this.hull(next[1]); while (hull.steps.length <= next[0]) { hull.more(); yield; } this.addHull(...next); yield; }
+    this.wreck.build();
   }
 
   prepareNext() {
@@ -265,15 +268,19 @@ export class RingDebrisField {
     if (!this.mesh.visible) return false;
     if (!this.hazeReady && !(this.hazeReady = Boolean(prepare(this.dust)))) return true;
     if (!this.scans) return false;
+    if (this.wreck.pools) prepare(this.wreck.group);
     if (!this.parts[2]?.[0] || !prepare(this.mesh)) return false;
     if (this.scans.rockColor.value.isDataTexture || this.scans.rockNormal.value.isDataTexture) return false;
     for (const row of this.parts) for (const part of row) if (!part.visible && !stage(part)) return true;
+    if (!this.wreck.pools || !prepare(this.wreck.group)) return false;
+    for (const part of this.wreck.parts) if (!part.visible && !stage(part)) return true;
     return false;
   }
 
   dispose() {
     if (this.pending !== null) cancelIdleCallback(this.pending);
     this.pending = null;
+    this.wreck.dispose();
     const materials = new Set();
     for (const part of this.mesh.children) { part.geometry.dispose(); materials.add(part.material); }
     for (const material of materials) material.dispose();
