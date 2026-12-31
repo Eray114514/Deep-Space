@@ -181,6 +181,25 @@ const answer = ({ squares, tell }, shift = 0) => squares.forEach((square) => {
   assert.ok(frames < 40, frames + ' frames'); lod.createBuildJob = build; delete performance.now;
   console.log('underfoot in', frames, 'frames and', trips, 'trips;', more, 'tiles foreseen at first,', took.toFixed(1), 'ms');
 }
+// An answer that is no ground, or not this one, is not built from: the processor takes over
+{
+  const { face, u0, v0, u1, v1, level } = node, cells = p.gridCellsAtLevel(level + 1), frequency = p.freqAtLevel(level + 1), { corners } = cornersOf({ face, u0, v0, u1, v1, cells, frequency });
+  globalThis.GPUBufferUsage ??= { MAP_READ: 1, COPY_DST: 8 }; globalThis.GPUMapMode ??= { READ: 1 };
+  const answer = async (spoil, bed = null) => {
+    const given = corners.slice(); spoil(given);
+    const read = { mapAsync: async () => {}, getMappedRange: () => given.buffer, unmap() {}, destroy() {} }, device = { queue: { writeBuffer() {}, submit() {} }, createBuffer: () => read };
+    const tiles = new GroundTiles({ planet: p, survey: () => ({ copyBufferToBuffer() {}, finish() {} }) });
+    Object.assign(tiles, { device, kit: {}, free: [], words: new ArrayBuffer(4096), F: new Float32Array(1024), I: new Uint32Array(1024) });
+    let told; const say = console.error; console.error = () => {};
+    await tiles.ask([{ face, u0, v0, u1, v1, cells, frequency, bed }], (square, got) => { told = got; }); console.error = say;
+    return { told, failed: Boolean(tiles.kit.failed), gap: tiles.gap };
+  };
+  const good = await answer(() => {}); assert.ok(good.told?.length === 4 && !good.failed && good.gap < 0.01, 'the ground as it is passes, ' + good.gap + ' m off');
+  assert.ok((await answer(() => {}, p.seaLevel)).told, 'and so does the bed of a sea');
+  for (const [name, spoil] of [['nothing', (c) => c.fill(NaN)], ['zeros', (c) => c.fill(-3e3)], ['another place', (c) => { for (let i = 0; i < c.length; i += WORDS) c[i] += 400; }]]) {
+    const bad = await answer(spoil); assert.ok(bad.told === null && bad.failed, name + ' is not taken for ground');
+  }
+}
 // Each reader sees the prerequisites it needs, before the next page
 // reuses the same scratch buffers. The mesh never consumes field[].
 {

@@ -119,9 +119,28 @@ export class GroundTiles {
       if (this.device !== device) { read.destroy(); return null; }
       const corners = new Float32Array(read.getMappedRange(0, bytes));
       const told = laid.map((square, k) => [0, 1, 2, 3].map((q) => tileOf(corners, k * SQUARE_WORDS, square, q & 1, q >> 1)));
-      read.unmap(); this.free.push(read); this.told += count; return told;
+      read.unmap(); this.free.push(read);
+      const amiss = this.#amiss(told, laid, asked);
+      if (amiss) { this.kit.failed = true; console.error('ground tiles: the card is wrong about the ground, the processor takes over:', amiss); return null; }
+      this.told += count; return told;
     }).catch((error) => { if (this.device === device) { this.kit.failed = true; console.warn('ground tiles:', error.message); } return null; })
       .then((told) => { this.trips--; asked.forEach((square, k) => tell(square, told ? told[k] : null)); });
+  }
+
+  // What the card tells becomes the ground, and where a driver gets the program wrong there
+  // is none at all, or one far from where everything stands. So the middles of tiles are
+  // asked of the processor as well: of every square to begin with, then of one each trip.
+  #amiss(told, laid, asked) {
+    const { planet } = this, all = this.told < 64, one = this.told % told.length;
+    for (let k = 0; k < told.length; k++) for (let q = 0; q < 4; q++) {
+      const { heights } = told[k][q], { face, u0, v0, cell, cells: n, bed } = laid[k], half = n >> 1, at = heights[half * (n + 1) + half];
+      if (!Number.isFinite(at + heights[0] + heights[n] + heights[heights.length - 1])) return `${at} for a height`;
+      if (q !== k % 4 || !all && k !== one) continue;
+      cubeFaces[face](u0 + cell * ((q & 1) * n + half), v0 + cell * ((q >> 1) * n + half), dir);
+      const gap = Math.abs((bed == null ? at : bed - at) - planet.height(dir, asked[k].frequency)); this.gap = Math.max(this.gap ?? 0, gap);
+      if (gap > Math.max(4, 0.02 * planet.hAmp)) return `${gap.toFixed(1)} m off at ${[dir.x, dir.y, dir.z].map((x) => x.toFixed(4))}`;
+    }
+    return null;
   }
 
   dispose() { for (const b of [this.corners, this.squares, this.cover, ...(this.free ?? [])]) b?.destroy(); this.device = null; }
