@@ -3,6 +3,18 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.124.0', date: '2027-01-01', items: [
+    { id: 'wake', pic: 'wake', title: ['第一天早上，重新来过', 'The first morning, made again'],
+      text: ['窗外是瑞亚，闹钟在响。你睁开眼，坐到床边，踏勘处的第一条消息就到了：你是谁，今天要做什么，都写在里面。', 'Rhea is at the window and the alarm is going. You open your eyes, sit up, and the Survey Office writes: who you are, and what there is to do.'] },
+    { id: 'licence', pic: 'licence', title: ['你的踏勘员证', 'A licence with your name on it'],
+      text: ['名字由你亲手签在证件上，随时可以拿出来看，也可以改。', 'You sign it yourself. Look at it whenever you like, or change the name.'],
+      how: ['手环 [TAB] → 远岸 → 右上角自己的名字。', 'Wristband [TAB] → Farshore → your own name, top right.'] },
+  ], also: [
+    ['远岸上的每个人都有了自己的头像。', 'Everyone on Farshore has a picture of their own now.'],
+    ['聊天时能看到对方正在输入，消息一条一条地来。', 'In a chat you can see them typing, and the messages come one at a time.'],
+    ['标题菜单里多了“存档”，可以同时留三份，各有各的进度和照片。', 'The title menu has Saves now: up to three games side by side, each with its own progress and photographs.'],
+    ['菜单、图库、星图这些界面的打开和关闭都重新做过。', 'Menus, the album and the star map open and close more smoothly.'],
+  ] },
   { version: '0.123.2', date: '2027-01-01', items: [
     { id: 'trails', pic: 'trails', title: ['五处值得骑车去的坡', 'Five hills worth taking the bike to'],
       text: ['迎着落日的峡谷、黄草坡的大谷口、黑色的熔岩山、一整片沙盆，还有陡到没法比赛的红阶。每一处都能直接设成目的地。', 'A gully that runs into the sunset, a wide grassy valley, black lava hills, a great bowl of sand, and red steps too steep to race. Each can be set as your destination.'],
