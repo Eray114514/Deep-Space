@@ -3,7 +3,7 @@
 //
 //   ago    hours before the reader first came here that it was posted
 //   after  instead of that: it turns up once so many jobs are done (`jobs`) or so many hours have gone by (`hours`)
-//   posts  [who, hours after the post before it, words]
+//   posts  [who, hours after the post before it, words, and a place they speak of: { star, body, kind, dir, named }]
 //   place  what it is about, for the button under it: { star, body, kind }
 //   reply  what the reader may say, and who answers it
 const HOME = '0,0,0';
@@ -204,6 +204,32 @@ export const THREADS = [
     ['tidal', .3, ['没有空气，光就不会拐弯。瑞亚的影子是蓝的，因为整个天空都在替太阳照你。威德尔没有天空。', 'No air, so no light goes round corners. Shadows on Rhea are blue because the whole sky is lighting you as well as the sun. Weddell has no sky.']],
     ['reed', 6, ['“威德尔没有天空”，我想把这句抄下来。', '"Weddell has no sky." I am writing that down.']],
   ] },
+  { id: 'live-where', tag: 'ask', ago: 17, title: ['要是能在地面上住下来，你们选哪儿', 'if you could live down there, where would it be'], posts: [
+    ['bantang', 0, ['不是过一夜，是住。有门有窗的那种。\n我想了一路，差点错过进港。', 'not for a night. LIVE. with a door and a window.\nI thought about it the whole way back and nearly missed the port']],
+    ['snowline', .2, ['坡顶\n出门就是起点', 'top of a run\nfront door is the start line']],
+    ['laozhou', .5, ['离船坞近的。东西坏了有人修。', 'Near the yard. Things break.']],
+    ['bantang', .1, ['修东西的不就是你吗', 'but you are the one who mends them']],
+    ['laozhou', .1, ['所以得离我近。', 'So, near me.']],
+    ['tidal', 1.4, ['欧姆星，明暗交界的那条线上。窗户对着太阳，一辈子都是傍晚。', 'Ohm, on the line between the light and the dark. One window, facing the sun. It would be evening for the rest of my life.'], { star: 'MW-0919', body: 'planet-0' }],
+    ['lowfly', .3, ['悬崖边上。停船方便，走的时候直接往下掉。', 'edge of a cliff. easy to park, and to leave you just fall off']],
+    ['cat', .6, ['有太阳晒到的地板。别的无所谓。', 'a floor with sun on it. the rest does not matter.']],
+    ['yuanlu', 9, ['听得见瀑布，看不见瀑布的地方。要看的时候走过去。', 'Where you can hear a waterfall and not see it. When you want to see it, you walk.']],
+    ['teacher', 1.2, ['先说一句，现在还不行。没有这方面的办法。\n不过想一想不违规。', 'Let me say it now: you cannot, yet. There are no rules for it.\nThinking about it is allowed.']],
+  ], reply: [
+    { say: ['水边，能听见浪。', 'By the water, close enough to hear it.'], then: [['laozhou', .6, ['那得垫高一点。', 'Then you want it well off the ground.']], ['bantang', .3, ['我可以来做客吗', 'can I come and visit']]] },
+    { say: ['高的地方，早上第一个看见太阳。', 'High up. First to see the sun.'], then: [['snowline', .4, ['邻居好', 'hi neighbour']]] },
+    { say: ['一个谁都没去过的地方。', 'Somewhere nobody has been.'], then: [['yuanlu', 5, ['住下以后就不是了。', 'It would not be, once you lived there.']]] },
+  ] },
+  { id: 'long-legs', tag: 'ask', ago: 66, title: ['镇海库房最里面那几条大长腿是干什么的', 'what are the long legs at the back of the store at Zhenhai'], posts: [
+    ['coriander', 0, ['去领滤芯，看见角落里靠着一排支腿，能伸缩的，比我高两倍。\n哪艘船用得上这个？', 'I went to fetch a filter and there is a row of legs leaning in the corner. They telescope. Twice as tall as me.\nWhat ship has any use for those?']],
+    ['laozhou', .7, ['不是船的。房子的。', 'Not for a ship. For a house.']],
+    ['coriander', .2, ['房子为什么要长腿', 'why would a house have legs']],
+    ['laozhou', .5, ['雪会压实，沙会跑，河会改道。你把地基打死，过几年不是悬着就是埋着。\n有腿的，自己伸一截缩一截，还是平的。', 'Snow packs down, sand moves off, rivers change their minds. Fix a house to the ground and in a few years it is hanging in the air or under it.\nOne with legs lets out a bit here, takes in a bit there, and stays level.']],
+    ['lowfly', .3, ['那么大一个东西怎么弄下去', 'how do you even get a thing like that down there']],
+    ['laozhou', .3, ['车怎么下去的，它就怎么下去。一次吊一件，到了地上再拼。', 'The way your rover gets down. One piece to a lift, and put it together on the ground.']],
+    ['bantang', .2, ['谁订的？？', 'WHO ordered it??']],
+    ['laozhou', .8, ['单子上没写名字。用途那一栏就两个字：以后。', 'No name on the slip. Under "purpose" there is one word. Later.']],
+  ] },
 
   // ---- later on ------------------------------------------------------------------
   { id: 'night-log-2', tag: 'talk', after: { hours: 20 }, title: ['夜班记录，第二页', 'Night log, page two'], posts: [
@@ -234,5 +260,20 @@ export const THREADS = [
     ['snowline', .2, ['我起的都叫“快”', 'all mine are called Fast']],
     ['yuanlu', 12, ['有一条河，叫“还没过”。后来过了，没改。', 'There is a river called Not Yet Crossed. I have crossed it since. I left the name.']],
     ['cat', 1, ['本喵命名：本喵的。', 'this cat names: Mine.']],
+  ] },
+  { id: 'ground-stay', tag: 'notice', after: { hours: 16 }, title: ['【征求意见】关于在地面长期居住', '[For comment] On living on the ground'], posts: [
+    ['survey', 0, ['近来问能不能在地面长住的来信比较多。\n目前没有这方面的规定，既没说可以，也没说不可以，因为以前没有人问。\n现就以下三项征求意见：\n一、想住在什么地方\n二、想带什么\n三、想住多久\n跟帖即可。\n\n踏勘处', 'We have had a number of letters asking whether one may live on the ground.\nThere is no rule about it. It is neither allowed nor forbidden, because nobody had asked.\nComments are invited on the following:\n1. Where you would live\n2. What you would bring\n3. For how long\nReply below.\n\nSurvey Office']],
+    ['bantang', .1, ['一、瀑布旁边\n二、床\n三、先住一晚试试', '1. by a waterfall\n2. a bed\n3. one night to start with']],
+    ['snowline', .2, ['一 坡顶\n二 板子\n三 雪化为止', '1 top of a run\n2 board\n3 till it melts']],
+    ['cat', .5, ['一、朝南\n二、本喵\n三、由本喵决定', '1. facing south\n2. this cat\n3. this cat will decide']],
+    ['coriander', .3, ['二、除了香菜都行', '2. anything but coriander']],
+    ['reed', 4, ['三、住到想回来的那天。', '3. Until the day I want to come back.']],
+    ['laozhou', .6, ['先把第二条定下来。东西越多，吊的趟数越多。', 'Settle number two first. The more you bring, the more trips it takes to lower it.']],
+    ['survey', 7, ['截至今日收到意见三十一份，其中九份的第二项写的是猫。\n办法在拟，拟好另行通知。', 'Thirty-one comments so far. Nine of them have a cat under item two.\nThe rules are being drawn up. There will be a further notice.']],
+    ['cat', .1, ['很好。', 'good.']],
+  ], reply: [
+    { say: ['一、有水的地方。二、照片。三、没想好。', '1. Near water. 2. My photographs. 3. I have not decided.'], then: [['survey', 3, ['已登记。第三项可以空着。', 'Recorded. Item three may be left blank.']]] },
+    { say: ['一、山顶。二、一把椅子。三、看够为止。', '1. A mountain top. 2. One chair. 3. Until I have seen enough.'], then: [['survey', 3, ['已登记。', 'Recorded.']], ['yuanlu', 6, ['带两把。', 'Bring two.']]] },
+    { say: ['还在找。', 'Still looking.'], then: [['survey', 3, ['已登记。找到后请补报。', 'Recorded. Please write again when you have found it.']]] },
   ] },
 ];
