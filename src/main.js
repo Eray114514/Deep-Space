@@ -186,6 +186,7 @@ import { RaceHud } from './surface/race/race-hud.js';
 import { RaceSound } from './surface/race/race-sound.js';
 import { regulars } from './surface/race/regulars.js';
 import { bikeRace as bikeKit } from './surface/ibex/race-item.js';
+import { RaceMeet } from './surface/race/meet.js';
 import { IbexRun } from './surface/ibex/run.js';
 import { Outings } from './surface/outings.js';
 import { treadGround } from './tread-ground.js';
@@ -1993,7 +1994,7 @@ function unlockAudio() {
   if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
 // ARGALI and its hoist (?rover=0 leaves them in orbit)
-let motorPool = null, boardRun = null, bikeRun = null, boardRace = null, bikeRace = null, raceHud = null;
+let motorPool = null, boardRun = null, bikeRun = null, boardRace = null, bikeRace = null, raceHud = null, raceMeet = null;
 /** Of what is ridden in the open, the one that somebody is on, or on the way to. */
 const astride = () => (bikeRun?.stage ? bikeRun : boardRun);
 /** And the races that are had on it. */
@@ -2326,7 +2327,7 @@ function placeHere() {
   const body = spaceCtl.program?.body ?? nearest, key = worldPlaces.goal && body && !body.isGasGiant ? Places.key(universe.system?.star?.id, body.bodyId) : null;
   if (!key || !worldPlaces.goalOn(key)) return null;
   // (an old goal that leads to no water is another one from here on)
-  const view = wristMap.sight(body), dir = worldPlaces.goalOn(key); if (!dir) return null;
+  const fall = wristMap.sight(body), dir = worldPlaces.goalOn(key); if (!dir) return null; const view = fall ?? raceMeet?.view(body, dir) ?? null;
   placeSpot.body = body; placeSpot.dir.set(dir.x, dir.y, dir.z); placeSpot.mark = worldPlaces.goal; placeSpot.view = view;
   return placeSpot;
 }
@@ -2850,7 +2851,19 @@ if (qs.get('rover') !== '0') {
   } });
   bikeRace = new BoardRace({ run: bikeRun, kit: bikeKit, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER, kit: bikeKit }),
     planner: new Planner({ kit: bikeKit, rocks: rockField, flora: farFlora, keyOf, ridden: (planet) => records.on(keyOf(planet), 'bike') }) });
-  bikeRace.who = regulars; bikeRace.sounds = boardRace.sounds;
+  bikeRace.who = regulars; bikeRace.sounds = boardRace.sounds; boardRace.warm = bikeRace.warm = false;
+  const meetAt = new THREE.Vector3(), whereIAm = { planet: null, at: meetAt, foot: false };
+  raceMeet = new RaceMeet({
+    asked: () => farshore?.forum.races() ?? [], key: keyOf, races: { board: boardRace, bike: bikeRace }, free: racewayFree,
+    here() {
+      const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : ['space', 'landed', 'landing', 'takeoff', 'skydive', 'shipwalk', 'boarding'].includes(state) ? nearest : null;
+      if (!loadingCleared || arrival || timeWarp || !planet?.height || planet.isGasGiant || spaceCtl.voyage) return null;
+      whereIAm.planet = planet; whereIAm.foot = foot; if (foot) meetAt.copy(walkCtl.posLocal); else planet.worldPositionToLocal(nav.pos, meetAt); return whereIAm;
+    },
+    known: (planet) => rockField.planet === planet && !!rockField.roles && (!planet.flora || farFlora.planet === planet),
+    idle: () => walkCtl.grounded && !walkCtl.swimming && !surfaceWeapons.armed && !wristMap.map.awake && !fieldCamera?.active && !photoMode.active && !screenUp() && !outings.aboard,
+    barren: (id) => farshore.noRace(id),
+  });
 }
 window.addEventListener('keydown', (e) => {
   unlockAudio();
@@ -5840,10 +5853,11 @@ let boardWarm = false, raceWarm = false, bikeWarm = false, bikeRaceWarm = false;
 function updateBoard(dt, c) {
   if (!boardRun.loading && state === 'walk' && !paused && walkCtl.sunk > .012) boardRun.load();
   if (boardRun.ready && !boardWarm) boardWarm = boardRun.roots.every(prepareExterior);
-  else if (boardWarm && !raceWarm) { void boardRace.show.load(); if (boardRace.show.ready) raceWarm = boardRace.roots.every(prepareExterior); }
+  else if (boardWarm && !raceWarm) { void boardRace.show.load(); if (boardRace.show.ready) boardRace.warm = raceWarm = boardRace.roots.every(prepareExterior); }
   // (the bicycle once it has been looked at on the wrist)
   if (bikeRun.ready && !bikeWarm) bikeWarm = bikeRun.roots.every(prepareExterior);
-  else if (bikeWarm && !bikeRaceWarm && bikeRun.aboard) { void bikeRace.show.load(); if (bikeRace.show.ready) bikeRaceWarm = bikeRace.roots.every(prepareExterior); }
+  else if (bikeWarm && !bikeRaceWarm && (bikeRun.aboard || bikeRace.agreed)) { void bikeRace.show.load(); if (bikeRace.show.ready) bikeRace.warm = bikeRaceWarm = bikeRace.roots.every(prepareExterior); }
+  if (!paused) raceMeet.update(dt);
   boardRun.update(dt, c); bikeRun.update(dt, c);
   c.mounted = state === 'walk' ? astride().mount(nav) : null;
   boardVeil(Math.max(boardRun.black, boardRace.black, bikeRun.black, bikeRace.black));
@@ -7247,7 +7261,7 @@ function updateSightMarker(dt) {
 function updateDestinationMarker() {
   const { goal } = voyageNav, { voyage } = spaceCtl;
   // One place on the world below: where it is, not where the world's middle is.
-  const place = state === 'space' && !voyage && !pendingRoute && !goal ? wristMap.bound(nearest, nav.pos) : null;
+  const place = state === 'space' && !voyage && !pendingRoute && !goal ? boundHere(nearest) : null;
   if (place) return showDestination(place.at, { name: place.name, metres: place.metres, tail: wayTail() });
   const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
   // Between two systems the star itself shows the way.
@@ -7455,7 +7469,7 @@ function updateWalkHud(dt) {
     roverMark.act = rover === 'bring' ? `[Y] ${t('walk.bringRover')}` : '';
     marks.rover = seenFromLens(roverMark, 3.2);
   }
-  const bound = wristMap.bound(planet, nav.pos);
+  const bound = boundHere(planet);
   if (bound) {
     goalMark.eye.copy(bound.at);
     goalMark.distance = bound.metres;
@@ -7479,6 +7493,13 @@ function updateWalkHud(dt) {
   if (raceHud) { raceHud.race = racing(); raceHud.update(dt, camera, nav); }
 }
 const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
+
+/** What the mark in the picture points at on this world: the place one is bound for, or the start of a race one was asked to. */
+const startMark = { name: '', at: null, metres: 0 };
+function boundHere(planet) {
+  const bound = wristMap.bound(planet, nav.pos), start = planet && raceMeet?.mark(planet, nav.pos), dir = bound && start ? worldPlaces.goalOn(worldPlaces.goal.key) : null;
+  return start && (!bound || raceMeet.isAt(planet, dir)) ? Object.assign(startMark, start, { name: t('race.start') }) : bound;
+}
 
 // ---- the map on the wrist, and the marks on it (src/atlas/) ----------------------
 const wristHere = new THREE.Vector3(), wristFacing = new THREE.Vector3(), wristSide = new THREE.Vector3(), wristUp = new THREE.Vector3();
@@ -7729,6 +7750,7 @@ farshore = new Farshore({
   // the place one stands at, to be called something
   spot() { const stood = state === 'walk' && wristMap.standing(); return stood ? { key: stood.key, dir: { x: stood.self.x, y: stood.self.y, z: stood.self.z }, world: walkCtl.planet.name } : null; },
 }, { surveyor, places: worldPlaces });
+for (const race of [boardRace, bikeRace]) race?.onPlaced((told) => farshore.placed(told));
 for (const race of [boardRace, bikeRace]) race?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? race.planet?.name ?? '', long: race.course?.long ?? 0 }));
 
 // The cloud save. What another computer has added is read again by everybody who keeps some of it.

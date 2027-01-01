@@ -4,7 +4,7 @@
 //   { shot: [kinds], under: [kinds] }   a picture of any of these, and of any of those along with it; [] any picture
 //   { land: true }                      boots on that world
 //   { name: true }                      a place on it given a name
-//   { race: n, sport }                  a race finished there, n-th or better, on the board unless it says 'bike'
+//   { race: n, sport }                  the race that is set up for this job, n-th or better, on the board unless it says 'bike'
 //   { stay: seconds, on, sky, hour, low, still, gaze, lamp }   so long in one go, with all of it so
 //
 // `star` and `body` say where it has to be, where that matters.
@@ -43,13 +43,14 @@ export class Jobs {
     if (job.got[i]) return; job.got[i] = true; this.settled?.(job, i, by);
     if (job.got.every(Boolean)) this.done(job, by);
   }
-  #each(key, test, by) { let hit = 0; for (const job of [...this.list()]) if (hereFor(job, key)) job.want.forEach((want, i) => { if (!job.got[i] && test(want)) { this.#settle(job, i, by); hit++; } }); return hit; }
+  #each(key, test, by) { let hit = 0; for (const job of [...this.list()]) if (hereFor(job, key)) job.want.forEach((want, i) => { if (!job.got[i] && test(want, job)) { this.#settle(job, i, by); hit++; } }); return hit; }
 
   /** key: `star/body`. by: { photo, dir } goes with what it settles. */
   photo(key, seen, by = {}) { return this.#each(key, (want) => shotDoes(want, seen), by); }
   land(key, by = {}) { return this.#each(key, (want) => want.land, by); }
   named(key, by = {}) { return this.#each(key, (want) => want.name, by); }
-  raced(key, { place, sport = 'board' }, by = {}) { return this.#each(key, (want) => want.race && place <= want.race && sport === (want.sport ?? 'board'), by); }
+  /** order: the job the race was set up for. One that was begun on one's own, on whatever hill, settles nothing. */
+  raced(key, { place, sport = 'board', order }, by = {}) { return this.#each(key, (want, job) => want.race && job.id === order && place <= want.race && sport === (want.sport ?? 'board'), by); }
 
   /** What a picture would settle, before it is taken. */
   shotWould(key, seen) { return this.list().filter((job) => hereFor(job, key) && job.want.some((want, i) => !job.got[i] && shotDoes(want, seen))); }

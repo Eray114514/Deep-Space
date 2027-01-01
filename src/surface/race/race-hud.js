@@ -95,10 +95,12 @@ export class RaceHud {
   // ---- how it went ------------------------------------------------------------------------------------
 
   #ends() {
-    const { race, end } = this, { result, me, rivals, course } = race, sign = `${me.place}|${rivals.map((r) => r.finished ?? '').join()}|${result.settled}`; if (this.endOf === sign) return; const fresh = this.endOf === null; this.endOf = sign;
+    const { race, end } = this, { result, me, rivals, course } = race, { asked } = race, sign = `${me.place}|${asked?.place ?? ''}|${rivals.map((r) => r.finished ?? '').join()}|${result.settled}`; if (this.endOf === sign) return; const fresh = this.endOf === null; this.endOf = sign;
     const all = [...rivals.map((r) => ({ name: r.name, time: r.finished, colour: css(r.light ?? [.8, .8, .8]) })), { me: true, name: t('race.you'), time: result.time, colour: '#fff8e6' }].sort((a, b) => (a.time ?? 1e9) - (b.time ?? 1e9)), goal = result.next && course.medals[result.next];
     const record = result.first ? '' : result.best ? `<p class="is-good">${t('race.new', { s: (result.was - result.time).toFixed(2) })}</p>` : `<p>${t('race.best', { time: clockOf(result.was) })}</p>`;
-    const notes = [record, result.missed ? `<p class="is-warn">${t('race.fined', { n: result.missed, s: result.missed * race.kit.MISSED })}</p>` : '', goal ? `<p>${t(`race.next.${result.next}`, { s: (result.time - goal).toFixed(2) })}</p>` : '', result.tricks ? `<p>${t('race.tricks', { n: result.tricks })}</p>` : ''].join('');
+    // (behind one they may still come in better, if one was fined)
+    const order = !asked ? '' : me.place > asked.place ? `<p class="is-warn">${t('race.orderNot', { n: asked.place })}</p>` : result.settled || !result.missed ? `<p class="is-good">${t('race.orderDone')}</p>` : '';
+    const notes = [order, record, result.missed ? `<p class="is-warn">${t('race.fined', { n: result.missed, s: result.missed * race.kit.MISSED })}</p>` : '', goal ? `<p>${t(`race.next.${result.next}`, { s: (result.time - goal).toFixed(2) })}</p>` : '', result.tricks ? `<p>${t('race.tricks', { n: result.tricks })}</p>` : ''].join('');
     // the way down, gate by gate, against one's own best or the line for bronze
     const against = result.against?.splits ?? [], gaps = result.splits.map((s, i) => against[i] === undefined ? null : s - against[i]), most = max(1, ...gaps.map((d) => abs(d ?? 0))), W = 392, step = W / gaps.length, bars = gaps.map((d, i) => { if (d === null) return ''; const h = max(1.5, abs(d) / most * 24); return `<rect x="${(i * step + step * .16).toFixed(1)}" y="${(d < 0 ? 27 - h : 29).toFixed(1)}" width="${(step * .68).toFixed(1)}" height="${h.toFixed(1)}" fill="${d < 0 ? '#9fe6ff' : '#ffb45c'}"/>`; }).join('');
     end.innerHTML = `<header>${result.medal ? medalMark(result.medal) : ''}<div><h2>${t('race.place', { n: me.place, of: rivals.length + 1 })}</h2><div class="rh-final">${clockOf(result.time)}</div></div></header><div class="rh-notes">${notes}</div>

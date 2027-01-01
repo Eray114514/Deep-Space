@@ -8,6 +8,6 @@ self.onmessage = ({ data }) => {
     const { key, snapshot, more } = data.world, field = Object.assign(TerrainHeightField.fromSnapshot(snapshot), { gravity: more.gravity, landTCurve: more.landTCurve ?? undefined }); field.pal = { ...field.pal, ...more.pal };
     worlds.clear(); worlds.set(key, field); return;
   }
-  const { serial, key, dir, rocks, trees, ridden, known, reach } = data, field = worlds.get(key);
-  try { const { course, far } = findCourse(field, dir, { rocks, trees, ridden, known, reach }); self.postMessage({ serial, key, course: course && planned(course), far }); } catch (error) { self.postMessage({ serial, key, failed: String(error?.stack || error) }); }
+  const { serial, key, dir, rocks, trees, ridden, known, exact, reach } = data, field = worlds.get(key);
+  try { const { course, far } = findCourse(field, dir, { rocks, trees, ridden, known, exact, reach }); self.postMessage({ serial, key, course: course && planned(course), far }); } catch (error) { self.postMessage({ serial, key, failed: String(error?.stack || error) }); }
 };

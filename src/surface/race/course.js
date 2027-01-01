@@ -44,11 +44,12 @@ export function likely(field, dir, reach = 1200, most = 4) {
 /**
  * The race to be had from where one stands: { course (null: none), far (metres to its start) }. First one that was ridden
  * before, then what begins near by, then the hills that are known, the nearest first, no farther than the hoist goes.
- * ridden, known: directions.
+ * ridden, known: directions. exact: it was agreed on, and begins at `dir` itself wherever there is one from there.
  */
-export function findCourse(field, dir, { rocks = null, trees = [], ridden = [], known = [], reach = 1200, farthest = 11000 } = {}) {
+export function findCourse(field, dir, { rocks = null, trees = [], ridden = [], known = [], exact = false, reach = 1200, farthest = 11000 } = {}) {
   const away = (d) => Math.acos(clamp(d.x * dir.x + d.y * dir.y + d.z * dir.z, -1, 1)) * field.R, plan = (run) => { const course = planCourse(field, run, { rocks, trees }); return course && { course, far: away(course.dir) }; };
   const nearest = (list, far) => list.map((d) => [away(d), d]).filter(([f]) => f < far).sort((a, b) => a[0] - b[0]).map(([, d]) => d);
+  if (exact) { const made = plan(runFrom(field, dir, { most: LONGEST })); if (made) return made; }
   for (const d of nearest(ridden, reach * .7).slice(0, 2)) { const made = plan(runFrom(field, d, { most: LONGEST })); if (made) return made; }
   for (const run of likely(field, dir, reach)) { const made = plan(run); if (made) return made; }
   for (const d of nearest(known, farthest).slice(0, 4)) for (const run of likely(field, d, 360, 2)) { const made = plan(run); if (made) return made; }

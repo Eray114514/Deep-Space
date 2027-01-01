@@ -7,10 +7,12 @@
 //           behind one), 'mouth' (it sets before one, where the way leads), 'eclipse' (the sun is hidden there on every one of its mornings), 'black' (no air)
 //   free    only to be ridden: too sheer for a race to be laid out on it
 //   shut    not to be spoken of yet (none of them, just now)
+//   stand   where a ship is set down for a race that begins there: level, and off the way down
 const PROXIMA = 'MW-0903';
 
 export const GROUNDS = {
   shadow: { star: '0,0,0', body: 'planet-4', named: ['影子坡', 'Shadow Hill'], sport: 'board', dir: [-0.910634, -0.371858, 0.180188], way: [0.22715, -0.08444, 0.97019], long: 3600, drop: 1233, sky: 'dusk' },
+  first: { star: '0,0,0', body: 'planet-0', named: ['雪线坡', 'Snowline Slope'], sport: 'board', dir: [0.188129, -0.943462, -0.272925], way: [-0.66147, -0.32712, 0.67487], long: 1696, drop: 388, stand: [0.188159, -0.943459, -0.272914] },
   woods: { star: '0,0,0', body: 'planet-0', named: ['林间道', 'Between the Trees'], sport: 'board', dir: [0.326546, -0.849607, -0.414167], way: [-0.76853, 0.01303, -0.63968], long: 2816, drop: 622 },
   morning: { star: '0,0,0', body: 'planet-3-moon-0', named: ['天亮两次', 'Two Dawns'], sport: 'board', dir: [-0.230541, -0.227854, 0.946009], way: [-0.90832, -0.29832, -0.29321], long: 1616, drop: 395, sky: 'eclipse' },
   lone: { star: PROXIMA, body: 'planet-2-moon-0', named: ['孤山对面', 'Facing the Lone Mountain'], sport: 'board', dir: [-0.308664, -0.524119, 0.793742], way: [-0.90787, 0.41125, -0.0815], long: 3600, drop: 768, sky: 'parent' },
@@ -18,6 +20,8 @@ export const GROUNDS = {
   gold: { star: PROXIMA, body: 'planet-1', named: ['长风坡', 'Long Wind'], sport: 'board', dir: [-0.848722, 0.01984, 0.528466], way: [0.34066, 0.78201, 0.52193], long: 3152, drop: 583 },
   black: { star: PROXIMA, body: 'planet-6-moon-1', named: ['黑天', 'Black Sky'], sport: 'board', dir: [0.575054, 0.281031, 0.768332], way: [0.3751, -0.92519, 0.05766], long: 2688, drop: 911, sky: 'black' },
   // for the bike
+  cliffs: { star: '0,0,0', body: 'planet-0', named: ['断崖道', 'The Cliff Run'], sport: 'bike', dir: [-0.929982, -0.336538, 0.147905], way: [-0.20199, 0.13167, -0.9705], long: 2608, drop: 241, stand: [-0.92997, -0.336567, 0.147912] },
+  slow: { star: '0,0,0', body: 'planet-1-moon-0', named: ['慢落坡', 'Slow Fall'], sport: 'bike', dir: [-0.32909, -0.539615, 0.774929], way: [0.77381, -0.62445, -0.10622], long: 2608, drop: 430, stand: [-0.329051, -0.539591, 0.774962] },
   ledges: { star: '0,0,0', body: 'planet-0-moon-0', named: ['红阶', 'Red Steps'], sport: 'bike', dir: [0.843589, -0.524635, -0.114519], way: [0.52848, 0.84892, 0.00682], long: 2032, drop: 692, free: true },
   gully: { star: '0,0,0', body: 'planet-0-moon-0', named: ['落日沟', 'Sundown Gully'], sport: 'bike', dir: [-0.473798, 0.544361, 0.692233], way: [0.63781, -0.33072, 0.69557], long: 1008, drop: 595, sky: 'mouth', free: true },
   valley: { star: '0,0,0', body: 'planet-0', named: ['大谷口', 'The Big Valley'], sport: 'bike', dir: [0.014025, 0.209082, -0.977798], way: [-0.96779, 0.24828, 0.04174], long: 1568, drop: 407 },
@@ -25,8 +29,8 @@ export const GROUNDS = {
   pan: { star: 'MW-0925', body: 'planet-1', named: ['沙锅', 'The Sand Pan'], sport: 'bike', dir: [-0.017313, 0.992263, 0.12294], way: [-0.99964, -0.01454, -0.02275], long: 1632, drop: 399 },
 };
 
-/** As a thread or a job wants it: { star, body, kind, dir, named }. */
-export const ground = (id) => { const { star, body, dir, named } = GROUNDS[id]; return { star, body, kind: 'slope', dir, named }; };
+/** As a thread or a job wants it: { star, body, kind, dir, named, stand, way }. (A hill for the bike is no ski slope: it has no snow on it.) */
+export const ground = (id) => { const { star, body, dir, named, sport, stand, way } = GROUNDS[id]; return { star, body, kind: sport === 'bike' ? 'trail' : 'slope', dir, named, way, ...(stand && { stand }) }; };
 
 export const HILLS = [
   { id: 'hills', tag: 'ask', ago: 21, title: ['有没有值得专门飞一趟的雪坡', 'any hills worth flying out for'], posts: [
@@ -80,13 +84,13 @@ export const HILL_JOBS = [
   ], job: { want: [{ shot: ['sunset'] }], ...ground('gully'), pay: 45 },
   after: [['tidal', .9, ['收到。这张放在图表前面。', 'Received. It goes before the diagram.']], ['teacher', 1.5, ['这次没人睡。', 'Nobody slept this time.']]] },
   { id: 'hill-shadow', by: 'snowline', tag: 'job', needs: { job: 'first-race' }, wait: 3, title: ['安培 影子坡 有人来吗', 'ampere. shadow hill. whos coming'], posts: [
-    ['snowline', 0, ['瑞亚那条你滑过了 那条是练习\n这条一千二落差\n前五名就算你会滑了', 'you did the one on rhea. that was practice\nthis ones twelve hundred metres down\ntop five and ill say you can ride']],
+    ['snowline', 0, ['瑞亚那条你滑过了 那条是练习\n这条一千二落差\n板子在起点 走过去就开\n前五名就算你会滑了', 'you did the one on rhea. that was practice\nthis ones twelve hundred metres down\nboards at the top. walk up to it and were off\ntop five and ill say you can ride']],
     ['lowfly', .4, ['我可以在上面看吗', 'can I watch from above']],
     ['snowline', .1, ['别吹我雪', 'dont blow my snow about']],
   ], job: { want: [{ race: 5 }], ...ground('shadow'), pay: 60 },
   after: [['snowline', .4, ['行 你会滑了', 'ok. you can ride']], ['bantang', .8, ['他从来没跟我说过这句话', 'he has never once said that to me']], ['snowline', .1, ['你先别摔', 'stop falling over first']]] },
   { id: 'hill-lone', by: 'bantang', tag: 'job', needs: { job: 'hill-shadow' }, wait: 5, title: ['有人去基维乌克吗！帮我看看是不是真的', 'is anyone going to Kiviuq! tell me if it is true'], posts: [
-    ['bantang', 0, ['绕远路说那边有一座山，前进星就停在山顶上面。\n我的船在修，去不了。\n你能不能替我滑一趟，再拍一张前进星回来？', 'the long way round says there is a mountain there with Fram standing right on top of it.\nmy ship is being mended so I cannot go.\ncould you ride it for me, and bring back a picture of Fram?']],
+    ['bantang', 0, ['绕远路说那边有一座山，前进星就停在山顶上面。\n我的船在修，去不了。\n板子我托人放在坡顶了，走到那儿就有人陪你滑。\n你能不能替我滑一趟，再拍一张前进星回来？', 'the long way round says there is a mountain there with Fram standing right on top of it.\nmy ship is being mended so I cannot go.\nI had a board left at the top. walk up to it and there will be people to ride with.\ncould you ride it for me, and bring back a picture of Fram?']],
     ['laozhou', .3, ['修到下周。别催。', 'It will be next week. Do not ask again.']],
     ['yuanlu', 6, ['是真的。', 'It is true.']],
   ], job: { want: [{ race: 9 }, { shot: ['parent'] }], ...ground('lone'), pay: 80 },

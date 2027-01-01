@@ -39,7 +39,7 @@ export function agoText(hours) {
 export function wantText(want, job) {
   if (want.ask) return want.ask[i()];
   if (want.land) return t('farshore.want.land'); if (want.name) return t('farshore.want.name');
-  if (want.race) return want.race > 5 ? t('farshore.want.race') : t('farshore.want.podium', { n: want.race });
+  if (want.race) return want.race >= 5 ? t('farshore.want.race') : t('farshore.want.podium', { n: want.race });
   if (want.shot && !want.shot.length) return t('farshore.want.any');
   const what = want.shot.includes('storm') && want.shot.length > 1 ? subjectName('rain') : want.shot.map(subjectName).join(isChinese() ? '或' : ' or ');
   return t(want.under ? 'farshore.want.shotLow' : 'farshore.want.shot', { what: isChinese() ? what : what.toLowerCase() });

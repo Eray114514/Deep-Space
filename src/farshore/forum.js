@@ -92,6 +92,15 @@ export class Forum {
     const { record } = this; if (record.chance?.until < record.hours) this.leave();
     for (const { id } of [...this.taken]) { const order = record.jobs[id]?.order; if (order?.chance && order.until < record.hours) { const { title } = this.words(id); this.drop(id); this.#tell({ kind: 'late', by: order.by, title }); } }
   }
+  /** Races that are asked for, and still to be ridden: [{ id, key, dir, sport, place, stand, way }]. */
+  races() {
+    return this.taken.flatMap(({ id, want, got }) => {
+      const i = want.findIndex(({ race }, n) => race && !got[n]), at = i < 0 ? null : this.about(id); if (!at?.dir) return [];
+      return [{ id, key: keyOf(at), dir: at.dir, sport: want[i].sport ?? 'board', place: want[i].race, stand: at.stand ?? null, way: at.way ?? null }];
+    });
+  }
+  /** An order that is for another place of the same kind, because there is nothing to be had where it said. */
+  moves(id, dir) { const order = this.record.jobs[id]?.order; if (!order) return false; order.dir = dir; this.record.save(); return true; }
   follow(id) { this.record.track = id; this.record.save(); }
   /** The one that is being seen to: the last taken, or the one that was chosen since. */
   get tracked() { return this.taken.find(({ id }) => id === this.record.track) ?? this.taken.at(-1) ?? null; }

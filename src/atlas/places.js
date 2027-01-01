@@ -3,6 +3,7 @@
 // those of the planet itself, so a mark stays on its hill whatever the hour.
 import { HOME_SYSTEM_ID } from '../galaxy-layout.js';
 import { saves } from '../saves.js';
+import { GROUNDS } from '../farshore/grounds.js';
 
 const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90, NEAR_SAME = 4e-4, NAMED = .004;
 export const FIRST = 5;       // how many a world begins with
@@ -25,6 +26,18 @@ export class Places {
   reload() {
     this.worlds = {}; this.goal = null; this.mended = new Set();
     try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
+    this.#wheels();
+  }
+  // The hills for the bike went down as snow runs for a while, and whoever asked for the nearest snow was sent to bare rock
+  #wheels() {
+    for (const { star, body, sport, dir, named } of Object.values(GROUNDS)) {
+      if (sport !== 'bike') continue; const key = Places.key(star, body), at = unit(dir), here = (d) => angleTo(unit(d), at) < NEAR_SAME;
+      for (const sort of ['met', 'kept']) for (const mark of this.worlds[key]?.[sort] ?? []) if (mark[0] === 'slope' && here(mark.slice(2))) mark[0] = 'trail';
+      // (bound for that hill without its name, it was snow that was meant)
+      if (this.goal?.key !== key || this.goal.kind !== 'slope' || !here(this.goal.dir)) continue;
+      const snow = !this.goal.name && Object.values(GROUNDS).find((one) => one.sport === 'board' && Places.key(one.star, one.body) === key);
+      if (snow) this.setGoal({ key, kind: 'slope', dir: unit(snow.dir) }); else this.goal = { ...this.goal, kind: 'trail', name: this.goal.name ?? named[0] };
+    }
   }
 
   static key(systemId, bodyId) { return `${systemId ?? HOME_SYSTEM_ID}/${bodyId}`; }

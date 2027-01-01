@@ -25,12 +25,12 @@ export class Planner {
   answered(planet, dir) { const key = this.keyOf(planet); return this.answers.find((a) => a.key === key && a.planet === planet && a.at.angleTo(dir) * planet.R < AGAIN); }
   get busy() { return this.waiting.size > 0; }
 
-  /** Looked for from there: a promise of { course, far }. */
-  find(planet, dir, { reach } = {}) {
-    const had = this.answered(planet, dir); if (had) return Promise.resolve(had); const at = new Vector3().copy(dir).normalize(), key = this.keyOf(planet);
-    for (const w of this.waiting.values()) if (w.planet === planet && w.at.angleTo(at) * planet.R < AGAIN) return w.promise;
+  /** Looked for from there: a promise of { course, far }. exact: a race that was agreed on, from that very place. */
+  find(planet, dir, { reach, exact = false } = {}) {
+    const had = exact ? null : this.answered(planet, dir); if (had) return Promise.resolve(had); const at = new Vector3().copy(dir).normalize(), key = this.keyOf(planet);
+    for (const w of this.waiting.values()) if (w.planet === planet && !exact && w.at.angleTo(at) * planet.R < AGAIN) return w.promise;
     let done; const promise = new Promise((resolve) => { done = resolve; }), serial = ++this.serial, plain = (v) => ({ x: v.x, y: v.y, z: v.z });
-    const ask = { serial, key, dir: plain(at), rocks: stonesOf(this.rocks, planet), trees: this.trees(planet, at), known: this.known(planet).map(plain), ridden: this.ridden(planet).map(plain), reach };
+    const ask = { serial, key, dir: plain(at), rocks: stonesOf(this.rocks, planet), trees: this.trees(planet, at), known: this.known(planet).map(plain), ridden: this.ridden(planet).map(plain), exact, reach };
     this.waiting.set(serial, { planet, key, at, promise, done, ask }); this.#send(planet, key, ask); return promise;
   }
 

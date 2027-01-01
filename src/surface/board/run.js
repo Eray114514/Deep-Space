@@ -129,6 +129,14 @@ export class BoardRun {
   }
 
   #ask(kind) { this.due = kind; if (!this.pool.free) this.say('board.busy'); }
+  /** Laid ready at a place, while nobody is near enough to see it: at, nose (both planet-local). It stays there until somebody has ridden it, for as long as it is `kept`. */
+  lays(planet, at, nose) {
+    if (!this.ready || this.stage || this.work || this.where !== 'orbit') return false; const { ground, ride } = this; this.due = null;
+    ground.lay(planet, at, nose); ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8; ride.parked = true; ride.hung = 0; ride.reset(0, 0, 0);
+    this.where = 'snow'; this.touched = false; this.left = undefined; this.open.fill(1); this.fold = 0; this.trail.end(); this.offset.setScalar(0); this.twist.identity(); this.kept = true; return true;
+  }
+  /** Sent down to such a place, for whoever is there already. */
+  brings(at, nose) { if (!this.ready || !this.pool.ready || this.stage || this.work || this.due || this.where !== 'orbit') return false; this.site = { at: at.clone(), nose: nose.clone(), far: 400 }; this.kept = true; this.#ask('bring'); return true; }
 
   /**
    * Room for it some paces off, and over it for the hoist: { at (planet-local), nose (planet-local direction) }. Before
@@ -187,7 +195,7 @@ export class BoardRun {
   #turn() {
     const { due, pool, ground, ride, site } = this; if (!due || !pool.free || this.work) return;
     if (due === 'bring') {
-      const { planet } = this.walk; if (!planet || site.at.distanceTo(this.walk.posLocal) > 60) { this.due = null; return; }
+      const { planet } = this.walk; if (!planet || site.at.distanceTo(this.walk.posLocal) > (site.far ?? 60)) { this.due = null; return; }
       ground.lay(planet, site.at, site.nose); ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8; ride.parked = true; ride.hung = 0; ride.reset(0, 0, 0);
       this.where = 'slung'; this.touched = false; this.left = undefined; this.open.fill(1); this.fold = 1; this.trail.end(); this.offset.setScalar(0); this.twist.identity();
       if (!this.#begin('bring')) this.where = 'orbit'; else { this.audio.cue('recall'); this.say('board.coming'); }
@@ -307,16 +315,16 @@ export class BoardRun {
 
   // ---- stepping on and off -----------------------------------------------------------
 
-  /** The key at the board: true when it was for this. */
-  use() {
+  /** The key at the board: true when it was for this. reach: from how far off one goes to it. */
+  use(reach = REACH) {
     if (this.stage === 'ride') {
       if (this.ride.speed > LET || !this.ride.grounded || this.ride.down) { this.say('board.stopFirst'); return true; }
       if (this.ground.deep(this.ground.toLocal(this.ride.pos, _a).normalize()) > WADES) { this.say('board.ashore'); return true; }
       this.#leave(); return true;
     }
     if (this.stage) return true;
-    if (this.where !== 'snow' || this.held || this.distance() > REACH || this.walk.swimming) return false;
-    this.stage = 'walk'; this.t = 0; this.due = null; return true;
+    if (this.where !== 'snow' || this.held || this.distance() > reach || this.walk.swimming) return false;
+    this.reach = reach; this.stage = 'walk'; this.t = 0; this.due = null; return true;
   }
   /** Whether it is at hand. */
   near() { return this.where === 'snow' && !this.stage && !this.held && !this.walk.swimming && this.distance() < REACH; }
@@ -337,7 +345,7 @@ export class BoardRun {
     walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
     // (and shown stepping on from the same frame: how one stands on it already is not seen yet)
     if (this.arrived && abs(turn) < .12 || this.t > 4.5 && far < .8) { this.#board(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
-    else if (this.t > 6 || this.distance() > REACH + 1.5) { this.stage = null; this.arrived = false; }
+    else if (this.t > 6 || this.distance() > this.reach + 1.5) { this.stage = null; this.arrived = false; }
     return true;
   }
 
@@ -628,7 +636,7 @@ export class BoardRun {
 
   // Left lying, it is not left for good
   #minds() {
-    if (this.where !== 'snow' || this.stage || this.work || this.due) return;
+    if (this.where !== 'snow' || this.stage || this.work || this.due || this.kept && !this.touched) return;
     if (this.left === undefined) this.left = this.time; const far = this.distance();
     if (far < 8) this.left = this.time;
     if (far > TOO && this.touched || far > 4 * TOO || this.time - this.left > WAITS) this.due = 'fetch';
@@ -717,7 +725,7 @@ export class BoardRun {
   /** Gone at once: into another system, or to a new beginning. */
   stow() {
     if (this.stage) { this.stage = null; this.told = null; }
-    this.where = 'orbit'; this.due = null; this.black = 0; this.trail.end(); this.sound.end(); if (this.work) { this.work = null; this.flown = false; if (this.pool.flight?.kind === 'job') this.pool.drops(); }
+    this.where = 'orbit'; this.due = null; this.kept = false; this.black = 0; this.trail.end(); this.sound.end(); if (this.work) { this.work = null; this.flown = false; if (this.pool.flight?.kind === 'job') this.pool.drops(); }
     if (this.ready) { this.board.root.visible = false; for (const f of this.fire) f.update(0, null, 0, 0, 0, 9); }
   }
 

@@ -125,6 +125,14 @@ export class IbexRun {
   }
 
   #ask(kind) { this.due = kind; if (!this.pool.free) this.say('bike.busy'); }
+  /** Laid ready at a place, while nobody is near enough to see it: at, nose (both planet-local). It stays there until somebody has ridden it, for as long as it is `kept`. */
+  lays(planet, at, nose) {
+    if (!this.ready || this.stage || this.work || this.where !== 'orbit') return false; const { ground, ride } = this; this.due = null;
+    ground.lay(planet, at, nose); ground.surface.known = false; ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8;
+    this.where = 'ground'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); this.tilt = -this.lies.over; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null; this.kept = true; return true;
+  }
+  /** Sent down to such a place, for whoever is there already. */
+  brings(at, nose) { if (!this.ready || !this.pool.ready || this.stage || this.work || this.due || this.where !== 'orbit') return false; this.site = { at: at.clone(), nose: nose.clone(), far: 400 }; this.kept = true; this.#ask('bring'); return true; }
 
   /**
    * Room for it some paces off, and over it for the hoist: { at (planet-local), nose (planet-local direction) }. Before
@@ -182,7 +190,7 @@ export class IbexRun {
   #turn() {
     const { due, pool, ground, ride, site } = this; if (!due || !pool.free || this.work) return;
     if (due === 'bring') {
-      const { planet } = this.walk; if (!planet || site.at.distanceTo(this.walk.posLocal) > 60) { this.due = null; return; }
+      const { planet } = this.walk; if (!planet || site.at.distanceTo(this.walk.posLocal) > (site.far ?? 60)) { this.due = null; return; }
       ground.lay(planet, site.at, site.nose); ground.surface.known = false; ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8;
       this.where = 'slung'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); this.tilt = 0; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null;
       if (!this.#begin('bring')) this.where = 'orbit'; else { this.audio.cue('recall'); this.say('bike.coming'); }
@@ -286,8 +294,8 @@ export class IbexRun {
 
   // ---- taking it up and laying it down ----------------------------------------------------
 
-  /** The key at the bicycle: true when it was for this. */
-  use() {
+  /** The key at the bicycle: true when it was for this. reach: from how far off one goes to it. */
+  use(reach = REACH) {
     if (this.stage === 'ride') {
       if (this.leaving) return true;
       if (this.ground.deep(this.ground.toLocal(this.ride.pos, _a).normalize()) > WADES) { this.say('bike.ashore'); return true; }
@@ -295,11 +303,11 @@ export class IbexRun {
       this.leaving = true; return true;
     }
     if (this.stage) return true;
-    if (!this.near()) return false;
-    this.stage = 'walk'; this.t = 0; this.due = null; this.arrived = false; this.moves = { from: this.tilt, t: 0, up: true }; this.#clicks(.12, 1.9); return true;
+    if (!this.near(reach)) return false;
+    this.reach = reach; this.stage = 'walk'; this.t = 0; this.due = null; this.arrived = false; this.moves = { from: this.tilt, t: 0, up: true }; this.#clicks(.12, 1.9); return true;
   }
   /** Whether it is at hand. */
-  near() { return this.where === 'ground' && !this.stage && !this.held && !this.walk.swimming && this.distance() < REACH; }
+  near(reach = REACH) { return this.where === 'ground' && !this.stage && !this.held && !this.walk.swimming && this.distance() < reach; }
 
   // On one's own feet to its left side: round an end of it, if one stands at the other
   #walk(dt) {
@@ -313,7 +321,7 @@ export class IbexRun {
     const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < clamp(far * .9, .16, 1.1);
     walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
     if ((this.arrived && abs(turn) < .12 || this.t > 5 && far < .7) && this.moves === null) { this.#mounts(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
-    if (this.t > 7 || this.distance() > REACH + 2) { this.stage = null; this.arrived = false; this.#lets(); }
+    if (this.t > 7 || this.distance() > this.reach + 2) { this.stage = null; this.arrived = false; this.#lets(); }
     return true;
   }
 
@@ -561,7 +569,7 @@ export class IbexRun {
 
   // Left lying, it is not left for good
   #minds() {
-    if (this.where !== 'ground' || this.stage || this.work || this.due) return;
+    if (this.where !== 'ground' || this.stage || this.work || this.due || this.kept && !this.touched) return;
     if (this.left === undefined) this.left = this.time; const far = this.distance();
     if (far < 10) this.left = this.time;
     if (far > TOO && this.touched || far > 4 * TOO || this.time - this.left > WAITS) this.due = 'fetch';
@@ -636,7 +644,7 @@ export class IbexRun {
   /** Gone at once: into another system, or to a new beginning. */
   stow() {
     if (this.stage) { this.stage = null; this.told = null; }
-    this.where = 'orbit'; this.due = null; this.black = 0; this.track = null; this.moves = null; this.rider.tips = 0; this.ride.hung = 0; if (this.work) { this.work = null; this.flown = false; if (this.pool.flight?.kind === 'job') this.pool.drops(); }
+    this.where = 'orbit'; this.due = null; this.kept = false; this.black = 0; this.track = null; this.moves = null; this.rider.tips = 0; this.ride.hung = 0; if (this.work) { this.work = null; this.flown = false; if (this.pool.flight?.kind === 'job') this.pool.drops(); }
     if (this.ready) { this.bike.root.visible = false; this.#still({}); this.fx.lit = false; }
   }
 

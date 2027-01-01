@@ -11,6 +11,9 @@
 //   names   it comes with a licence that has no name on it: the reader writes one (what comes of that is the first of `reply`), or leaves it at the number
 //   a line may have a place to go to behind it, { star, body, ... }, or a job that can be taken there and then, { job: id }
 // Needs may also be { said: id }: once that has been answered.
+// A job that is a race has its own hill (grounds.js): it is set up there beforehand, and begins for whoever walks up to it.
+import { ground } from './grounds.js';
+
 const LICENSED = [
   ['survey', .02, ['{name}，证件生效了。', '{name}: the licence is good from this minute.']],
   ['survey', .024, ['你的船是 HX-2291，停在 A01。出门右转，坐电梯下去就到。', 'Your ship is HX-2291, in A01. Turn right outside your door and take the lift down.']],
@@ -29,11 +32,11 @@ export const LETTERS = [
   after: [['port', .4, ['照片收到，已挂墙。拍摄者姓名附后。\n谢谢。', 'Received and hung, with the name beside it.\nThank you.']], ['cat', 1.1, ['看过了。挂歪了一点，本喵没说。', 'went to look. it is a little crooked. this cat said nothing.']], ['bantang', 2, ['这个角度是站在哪儿拍的？！', 'WHERE were you standing for that']]] },
 
   { id: 'first-race', by: 'snowline', tag: 'job', first: 2, title: ['瑞亚那条坡 我的时间挂着呢 有人吗', 'that slope on rhea. my time is up there. anyone'], posts: [
-    ['snowline', 0, ['新来的也算\n板子叫下来 上板 按开赛\n输了不丢人 不来丢人', 'new people count too\ncall a board down, get on it, start a race\nlosing is fine. not turning up isnt']],
+    ['snowline', 0, ['新来的也算\n起点的灯给你亮着 板子也放那儿了\n走过去就开\n输了不丢人 不来丢人', 'new people count too\nthe lights are on at the start and theres a board lying there\nwalk up to it and were off\nlosing is fine. not turning up isnt']],
     ['bantang', .4, ['我去过了，我是倒数第一，请不要打破我的纪录', 'I went. I hold last place. please do not take it from me']],
     ['snowline', .1, ['倒数第一也是名次', 'last is a place']],
     ['teacher', 1, ['头盔。', 'Helmets.']],
-  ], job: { want: [{ race: 9 }], star: '0,0,0', body: 'planet-0', kind: 'slope', pay: 40 },
+  ], job: { want: [{ race: 9 }], ...ground('first'), pay: 40 },
   after: [['snowline', .3, ['行 像那么回事\n下次我认真滑', 'ok. not bad\nnext time ill try']], ['bantang', .5, ['欢迎！！！我终于不是新人了！！！', 'WELCOME!!! I am not the new one any more!!!']], ['laozhou', 2, ['板子没断吧？', 'Is the board in one piece?']]] },
 
   { id: 'first-name', by: 'survey', tag: 'job', first: 3, title: ['【首勘】萨莫斯，有报告就有名字', '[First survey] Samos: write it up and it is yours to name'], posts: [
@@ -189,19 +192,19 @@ export const LETTERS = [
   after: [['tower', 1.2, ['找到了，亮着灯的那扇。原来我在这么高的地方。\n打印出来贴在台面上了。', 'Found it. The one with the light on. I did not know I was so high up.\nI have printed it and put it on the desk.']], ['cat', .5, ['那扇是厨房。', 'that one is the kitchen.']], ['tower', .2, ['……', '...']]] },
   // (on wheels: once at home, and once where there is hardly anything to hold on to)
   { id: 'ask-wheels', by: 'lowfly', tag: 'job', needs: { job: 'first-race' }, wait: 2.5, title: ['瑞亚的断崖 有人骑车下去过吗', 'the cliffs on rhea. has anyone ridden down one'], posts: [
-    ['lowfly', 0, ['我骑了。没摔。好吧摔了一次。\n手环里叫一辆山地车下来，哪儿都能吊，不用等雪。坐上去按开赛，它自己找路。\n谁来一局，前四就算你赢', 'I did. did not fall. fine, fell once\ncall a mountain bike down from your wrist. it comes anywhere, no snow needed. get on, start a race, it finds a way down by itself\nsomebody come. top four and you win']],
+    ['lowfly', 0, ['我骑了。没摔。好吧摔了一次。\n路线我排好了，山地车也停在起点，不用等雪。走过去就开赛。\n谁来一局，前四就算你赢', 'I did. did not fall. fine, fell once\nthe way down is marked out and there is a mountain bike at the start, no snow needed. walk up to it and we are off\nsomebody come. top four and you win']],
     ['snowline', .3, ['有轮子的不算', 'wheels dont count']],
     ['lowfly', .1, ['你上次输给我了', 'you lost to me last time']],
     ['snowline', .1, ['所以不算', 'thats why']],
     ['laozhou', 1.4, ['车架我焊的，崖随便跳。链条记得上油。', 'I welded that frame. Jump what you like. Oil the chain.']],
-  ], job: { want: [{ race: 4, sport: 'bike' }], star: '0,0,0', body: 'planet-0', pay: 40 },
+  ], job: { want: [{ race: 4, sport: 'bike' }], ...ground('cliffs'), pay: 40 },
   after: [['lowfly', .3, ['看到成绩了！！！\n最后那一下你是不是也闭眼了', 'saw your time!!!\nyou shut your eyes on the last one too, right']], ['laozhou', 1, ['车呢？', 'And the bike?']], ['lowfly', .2, ['他问你车呢', 'he is asking you where the bike is']]] },
   { id: 'ask-light', by: 'tidal', tag: 'job', needs: { job: 'ask-wheels' }, wait: 4, title: ['征集：威德尔星上的一次骑行', 'Wanted: one bicycle ride on Weddell'], posts: [
-    ['tidal', 0, ['有人说那边骑车和在家里一样，只是跳得高。不一样。\n\n重力小，轮胎压不住地，能转多急的弯也跟着变小。在瑞亚能过的弯，照原样冲进去，会一直滑到外面。一旦离了地，方向就定了，要等很久才能改主意。\n\n请去骑完一场，第几名都行。骑完你会比看十页讲义更明白。', 'Somebody says it is the same as at home, only higher. It is not.\n\nWith so little gravity the tyres are hardly pressed down, and how hard you can turn goes down with it. Take a corner as you would on Rhea and you slide on until you are off the course. Once you leave the ground your way is settled, and it is a long time before you may change your mind.\n\nPlease go and finish one race. Any place will do. It will teach you more than ten pages of mine.']],
+    ['tidal', 0, ['有人说那边骑车和在家里一样，只是跳得高。不一样。\n\n重力小，轮胎压不住地，能转多急的弯也跟着变小。在瑞亚能过的弯，照原样冲进去，会一直滑到外面。一旦离了地，方向就定了，要等很久才能改主意。\n\n车停在慢落坡的起点，走到那儿就开始。请骑完这一场，第几名都行。骑完你会比看十页讲义更明白。', 'Somebody says it is the same as at home, only higher. It is not.\n\nWith so little gravity the tyres are hardly pressed down, and how hard you can turn goes down with it. Take a corner as you would on Rhea and you slide on until you are off the course. Once you leave the ground your way is settled, and it is a long time before you may change your mind.\n\nA bicycle stands at the start of Slow Fall, and it begins when you walk up to it. Please finish that race. Any place will do. It will teach you more than ten pages of mine.']],
     ['bantang', .4, ['我去过！我跳起来的时候还有空打了个喷嚏', 'I went! I had time to sneeze before I came down']],
     ['lowfly', .2, ['落地了吗', 'have you come down yet']],
     ['yuanlu', 5, ['弯前就要收。', 'Slow down before the corner.']],
-  ], job: { want: [{ race: 9, sport: 'bike' }], star: '0,0,0', body: 'planet-1-moon-0', pay: 50 },
+  ], job: { want: [{ race: 9, sport: 'bike' }], ...ground('slow'), pay: 50 },
   after: [['tidal', 1.1, ['收到。你在第一个弯就明白了，从轨迹上看得出来。\n这张轨迹图我放进讲义了，没有写名字。', 'Received. You understood it at the first corner. The track shows it.\nIt is in my notes now. I left your name off.']], ['lowfly', .3, ['写上！！', 'put it ON']]] },
   { id: 'ask-rings', by: 'laozhou', tag: 'job', needs: { jobs: 3 }, wait: 1.5, title: ['拍张带环的星球给我看看', 'Get me a picture of a world with rings'], posts: [
     ['laozhou', 0, ['修了三十年船，船都去过，我没去过。\n比邻那颗前进星有环，据说很近。站哪儿拍都行，环得在里头。', 'Thirty years mending ships. They have all been there. I have not.\nFram, at Proxima, has rings, and I am told it is not far. Stand where you like. The rings have to be in it.']],

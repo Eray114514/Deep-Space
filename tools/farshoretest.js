@@ -90,7 +90,7 @@ assert.ok(news.some(({ kind, thread }) => kind === 'reply' && thread === 'first-
 // a picture from the roll will do as well
 forum.take('first-name'); assert.equal(forum.fits('first-name', [{ id: 3, key: RHEA, things: [] }, { id: 4, key: SAMOS, things: [] }]).length, 1); assert.ok(forum.hand('first-name', { id: 4, key: SAMOS, things: [] })); assert.equal(forum.state('first-name'), 'taken');
 assert.equal(forum.jobs.land(SAMOS), 1); forum = new Forum(g, new Record(kept)); forum.onNews((one) => news.push(one)); assert.deepEqual(forum.taken[0].got, [true, true, false], 'half a job is still half done tomorrow'); assert.equal(forum.jobs.named(SAMOS, { name: '第一个' }), 1); assert.equal(forum.state('first-name'), 'done');
-forum.take('first-race'); assert.equal(forum.jobs.raced(RHEA, { place: 1, sport: 'bike' }), 0, 'that was on wheels'); assert.equal(forum.jobs.raced(RHEA, { place: 8 }), 1); live(6); assert.match(forum.open('first-name').posts.map(({ text }) => text).join(), /第一个.*册子归你了/s);
+forum.take('first-race'); assert.equal(forum.jobs.raced(RHEA, { place: 1, sport: 'bike', order: 'first-race' }), 0, 'that was on wheels'); assert.equal(forum.jobs.raced(RHEA, { place: 8, order: 'first-race' }), 1); live(6); assert.match(forum.open('first-name').posts.map(({ text }) => text).join(), /第一个.*册子归你了/s);
 
 // staying: all of it at once, a moment's lapse forgiven, a long one not
 const calm = { grass: true, falling: null, night: false, low: true, still: true, up: false, homeward: false, lamp: false };
@@ -110,7 +110,7 @@ forum.take('watch-5'); keep(12, { ...calm, night: true, lamp: true, homeward: tr
 
 // the rest of them can be done too, and then nothing of theirs is left on the board
 for (const { id, job } of LETTERS) if (job && forum.state(id) !== 'done') {
-  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); if (want.race) { const { sport } = want; assert.equal(forum.jobs.raced(key, { place: want.race + 1, sport }), 0, `${id}: not good enough`); assert.equal(forum.jobs.raced(key, { place: 1, sport: sport ? undefined : 'bike' }), 0, `${id}: ridden on something else`); assert.equal(forum.jobs.raced(key, { place: want.race, sport }), 1, id); } } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
+  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); if (want.race) { const { sport } = want; assert.equal(forum.jobs.raced(key, { place: want.race + 1, sport, order: id }), 0, `${id}: not good enough`); assert.equal(forum.jobs.raced(key, { place: 1, sport: sport ? undefined : 'bike', order: id }), 0, `${id}: ridden on something else`); assert.equal(forum.jobs.raced(key, { place: want.race, sport, order: id }), 1, id); } } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
 }
 live(10); assert.ok(!forum.board().some(({ letter }) => letter));
 

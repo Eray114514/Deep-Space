@@ -10,7 +10,7 @@ import { Survey } from './record.js';
 import { distanceFigure } from '../hud-readings.js';
 import { t } from '../i18n/index.js';
 
-export const subjectName = (kind) => t((SUBJECTS[kind]?.place ? 'place.' : 'subject.') + kind);
+export const subjectName = (kind) => t((SUBJECTS[kind]?.place || kind === 'trail' ? 'place.' : 'subject.') + kind);
 /** A thing and its measure: "瀑布 62 m". */
 export function subjectText({ kind, figure }) {
   if (!figure) return subjectName(kind);

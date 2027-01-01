@@ -132,8 +132,9 @@ export class RaceShow {
   }
 
   /** Everybody is at the start: the hill lights up, all of it if it is the first time. */
-  stands(rivals, { first = true } = {}) {
-    this.lit = this.time; this.first = first; for (const q of [...this.gates, ...this.ramps]) { q.gone = 0; q.flare = 0; q.hit = null; q.look.at = null; if (first) q.grow = 0; } this.beats = 0; this.riding = this.ready ? min(rivals.length, this.ghosts.length) : 0; this.trails.clear(); for (let k = 0; k < this.riding; k++) this.ghosts[k].takes(rivals[k], k);
+  // (kept: they have been standing there, and so has the gate before them)
+  stands(rivals, { first = true, kept = false } = {}) {
+    this.lit = this.time; this.first = first; for (const q of [...this.gates, ...this.ramps]) { q.gone = 0; q.flare = 0; q.hit = null; q.look.at = null; if (first && !(kept && q.k === 0)) q.grow = 0; } this.beats = 0; if (kept) { this.trails.clear(); return; } this.riding = this.ready ? min(rivals.length, this.ghosts.length) : 0; this.trails.clear(); for (let k = 0; k < this.riding; k++) this.ghosts[k].takes(rivals[k], k);
   }
   /** The k-th gate has been come by. */
   passed(k, hit, off = 0) { const q = this.gates[k + 1]; if (q) { q.hit = hit; q.since = this.time; if (hit) { q.flare = 1; q.look.at = { x: off, y: 1, when: this.time }; } } }
@@ -146,17 +147,17 @@ export class RaceShow {
     // (under a grey sky the picture is opened up four times as far, and light as strong as in the sun would burn holes in it)
     this.time += dt; if (!this.course) return; const { nav, light } = ctx; this.nav = nav; this.layer = ctx.front ? this.front : 0; const night = ctx.night ?? 0, film = max(ctx.exposure || 1, 1e-3), gain = this.gain = lerp(min(1.15, 3.2 / film), min(.36, 1.4 / film), night), day = { gain }; if (light) this.sun.set(light.sun.x, light.sun.y, light.sun.z, lerp(1, .05, night)); if (light?.sky) this.sky.set(light.sky.r / PI, light.sky.g / PI, light.sky.b / PI, 0);
     const { chart } = this.course, eye = _eye.set(0, 0, 0); this.still.quaternion.copy(this.planet.frameOrientation).multiply(chart.turn); this.planet.localPositionToWorld(_a.copy(chart.up).multiplyScalar(chart.base), this.still.position).sub(nav.pos);
-    const on = race.state === 'ready' || race.state === 'count' || race.state === 'run' || race.state === 'done', since = this.lit === null ? -1 : this.time - this.lit, next = race.me.gate ?? 0;
+    const on = race.state === 'ready' || race.state === 'count' || race.state === 'run' || race.state === 'done', stood = race.stood, since = this.lit === null ? -1 : this.time - this.lit, next = race.me.gate ?? 0;
     for (const q of this.gates) {
       // one after the other down the hill
-      const at = this.first ? .15 + q.k * .11 : 0; if (on && since > at) q.grow = min(1, q.grow + dt / .55); q.flare = damp(q.flare, 0, 3.4, dt); if (q.hit !== null && this.time - q.since > .18 && q.hit) q.gone = min(1, q.gone + dt / .9); if (q.hit === false && this.time - q.since > 1.2) q.gone = min(1, q.gone + dt / 1.2);
+      const at = this.first ? .15 + q.k * .11 : 0; if ((on || stood && q.k === 0) && since > at) q.grow = min(1, q.grow + dt / .55); q.flare = damp(q.flare, 0, 3.4, dt); if (q.hit !== null && this.time - q.since > .18 && q.hit) q.gone = min(1, q.gone + dt / .9); if (q.hit === false && this.time - q.since > 1.2) q.gone = min(1, q.gone + dt / 1.2);
       const now = q.g.start ? true : q.k - 1 === next && race.state !== 'done', to = now ? 1 : 0; q.mix = damp(q.mix, to, 5, dt); const from = q.g.last ? LAST : LATER, aim = q.hit === false ? MISSED : q.g.last ? LAST : NEXT, k = q.g.last ? 1 : q.hit === false ? 1 : q.mix, { look } = q, dim = now ? 1 : q.g.last ? .8 : .5;
       look.tint.set(...[0, 1, 2].map((i) => lerp(from.tint[i], aim.tint[i], k)), gain * dim * (1 + .25 * k)); look.deep.set(...[0, 1, 2].map((i) => lerp(from.deep[i], aim.deep[i], k)), .92); look.state.set(q.grow, q.flare, q.gone, this.time % 1000);
       const seen = q.grow > 0 && q.gone < 1; for (const m of q.meshes) { m.visible = seen; m.layers.set(this.layer); }
     }
     for (const q of this.ramps) { const at = this.first ? .3 + .11 * q.r.s / 150 : 0; if (on && since > at) q.grow = min(1, q.grow + dt / .8); q.look.tint.set(...LATER.tint, gain); q.look.deep.set(...LATER.deep, .90); q.look.state.set(q.grow, 0, 0, this.time % 1000); for (const m of q.meshes) { m.visible = q.grow > 0; m.layers.set(this.layer); } }
     for (let k = 0; k < this.ghosts.length; k++) {
-      const ghost = this.ghosts[k]; if (k >= this.riding || !on) { ghost.root.visible = false; continue; } if (since > (this.first ? .7 + k * .16 : .1)) ghost.shown = min(1, ghost.shown + dt / (this.first ? .9 : .5)); if (ghost.dummy.rests > 2.2) ghost.gone = min(1, ghost.gone + dt / 1.1); ghost.update(dt, eye, day);
+      const ghost = this.ghosts[k]; if (k >= this.riding || !on && !stood) { ghost.root.visible = false; continue; } if (since > (this.first ? .7 + k * .16 : .1)) ghost.shown = min(1, ghost.shown + dt / (this.first ? .9 : .5)); if (ghost.dummy.rests > 2.2) ghost.gone = min(1, ghost.gone + dt / 1.1); ghost.update(dt, eye, day);
     }
     if (on && this.riding) this.trails.update(this.ghosts.slice(0, this.riding), gain); else this.trails.mesh.visible = false; const t = this.trails.mesh; t.layers.set(this.layer); t.position.copy(this.still.position); t.quaternion.copy(this.still.quaternion);
   }

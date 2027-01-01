@@ -112,7 +112,14 @@ export class Farshore {
     // (the port writes up the last hill that was ridden: whoever was on it, each at their best there)
     const best = new Map((same?.rows ?? []).map(({ id, time }) => [id, time])); for (const { id, time: t } of [{ id: 'me', time }, ...rivals]) if (t && !(best.get(id) <= t)) best.set(id, t);
     record.runs = { key, course: told.course, sport, world, long, rows: [...best].map(([id, time]) => ({ id, time: Math.round(time * 100) / 100 })).sort((a, b) => a.time - b.time) }; record.save();
-    this.forum.jobs.raced(key, { place, sport }); this.boards();
+    this.boards();
+  }
+  /** And this is how one came in where it was for somebody: { key, sport, order, place }. */
+  placed({ key, ...told }) { this.forum.jobs.raced(key, told); }
+  /** No race is to be had where one was asked for: the next run that is known there has it instead, or it is handed back. */
+  noRace(id) {
+    const about = this.forum.about(id); if (!about) return; const { star, body, dir } = about, near = (d) => d.x * dir[0] + d.y * dir[1] + d.z * dir[2] > 1 - 1e-6, [to] = this.places.runs(keyOf({ star, body })).filter((d) => !near(d)), tries = this.barren ??= new Set();
+    if (to && !tries.has(id) && this.forum.moves(id, [to.x, to.y, to.z])) { tries.add(id); this.g.say(() => t('race.meetNone')); if (this.g.canGo(about)) this.g.go(this.forum.about(id)); } else if (!about.letter) { this.forum.drop(id); this.g.say(() => t('race.meetGone')); } this.boards();
   }
   named(key, name) { this.forum.jobs.named(key, { name }); }
   /** Which jobs a picture would settle. */

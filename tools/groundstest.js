@@ -6,6 +6,7 @@ import { GalaxyCatalog } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 import { SkyEvents, finish } from '../src/sky-events.js';
 import { GROUNDS, HILLS, HILL_JOBS } from '../src/farshore/grounds.js';
+import { LETTERS } from '../src/farshore/letters.js';
 
 globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 const { Planet } = await import('../src/planet.js'), { runFrom } = await import('../src/atlas/slopes.js'), { planCourse } = await import('../src/surface/race/course.js');
@@ -15,7 +16,7 @@ const worldOf = ({ star, body }) => {
   const tuning = (bodyId) => resolveBodyTuning({ galaxyId: ACTIVE_GALAXY_ID, seed, systemId: star, bodyId }), spec = applySystemBodyTuning(generateSystemSpec(seed, catalog.getSystem(star)), tuning).bodies.find(({ bodyId }) => bodyId === body);
   return worlds[star + body] ??= { spec, planet: new Planet({ ...spec, tuning: tuning(body), posUniv: new V(), deferRoots: true }) };
 };
-const spoken = new Set([...HILLS.flatMap(({ posts }) => posts.map(([, , , at]) => at)), ...HILL_JOBS.map(({ job }) => job)].filter(Boolean).map(({ dir }) => dir));
+const spoken = new Set([...HILLS.flatMap(({ posts }) => posts.map(([, , , at]) => at)), ...[...HILL_JOBS, ...LETTERS].map(({ job }) => job)].filter(Boolean).map(({ dir }) => dir));
 for (const [id, hill] of Object.entries(GROUNDS)) {
   const { spec, planet } = worldOf(hill), at = new V(...hill.dir), way = new V(...hill.way), sky = skies[hill.star] ??= new SkyEvents(generateSystemSpec(seed, catalog.getSystem(hill.star)));
   assert.ok(spec.landable && Math.abs(at.length() - 1) < 1e-4, id); assert.equal(spoken.has(hill.dir), !hill.shut, `${id}: ${hill.shut ? 'not yet' : 'nobody speaks of it'}`);
