@@ -2090,6 +2090,12 @@ export class StarMap {
       });
       return el;
     }));
+    // Another world's list starts at its top, and what is chosen on the globe or
+    // with the controller comes into view; a list only drawn again stays put.
+    const on = rows.find((row) => row.on)?.id;
+    if (key !== this.sightsOf) sights.scrollTop = 0;
+    if (on && (key !== this.sightsOf || on !== this.sightsOn)) sights.querySelector('.is-on')?.scrollIntoView({ block: 'nearest' });
+    this.sightsOf = key; this.sightsOn = on;
     sightCount.textContent = solid && rows.length && sun ? t('map.localHour') : '';
     say(sightNote, body.type === 'blackHole' ? bodyProfile(body).size : looking ? t('map.charting') : solid ? t('map.sightNote') : '');
   }
