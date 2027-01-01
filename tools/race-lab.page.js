@@ -3,7 +3,7 @@
 //   node tools/race-lab.mjs <jobs.json> <out folder>, or npm run dev and /tools/race-lab.html
 import * as THREE from 'three';
 import { WebGPURenderer, RenderTarget, DepthTexture, FloatType, HalfFloatType, QuadMesh, MeshBasicNodeMaterial } from 'three/webgpu';
-import { wgslFn, texture, uniform, uv, vec4 } from 'three/tsl';
+import { wgslFn, sampler, texture, uniform, uv, vec4 } from 'three/tsl';
 import '/src/webgpu/world/index.js';
 import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
 import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
@@ -26,7 +26,7 @@ const { course } = findCourse(planet, BEST, { reach: 700 }), { chart, line, gate
 const flat = chart.turn.clone().invert(), stand = { frameOrientation: flat, localPositionToWorld: (p, out) => out.copy(p).applyQuaternion(flat) }, nav = { pos: new V(0, chart.base, 0) };
 const at3 = (x, z, y = 0) => stand.localPositionToWorld(chart.toLocal({ x, y: chart.snow(x, z) + y, z }, new V()), new V()).sub(nav.pos);
 
-const SUN = new V(-.62, .46, -.30).normalize(), light = { sun: SUN }, sun = new THREE.DirectionalLight(0xffffff, 1), hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1); sun.position.copy(SUN).multiplyScalar(50); scene.add(sun, sun.target, hemi);
+const SUN = new V(-.62, .46, -.30).normalize(), light = { sun: SUN, sky: new THREE.Color() }, sun = new THREE.DirectionalLight(0xffffff, 1), hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1); sun.position.copy(SUN).multiplyScalar(50); scene.add(sun, sun.target, hemi);
 const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: .8, metalness: 0 }); portStandardMaterial(mat, true);
 /** A piece of the hill, `step` metres fine, sunk by `down`. */
 function ground(x0, x1, z0, z1, step, down) {
@@ -43,28 +43,28 @@ ground(...box, 1, 0); ground(-2200, 2200, -3400, 900, 20, 3);
 
 const SKY = /* wgsl */`fn skyOf(d: vec3f, sun: vec3f, night: f32) -> vec3f { let k = pow(1.0 - max(d.y, 0.0), 5.0); let s = max(dot(d, sun), 0.0); var c = mix(vec3f(.085, .20, .50), vec3f(.62, .74, .90) + vec3f(.30, .22, .10) * pow(s, 5.0), k) + vec3f(1.0, .86, .66) * (pow(s, 9.0) * .10 + pow(s, 120.0) * .5) + vec3f(26.0, 23.0, 19.0) * smoothstep(.99965, .99985, s); return mix(c, vec3f(.004, .007, .016) * (1.0 + 2.0 * k), night); }`;
 const inverse = uniform(new THREE.Matrix4()), from = uniform(new V()), sunWay = uniform(SUN), size = uniform(new THREE.Vector2()), dark = uniform(0), expo = uniform(.74);
-const compose = wgslFn(/* wgsl */`fn compose(tex: texture_2d<f32>, uvIn: vec2f, inverse: mat4x4f, eye: vec3f, sun: vec3f, size: vec2f, night: f32, expo: f32) -> vec4f {
-  let cell = floor(uvIn * size / 2.0) * 2.0; var sum = vec3f(0.0); let mid = (cell + 1.0) / size; let ray = inverse * vec4f(mid.x * 2.0 - 1.0, 1.0 - mid.y * 2.0, .5, 1.0); let sky = skyOf(normalize(ray.xyz / ray.w - eye), sun, night);
-  for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) { let c = textureLoad(tex, vec2i(cell + vec2f(f32(i), f32(j))), 0); let v = (sky * (1.0 - clamp(c.a, 0.0, 1.0)) + c.rgb) * expo; sum += pow(clamp(v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14), vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)); } }
+const compose = wgslFn(/* wgsl */`fn compose(tex: texture_2d<f32>, smp: sampler, uvIn: vec2f, inverse: mat4x4f, eye: vec3f, sun: vec3f, size: vec2f, night: f32, expo: f32) -> vec4f {
+  let cell = floor(uvIn * size / 2.0) * 2.0; var sum = vec3f(0.0); var wide = vec3f(0.0); for (var k = 2; k < 6; k++) { for (var i = 0; i < 9; i++) { let o = vec2f(f32(i % 3) - 1.0, f32(i / 3) - 1.0); let b = textureSampleLevel(tex, smp, uvIn + o * exp2(f32(k)) * 0.8 / size, f32(k)).rgb; wide += max(b - 1.1, vec3f(0.0)) * (1.0 - 0.45 * abs(o.x)) * (1.0 - 0.45 * abs(o.y)) * 0.030; } } let mid = (cell + 1.0) / size; let ray = inverse * vec4f(mid.x * 2.0 - 1.0, 1.0 - mid.y * 2.0, .5, 1.0); let sky = skyOf(normalize(ray.xyz / ray.w - eye), sun, night);
+  for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) { let c = textureLoad(tex, vec2i(cell + vec2f(f32(i), f32(j))), 0); let v = (sky * (1.0 - clamp(c.a, 0.0, 1.0)) + c.rgb + wide) * expo; sum += pow(clamp(v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14), vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)); } }
   return vec4f(sum * .25, 1.0); }`, [wgslFn(SKY)]);
 let target, quad;
-function fit(w, h) { const W = w * 2, H = h * 2; if (target?.width === W && target.height === H) return; target?.dispose(); target = new RenderTarget(W, H, { type: HalfFloatType, depthTexture: new DepthTexture(W, H, FloatType) }); target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter; const m = new MeshBasicNodeMaterial(); m.depthTest = m.depthWrite = false; m.fragmentNode = vec4(compose({ tex: texture(target.texture), uvIn: uv(), inverse, eye: from, sun: sunWay, size, night: dark, expo })); quad = new QuadMesh(m); size.value.set(W, H); }
+function fit(w, h) { const W = w * 2, H = h * 2; if (target?.width === W && target.height === H) return; target?.dispose(); target = new RenderTarget(W, H, { type: HalfFloatType, depthTexture: new DepthTexture(W, H, FloatType) }); target.texture.generateMipmaps = true; target.texture.minFilter = THREE.LinearMipmapLinearFilter; target.texture.magFilter = THREE.LinearFilter; const m = new MeshBasicNodeMaterial(); m.depthTest = m.depthWrite = false; m.fragmentNode = vec4(compose({ tex: texture(target.texture), smp: sampler(target.texture), uvIn: uv(), inverse, eye: from, sun: sunWay, size, night: dark, expo })); quad = new QuadMesh(m); size.value.set(W, H); }
 
 const show = new RaceShow(scene); await show.load(); if (!show.ready) throw new Error('no show'); show.sets(course, stand);
 // somebody to look over the shoulder of
-const race = { state: 'ready', me: { gate: 0 }, rivals: [] }; let me = null, night = 0, t = 0;
+const race = { state: 'ready', me: { gate: 0 }, rivals: [] }; let me = null, night = 0, t = 0, land = 'snow';
 function begin({ seed = 'lab', bold = .4 } = {}) {
   race.rivals = cast(course, { seed, level: .5 }); me = new Dummy(course, { risk: bold, flair: .5, sure: true, seed: 'me' }); race.state = 'ready'; race.me = { gate: 0, missed: 0, place: 1, splits: [] }; race.told = []; race.t = 0; t = 0; show.stands(race.rivals, { first: true });
 }
 // (as much of a BoardRace as its HUD asks for)
-Object.assign(race, { on: true, told: [], t: 0, since: 0, holds: true, course, planet: stand, against: { by: 'bronze', splits: course.par.find((q) => q.name === 'bronze').splits, time: course.medals.bronze }, run: { ride: { charge: .7 } } }); const hud = new RaceHud(race);
+Object.assign(race, { on: true, told: [], t: 0, since: 0, holds: true, course, planet: stand, against: { by: 'bronze', splits: course.par.find((q) => q.name === 'bronze').splits, time: course.medals.bronze }, run: { ride: { charge: .7 } }, kit: { MISSED: 3 } }); const hud = new RaceHud(race);
 const ctx = () => ({ nav, light, night, front: false });
 function tick(dt) {
   t += dt; if (t > 2.6 && race.state === 'ready') race.state = 'run', show.goes();
   if (race.state === 'ready') for (const r of [...race.rivals, me]) r.waits(dt, t > 1.6); if (race.state === 'run') { for (const r of race.rivals) r.update(dt); const was = me.gate; me.update(dt); race.t = me.t; race.run.ride.charge = me.ride.charge; for (let k = was; k < me.gate; k++) { show.passed(k, true, -1.5); race.me.splits.push(me.t); race.told.push({ kind: 'gate', n: k, time: me.t, than: me.t - race.against.splits[k] }); } race.me.gate = me.gate; for (const r of race.rivals) r.ahead = (r.s - me.s) / Math.max(8, me.ride.speed); race.order = [...race.rivals].sort((a, b) => b.ahead - a.ahead); race.me.place = 1 + race.rivals.filter((r) => r.ahead > 0).length; if (me.finished !== null) { race.state = 'done'; show.finished('gold'); race.me.finished = me.finished; race.since = 1; race.result = { time: me.finished, medal: 'silver', best: true, was: me.finished + 1.36, first: false, splits: race.me.splits, missed: 1, tricks: 1840, next: 'gold', settled: false, against: { by: 'best', splits: race.against.splits.map((s, i) => s * .86 + Math.sin(i) * 1.3) } }; } }
   show.update(dt, race, ctx()); hud.update(dt, camera, nav);
 }
-function light2() { dark.value = night; expo.value = lerp(.74, 2.2, night); sun.color.setRGB(3.15, 2.85, 2.45).multiplyScalar(lerp(1, .012, night)); hemi.color.setRGB(.42, .58, .92).multiplyScalar(lerp(3.2, .05, night)); hemi.groundColor.setRGB(.5, .5, .55).multiplyScalar(lerp(1.4, .02, night)); }
+function light2() { dark.value = night; expo.value = lerp(.74, 2.2, night); sun.color.setRGB(3.15, 2.85, 2.45).multiplyScalar(lerp(1, .012, night)); hemi.color.setRGB(.42, .58, .92).multiplyScalar(lerp(3.2, .05, night)); hemi.groundColor.setRGB(.5, .5, .55).multiplyScalar(lerp(1.4, .02, night)); light.sky.copy(hemi.color); mat.color.setRGB(...({ snow: [1, 1, 1], grass: [.085, .105, .030], dust: [.045, .042, .040] })[land]); }
 function render() {
   light2(); camera.aspect = target.width / target.height; camera.updateProjectionMatrix(); scene.updateMatrixWorld(true); renderer.setRenderTarget(target); renderer.setClearColor(0, 0); renderer.clear(); world.beginFrame(scene, camera); world.draw(scene, camera, target, 'opaque'); world.draw(scene, camera, target, 'transparent');
   inverse.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse); from.value.setFromMatrixPosition(camera.matrixWorld); renderer.setRenderTarget(null); quad.render(renderer);
@@ -80,7 +80,7 @@ const shot = async (w, h, view) => { renderer.setSize(w, h, false); fit(w, h); l
 window.lab = {
   hud(w, h, view, say) { document.documentElement.style.setProperty('--ship-hud-scale', h / 1080 * 1.052); renderer.setSize(w, h, false); fit(w, h); look(view); if (say) race.told.push(...say); hud.wait = 0; for (let i = 0; i < 2; i++) { show.update(1e-5, race, ctx()); hud.update(1e-5, camera, nav); } render(); },
   bad, course: { long: course.long, gates: gates.length, ramps: chart.ramps.map((r) => ({ s: r.s, long: r.long, high: r.high, half: r.half })) }, show, race, begin, shot, get t() { return t; },
-  night(v) { night = v; }, until(to) { while (t < to - 1e-6) tick(1 / 60); },
+  night(v) { night = v; light2(); }, land(v) { land = v; light2(); }, until(to) { while (t < to - 1e-6) tick(1 / 60); },
   /** What it costs: milliseconds of the graphics card for a frame with it and without, w × h. */
   async cost(w, h, view, frames = 40) {
     renderer.setSize(w / 2, h / 2, false); fit(w / 2, h / 2); look(view); const run = async (on) => { show.root.visible = on; for (let i = 0; i < 6; i++) render(); await device.queue.onSubmittedWorkDone(); const a = performance.now(); let cpu = 0; for (let i = 0; i < frames; i++) { const b = performance.now(); if (on) { show.update(1 / 60, race, ctx()); } render(); cpu += performance.now() - b; } await device.queue.onSubmittedWorkDone(); return [(performance.now() - a) / frames, cpu / frames]; };

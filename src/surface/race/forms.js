@@ -1,4 +1,4 @@
-// The shapes of what a race is made of: the blades of a gate, the line between them, a ramp,
+// The shapes of what a race is made of: the masts of a gate, the line between them, a ramp,
 // and those who ride along. How they are lit is race-wgsl.js.
 import * as THREE from 'three';
 import { loadKit } from '../../rover/model.js';
@@ -8,33 +8,44 @@ import { STUFF } from '../explorer/suit-finish.js';
 import { ACROSS } from '../board/stance.js';
 import { SIDE, rampAt, tailOf } from './ramps.js';
 
-const V = THREE.Vector3, { ceil, cos, max, min, sin, PI } = Math, { clamp, smoothstep } = THREE.MathUtils;
+const V = THREE.Vector3, { ceil, cos, max, min, sin, PI } = Math, { clamp, lerp, smoothstep } = THREE.MathUtils;
 const attribute = (list, size) => new THREE.BufferAttribute(new Float32Array(list), size);
 function geometry({ at, out, look, uv, index }) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', attribute(at, 3)); g.setAttribute('normal', attribute(out, 3)); g.setAttribute('aLook', attribute(look, 4)); g.setAttribute('uv', attribute(uv, 2)); g.setIndex(index); g.computeBoundingSphere(); return g;
 }
 
+// How a mast stands, foot to tip: a long shallow bow, closing in a little over whoever goes through.
+const BOW = [[.06, -.7], [.60, 1.6], [.82, 4.3], [-.30, 6.6]];
+const bowAt = (t, k) => { const s = 1 - t; return s * s * s * BOW[0][k] + 3 * s * s * t * BOW[1][k] + 3 * s * t * t * BOW[2][k] + t * t * t * BOW[3][k]; };
+
 /**
- * The two blades of a gate, each at x = 0 with its foot at y = 0; the shader sets them apart. They lean out and close
- * in again over whoever goes through, thin as leaves at their edges and turned a little to who comes.
+ * The two masts of a gate, each at x = 0 with its foot at y = 0; the shader sets them apart. Each is two fins of dark
+ * glass, thin as a hand, and in the gap between them a wire that shines. aLook: across (the wire: which way out of its
+ * middle), along, what it is (0 a fin, 1 the wire, 2 the air about it), which side. uv: across -1 to 1, foot to tip.
  */
-export function bladesForm(tall = 1) {
-  const at = [], out = [], look = [], uv = [], index = [], P = [[.20, -.7], [1.55, 2.0], [1.45, 5.0], [-1.55, 6.9]].map(([x, y]) => [x * tall, y * tall]), TURN = .52, ROWS = 44, COLS = 12;
-  const curve = (t) => { const s = 1 - t, a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, d = t * t * t; return [a * P[0][0] + b * P[1][0] + c * P[2][0] + d * P[3][0], a * P[0][1] + b * P[1][1] + c * P[2][1] + d * P[3][1]]; };
-  const wide = (t) => tall * (.62 + .62 * smoothstep(t, 0, .34)) * (1 - smoothstep(t, .42, 1.0)) ** .8 + .012, along = [0]; for (let k = 1; k <= ROWS; k++) { const a = curve((k - 1) / ROWS), b = curve(k / ROWS); along.push(along[k - 1] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
-  const point = (t, u, face, side) => {
-    const [x, y] = curve(t), [x1, y1] = curve(min(1, t + 1e-3)), [x0, y0] = curve(max(0, t - 1e-3)), l = Math.hypot(x1 - x0, y1 - y0), tx = (x1 - x0) / l, ty = (y1 - y0) / l, w = wide(t), c = cos(TURN), s = sin(TURN), thick = .15 * w * (1 - u * u), h = u * w / 2;
-    // across the blade: in the plane of the gate and out of it; through it: square to that
-    const p = new V(x + ty * c * h, y - tx * c * h, s * h), b = new V(-ty * s, tx * s, c).multiplyScalar(face * thick / 2); p.add(b); p.x *= side; return { p, w, thick };
+export function bladesForm() {
+  const at = [], out = [], look = [], uv = [], index = [], TURN = .62, c = cos(TURN), s = sin(TURN);
+  const spot = (t) => { const x = bowAt(t, 0), y = bowAt(t, 1), t1 = min(1, t + 1e-3), t0 = max(0, t - 1e-3), dx = bowAt(t1, 0) - bowAt(t0, 0), dy = bowAt(t1, 1) - bowAt(t0, 1), l = Math.hypot(dx, dy); return { x, y, tx: dx / l, ty: dy / l }; };
+  const along = []; for (let k = 0, far = 0, was = spot(0); k <= 400; k++) { const p = spot(k / 400); far += Math.hypot(p.x - was.x, p.y - was.y); along.push(far); was = p; } const reach = (t) => along[Math.round(clamp(t, 0, 1) * 400)];
+  // across a mast: in the plane of the gate and turned a little out of it, toward who comes; `off` metres from its middle
+  const across = (p, off, through = 0) => new V(p.x + p.ty * c * off - p.ty * s * through, p.y - p.tx * c * off + p.tx * s * through, s * off + c * through);
+  const sheet = (rows, cols, point) => {
+    for (const side of [-1, 1]) { const first = at.length / 3; for (let k = 0; k <= rows; k++) for (let i = 0; i <= cols; i++) {
+      const q = point(k / rows, i / cols, side); at.push(q.p.x * side, q.p.y, q.p.z); out.push(q.n.x * side, q.n.y, q.n.z); look.push(q.a, q.l, q.what, side); uv.push(q.u, q.t);
+      if (k && i) { const a = first + (k - 1) * (cols + 1) + i - 1, b = a + 1, e = a + cols + 1, d = e + 1; if (side * (q.turn ?? 1) > 0) index.push(a, b, e, b, d, e); else index.push(a, e, b, b, e, d); }
+    } }
   };
-  for (const side of [-1, 1]) for (const face of [-1, 1]) {
-    const first = at.length / 3;
-    for (let k = 0; k <= ROWS; k++) for (let i = 0; i <= COLS; i++) {
-      const t = k / ROWS, u = -cos(PI * i / COLS), { p, w, thick } = point(t, u, face, side), du = point(t, min(1, u + .02), face, side).p.sub(point(t, max(-1, u - .02), face, side).p), dt = point(min(1, t + .004), u, face, side).p.sub(point(max(0, t - .004), u, face, side).p), n = du.cross(dt).normalize();
-      if (n.z * face < 0) n.negate(); at.push(p.x, p.y, p.z); out.push(n.x, n.y, n.z); look.push(u * w / 2, along[k], thick, side); uv.push(u, t);
-      if (k && i) { const a = first + (k - 1) * (COLS + 1) + i - 1, b = a + 1, c = a + COLS + 1, d = c + 1; if (side * face > 0) index.push(a, b, c, b, d, c); else index.push(a, c, b, b, c, d); }
-    }
-  }
+  // off: of its middle; from, to: of the whole; wide(t): of its own; deep: how thick for its width
+  const fin = (off, from, to, wide, deep) => { for (const face of [1, -1]) sheet(40, 8, (k, i) => {
+    const t = lerp(from, to, k), p = spot(t), w = wide(k), u = -cos(PI * i), thick = deep * w * (1 - u * u) + .004, n = new V(p.ty * (c * u * deep * 2.2 - s * face), -p.tx * (c * u * deep * 2.2 - s * face), s * u * deep * 2.2 + c * face).normalize();
+    return { p: across(p, off(k) + u * w / 2, face * thick / 2), n, a: off(k) + u * w / 2, l: reach(t), what: 0, u, t, turn: face };
+  }); };
+  fin(() => .085, 0, 1, (k) => (.15 + .11 * smoothstep(k, 0, .30)) * (1 - smoothstep(k, .45, 1.0)) ** .9 + .010, .22);
+  fin((k) => -.075 - .020 * sin(PI * k), .115, .70, (k) => .085 * smoothstep(k, 0, .22) * (1 - smoothstep(k, .55, 1)) + .008, .30);
+  // the wire: its points in its middle and the way out of it beside, for the shader to draw it as thin as can still be seen
+  const wire = (k) => lerp(.118, .93, k), gap = (t) => -.030 + .030 * smoothstep(t, .66, .93);
+  sheet(48, 6, (k, i) => { const t = wire(k), p = spot(t), a = 2 * PI * i, o = across(p, gap(t)), n = new V(p.ty * cos(a), -p.tx * cos(a), -sin(a)); return { p: o, n, a: .009 * smoothstep(1 - k, 0, .02), l: reach(t), what: 1, u: 0, t, turn: 1 }; });
+  sheet(24, 1, (k, i) => { const t = lerp(.09, .96, k), p = spot(t); return { p: across(p, gap(t)), n: new V(p.tx, p.ty, 0), a: .34, l: reach(t), what: 2, u: i * 2 - 1, t, turn: 1 }; });
   return geometry({ at, out, look, uv, index });
 }
 
@@ -50,9 +61,9 @@ export function lineForm(half, long, place) {
 
 /** The veil from blade to blade: high at the blades, low in the middle. place(x, y): the point so high over the snow of the line. It meets them all the way up. */
 export function veilForm(half, place) {
-  const at = [], out = [], look = [], uv = [], index = [], COLS = ceil(half * 2 / .7), ROWS = 6;
+  const at = [], out = [], look = [], uv = [], index = [], COLS = ceil(half * 2 / .5), ROWS = 6;
   for (let k = 0; k <= ROWS; k++) for (let i = 0; i <= COLS; i++) {
-    const u = 2 * i / COLS - 1, v = k / ROWS, y = v * (1.5 + 4.4 * u * u), t = clamp((y + .7) / 7.6, 0, 1), bulge = 3 * (1 - t) * (1 - t) * t * 1.55 + 3 * (1 - t) * t * t * 1.45 - t * t * t * 1.55, x = u * (half + bulge * u * u), p = place(x, y); at.push(p.x, p.y, p.z); out.push(0, 0, 1); look.push(x, y, 0, 0); uv.push(u, v);
+    const u = 2 * i / COLS - 1, v = k / ROWS, y = v * (1.25 + 3.2 * u * u * u * u), t = clamp((y + .7) / 7.3, 0, 1), x = u * (half + bowAt(t, 0) * u * u), p = place(x, y); at.push(p.x, p.y, p.z); out.push(0, 0, 1); look.push(x, y, 0, 0); uv.push(u, v);
     if (k && i) { const a = (k - 1) * (COLS + 1) + i - 1, b = a + 1, c = a + COLS + 1; index.push(a, b, c, b, c + 1, c); }
   }
   return geometry({ at, out, look, uv, index });

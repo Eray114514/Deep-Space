@@ -8,18 +8,18 @@ import { ACROSS, Rider } from '../board/stance.js';
 import { Pose, Rig } from '../explorer/rig.js';
 import { EXTRA, bladesForm, ghostForms, lineForm, rampForm, veilForm } from './forms.js';
 
-const V = THREE.Vector3, Q = THREE.Quaternion, { clamp, damp, lerp } = THREE.MathUtils, { abs, cos, hypot, max, min, sin } = Math;
+const V = THREE.Vector3, Q = THREE.Quaternion, { clamp, damp, lerp } = THREE.MathUtils, { PI, abs, cos, hypot, max, min, sin } = Math;
 const V4 = (...n) => ({ value: new THREE.Vector4(...n) });
-// Where to go next is the one warm thing on the hill; what comes after it is as deep a blue as light can be; the last is white and gold.
-const NEXT = { tint: [1.0, .20, .012], deep: [.26, .022, .002] }, LATER = { tint: [.03, .34, 1.0], deep: [.002, .030, .20] }, LAST = { tint: [1.0, .60, .14], deep: [.030, .022, .016] }, MISSED = { tint: [.75, .10, .08], deep: [.10, .01, .01] };
+// Where to go next is the one warm thing on the hill; what comes after it is cold, and half as bright; the last is white and gold.
+const GLASS = [.010, .013, .018], NEXT = { tint: [1.0, .33, .045], deep: GLASS }, LATER = { tint: [.36, .62, 1.0], deep: GLASS }, LAST = { tint: [1.0, .66, .26], deep: GLASS }, MISSED = { tint: [.75, .10, .08], deep: GLASS };
 export const LIGHTS = [[.00, .62, .46], [1.0, .06, .32], [.34, .12, 1.0], [1.0, .44, .01], [.18, .66, .03]];     // of those who ride along
-const ROWS = 72, STEP = .7, STAYS = 3.4;           // of a band: how many cuts, metres between them, seconds it lasts
+const ROWS = 72, STEP = .6, STAYS = 1.3;           // of a band: how many cuts, metres between them, seconds it lasts
 const NEAR = 15;                                   // metres within which one is drawn with every seam
 const _a = new V(), _b = new V(), _q = new Q(), _one = new V(1, 1, 1);
 
 /** What one thing of light is made of: the same program for all of it. */
 function lightMaterial(double) {
-  const m = new THREE.ShaderMaterial({ uniforms: { uTint: V4(), uDeep: V4(), uState: V4(), uPlace: V4(), uKind: V4(), uSun: V4(), uNoise: { value: liteCloudNoiseTexture() } }, transparent: true, depthWrite: false, side: double ? THREE.DoubleSide : THREE.FrontSide, blending: THREE.CustomBlending, premultipliedAlpha: true });
+  const m = new THREE.ShaderMaterial({ uniforms: { uTint: V4(), uDeep: V4(), uState: V4(), uPlace: V4(), uKind: V4(), uSun: V4(), uSky: V4(), uNoise: { value: liteCloudNoiseTexture() } }, transparent: true, depthWrite: false, side: double ? THREE.DoubleSide : THREE.FrontSide, blending: THREE.CustomBlending, premultipliedAlpha: true });
   m.name = 'race-light'; webgpuPort('race-light')?.(m); return m;
 }
 function ghostMaterial(solid) {
@@ -48,7 +48,7 @@ class Ghost {
     _a.copy(ride.at); _a.y += this.lift; show.place(root, _a, ride.turn, ACROSS); rig.lay(pose, _zero, 0);
     for (let i = 0; i < 2; i++) { this.extra[i].matrix.compose(rig.at.wrist[i], rig.turn.hand[i], _one); this.extra[i].matrixWorldNeedsUpdate = true; } root.updateMatrixWorld(true); this.skeleton.update();
     const far = root.position.distanceTo(eye), form = far < NEAR ? this.forms.near : this.forms.far; if (this.meshes[0].geometry !== form) for (const m of this.meshes) m.geometry = form; this.far = far;
-    this.look.tint.set(...this.light, day.gain); this.look.state.set(this.shown, ride.burn, this.gone, show.time % 1000);
+    this.look.tint.set(...this.light, day.gain * .85); this.look.state.set(this.shown, ride.burn, this.gone, show.time % 1000);
     root.visible = this.shown > 0 && this.gone < 1; for (const m of this.meshes) m.layers.set(show.layer);
   }
 }
@@ -66,7 +66,7 @@ class Trails {
   clear() { for (const l of this.lines) l.length = 0; this.g.setDrawRange(0, 0); this.mesh.visible = false; }
   /** One cut across a band, laid on the snow under a board. */
   #cut(ghost, y, out = { a: new V(), b: new V() }) {
-    const { ride } = ghost.dummy, { chart } = this.show.course, { at, travel } = ride, l = hypot(travel.x, travel.z) || 1, wide = .25 + .25 * abs(sin(ride.slip)) + .10 * ride.burn, floor = chart.snow(at.x, at.z), wx = -travel.z / l * wide, wz = travel.x / l * wide;
+    const { ride } = ghost.dummy, { chart } = this.show.course, { at, travel } = ride, l = hypot(travel.x, travel.z) || 1, wide = .13 + .14 * abs(sin(ride.slip)), floor = chart.snow(at.x, at.z), wx = -travel.z / l * wide, wz = travel.x / l * wide;
     for (const [p, u] of [[out.a, -1], [out.b, 1]]) { const x = at.x + wx * u, z = at.z + wz * u; chart.toLocal(_a.set(x, chart.snow(x, z) + y - floor + .045, z), p); this.show.flat(p); } return out;
   }
   update(ghosts, gain) {
@@ -86,7 +86,7 @@ class Trails {
 export class RaceShow {
   /** scene; front: the layer drawn over the clouds; kit: of another sport, with its form() and Ghost. */
   constructor(scene, { front = 0, kit = null } = {}) {
-    this.scene = scene; this.kit = kit; this.front = front; this.layer = 0; this.root = new THREE.Group(); this.root.name = 'race'; this.root.visible = false; scene.add(this.root); this.time = 0; this.sun = new THREE.Vector4(0, 1, 0, 1);
+    this.scene = scene; this.kit = kit; this.front = front; this.layer = 0; this.root = new THREE.Group(); this.root.name = 'race'; this.root.visible = false; scene.add(this.root); this.time = 0; this.sun = new THREE.Vector4(0, 1, 0, 1); this.sky = new THREE.Vector4(.3, .36, .45, 0);
     this.course = null; this.gates = []; this.ramps = []; this.ghosts = []; this.riding = 0; this.ready = false;
     this.light = lightMaterial(false); this.both = lightMaterial(true); this.ghostDepth = ghostMaterial(true); this.ghostLight = ghostMaterial(false); this.trails = new Trails(this, 5); this.root.add(this.trails.mesh); this.blades = null;
   }
@@ -113,17 +113,17 @@ export class RaceShow {
   /** A course is set up; nothing of it is lit yet. */
   sets(course, planet) {
     this.clear(); this.course = course; this.planet = planet; this.root.visible = true; const { chart, gates, line } = course; this.back = chart.turn.clone().invert(); this.still = new THREE.Group(); this.root.add(this.still);
-    const place = (x, z, y = 0) => this.flat(chart.toLocal({ x, y: chart.snow(x, z) + y, z }, new V())), mesh = (geometry, material, look, order) => { const m = new THREE.Mesh(geometry, material); m.name = 'race-light'; m.castShadow = false; m.renderOrder = order; m.onBeforeRender = () => { const u = material.uniforms; u.uTint.value.copy(look.tint); u.uDeep.value.copy(look.deep); u.uState.value.copy(look.state); u.uPlace.value.copy(look.place); u.uKind.value.set(m.userData.kind, look.at ? look.at.x : 0, look.at ? look.at.y : 0, look.at ? this.time - look.at.when : 9); u.uSun.value.copy(this.sun); }; this.still.add(m); return m; };
+    const place = (x, z, y = 0) => this.flat(chart.toLocal({ x, y: chart.snow(x, z) + y, z }, new V())), mesh = (geometry, material, look, order) => { const m = new THREE.Mesh(geometry, material); m.name = 'race-light'; m.castShadow = false; m.renderOrder = order; m.onBeforeRender = () => { const u = material.uniforms; u.uTint.value.copy(look.tint); u.uDeep.value.copy(look.deep); u.uState.value.copy(look.state); u.uPlace.value.copy(look.place); u.uKind.value.set(m.userData.kind, look.at ? look.at.x : 0, look.at ? look.at.y : 0, look.at ? this.time - look.at.when : 9); u.uSun.value.copy(this.sun); u.uSky.value.copy(this.sky); }; this.still.add(m); return m; };
     const start = { ...line.at(course.start.s + 9), s: course.start.s + 9, half: 10.5, start: true }, all = [start, ...gates];
     this.gates = all.map((g, k) => {
       const look = { tint: new THREE.Vector4(), deep: new THREE.Vector4(), state: new THREE.Vector4(), place: new THREE.Vector4() }, c = cos(g.yaw), s = sin(g.yaw), at = (u, v) => [g.x + c * u + s * v, g.z - s * u + c * v], mid = place(g.x, g.z), turn = this.back.clone().multiply(chart.turnAt(g.x, g.z)).multiply(new Q().setFromAxisAngle(new V(0, 1, 0), g.yaw)), un = turn.clone().invert();
       const feet = [-1, 1].map((side) => place(...at(side * (g.half + .25), 0)).sub(mid).applyQuaternion(un).y); look.place.set(g.half, feet[0], feet[1], g.last ? 1 : 0);
-      const blades = mesh(this.blades, this.light, look, 30); blades.position.copy(mid); blades.quaternion.copy(turn); blades.userData.kind = 0; blades.geometry.boundingSphere.radius = 16; if (g.last) blades.scale.setScalar(1);
+      const blades = mesh(this.blades, this.light, look, 30); blades.position.copy(mid); blades.quaternion.copy(turn); blades.userData.kind = 0; blades.geometry.boundingSphere.radius = 16;
       const strip = mesh(lineForm(g.half + .1, g.last ? 4.5 : 5, (u, v) => place(...at(u, v), .05).sub(mid)), this.both, look, 28.5); strip.position.copy(mid); strip.userData.kind = 1;
       const veil = mesh(veilForm(g.half, (u, y) => place(...at(u, 0), y - .05).sub(mid)), this.both, look, 29.5); veil.position.copy(mid); veil.userData.kind = 3;
       return { g, k, look, meshes: [blades, strip, veil], grow: 0, flare: 0, gone: 0, mix: 0, hit: null, mid };
     });
-    this.ramps = chart.ramps.map((r) => { const look = { tint: new THREE.Vector4(), deep: new THREE.Vector4(), state: new THREE.Vector4(), place: new THREE.Vector4(r.half, r.long, 0, 0) }, mid = place(r.x, r.z), m = mesh(rampForm(r, (x, z, y) => place(x, z, y + .015).sub(mid)), this.both, look, 28); m.position.copy(mid); m.userData.kind = 2; return { r, look, meshes: [m], grow: 0, flare: 0, gone: 0, mid }; });
+    this.ramps = chart.ramps.map((r) => { const look = { tint: new THREE.Vector4(), deep: new THREE.Vector4(), state: new THREE.Vector4(), place: new THREE.Vector4(r.half, r.long, r.high, 0) }, mid = place(r.x, r.z), m = mesh(rampForm(r, (x, z, y) => place(x, z, y + .015).sub(mid)), this.both, look, 28); m.position.copy(mid); m.userData.kind = 2; return { r, look, meshes: [m], grow: 0, flare: 0, gone: 0, mid }; });
     this.lit = null; this.riding = 0; this.trails.clear();
   }
   clear() {
@@ -143,13 +143,14 @@ export class RaceShow {
 
   /** Once a frame. ctx: as BoardRun has it. */
   update(dt, race, ctx) {
-    this.time += dt; if (!this.course) return; const { nav, light } = ctx; this.nav = nav; this.layer = ctx.front ? this.front : 0; const night = ctx.night ?? 0, gain = this.gain = lerp(1.15, .36, night), day = { gain }; if (light) this.sun.set(light.sun.x, light.sun.y, light.sun.z, lerp(1, .5, night));
+    // (under a grey sky the picture is opened up four times as far, and light as strong as in the sun would burn holes in it)
+    this.time += dt; if (!this.course) return; const { nav, light } = ctx; this.nav = nav; this.layer = ctx.front ? this.front : 0; const night = ctx.night ?? 0, film = max(ctx.exposure || 1, 1e-3), gain = this.gain = lerp(min(1.15, 3.2 / film), min(.36, 1.4 / film), night), day = { gain }; if (light) this.sun.set(light.sun.x, light.sun.y, light.sun.z, lerp(1, .05, night)); if (light?.sky) this.sky.set(light.sky.r / PI, light.sky.g / PI, light.sky.b / PI, 0);
     const { chart } = this.course, eye = _eye.set(0, 0, 0); this.still.quaternion.copy(this.planet.frameOrientation).multiply(chart.turn); this.planet.localPositionToWorld(_a.copy(chart.up).multiplyScalar(chart.base), this.still.position).sub(nav.pos);
     const on = race.state === 'ready' || race.state === 'count' || race.state === 'run' || race.state === 'done', since = this.lit === null ? -1 : this.time - this.lit, next = race.me.gate ?? 0;
     for (const q of this.gates) {
       // one after the other down the hill
       const at = this.first ? .15 + q.k * .11 : 0; if (on && since > at) q.grow = min(1, q.grow + dt / .55); q.flare = damp(q.flare, 0, 3.4, dt); if (q.hit !== null && this.time - q.since > .18 && q.hit) q.gone = min(1, q.gone + dt / .9); if (q.hit === false && this.time - q.since > 1.2) q.gone = min(1, q.gone + dt / 1.2);
-      const now = q.g.start ? true : q.k - 1 === next && race.state !== 'done', to = now ? 1 : 0; q.mix = damp(q.mix, to, 5, dt); const from = q.g.last ? LAST : LATER, aim = q.hit === false ? MISSED : q.g.last ? LAST : NEXT, k = q.g.last ? 1 : q.hit === false ? 1 : q.mix, { look } = q, dim = q.g.last || now ? 1 : .8;
+      const now = q.g.start ? true : q.k - 1 === next && race.state !== 'done', to = now ? 1 : 0; q.mix = damp(q.mix, to, 5, dt); const from = q.g.last ? LAST : LATER, aim = q.hit === false ? MISSED : q.g.last ? LAST : NEXT, k = q.g.last ? 1 : q.hit === false ? 1 : q.mix, { look } = q, dim = now ? 1 : q.g.last ? .8 : .5;
       look.tint.set(...[0, 1, 2].map((i) => lerp(from.tint[i], aim.tint[i], k)), gain * dim * (1 + .25 * k)); look.deep.set(...[0, 1, 2].map((i) => lerp(from.deep[i], aim.deep[i], k)), .92); look.state.set(q.grow, q.flare, q.gone, this.time % 1000);
       const seen = q.grow > 0 && q.gone < 1; for (const m of q.meshes) { m.visible = seen; m.layers.set(this.layer); }
     }
