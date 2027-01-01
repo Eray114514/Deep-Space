@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version" height="20" src="https://img.shields.io/badge/Version-0.120.1-536a7c"></a>
+  <a href="package.json"><img alt="Version" height="20" src="https://img.shields.io/badge/Version-0.121.0-536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
   <a href="LICENSE"><img alt="License: MIT with attribution" height="20" src="https://img.shields.io/badge/License-MIT%20%2B%20attribution-536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/badge/GitHub-%E2%98%85%20Star-c08532?logo=github"></a>
@@ -60,8 +60,10 @@ Leave Tianque Station in the HALCYON VII, drop through the clouds, skim the fore
 - **Find a view.** Forests, marshes, reed beds, flowering slopes, waterfalls and snow peaks each grow their own plants. Geese cross the valleys in formation, and a low sun can wear a halo and sundogs.
 - **Leave the ship.** Walk, swim, skydive from the cloud tops, or press <kbd>Y</kbd> and a lifter brings an all-terrain rover down from orbit, radio included.
 - **Chart a course.** Lock on to a destination on the two-level star map and press <kbd>G</kbd>. A neighbouring planet and another star are the same unbroken flight.
-- **Read the land on a map.** Every solid world on the star map can be zoomed from the globe down to its valleys. On foot, press <kbd>Tab</kbd> to raise your wrist and the same map stands before you as a hologram: turn it, pick where to go next, take a photo, play the radio or wait for sunset.
+- **Read the land on a map.** Every solid world on the star map can be zoomed from the globe down to its valleys. Press <kbd>Tab</kbd> anywhere to raise your wrist and the same map stands before you as a hologram: turn it, pick where to go next, read your messages and jobs, and on the ground take a photo, play the radio or wait for sunset.
 - **Visit two orbital ports.** Leave Tianque Station above Rhea, fly between the construction arms of Zhenhai Shipyard above Curie and step out onto the deck at D04.
+- **Work as a surveyor.** Wake up in your own cabin at Tianque, read what a friend has written to your wrist, take the lift down to the hangar and go. On Farshore, the forum, people chat, bicker and ask for help, and some have work: a photograph of a waterfall for the bare wall behind the dispatch desk, a look at some grass for a person who cannot come and see it. Pass something worth seeing and your wrist chimes, because somebody would like a picture. What you have done stays on the walls of the port.
+- **Race a snowboard.** Press <kbd>G</kbd> on the board and the nearest hill becomes a course, with gates of light, holographic rivals, places and medals. Tricks earn gas for your thrusters.
 - **Take pictures as you walk.** On foot, press <kbd>P</kbd> and your own eyes become the viewfinder: keep walking and shoot what you see. The waterfalls, rainbows and sunsets you catch fill a survey with a page for every world, and every picture stays in your album until you choose to download it. Press <kbd>V</kbd> for a free lens: freeze the moment, frame it from anywhere, grade the colour, and raise the quality one step for the shot.
 - **Chinese and English.** The game follows your browser and you can switch in the settings. Adding another language takes one translated file.
 
@@ -81,7 +83,7 @@ Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; des
 | Land automatically | <kbd>L</kbd> |
 | Leave the seat, interact, sit down | <kbd>F</kbd> |
 | Change view | <kbd>V</kbd> |
-| Star map / wrist map (on foot) | <kbd>M</kbd> / <kbd>Tab</kbd> |
+| Star map / wrist (map, jobs, forum) | <kbd>M</kbd> / <kbd>Tab</kbd> |
 | Fly to the locked destination / drop out | <kbd>G</kbd> |
 | Recall the ship / call the rover | <kbd>T</kbd> / <kbd>Y</kbd> |
 | Take pictures / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |
