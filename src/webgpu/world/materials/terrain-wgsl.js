@@ -2113,12 +2113,19 @@ override fromOrbit: bool = false;
       let inland = ground.river / max(pixelMetres, 0.35); let bog = smoothstep(0.0, 0.25, ground.marsh); let rough = marshRough(pixelMetres);
       let under = ground.weight * mix(1.0 - smoothstep(-0.55, 0.55, inland), 1.0 - smoothstep(-rough, rough, ground.rel), bog);
       let fine = 1.0 - smoothstep(0.8, 3.0, pixelMetres);
-      let sway = 0.55 * (terrainField(plot * 0.027 + 5.0) - 0.5) + 0.36 * (terrainField(plot * 0.11 + 11.0) - 0.5) + 0.22 * fine * (terrainField(plot * 0.47 + 2.0) - 0.5);
-      let swept = 0.6 * (terrainField(plot * 0.041 + 23.0) - 0.5) + 0.42 * (terrainField(plot * 0.19 + 31.0) - 0.5) + 0.2 * fine * (terrainField(plot * 0.83 + 7.0) - 0.5);
+      // (each field is turned its own way and drawn aside by the one before: lying all alike they cut the ice into squares)
+      let turn = mat3x3f(vec3f(0.0, 0.80, 0.60), vec3f(-0.80, 0.36, -0.48), vec3f(-0.60, -0.48, 0.64)); let once = turn * plot; let twice = turn * once; let thrice = turn * twice;
+      let calm = terrainField(once * 0.027 + 5.0) - 0.5; let drawn = vec3f(calm, 0.6 * calm, -calm);
+      let cut = terrainField(thrice * 0.09 + 11.0 + 2.2 * drawn) - 0.5; let mid = 1.0 - smoothstep(0.5, 1.8, pixelMetres);
+      let sway = 0.50 * calm + 0.34 * cut + 0.20 * (terrainField(twice * 0.23 + 3.0 + 1.7 * cut) - 0.5) + 0.13 * mid * (terrainField(once * 0.61 + 19.0 + 1.4 * cut) - 0.5)
+        + 0.08 * fine * (terrainField(thrice * 1.7 + 2.0 + 1.1 * cut) - 0.5) + 0.10 * smoothstep(1.5, 7.0, -ground.river) - 0.03;
+      let broad = terrainField(once * 0.041 + 23.0) - 0.5; let bent = vec3f(broad, -broad, 0.7 * broad);
+      let patchy = terrainField(twice * 0.19 + 31.0 + 2.6 * bent) - 0.5;
+      let swept = 0.6 * broad + 0.40 * patchy + 0.17 * mid * (terrainField(once * 0.43 + 41.0 + 1.6 * patchy) - 0.5) + 0.16 * fine * (terrainField(thrice * 0.91 + 7.0 + 1.9 * patchy) - 0.5);
       let lead = smoothstep(0.0, 0.05, sway - mix(0.085, -0.03, smoothstep(0.003, 0.045, ground.fall))) * smoothstep(0.35, 1.25, -ground.river) * (1.0 - bog);
       // (what the wind leaves has a ragged edge)
       let near = 1.0 - smoothstep(0.10, 0.60, pixelMetres); var ragged = 0.0;
-      if (near > 0.0) { ragged = near * (0.20 * (terrainField(plot * 1.3 + 3.0) - 0.5) + 0.09 * (terrainField(plot * 4.1 + 17.0) - 0.5) + 0.04 * (terrainField(plot * 12.0 + 29.0) - 0.5)); }
+      if (near > 0.0) { ragged = near * (0.20 * (terrainField(twice * 1.9 + 3.0 + 1.5 * patchy) - 0.5) + 0.09 * (terrainField(once * 4.1 + 17.0) - 0.5) + 0.04 * (terrainField(thrice * 12.0 + 29.0) - 0.5)); }
       gIce = under * smoothstep(0.35, 0.85, cover.snow) * (1.0 - lead) * smoothstep(mix(0.03, 0.070, near), mix(0.15, 0.092, near), swept + ragged + 0.5 * max(lead, smoothstep(-0.10, 0.0, sway) * (1.0 - bog) * smoothstep(0.0, 1.0, -ground.river)));
       cover.snow *= 1.0 - under * lead;
     }
