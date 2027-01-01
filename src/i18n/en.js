@@ -538,7 +538,7 @@ export default {
     'settings.restoreQuality': 'Quality defaults',
     'settings.restorePage': 'Page defaults',
     'settings.footerKeys': '↑ ↓  Select      ← →  Adjust',
-    'settings.willRestart': 'Restarting returns to the main menu',
+    'settings.willRestart': 'Reloads, then puts you back here',
     'settings.noRestart': 'No restart needed',
     'settings.over.title': 'Above the quality advised for this computer',
     'settings.over.unknownTitle': 'Graphics card not recognised',

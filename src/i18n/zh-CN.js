@@ -538,7 +538,7 @@ export default {
     'settings.restoreQuality': '恢复画质默认',
     'settings.restorePage': '恢复本页默认',
     'settings.footerKeys': '↑ ↓  选择　　← →  调整',
-    'settings.willRestart': '重启将返回主菜单',
+    'settings.willRestart': '会重新载入，然后回到原处',
     'settings.noRestart': '无需重新启动',
     'settings.over.title': '高于这台电脑的推荐画质',
     'settings.over.unknownTitle': '认不出这台电脑的显卡',

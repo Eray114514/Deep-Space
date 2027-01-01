@@ -73,6 +73,14 @@ export class HomeStay {
   }
 
   // ---- coming and going ----------------------------------------------------------------
+  /** Where one is in here, for a page that is to begin there (come-back.js). Of a ride, where it began. */
+  whereabouts() { const { at, bed, ride } = this; return bed ? { bed: true } : { place: ride ? ride.down ? 'ring' : 'a01' : this.place, at: [at.x, at.z] }; }
+  /** There again, by day, with everything still. */
+  putBack(crew, { bed, place = 'ring', at = [0, -1] }) {
+    if (bed) return this.liedown(crew, { night: .8 });
+    this.bed = this.ride = this.call = null; this.moving = {}; this.inside = true; this.walked = 0; this.#put(place); this.#turn(); this.at.set(at[0], 0, at[1]); this.velocity.setScalar(0); crew.velocity.setScalar(0);
+    const open = +this.inCar; this.doors = { cabin: 0, landing: open, car: open }; this.lamps = { ceiling: 1, bed: 1, desk: 1 }; this.shade = this.raise = 1; this.wants = { shade: 1, lamps: 1 }; this.#car(place); this.#hang(); this.walk(0, {}, crew);
+  }
   /** The room before anybody wakes in it, as the first morning shows it. minutes: on the clock. */
   picture(crew, minutes) { this.minutes = minutes; this.seconds = 0; this.liedown(crew, { night: 1e3 }); this.bed.stage = 'picture'; this.walk(0, {}, crew); }
   /** What the clock on the desk says. */

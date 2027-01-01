@@ -91,6 +91,7 @@ import {
 import { UI } from './ui.js';
 import { NetworkWatch } from './binary-asset.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
+import { berthOf, leaveNote, recall, takeNote, whereabouts } from './come-back.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad, rumble } from './gamepad.js';
 import { pad as padState } from './pad-state.js';
@@ -407,6 +408,7 @@ installDeviceRecovery(renderer, (reason) => {
   }
   const notice = document.getElementById('performance-notice');
   if (notice) { notice.textContent = t('gpu.reloading'); notice.classList.remove('hidden'); }
+  leaveNote(here());
   setTimeout(() => location.reload(), 1200);
 });
 
@@ -1617,7 +1619,9 @@ let scenicVisit = null, visitError = '';
 if (location.hash.startsWith('#view=')) {
   try { scenicVisit = decodeView(location.hash); } catch (e) { visitError = e.message; }
 }
-const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
+// What the page before this one left behind, when it was only to be drawn otherwise (come-back.js).
+let comingBack = scenicVisit ? null : takeNote();
+const SHOW_HERO = !scenicVisit && !comingBack && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
 const stationOpening = SHOW_HERO && !qs.has('scene');
 // (the title looks at its world from orbit: the ground close by is prepared behind it)
 nodePipeline.highOpening = () => (stationOpening || Boolean(arrival)) && !loadingCleared;
@@ -1625,7 +1629,7 @@ if (!stationOpening && !QUALITY_LOW && stageNearScans) {
   stageNearScans();
   stageNearScans = null;
 }
-const fixedTime = scenicVisit?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
+const fixedTime = scenicVisit?.hours ?? comingBack?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
 // With voyage saves disabled every launch starts a new shift at Tianque.
 // The title holds its own hour, and the hangar opens at SHIFT_HOURS, without
 // reading or overwriting the previous voyage's clock.
@@ -3100,6 +3104,7 @@ const ui = new UI({
       history.replaceState(history.state, '', url);
     }
     if (restart) {
+      leaveNote(here());
       setTimeout(() => location.reload(), 180);
       return;
     }
@@ -4101,6 +4106,8 @@ async function resumeGame() {
     return false;
   }
   paused = false;
+  // (a new page is never full screen by itself)
+  if (afterReturn) { afterReturn = false; enterFullscreen(); }
   presentedFrames.setPaused(false,performance.now());
   spaceCtl.enabled = state === 'space';
   closePanel(pauseOverlay, { kind: 'pause' });
@@ -4166,6 +4173,85 @@ quitButton.addEventListener('click', () => {
   music.setPaused(true);
   setTimeout(() => location.reload(), 340);
 });
+
+// ---- the same place in a new page ------------------------------------------------
+/** Where things stand, for the page that comes after this one; null where that is the title. */
+function here() {
+  if (scenicVisit || visitError || arrival || !loadingCleared || document.body.classList.contains('hero-active')) return null;
+  try {
+    return whereabouts({ system: universe.system, hours: celestialClock.hours, state, nav, ship, view: shipView, walker: walkCtl, departure, near: nearest,
+      moving: Boolean(spaceCtl.voyage || spaceCtl.program || spaceCtl.fieldSpeed > 0 || pulseBurst || riftRoute) });
+  } catch (error) { console.warn('no way back from here', error); return null; }
+}
+
+/** Everything where it was, before the picture is uncovered. Throws if there is no such place any more. */
+function putBack(note) {
+  if (universe.system.star.id !== note.system) universe.setSystem(universe.starById(note.system), false, { fadeInPlanets: false });
+  const sys = universe.system;
+  while (!sys.built) sys.buildNext();
+  sys.updateCelestial(note.hours);
+  nav.vel.setScalar(0);
+  if (note.place === 'port') {
+    const port = sys.ports.find(({ site }) => site.id === note.port);
+    if (!port) throw Error('no such port');
+    nav.pos.copy(port.posUniv); nav.quat.copy(port.group.quaternion); focusPlanet = spaceCtl.focus = port.planet; universe.updateRelative(nav.pos);
+    note.waits = port.prepare().then(() => { if (!port.hall) throw Error('the berth is not to be had'); return openHome(port); }).then(() => { note.berth = port; });
+    note.waits.catch((error) => { console.warn('not back in port', error); location.reload(); });
+    return;
+  }
+  const body = sys.bodyById.get(note.body);
+  if (!body) throw Error('no such world');
+  note.world = body; focusPlanet = spaceCtl.focus = body;
+  standBack(note);
+  prevNavPos.copy(nav.pos); referenceBody = body; referenceBodyPos.copy(body.posUniv); referenceBodyFramePrev.copy(body.frameOrientation); referenceBodyFrameValid = true;
+}
+
+function standBack(note) {
+  const body = note.world, { local, pos, quat, look } = recall(note, body);
+  abortTransits(); tweens.length = 0;
+  nav.pos.copy(pos); nav.quat.copy(quat); nav.vel.setScalar(0); spaceCtl.resetDrive();
+  if (note.ship && !note.ship.standby) {
+    layShip(body, berthOf(note, body));
+    shipView.rampTarget = shipView.rampT = note.ship.ramp ? 1 : 0;
+  } else if (note.place !== 'flight') { ship.parkedPlanet = body; standShipBy(); }
+  if (note.place === 'foot') {
+    const up = local.clone().normalize(), least = body.surfaceRadius(up) + 1.7;
+    if (!(local.length() < least + 4)) local.copy(up).multiplyScalar(Math.max(least, body.seaRadius || 0));
+    walkCtl.enter(body, local, look); walkCtl.update(.001);
+    body.localPositionToWorld(walkCtl.posLocal, nav.pos); nav.quat.copy(body.frameOrientation).multiply(walkCtl.quat);
+    setState('walk');
+  } else if (note.place === 'aboard') {
+    shipView.enterShipwalk(ship.parkedPosUniv, ship.parkedQuat, note.deck);
+    if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else setState('shipwalk');
+  } else {
+    ship.shipQuat?.copy(nav.quat); shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase();
+    setState('space');
+  }
+  universe.updateRelative(nav.pos);
+}
+
+// Once a frame behind the cover. The pages of the ground and what grows on it have a moment to come in
+// where one will stand; then it is as it was, and waits for the player.
+function settleBack() {
+  const note = comingBack;
+  if (note.berth && !departure) {
+    startDeparture(note.berth);
+    const { stay } = note.berth;
+    if (note.room && stay) { departure.yaw = note.yaw; departure.pitch = note.pitch; stay.putBack(departure, note.room); }
+    else if (note.seat || note.deck) {
+      shipView.enterShipwalk(ship.parkedPosUniv, ship.parkedQuat, note.deck);
+      if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else setState('shipwalk');
+    } else if (note.eye) { departure.eye.fromArray(note.eye); departure.yaw = note.yaw; departure.pitch = note.pitch; departure.walk(0, {}); }
+  }
+  if (note.world || departure) note.since ??= performance.now();
+}
+const backAgain = () => !comingBack || comingBack.since < performance.now() - 1500;
+function returned() {
+  const note = comingBack; comingBack = null; if (!note) return;
+  if (note.place === 'flight') { const { pos, quat, vel } = recall(note, note.world); nav.pos.copy(pos); nav.quat.copy(quat); nav.vel.copy(vel); ship.shipQuat?.copy(quat); universe.updateRelative(nav.pos); prevNavPos.copy(nav.pos); }
+  afterReturn = true; pauseGame();
+}
+let afterReturn = false;
 
 // A save is only where the ship is; everything else regenerates from seeds.
 function captureProgress() {
@@ -4742,6 +4828,12 @@ function parkShipNear(planet, landDir) {
     });
     if (!bestEval.landable) return;
   }
+  layShip(planet, bestEval);
+  return { ...bestEval, dryFound };
+}
+
+/** On the ground or on the water, as a landing leaves her. pad: evaluateTripodPad, evaluateFloatPad or berthOf. */
+function layShip(planet, bestEval) {
   ship.orbitalStandby = false;
   ship.hoverMode = null;
   ship.gearOffsets = bestEval.gearOffsets || [0, 0, 0];
@@ -4762,7 +4854,6 @@ function parkShipNear(planet, landDir) {
       hull: { at: bestEval.padLocal, turn: bestEval.parkedLocalQuat },
     });
   }
-  return { ...bestEval, dryFound };
 }
 
 const LANDING_CLEARANCE_METERS = 420;
@@ -11822,6 +11913,7 @@ function updateFrame(rafTs) {
   // escape hatch for adapters where quality is explicitly secondary.
   const terrainReady = (startupTerrainReady() && startupSystemReady)
     || (QUALITY_LOW && startupTerrainTimedOut);
+  if (comingBack) settleBack();
   if (!loadingCleared) {
     // Stage-weighted target — only moves forward. Each milestone contributes
     // a fixed slice so the bar reflects real pipeline readiness instead of an
@@ -11842,7 +11934,7 @@ function updateFrame(rafTs) {
   }
   if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
-    && startupAssetsReady && terrainReady && worldRendered && worldsReady()) {
+    && startupAssetsReady && terrainReady && worldRendered && worldsReady() && backAgain()) {
     if (!shipPipelinesWarmed) {
       for (const mesh of surfaceBootstrapMeshes.splice(0)) {
         mesh.removeFromParent();
@@ -11858,7 +11950,8 @@ function updateFrame(rafTs) {
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
-  } else if (!loadingCleared && (!arrival || arrival.ready) && Boolean(universe.system?.built)
+    returned();
+  } else if (!loadingCleared && (!arrival || arrival.ready) && backAgain() && Boolean(universe.system?.built)
     && performance.now() - startupWarmStartedAt
       > STARTUP_SHADER_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS + 3000
     && !startupStillCompiling()) {
@@ -11879,6 +11972,7 @@ function updateFrame(rafTs) {
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
+    returned();
   }
 }
 
@@ -11908,6 +12002,10 @@ if (scenicVisit) {
     scenicVisit = null;
     spawn(false);
   }
+}
+if (comingBack) {
+  // (the note is used up: what cannot be found again leaves the title)
+  try { putBack(comingBack); } catch (error) { console.warn('not back', error); location.reload(); await new Promise(() => {}); }
 }
 if (visitError) {
   const warning = document.createElement('dialog');
