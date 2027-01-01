@@ -146,7 +146,8 @@ export class Dunes {
       }
       // the wind sorts it over many leagues: dark grains stay where it blows hardest, pale dust settles in its lee
       if (out) { const seen = admit(5 * R / (26 * spacing), see), wide_ = grain(p * 0.0027, q * 0.0066, key + 51), fine_ = seen > 0 ? seen * grain(p * 0.0062, q * 0.19, key + 52) : 0, thin_ = seen > 0 ? seen * grain(p * 0.021, q * 0.52, key + 53) : 0; shade += own * (0.26 * wide_ + 0.22 * fine_ + 0.13 * thin_);
-        held += own * smooth(0.02, 0.66, rim * a[w + SAND] * 1.05 - 0.08 + 0.20 * wide_ + 0.36 * fine_ + 0.20 * thin_); told = Math.min(told, lod);
+        // (as much as they are found to cover, by a count: what is brown from afar is sand to who comes there)
+        const s = Math.min(1, sand - (1 - admit(R / (6 * spacing), see)) * spot * left_ * hold); held += mix(s * (0.1 + 0.6 * s), 1, smooth(0.42, 0.78, s)); told = Math.min(told, lod);
         // at the foot of its windward side it runs out in streaks
         const near_ = admit(R / 45, see); if (near_ > 0) fray += near_ * own * (0.62 * grain(u / 190, v / 26, key + 54) + 0.38 * grain(u / 52, v / 7.5, key + 55)); }
       h *= smooth(0.03, 0.14, sand); if (lod < 1) h = mix(0.32 * tall * smooth(0.1, 0.9, sand), h, lod);
