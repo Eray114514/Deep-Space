@@ -1488,10 +1488,13 @@ export class SurfaceGameplay {
       // In the living ring one stands in a frame of its own (home.js).
       const stay = onPad && departure.stay?.bodyFrame(navPos);
       if (stay) {
-        this.fpBody.setLighting({ indoor: true, deckFill: 0, cabinLight: departure.stay.lit, daylight: 0, inCockpit: false, envMap, envMapRotation: _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(stay.quat).invert()), envMapIntensity: .6 * departure.stay.lit });
-        this.fpBody.update(paused ? 0 : dt, { state: 'shipwalk', external, frameQuat: stay.quat, frameSpace: stay.space, frameOrigin: stay.origin, localPos: stay.local.toArray(), velocity: departure.stay.velocity, eyeHeight: SHIP_WALK_EYE_HEIGHT,
+        this.fpBody.setLighting({ indoor: true, deckFill: .42 * departure.stay.lit, cabinLight: departure.stay.lit, daylight: 0, inCockpit: false, envMap, envMapRotation: _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(stay.quat).invert()), envMapIntensity: .6 * departure.stay.lit });
+        // (on the bed how it lies is told joint by joint: habitat/rising.js)
+        if (stay.mount) this.fpBody.update(paused ? 0 : dt, { state: 'walk', external, mount: stay.mount, head: stay.head, frameQuat: stay.quat, frameSpace: 'mount', frameOrigin: stay.origin, localPos: [0, 0, 0], fov: this.camera.fov, wrist });
+        else this.fpBody.update(paused ? 0 : dt, { state: 'shipwalk', external, frameQuat: stay.quat, frameSpace: stay.space, frameOrigin: stay.origin, localPos: stay.local.toArray(), velocity: departure.stay.velocity, eyeHeight: SHIP_WALK_EYE_HEIGHT,
           yaw: departure.yaw, pitch: departure.pitch, fov: this.camera.fov, wrist, onGround: true, grounded: true, groundHeight: () => 0 });
-        const { fpBody } = this; fpBody.mesh.visible = !stay.armsOnly; if (stay.armsOnly) fpBody.pack.visible = fpBody.upper.visible = false; if (stay.hidden) fpBody.root.visible = false;
+        // (and nobody sleeps with a pack on, nor in a helmet)
+        const { fpBody } = this; fpBody.mesh.visible = true; if (stay.mount) for (const mesh of [fpBody.pack, fpBody.upper, ...(fpBody.shades?.slice(2) ?? [])]) mesh.visible = false; if (stay.hidden) fpBody.root.visible = false;
         this.fpBodyMode = fpBody.root.visible ? 'home' : 'hidden'; return;
       }
       this.fpBody.mesh.visible = true;

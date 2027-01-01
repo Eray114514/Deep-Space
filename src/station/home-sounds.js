@@ -38,13 +38,14 @@ export class HomeSounds {
   play(kind) {
     const a = this.audio, n = (duration, gain, from, to, q = .7, delay = 0) => a.noiseBurst({ duration, gain, from, to, q, delay }), h = (from, to, duration, gain, delay = 0, type = 'sine', lowpass = 1800) => a.tone({ from, to, duration, gain, delay, type, lowpass });
     if (kind === 'breath') { n(1.5, .016, 480, 1150, .6, .35); n(1.9, .012, 900, 380, .6, 2.1); }
-    else if (kind === 'feet') { h(74, 50, .20, .05, .10, 'sine', 220); h(68, 46, .20, .045, .46, 'sine', 220); n(.40, .030, 1300, 700, .5, .02); }
+    else if (kind === 'feet') { n(.46, .030, 1300, 700, .5, .02); n(.36, .026, 900, 1800, .5, .52); h(70, 46, .20, .040, .60, 'sine', 220); h(66, 44, .20, .034, 1.12, 'sine', 210); }
     else if (kind === 'message') { h(1318.5, 1317, .34, .040); h(1760, 1758, .62, .034, .09); h(150, 144, .09, .07, 0, 'triangle', 480); }
     // (on the licence: the nib, and the office's stamp coming down on the table)
     else if (kind === 'pen') { for (const [at, long] of [[0, .09], [.13, .06], [.22, .13], [.40, .07], [.50, .10]]) n(long, .020, 5200, 3600, 1.1, at); }
     else if (kind === 'stamp') { n(.05, .11, 1500, 500, .8); h(128, 58, .16, .20, 0, 'sine', 420); h(64, 46, .26, .12, .01, 'sine', 200); n(.10, .03, 3400, 1600, .7, .16); }
     else if (kind === 'lamp') { n(.03, .05, 4200, 2600, 2.2); h(1900, 1700, .03, .012, 0, 'sine', 5000); h(130, 90, .07, .03, .01, 'triangle', 400); }
-    else if (kind === 'sheets') { n(.55, .060, 1900, 900, .5); n(.42, .050, 1300, 2400, .5, .34); n(.60, .040, 800, 420, .5, .8); h(76, 52, .24, .05, 1.45, 'sine', 240); }
+    // (up on a hand, round on the sheet, one foot down and the other)
+    else if (kind === 'sheets') { n(.55, .060, 1900, 900, .5); n(.42, .050, 1300, 2400, .5, .34); n(.70, .040, 800, 420, .5, .85); n(.52, .036, 1500, 700, .5, 1.5); n(.34, .030, 2300, 1100, .5, 2.02); h(82, 54, .18, .045, 2.52, 'sine', 240); n(.10, .020, 1400, 600, .6, 2.53); h(72, 48, .20, .05, 2.74, 'sine', 230); n(.12, .022, 1200, 500, .6, 2.75); }
     else if (kind === 'shade') { h(96, 104, 4.7, .020, 0, 'triangle', 360); n(4.7, .018, 620, 760, 1.2); n(.05, .05, 1800, 900, 1.4, 4.75); h(90, 58, .18, .06, 4.75, 'sine', 260); }
     else if (kind === 'cabin-open' || kind === 'cabin-shut') {
       const open = kind === 'cabin-open'; n(.035, .040, 3300, 2500, 2.2); if (open) n(.34, .034, 6400, 3200, .5, .02); h(open ? 118 : 136, open ? 136 : 112, 1.0, .018, .10, 'sine', 420); n(.95, .022, open ? 980 : 760, open ? 700 : 940, 1, .12); h(86, 50, .20, open ? .06 : .10, 1.06, 'sine', 240); if (!open) n(.22, .026, 2600, 4800, .6, 1.12);

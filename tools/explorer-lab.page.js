@@ -6,6 +6,7 @@ import '/src/webgpu/world/index.js';
 import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
 import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { WalkControls, keys } from '/src/controls.js';
+import { Rising, TIMES as RISING } from '/src/station/habitat/rising.js';
 import { PACE, movementIntent } from '/src/locomotion.js';
 import { createSkydiveRig } from '/src/skydive-rig.js';
 import { Motion } from '/src/skydive/motion.js';
@@ -223,6 +224,14 @@ const SCENES = {
     vm.update(dt, { grounded: true, ...(extra.input || {}) }); tool = tools[k];
     return { held: vm.root, pitch: extra.pitch || 0 };
   },
+  // out of bed, from the back to the edge at extra.up and on to the feet at extra.off: the floor below the edge is the middle of the page
+  bed(t) {
+    if (!bed) { bed = { rising: new Rising(), at: new THREE.Mesh(new THREE.BoxGeometry(2.05, .65, 1.05), groundMaterial) }; bed.at.position.set(.06, .325, .525); scene.add(bed.at); }
+    bed.at.visible = true; ground.visible = true; const { rising } = bed, { up: rises = 1, off: leaves = 1e9 } = extra, up = THREE.MathUtils.clamp((t - rises) / RISING.up, 0, 1), off = THREE.MathUtils.clamp((t - leaves) / RISING.off, 0, 1), gaze = new THREE.Quaternion();
+    rising.look(up, gaze); if (extra.look) gaze.setFromEuler(new THREE.Euler(extra.look[1], extra.look[0], 0, 'YXZ')); rising.lay({ up, off, gaze, breath: Math.sin(t * 1.45) });
+    walker.posLocal.copy(rising.eye); walker.posLocal.y += R; walker.quat.copy(gaze);
+    return { state: 'walk', frameQuat: still, frameOrigin: nowhere, frameSpace: 'mount', localPos: [0, 0, 0], mount: { pose: rising.pose, grip: [0, 0] }, head: { eye: rising.eye, turn: gaze }, forward: null, velocity: null, groundHeight: null, swim: null, up: null };
+  },
   // at the ship's controls
   pilot(t) {
     ship.int.group.visible = true; ship.ext.group.visible = extra.external !== false && !extra.bare; ground.visible = false;
@@ -234,7 +243,7 @@ const SCENES = {
   switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
   throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
 };
-let clock = 0, deck = null, ship = null, view = null;
+let clock = 0, deck = null, ship = null, view = null, bed = null;
 const nav = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3() }, lens = new THREE.PerspectiveCamera(); lens.domElement = document.createElement('div');
 function seatedView() {
   const v = new ShipView({ def: HALCYON, int: ship.int, ext: ship.ext, group: new THREE.Group(), interactables: [], lockerOpen: {}, parkAmt: 0 }, lens);
@@ -295,7 +304,7 @@ function showGhost(mode) {
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
 function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null, wrist = null } = {}) {
   raised = wrist;
-  scene0 = SCENES[play] || null; ground.visible = true; if (ship) ship.int.group.visible = ship.ext.group.visible = false; if (jump) jump.root.visible = false; for (const k in tools) tools[k].rig.visible = false; tool = null; camera.layers.set(0);
+  scene0 = SCENES[play] || null; ground.visible = true; if (ship) ship.int.group.visible = ship.ext.group.visible = false; if (bed) bed.at.visible = false; if (jump) jump.root.visible = false; for (const k in tools) tools[k].rig.visible = false; tool = null; camera.layers.set(0);
   sea = level; extra = more; layGround(place);
   water.visible = level !== null; water.position.y = level ?? 0;
   for (const k in keys) keys[k] = false;
@@ -334,7 +343,7 @@ function eyeCamera(fov = 62, near = .12, pitch = 0, yaw = 0) {
 let target;
 const NO_SKY = [0, 0, 0], curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
 hemi.layers.enableAll(); sun.layers.enableAll();
-async function draw({ sunAt = .9, outdoors = false, light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
+async function draw({ sunAt = .9, outdoors = false, light = 'clear', wall = null, w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
   azimuth = sunAt;
   const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
   if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
@@ -420,7 +429,7 @@ async function draw({ sunAt = .9, outdoors = false, light = 'clear', w = 640, h 
     for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
       const o = (y * ss + j) * row + (x * ss + i) * 4;
       const past = 1 - Math.min(1, px[o + 3]); let c = NO_SKY;   // what a thin line leaves of the sky behind it
-      if (past > 0) { d.set((x + .5) / w * 2 - 1, 1 - (y + .5) / h * 2, .5).unproject(camera).sub(camera.position).normalize(); c = skyAt(light, d); }
+      if (past > 0) { d.set((x + .5) / w * 2 - 1, 1 - (y + .5) / h * 2, .5).unproject(camera).sub(camera.position).normalize(); c = wall ?? skyAt(light, d); }
       r += curve((px[o] + c[0] * past) * e); g += curve((px[o + 1] + c[1] * past) * e); b += curve((px[o + 2] + c[2] * past) * e);
       n++;
     }

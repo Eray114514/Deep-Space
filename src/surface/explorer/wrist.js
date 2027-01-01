@@ -133,13 +133,16 @@ export class Wrist {
   }
 
   /** Where both arms have to be; the rig takes them there joint by joint. */
-  aim(pose, body, origin, { pitch, yaw, eye, ahead = 0, fov, dt }) {
+  aim(pose, body, origin, { pitch, yaw, eye, ahead = 0, fov, dt, head = null }) {
     const { external } = body, g = body.gait, t = body.time;
     const view = _view.setFromAxisAngle(Y, yaw);
     if (external) {
       // no eye of anyone's is there: before the helmet, and lower
       spine(pose, _eye).add(pose.pelvis).add(_a.set(0, .107, -.125)).applyQuaternion(view).add(origin);
       view.multiply(_q.setFromAxisAngle(X, clamp(pitch, -.55, .45) * .35 - BOW));
+    } else if (head) {
+      // (whoever says how the body lies or sits says where its eyes are)
+      _eye.copy(head.eye); view.copy(head.turn);
     } else {
       // as main.js moves the camera with the stride
       const bob = .013 * body.wMove * (1 - body.wSlide) * (1 - body.wAir) * body.rise;

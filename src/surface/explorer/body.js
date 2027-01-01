@@ -217,7 +217,7 @@ export class FirstPersonBody {
   }
 
   update(dt, {
-    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, mount = null, loose = null, armLayer = null,
+    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, mount = null, head = null, loose = null, armLayer = null,
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
@@ -275,7 +275,7 @@ export class FirstPersonBody {
     const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
     this.time += step;
     this._raising = this.wrist.ask(step, wrist, this);
-    if (this._raising) this._view = { pitch: clamp(Number(pitch) || 0, -1.5, 1.5), yaw, eye: Number(eyeAt?.[0] ?? eyeHeight ?? lerp(PACE.eye, CROUCH_EYE, this.wCrouch)), ahead: Number(eyeAt?.[1]) || 0, fov, dt: step };
+    if (this._raising) this._view = { pitch: clamp(Number(pitch) || 0, -1.5, 1.5), yaw, eye: Number(eyeAt?.[0] ?? eyeHeight ?? lerp(PACE.eye, CROUCH_EYE, this.wCrouch)), ahead: Number(eyeAt?.[1]) || 0, fov, dt: step, head };
 
     if (framed) {
       if (changed && this._live) {

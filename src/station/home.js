@@ -8,6 +8,7 @@
 // nothing but shaft, and neither the walker nor the car moves in the frame as it does.
 import * as THREE from 'three';
 import { PACE } from '../locomotion.js';
+import { Rising, STOOD, TIMES as RISES } from './habitat/rising.js';
 import { loadHabitat } from './habitat/index.js';
 import { TIMES, LENGTH, gone, leaf, speedAt } from './habitat/ride.js';
 import { free } from './habitat/walk.js';
@@ -22,13 +23,15 @@ export const L1 = Object.freeze({ x: 9.55, y: -22, z: -184.5 });
 const CHANGE = 57;                       // metres down the shaft: below the open modules, above the landing
 const OUT = -.14, IN = .02;              // across the landing's sill, on the way out and on the way in
 const DOOR = { x: 4.4, z: -2.55, near: 1.45, far: 2.1, seconds: 1.15 };
-const BED = { eye: new V3(3.25, .95, -6.05), sit: new V3(4.05, 1.18, -5.42), stand: new V3(4.05, PACE.eye, -4.80), up: 1.9, off: 1.25 };
+const BED = { u: 3.92, w: -5.475 };       // the edge of it, where one sits
 /** The picture the first morning begins with: along the window, the desk and its clock at the end of it. */
 export const FILM = { seconds: 7.0, from: new V3(4.05, 1.52, -4.95), to: new V3(4.42, 1.47, -5.22), at: new V3(5.95, 1.17, -7.0), then: new V3(6.02, 1.17, -7.0), fov: 47 };
 const CALL = 5.5;                        // seconds until a car that is at the other end is here
 const RAISE = 5.0;                       // seconds the shade takes
 // On one's back: the head to the wall, the ceiling where the way ahead is, the window on the left.
 const LYING = new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V3(0, 0, 1), new V3(-1, 0, 0), new V3(0, -1, 0)));
+// (who sits on the edge has the room before them: the space of habitat/rising.js)
+const ABOUT = new Q().setFromAxisAngle(new V3(0, 1, 0), Math.PI);
 const _e = new THREE.Euler(0, 0, 0, 'YXZ'), _m = new THREE.Matrix4(), UP = new V3(0, 1, 0), _q = new Q(), _q2 = new Q(), _v = new V3(), _w = new V3(), _sun = new V3(), _cross = new V3();
 
 export class HomeStay {
@@ -36,7 +39,8 @@ export class HomeStay {
   constructor(port, home, g) {
     this.port = port; this.home = home; this.g = g; this.inside = false; this.place = 'ring'; this.velocity = new V3(); this.at = new V3(0, 0, -1); this.eye = PACE.eye;
     this.doors = { cabin: 0, landing: 0, car: 0 }; this.moving = {}; this.car = 'ring'; this.ride = null; this.call = null; this.quiet = 0; this.seconds = 0; this.walked = 0; this.first = false;
-    this.frameOf = { quat: new Q(), origin: new V3(), local: new V3(), hidden: false, armsOnly: false, space: 'home' };
+    this.frameOf = { quat: new Q(), origin: new V3(), local: new V3(), hidden: false, mount: null, head: null, space: 'home' };
+    this.rising = new Rising(); this.head = { eye: this.rising.eye, turn: new Q() }; this.holds = { pose: this.rising.pose, grip: [0, 0] };
     // { stage: 'picture' (nobody is there yet), 'lying', 'up', 'seated' or 'off', t: since lying down, k: seconds into the stage, from }
     this.bed = null;
     this.lamps = { ceiling: 1, bed: 1, desk: 1 }; this.shade = 1; this.wants = { shade: 1, lamps: 1 };
@@ -75,10 +79,10 @@ export class HomeStay {
   /** In bed, with the room dark. night: seconds it stays so; morning: the shade is where it was. */
   liedown(crew, { night = 2.2, slept = 0, morning = false } = {}) {
     this.minutes = (this.minutes ?? 462) + this.seconds / 60 + slept * 60; this.seconds = 0;          // (the clock on the desk)
-    this.inside = true; this.walked = 0; this.#put('ring'); this.#turn(); this.bed = { stage: 'lying', t: 0, k: 0, night }; this.at.set(BED.eye.x, 0, BED.eye.z); this.velocity.setScalar(0); crew.velocity.setScalar(0);
+    this.inside = true; this.walked = 0; this.#put('ring'); this.#turn(); this.bed = { stage: 'lying', t: 0, k: 0, night }; this.at.set(BED.u, 0, BED.w); this.velocity.setScalar(0); crew.velocity.setScalar(0);
     crew.yaw = .60; crew.pitch = -.38;            // (the head turned to the window: the shade goes up on the world)
     if (!morning) { this.shade = this.raise = 0; this.wants = { shade: 0, lamps: 0 }; } this.lamps = { ceiling: 0, bed: 0, desk: 0 }; this.doors = { cabin: 0, landing: 0, car: 0 }; this.moving = {}; this.ride = this.call = null; this.car = 'ring';
-    this.home.set({ quilt: 'over', metres: 0, away: false }); this.home.page.redraw({ moving: 0, floor: 'R', minutes: this.minutes, ...this.g.plate?.() }); this.#hang(); this.walk(0, {}, crew);
+    this.home.set({ metres: 0, away: false }); this.home.page.redraw({ moving: 0, floor: 'R', minutes: this.minutes, ...this.g.plate?.() }); this.#hang(); this.walk(0, {}, crew);
   }
   // What has been photographed is on the wall when one comes home
   async #hang() { const photos = await this.g.photos?.().catch(() => null); if (photos) await this.home.photographs.hang(photos); }
@@ -164,6 +168,11 @@ export class HomeStay {
     if (this.place === 'ring') crew.bodyPos.set(0, -1, 4000); else crew.bodyPos.set(-(L1.x + eye.x), crew.bodyPos.y, crew.stand - L1.z - eye.z);
   }
 
+  /** The body as rising.js has it, and the eye where that puts it. turn: the way the eye looks. */
+  #lie(crew, dt, state, turn) {
+    const { rising, head } = this; head.turn.copy(ABOUT).invert().multiply(turn); const { x, y, z } = rising.lay({ ...state, gaze: head.turn, dt }).eye;
+    this.#look(crew, _v.set(BED.u - x, y, BED.w - z), turn);
+  }
   #bed(dt, keys, crew) {
     const { bed } = this; if (this.g.awake?.() ?? true) bed.t += dt;
     if (bed.t > bed.night && !this.wants.shade) { this.wants.shade = 1; this.g.sound('shade'); }
@@ -174,24 +183,24 @@ export class HomeStay {
     if (bed.stage === 'lying') {
       crew.yaw = clamp(crew.yaw, -1.05, 1.25); crew.pitch = clamp(crew.pitch, -1.05, .55);
       if (dt > 0 && bed.t > bed.night && (keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD)) this.rise(crew);
-      const breath = .004 * Math.sin(bed.t * 1.45); this.#look(crew, _v.copy(BED.eye).setY(BED.eye.y + breath), _q.copy(LYING).multiply(_q2.setFromEuler(_e.set(crew.pitch, crew.yaw, 0)))); return;
+      this.#lie(crew, 1, { up: 0, breath: Math.sin(bed.t * 1.45) }, _q.copy(LYING).multiply(_q2.setFromEuler(_e.set(crew.pitch, crew.yaw, 0)))); return;
     }
     bed.k += dt;
     if (bed.stage === 'up') {
-      // up on an elbow, and the feet over the edge
-      const k = clamp(bed.k / BED.up, 0, 1), sit = smootherstep(k, 0, 1); if (k > .36) this.home.set({ quilt: 'off' });
-      _v.copy(BED.eye).lerp(BED.sit, sit); _v.y += .10 * Math.sin(Math.PI * sit); _q.copy(bed.from).slerp(_q2.setFromEuler(_e.set(-.34, Math.PI - .22, 0)), sit); this.#look(crew, _v, _q);
+      // up on a hand, and the feet over the edge; the eyes go from where they were to what the legs do
+      const k = clamp(bed.k / RISES.up, 0, 1); this.rising.look(k, _q2).premultiply(ABOUT);
+      this.#lie(crew, dt, { up: k, breath: Math.sin(bed.t * 1.45) * (1 - .5 * k) }, _q.copy(bed.from).slerp(_q2, smootherstep(k, 0, .46)));
       if (k >= 1) { bed.stage = 'seated'; bed.k = 0; crew.yaw = Math.PI - .22; crew.pitch = -.34; if (this.first) this.g.seated?.(); } return;
     }
     crew.yaw = clamp(crew.yaw, Math.PI - 1.75, Math.PI + 1.75); crew.pitch = clamp(crew.pitch, -1.15, .85);
     if (bed.stage === 'seated') {
       // (only the first morning has something to sit there for)
       if (!this.first || dt > 0 && bed.k > .6 && !this.g.busy?.() && (keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD)) this.stand();
-      crew.pitch += .22 * dt * Math.max(0, 1 - bed.k / 1.1); this.#look(crew, _v.copy(BED.sit).setY(BED.sit.y + .003 * Math.sin(bed.k * 1.5)), _q.setFromEuler(_e.set(crew.pitch, crew.yaw, 0))); return;
+      crew.pitch += .22 * dt * Math.max(0, 1 - bed.k / 1.1); this.#lie(crew, dt, { breath: .5 * Math.sin(bed.t * 1.45) }, _q.setFromEuler(_e.set(crew.pitch, crew.yaw, 0))); return;
     }
-    const k = clamp(bed.k / BED.off, 0, 1), stand = smootherstep(k, 0, 1); _v.copy(BED.sit).lerp(BED.stand, stand); _v.z += .12 * Math.sin(Math.PI * Math.min(1, k * 1.35)) * (1 - k); _v.y -= .035 * Math.sin(Math.PI * Math.min(1, k * 2.6));
-    this.#look(crew, _v, _q.setFromEuler(_e.set(crew.pitch - .16 * Math.sin(Math.PI * k), crew.yaw, 0)));
-    if (k >= 1) { this.bed = null; this.at.set(BED.stand.x, 0, BED.stand.z); this.velocity.setScalar(0); }
+    // (down at the feet, as the weight comes over them)
+    const k = clamp(bed.k / RISES.off, 0, 1); this.#lie(crew, dt, { off: k }, _q.setFromEuler(_e.set(Math.max(-1.2, crew.pitch - .30 * Math.sin(Math.PI * Math.min(1, k * 1.15)) ** 2), crew.yaw, 0)));
+    if (k >= 1) { this.bed = null; this.at.set(BED.u, 0, BED.w + STOOD); this.velocity.setScalar(0); }
   }
 
   #show(dt) {
@@ -226,12 +235,12 @@ export class HomeStay {
   bodyFrame(navPos, out = this.frameOf) {
     const quat = this.quaternion(out.quat), origin = this.toWorld(_v.setScalar(0), out.origin).sub(navPos);
     const { bed } = this; out.local.set(this.at.x, 0, this.at.z); out.space = 'home';
-    if (bed?.stage === 'lying') { quat.multiply(LYING); origin.set(0, -PACE.eye, 0).applyQuaternion(quat); out.local.setScalar(0); out.space = 'bed'; }
-    else if (bed) { this.toWorld(_w.set(0, BED.sit.y - PACE.eye, 0), origin).sub(navPos); out.local.set(BED.sit.x, 0, BED.sit.z); out.space = 'edge'; }
-    out.hidden = !!bed && bed.stage !== 'lying' && bed.stage !== 'seated'; out.armsOnly = !!bed; return out;
+    out.hidden = bed?.stage === 'picture'; out.mount = bed ? this.holds : null; out.head = bed ? this.head : null;
+    if (bed) { quat.multiply(ABOUT); this.toWorld(_w.set(BED.u, 0, BED.w), origin).sub(navPos); out.local.setScalar(0); out.space = 'mount'; }
+    return out;
   }
   /** How bright it is about one, 0 to 1. */
-  get lit() { return this.place === 'a01' || !this.cabin ? .75 : .06 + .16 * this.lamps.bed + .55 * this.lamps.ceiling + .12 * this.shade; }
+  get lit() { return this.place === 'a01' || !this.cabin ? .75 : .06 + .18 * this.lamps.bed + .44 * this.lamps.ceiling + .30 * this.shade; }
 
   dispose() { this.ring.removeFromParent(); this.foot.removeFromParent(); this.home.dispose(); }
 }
