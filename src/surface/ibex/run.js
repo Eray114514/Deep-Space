@@ -1,17 +1,17 @@
 // IBEX in the game: a bicycle with jets that is sent down to whoever walks, wherever there is
 // ground to stand on. The hoist that brings the rover lets it down on two straps before them;
-// it is picked up, ridden, looked at from behind or out of the helmet, laid down again, taken
-// up to a height with its rider still in the saddle, and fetched when it is left lying.
+// it stands there on a leg of its own, is got on to, ridden, looked at from behind or out of the
+// helmet, left standing again (or laid down, where the hill is too steep for that), and fetched
+// when it is left behind. The hoist carries it alone, never with somebody in the saddle.
 // It borrows the walker's eye (WalkControls), so that all that follows the walker goes along.
 // Its own mountain, without a game about it, is tools/ibex-lab.html.
 import * as THREE from 'three';
 import { keys } from '../../controls.js';
 import { pad } from '../../pad-state.js';
-import { compassAt, step } from '../../atlas/slopes.js';
 import { GroundPatch } from '../../rover/patch.js';
 import { Pose } from '../explorer/rig.js';
 import { toolPose } from '../explorer/glove.js';
-import { HOVER, Haul, Swing, hangs, moments, workPose } from '../board/lift.js';
+import { HOVER, hangs, moments, workPose } from '../board/lift.js';
 import { Chase } from './chase.js';
 import { IbexFx } from './fx.js';
 import { TrailGround } from './ground.js';
@@ -19,7 +19,8 @@ import { Ibex, loadIbex } from './model.js';
 import { IbexRide, SAG } from './ride.js';
 import { Rider } from './rider.js';
 import { IbexSound } from './sound.js';
-import { BESIDE, HELD, LAYS, OFF, ON, PARKED, beside, falls, gettingOff, gettingOn, lying } from './steps.js';
+import { BESIDE, LAYS, OFF, ON, PARKED, RAISE, beside, falls, gettingOff, gettingOn, leant, liftingUp, lying, props, standing } from './steps.js';
+import { SHUT } from './shape.js';
 import { ACTS, ease } from './tricks.js';
 
 const { clamp, lerp, damp } = THREE.MathUtils, { abs, atan2, cos, exp, hypot, max, min, sign, sin, PI } = Math;
@@ -30,19 +31,19 @@ const LET = 1.1, SOON = 7;                      // so slow one may step off; and
 const WADES = .8;                               // metres of water one still steps down into
 const TOO = 60, WAITS = 120;                    // metres one goes from it, or seconds one leaves it, before it is fetched
 const STEEP = .85;                              // metres to a metre: steeper than that it is not set down
-const HIGHER = 30, FARTHEST = 12000, NEAR_TOP = 60, AGAIN = 160;
-const EMPTY = { over: 1.75, z: -.06 }, RIDDEN = { over: 3.40, z: .08 };       // the hook over where its wheels stand: with nobody on it, and over a helmet
+const EMPTY = { over: 1.75, z: -.06 };          // the hook over where its wheels stand
 const STRAPS = [new V(0, 1.02, -.43), new V(0, .66, .50)];                    // where it is held by
-const ASTRIDE = [new V(.25, 1.078, -.425), new V(-.06, .66, .50)];                // and with somebody in the saddle: by the bar, beside the hand, or it would hang before their eyes
 const AXLE = .61;                               // metres from the middle to either wheel's foot
-const RISES = 1.05;                             // seconds in which it picks itself up
+const FREES = .36, DROPS = .92, PROPS = .62;     // seconds into getting on when its leg comes up; into getting off when that goes down; and what either takes
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'Space', 'MouseRight'];
 // a hand shut on a grip as thick as a thumb; and with two fingers let out along the brake
 const GRIPS = toolPose({ fingers: [[1.08, 1.46, .46, .03], [1.18, 1.50, .55, .006], [1.20, 1.50, .52, -.02], [.98, 1.52, .48, -.055]], thumb: [[-.36, -.72, -.59], [-.02, -.66, -.75], [.30, -.10, -.95]] });
 const COVERS = toolPose({ fingers: [[.62, .62, .34, .05], [.80, .92, .42, .012], [1.20, 1.50, .52, -.02], [.98, 1.52, .48, -.055]], thumb: [[-.36, -.72, -.59], [-.02, -.66, -.75], [.30, -.10, -.95]] });
-const NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: .58 });         // (more than that, for long, walks it back)
+const NOT = Object.freeze({ swing: 0, long: SHUT }), NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: .58 });         // (more than that, for long, walks it back)
 
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _f = new V(), _g = new V(), _h = new V(), _spot = new V(), _at = new V(), _zero = new V(), _east = new V(), _north = new V(), _q = new Q(), _r = new Q(), _s = new Q(), _turn = new Q(), _m = new THREE.Matrix4();
+/** Upright, the nose along `way`. */
+const facing = (way, out) => { const z = new V().copy(way).negate(), x = new V().crossVectors(UP, z).normalize(); return out.setFromRotationMatrix(_m.makeBasis(x, new V().crossVectors(z, x), z)); };
 const wrap = (a) => atan2(sin(a), cos(a)), yawOf = (q, out = _a) => { out.set(0, 0, -1).applyQuaternion(q); return atan2(-out.x, -out.z); };
 
 export class IbexRun {
@@ -55,20 +56,20 @@ export class IbexRun {
     Object.assign(this, { scene, front, walk, audio, pool, tracks, parkedShip: ship, cut, look_: look });
     const about = { rocks, trees: flora, struck };
     this.where = 'orbit';                       // orbit | slung | ground
-    this.stage = null;                          // of who rides: null | 'walk' | 'on' | 'ride' | 'haul' | 'off'
+    this.stage = null;                          // of who rides: null | 'walk' | 'on' | 'ride' | 'off'
     this.ground = new TrailGround(about); this.scout = new GroundPatch(about);
     this.race = null;                           // a race, if there is one, as a BoardRun has it: what it sets up stands on the ground
     this.ride = new IbexRide({ height: (x, z) => this.#floor(x, z), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) + this.#ramp(x, z) : 0), rough: () => this.ground.surface.rough });
-    this.rider = new Rider(); this.pose = new Pose(); this.eye = new Chase(); this.swing = new Swing(); this.head = { position: new V(), quaternion: new Q() };
+    this.rider = new Rider(); this.pose = new Pose(); this.eye = new Chase(); this.head = { position: new V(), quaternion: new Q() };
     this.input = { way: { side: 0, pitch: 0 } }; this.stale = { side: 0, pitch: 0, space: false }; this.since = { side: 0, pitch: 0 }; this.taken = { side: 0, pitch: 0 };
     this.chase = true;                          // as it was looked at last
-    this.top = null;                            // where the ride began: { planet, dir }
     this.keys = NOTHING; this.time = 0; this.t = 0; this.due = null; this.black = 0; this.hit = 0; this.burn = 0;
-    this.lies = { over: 1.2, up: 0 }; this.tilt = -1.2; this.moves = null;      // how it lies; how far it is over to the left now; and { from, t, up } while that changes
-    this.shown = { at: new V(), turn: new Q(), slide: new V(), slew: new Q(), by: null };
+    this.lies = { over: 1.2, up: 0 }; this.leg = { over: .14, swing: 1, long: SHUT }; this.upright = false; this.prop = 0;     // how it lies; how it stands on its leg; which of them; and how far that is out
+    this.tilt = -1.2; this.moves = null; this.side = -1;                        // how far it is over to the left now; { from, t } while it falls; and the side they get on from (1: its right)
+    this.shown = { at: new V(), turn: new Q(), slide: new V(), slew: new Q(), by: null, left: {} };
     this.offset = new V(); this.twist = new Q(); this.how = {}; this.past = new V(); this.floor_ = (x, z) => this.#floor(x, z);
     this.who = { position: new V(), velocity: new V(), up: new V(), aloft: false, left: 9, lands: null, hit: 0, rough: 0, urge: 0, facing: 0, gravity: 9.8, head: this.head };
-    this.sees = { height: (x, z) => (this.stage === 'haul' ? this.#hillAt(x, z) : this.ground.ahead(x, z) + this.#ramp(x, z)),
+    this.sees = { height: (x, z) => this.ground.ahead(x, z) + this.#ramp(x, z),
       trunks: this.ground.trunks,
       // (beside their own ship the camera stays out of the hull)
       clear: (from, to) => { const hull = this.ground.shipContact; if (hull.active) for (let k = 1; k <= 8; k++) { _h.lerpVectors(from, to, k / 8); if (hull.occupied(_h.x, _h.y - .2, _h.z, .2, .4)) return (k - 1) / 8; } return 1; } };
@@ -129,7 +130,7 @@ export class IbexRun {
   lays(planet, at, nose) {
     if (!this.ready || this.stage || this.work || this.where !== 'orbit') return false; const { ground, ride } = this; this.due = null;
     ground.lay(planet, at, nose); ground.surface.known = false; ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8;
-    this.where = 'ground'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); this.tilt = -this.lies.over; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null; this.kept = true; return true;
+    this.where = 'ground'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); this.prop = this.upright ? 1 : 0; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null; this.kept = true; return true;
   }
   /** Sent down to such a place, for whoever is there already. */
   brings(at, nose) { if (!this.ready || !this.pool.ready || this.stage || this.work || this.due || this.where !== 'orbit') return false; this.site = { at: at.clone(), nose: nose.clone(), far: 400 }; this.kept = true; this.#ask('bring'); return true; }
@@ -154,10 +155,11 @@ export class IbexRun {
       // the bridge of it: no hump under the middle, no hole
       let rough = 0; for (const [x, z] of [[.8, 0], [-.8, 0], [0, .9], [0, -.9]]) rough = max(rough, abs(h(x, z) - h(0, 0) + fall.x * x + fall.z * z)); if (rough > .26) continue;
       const hard = this.#wayTo(planet, dir, far); if (!Number.isFinite(hard)) continue;
-      const whole = cost + hard + 14 * max(0, steep - .45) + 2.2 * max(0, 6 - room); if (best && whole >= best.cost) continue;
       // the way they look; on a steep hill, down it
-      const down = smooth(steep, .22, .42); fall.normalize(); const nose = new V(fall.x * down, 0, fall.z * down - (1 - down)); if (nose.lengthSq() < .05) nose.set(fall.x, 0, fall.z);
-      best = { at, nose: nose.normalize().applyQuaternion(scout.turn), cost: whole };
+      const down = smooth(steep, .22, .42); fall.normalize(); const nose = new V(fall.x * down, 0, fall.z * down - (1 - down)); if (nose.lengthSq() < .05) nose.set(fall.x, 0, fall.z); nose.normalize();
+      const along = _e.copy(nose).setY((h(nose.x * AXLE, nose.z * AXLE) - h(-nose.x * AXLE, -nose.z * AXLE)) / (2 * AXLE)).normalize(), stands = standing(_g.set(0, h(0, 0), 0), facing(along, _q), h, SAG * .3, {});
+      const whole = cost + hard + 14 * max(0, steep - .45) + 2.2 * max(0, 6 - room) + (stands ? 0 : 20); if (best && whole >= best.cost) continue;
+      best = { at, nose: nose.applyQuaternion(scout.turn), cost: whole };
     }
     return best;
   }
@@ -177,9 +179,9 @@ export class IbexRun {
 
   // ---- what the hoist does for it ----------------------------------------------------
 
-  #begin(kind, haul = null) {
+  #begin(kind) {
     const { pool, ground, walk } = this, laid = pool.pad(ground); laid.kind = ground.kind;
-    const work = { kind, g: this.g, haul, when: moments(kind, haul), way: null, t: 0, hung: kind === 'bring' ? 1 : 0, pad: laid, hook: new V(), ends: [new V(), new V()] };
+    const work = { kind, g: this.g, when: moments(kind, null), way: null, t: 0, hung: kind === 'bring' ? 1 : 0, pad: laid, hook: new V(), ends: [new V(), new V()] };
     const flight = pool.lend({ pad: laid, g: work.g, seen: ground.toPatch(walk.posLocal, _a).clone(), fly: (dt) => { if (this.flown) this.flown = false; else this.#fly(dt); }, done: () => { this.work = null; if (kind === 'fetch') this.where = 'orbit'; } });
     if (!flight) return false;
     work.way = flight.way; work.flight = flight; this.work = work; this.due = null; this.flown = false;
@@ -192,105 +194,57 @@ export class IbexRun {
     if (due === 'bring') {
       const { planet } = this.walk; if (!planet || site.at.distanceTo(this.walk.posLocal) > (site.far ?? 60)) { this.due = null; return; }
       ground.lay(planet, site.at, site.nose); ground.surface.known = false; ground.gather(0, 0, 0, this.parkedShip(), 0); ride.gravity = planet.gravity || 9.8;
-      this.where = 'slung'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); this.tilt = 0; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null;
+      this.where = 'slung'; this.touched = false; this.left = undefined; this.#parks(0, 0, 0); if (!this.upright) this.tilt = 0; this.prop = 0; this.moves = null; this.track = null; this.fx.clear(); this.shown.by = null;
       if (!this.#begin('bring')) this.where = 'orbit'; else { this.audio.cue('recall'); this.say('bike.coming'); }
     } else if (due === 'fetch') {
       if (this.where !== 'ground' || this.stage) { this.due = null; return; }
       this.#lay(ride.pos); this.#begin('fetch');
-    } else if (due === 'haul') { if (this.stage !== 'ride') this.due = null; else this.#rise(); }
+    }
   }
 
   /** Stood at a place in the axes of the ground, with nobody on it. */
   #parks(x, z, yaw) {
     const { ride } = this; ride.hung = 0; ride.reset(x, z, yaw); ride.crank = PARKED; ride.level_ = undefined; for (const k of [ride.see, ride.was, ride.now]) k.crank = PARKED;
-    lying(this.#stood(_g), ride.see.turn, this.floor_, this.lies);
+    this.#rests(ride.see.turn); this.tilt = this.upright ? this.leg.over : -this.lies.over;
   }
+  /** How it is left, its frame being turned by `turn`: on its leg; or, where that finds no ground, laid down. */
+  #rests(turn) { const at = this.#stood(_g); this.upright = standing(at, turn, this.floor_, SAG * .3, this.leg); lying(at, turn, this.floor_, this.lies); }
   /** Where its wheels touch the ground when it stands. */
   #stood(out) { const { ride } = this; return out.set(0, SAG * .92, 0).applyQuaternion(ride.see.turn).add(ride.see.at); }
 
   #fly(dt) {
-    const { work, pool, ride } = this, { pose } = pool, { when, kind } = work, was = work.t; work.t += dt; const { t } = work, at = (s) => was < s && t >= s, over = kind === 'haul' ? RIDDEN : EMPTY;
+    const { work, pool } = this, { pose } = pool, { when, kind } = work, was = work.t, brings = kind === 'bring'; work.t += dt; const { t } = work, at = (s) => was < s && t >= s;
     work.flight.t = t; workPose(t, work, pose); pose.held = false; pose.slack = 0; pose.belt = null;
     // (of a line that was measured for somebody who hangs by the belt; over this the hook stops higher)
-    pose.paid *= (HOVER - over.over) / (HOVER - (kind === 'haul' ? 1.04 : 1.05)); this.winds = pose.winds;
-    if (kind === 'haul' && t >= when.taut && t < when.free) {
-      if (at(when.taut) || !work.swings) { if (!at(when.taut)) hangs(t, work, pose, work.hook); this.swing.begin(work.hook, pose.hoist.position); work.swings = true; work.more = max(0, work.hook.distanceTo(pose.hoist.position) - pose.paid) + .004; work.since = t; }
-      this.swing.update(dt, pose.hoist.position, pose.paid + work.more * (1 - THREE.MathUtils.smootherstep(t, work.since, work.since + 1.6)), work.g, this.air ?? 1, t > when.there - 5 ? 2.2 : 1.1); work.hook.copy(this.swing.at);
-    } else hangs(t, work, pose, work.hook);
-    pose.hook = work.hook;
+    pose.paid *= (HOVER - EMPTY.over) / (HOVER - 1.05); this.winds = pose.winds; hangs(t, work, pose, work.hook); pose.hook = work.hook;
     // the straps go down to it by themselves, take hold, and let go
-    const takes = kind === 'bring' ? 1 : ease(when.hooked - .05, when.taut - .12, t), holds = kind === 'bring' ? t < when.free : kind === 'fetch' ? t >= when.hooked - .05 : t >= when.hooked - .05 && t < when.free;
-    pose.ends = holds ? work.ends : null; work.takes = takes;
-    if (at(kind === 'bring' ? when.free : when.taut - .12) || kind === 'haul' && at(when.free)) this.#clicks(.34, 1.25);
-    if (kind === 'fetch' && t >= when.taut) this.where = 'slung';
-    if (kind === 'bring') { if (at(when.down)) this.fx?.land(this.ride, 1.6); if (at(when.free)) { this.where = 'ground'; if (!this.aboard) this.#lets(); } }
-    if (kind !== 'haul') work.hung = kind === 'bring' ? 1 - smooth(t, when.down - .75, when.down + .12) : smooth(t, when.taut, when.taut + .6);
+    const holds = brings ? t < when.free : t >= when.hooked - .05; pose.ends = holds ? work.ends : null; work.takes = brings ? 1 : ease(when.hooked - .05, when.taut - .12, t);
+    if (at(brings ? when.free : when.taut - .12)) this.#clicks(.34, 1.25);
+    if (!brings && t >= when.taut) this.where = 'slung';
+    if (brings) { if (at(when.down)) this.fx?.land(this.ride, 1.6); if (at(when.free)) { this.where = 'ground'; if (!this.aboard && !this.upright) this.#lets(); } }
+    work.hung = brings ? 1 - smooth(t, when.down - .75, when.down + .12) : smooth(t, when.taut, when.taut + .6);
   }
   #clicks(gain, pitch) { this.audio.sfx?.play('rover_hook', { gain, pitch }); }
   /** Where the straps end, once it has been placed. */
   #strapped() {
     const { work, shown, pool } = this; if (!work || !pool.pose.ends) return;
-    work.ends.forEach((end, i) => { work.pad.toPatch(this.ground.toLocal(_a.copy((work.kind === 'haul' ? ASTRIDE : STRAPS)[i]).applyQuaternion(shown.turn).add(shown.at), _b), end); if (work.takes < 1) end.lerpVectors(_c.copy(work.hook), _d.copy(end), work.takes); });
+    work.ends.forEach((end, i) => { work.pad.toPatch(this.ground.toLocal(_a.copy(STRAPS[i]).applyQuaternion(shown.turn).add(shown.at), _b), end); if (work.takes < 1) end.lerpVectors(_c.copy(work.hook), _d.copy(end), work.takes); });
   }
   /** Nobody holds it: over it goes. */
-  #lets() { this.moves = { from: this.tilt, t: 0, up: false }; this.thud = false; }
+  #lets() { this.moves = { from: this.tilt, t: 0 }; this.thud = false; }
 
-  /** Up again, to where the ride began, or to a height near by: whenever one likes. */
-  haul() {
-    if (this.race?.on) return this.race.again();
-    if (this.stage !== 'ride' || this.due === 'haul') return false;
-    const to = this.#summit(); if (!to) return this.#no('bike.atTop'); this.goes = to;
-    this.due = 'haul'; this.say(this.pool.free ? 'bike.hoist' : 'bike.busy', null, 7); this.audio.cue('recall'); return true;
-  }
+  /** Once more from the top, in a race: nothing else takes them up a hill but the bicycle itself. */
+  haul() { return this.race?.on ? this.race.again() : false; }
 
-  /** Up to a place somebody else has chosen: a planet-local direction. */
-  sendTo(dir) { if (this.stage !== 'ride' || this.due === 'haul') return false; this.goes = dir.clone(); this.due = 'haul'; this.audio.cue('recall'); if (!this.pool.free) this.say('bike.busy', null, 7); return true; }
   /** There at once, stood still, the nose along `way` (both planet-local). The picture jumps, and it is for whoever asks to hide that; or, with `glide`, it does not. */
   put(at, way, { glide = false } = {}) {
-    if (this.stage !== 'ride') return false; const { ride, ground, eye, offset, twist } = this; this.due = null; this.goes = null; this.halting = this.leaving = false;
+    if (this.stage !== 'ride') return false; const { ride, ground, eye, offset, twist } = this; this.due = null; this.leaving = false;
     this.#lay(ground.toPatch(at, new V())); offset.copy(ride.see.at); twist.copy(ride.see.turn);
     const to = _a.copy(way).applyQuaternion(ground.back); ride.reset(0, 0, atan2(-to.x, -to.z)); ride.update(1e-3, STILL); this.track = null; this.trick = null; this.stuck = 0; this.#stales();
     // (from close by they are drawn there, and nothing jumps)
     if (glide) { offset.sub(ride.see.at); twist.multiply(_q.copy(ride.see.turn).invert()); } else { offset.setScalar(0); twist.identity(); this.rider.reset(); eye.cut(); eye.turnYaw = eye.turnPitch = 0; this.cut(); } this.told = null; return true;
   }
   #stales() { Object.assign(this.stale, { side: 0, pitch: 0, space: true }); this.since.side = this.since.pitch = this.taken.side = this.taken.pitch = 0; }
-
-  /** How far under the top of this ride they are, in metres. */
-  get below() { return this.stage === 'ride' && this.top?.planet === this.ground.planet ? max(0, this.top.high - this.ground.toLocal(this.ride.pos, _d).length()) : 0; }
-
-  #summit() {
-    const { planet } = this.ground, here = this.ground.toLocal(this.ride.pos, _d).clone(), high = here.length(), dir = here.clone().normalize();
-    const over = (d, least) => { const far = dir.angleTo(d) * planet.R; return far > NEAR_TOP && far < FARTHEST && planet.surfaceRadius(d) > high + least; };
-    if (this.top?.planet === planet && over(this.top.dir, 25)) return this.top.dir.clone();
-    return this.#crest(planet, dir);
-  }
-
-  /** Of the heights round about, the one with the most hill under it for the way there. */
-  #crest(planet, dir) {
-    const e = {}, n = {}, see = planet.R / 30, found = []; compassAt(dir, e, n); const low = planet.height(dir, see), sea = planet.hasLiquid ? planet.seaLevel + 2 : -Infinity;
-    for (const far of [220, 380, 600, 900, 1300, 1800, 2500]) for (let k = 0; k < 12; k++) {
-      const a = (k + far % 7 / 7) * PI / 6, d = step(dir, e, n, far * cos(a), far * sin(a), planet.R), h = planet.height(d, see), more = h - low;
-      if (more > HIGHER && h > sea) found.push({ d, worth: more - .06 * far });
-    }
-    found.sort((a, b) => b.worth - a.worth);
-    // where they can be set down
-    for (const { d } of found.slice(0, 10)) { const at = new V(d.x, d.y, d.z).normalize(); this.scout.lay(planet, at.clone().multiplyScalar(planet.surfaceRadius(at))); this.scout.gather(0, 0, 0, null); const h = (x, z) => this.scout.height(x, z); if (hypot(h(1, 0) - h(-1, 0), h(0, 1) - h(0, -1)) / 2 < STEEP && !this.scout.trunks.some((t) => hypot(t.x, t.z) < 3) && !this.scout.stones.length) return at; }
-    return null;
-  }
-
-  #rise() {
-    const { ground, ride } = this, { planet } = ground, dir = this.goes ?? this.#summit(); if (!dir) { this.due = null; return; }
-    // it waits stood still
-    if (ride.speed > .5 || !ride.grounded || ride.down) { this.halting = true; return; }
-    this.#lay(ride.pos);
-    const top = dir.clone().multiplyScalar(planet.surfaceRadius(dir)), to = ground.toPatch(top, new V());
-    const haul = new Haul({ to, ground: (x, z) => this.#hillAt(x, z), g: this.g }); this.halting = false;
-    if (!this.#begin('haul', haul)) return;
-    this.stage = 'haul'; this.t = 0; this.goes = null; this.haulTo = { dir, top, to }; this.yawed = yawOf(ride.see.turn); this.words = null; this.told = null; this.#stales();
-    this.stand = { at: ride.see.at.clone(), turn: ride.see.turn.clone() }; this.last = null; this.landed = false; this.falls = undefined; this.eye.first = true; this.eye.rest = 9; this.eye.turnYaw = this.eye.turnPitch = 0; this.track = null;
-  }
-  /** The land far off, in the axes of the ground here. */
-  #hillAt(x, z) { const { planet } = this.ground, at = this.ground.toLocal(_f.set(x, 0, z), _f), r = planet.surfaceRadius(at.normalize(), planet.R / 30), y2 = r * r - x * x - z * z; return Math.sqrt(max(0, y2)) - this.ground.base; }
 
   // ---- taking it up and laying it down ----------------------------------------------------
 
@@ -304,42 +258,43 @@ export class IbexRun {
     }
     if (this.stage) return true;
     if (!this.near(reach)) return false;
-    this.reach = reach; this.stage = 'walk'; this.t = 0; this.due = null; this.arrived = false; this.moves = { from: this.tilt, t: 0, up: true }; this.#clicks(.12, 1.9); return true;
+    // from whichever side they are on; where it lies, from that of its wheels
+    const { walk, ground, ride } = this, at = ground.toPatch(_a.copy(walk.posLocal), _f).sub(ride.see.at).applyAxisAngle(UP, -yawOf(ride.see.turn)); this.side = this.upright && at.x > .1 ? 1 : -1;
+    this.reach = reach; this.stage = 'walk'; this.t = 0; this.due = null; this.arrived = false; this.turns = 0; return true;
   }
   /** Whether it is at hand. */
-  near(reach = REACH) { return this.where === 'ground' && !this.stage && !this.held && !this.walk.swimming && this.distance() < reach; }
+  near(reach = REACH) { return this.where === 'ground' && !this.stage && !this.held && !this.moves && !this.walk.swimming && this.distance() < reach; }
 
-  // On one's own feet to its left side: round an end of it, if one stands at the other
+  // On one's own feet to the side of it, the eyes on the bars all the way, whichever way the feet go; round an end of it only where it lies with its back to them
   #walk(dt) {
-    const { walk, ground, ride } = this, me = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _f), yaw = yawOf(ride.see.turn), at = _b.copy(me).sub(ride.see.at).applyAxisAngle(UP, -yaw);
+    const { walk, ground, ride, side } = this, m = -side, me = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _f), yaw = yawOf(ride.see.turn), at = _b.copy(me).sub(ride.see.at).applyAxisAngle(UP, -yaw); at.x *= m;
     this.t += dt;
-    const goal = _c.set(BESIDE.x, 0, BESIDE.z); if (at.x > -.22) { const back = at.z > -.35; goal.set(abs(at.z + .19) > 1.15 ? -.7 : at.x, 0, back ? 1.25 : -1.65); if (abs(at.z + .19) < 1.15) goal.x = max(at.x, .55); }
-    const off = _d.subVectors(goal, at).setY(0), far = off.length(), there = at.x <= -.22 && far < .13; this.arrived = there || this.arrived && far < .3;
-    const way = this.arrived ? _e.set(-sin(BESIDE.turn), 0, -cos(BESIDE.turn)) : _e.copy(off).normalize(); way.applyAxisAngle(UP, yaw).applyQuaternion(ground.turn);
-    const up = _a.copy(walk.posLocal).normalize(); walk.frame(up, _east, _north);
-    const want = atan2(way.dot(_east), way.dot(_north)), turn = wrap(want - walk.yaw); walk.yaw += clamp(turn, -3.6 * dt, 3.6 * dt) * min(1, .25 + abs(turn)); walk.pitch = damp(walk.pitch, -.62, 3, dt);
-    const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < clamp(far * .9, .16, 1.1);
-    walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
-    if ((this.arrived && abs(turn) < .12 || this.t > 5 && far < .7) && this.moves === null) { this.#mounts(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
-    if (this.t > 7 || this.distance() > this.reach + 2) { this.stage = null; this.arrived = false; this.#lets(); }
+    const goal = _c.set(BESIDE.x, 0, BESIDE.z), whole = hypot(goal.x - at.x, goal.z - at.z); if (at.x > -.22) { const back = at.z > -.35; goal.set(abs(at.z + .19) > 1.15 ? -.7 : at.x, 0, back ? 1.25 : -1.65); if (abs(at.z + .19) < 1.15) goal.x = max(at.x, this.upright ? .55 : 1.3); }
+    const off = _d.subVectors(goal, at).setY(0), far = off.length(), there = at.x <= -.22 && far < .10; this.arrived = there || this.arrived && far < .3;
+    const up = _a.copy(walk.posLocal).normalize(); walk.frame(up, _east, _north); const over = (v) => { v.x *= m; return v.applyAxisAngle(UP, yaw).applyQuaternion(ground.turn); };
+    // (half an eye on the bars, and no farther round for them than that: the way one stands there is where they end)
+    const bars = over(_e.set(-at.x - .9 * (this.upright ? 0 : 1) * sin(this.lies.over) * (m > 0 ? -1 : 1), 0, -.45 - at.z)).normalize(), faces = over(_g.set(-sin(BESIDE.turn), 0, -cos(BESIDE.turn))), ends = atan2(faces.dot(_east), faces.dot(_north));
+    const turn = wrap(ends + .95 * sin(atan2(bars.dot(_east), bars.dot(_north)) - ends) * smooth(whole, .1, .8) - walk.yaw); this.turns = damp(this.turns, clamp(turn * 5, -2.6, 2.6), 10, dt); walk.yaw += this.turns * dt; walk.pitch = damp(walk.pitch, -.58, 3, dt);
+    const goes = over(off).divideScalar(max(far, 1e-4)).multiplyScalar(this.arrived ? 0 : clamp(far / .45, .30, 1)), e = goes.dot(_east), n = goes.dot(_north), was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false;
+    keys.lead = { forward: n * cos(walk.yaw) + e * sin(walk.yaw), side: e * cos(walk.yaw) - n * sin(walk.yaw) }; walk.update(dt); keys.lead = null; KEYS.forEach((k, i) => { keys[k] = was[i]; });
+    if (this.arrived && abs(turn) < .10 || this.t > 5 && far < .7) { this.#mounts(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
+    if (this.t > 7 || this.distance() > this.reach + 2) { this.stage = null; this.arrived = false; }
     return true;
   }
 
   #mounts() {
     const { walk, ride, eye, rider, ground } = this;
-    this.stage = 'on'; this.t = 0; this.arrived = false; this.touched = true; this.track = null; this.leaving = this.halting = false; ride.charge = 1; ride.hold = 1;
+    this.stage = 'on'; this.held_ = !this.upright; this.t = this.began = this.held_ ? -RAISE : 0; this.arrived = false; this.touched = true; this.track = null; this.leaving = false; ride.charge = 1; ride.hold = 1; this.from = this.tilt;
     this.fromEye = { at: ground.toPatch(walk.posLocal, new V()), quat: ground.back.clone().multiply(walk.quat) }; rider.reset(); rider.tips = this.tilt; ride.update(1e-3, STILL); for (let k = 0; k < 3; k++) rider.update(1 / 60, ride, this.pose, this.floor_);
-    eye.first = true; eye.turnYaw = eye.turnPitch = 0; eye.rest = 9; eye.cut(); this.told = null; this.offset.setScalar(0); this.twist.identity(); this.beganAt = this.time;
-    const here = ground.toLocal(ride.pos, new V()), dir = here.clone().normalize(), { top, rested } = this;
-    if (!(top?.planet === ground.planet && rested?.angleTo(dir) * ground.planet.R < AGAIN && top.high > here.length())) this.top = { planet: ground.planet, dir, high: here.length() };
+    eye.first = true; eye.turnYaw = eye.turnPitch = 0; eye.rest = 9; eye.cut(); this.told = null; this.offset.setScalar(0); this.twist.identity(); this.beganAt = this.time; this.#clicks(.12, 1.9);
   }
 
   #leave() {
-    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.goes = null; this.leaving = this.halting = false; this.rested = this.ground.toLocal(ride.pos, new V()).normalize(); this.chase = !eye.first; eye.first = true; eye.turnYaw = eye.turnPitch = 0; eye.rest = 9; this.track = null;
-    lying(this.#stood(_g), this.#upright(_q), this.floor_, this.lies); this.thud = false;
+    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.leaving = false; this.side = -1; this.chase = !eye.first; eye.first = true; eye.turnYaw = eye.turnPitch = 0; eye.rest = 9; this.track = null;
+    this.#rests(this.#level(_turn)); this.prop = 0; this.thud = false;
   }
   /** As it lies now, without its lean. */
-  #upright(out) { const { see } = this.ride, fore = _a.set(0, 0, -1).applyQuaternion(see.turn), up = _b.copy(UP).addScaledVector(fore, -fore.y).normalize(); return out.setFromRotationMatrix(_m.makeBasis(_c.crossVectors(fore, up).normalize(), up, _d.copy(fore).negate())); }
+  #level(out) { const { see } = this.ride, fore = _a.set(0, 0, -1).applyQuaternion(see.turn), up = _b.copy(UP).addScaledVector(fore, -fore.y).normalize(); return out.setFromRotationMatrix(_m.makeBasis(_c.crossVectors(fore, up).normalize(), up, _d.copy(fore).negate())); }
 
   // ---- a frame ---------------------------------------------------------------------------
 
@@ -350,14 +305,15 @@ export class IbexRun {
     if (this.walk.planet !== this.ground.planet) { this.#drop(); return false; }
     if (this.stage === 'walk') return this.#walk(dt);
     const { ride, rider, ground, pose } = this, ship = this.parkedShip(); this.t += dt;
-    if (this.stage === 'haul') { this.#hangs(dt); if (!this.stage) return true; } else { ground.gather(ride.pos.x, ride.pos.y, ride.pos.z, ship?.planet === ground.planet ? ship : null, dt); const { surface } = ground, light = this.#ramp(ride.pos.x, ride.pos.z) > .02; ride.hold = light ? 1 : surface.hold; ride.sunk = light ? 0 : surface.sunk; }
-    if (this.stage === 'ride') this.#rides(dt); else if (this.stage !== 'haul') ride.update(dt, STILL);
+    { ground.gather(ride.pos.x, ride.pos.y, ride.pos.z, ship?.planet === ground.planet ? ship : null, dt); const { surface } = ground, light = this.#ramp(ride.pos.x, ride.pos.z) > .02; ride.hold = light ? 1 : surface.hold; ride.sunk = light ? 0 : surface.sunk; }
+    // (till they have it by the bars it stays as it stood)
+    if (this.stage === 'ride') this.#rides(dt); else if (this.stage !== 'on' || this.t > FREES) ride.update(dt, STILL);
     // what is left of a jump between two ways of telling where it is
     this.offset.multiplyScalar(exp(-dt * 7)); this.twist.slerp(_q.identity(), 1 - exp(-dt * 6));
     if (this.offset.lengthSq() > 1e-7) { for (const p of [ride.see.at, ride.see.mass]) p.add(this.offset); ride.see.turn.premultiply(this.twist); }
     const { how, t } = this; let steps = null;
-    if (this.stage === 'on') { steps = gettingOn(t, how); ride.see.crank = lerp(PARKED, ride.see.crank, ease(1.1, 1.75, t)); }
-    else if (this.stage === 'off') { steps = gettingOff(t, this.lies.over, how); ride.see.crank = lerp(ride.see.crank, PARKED + 2 * PI * Math.round((ride.see.crank - PARKED) / (2 * PI)), ease(.45, 1.0, t)); }
+    if (this.stage === 'on') { steps = t < 0 ? liftingUp(t + RAISE, this.from, how) : gettingOn(t, how, this.held_ ? undefined : -this.from * this.side, this.held_); how.side = this.side; if (this.side > 0) how.tips *= -1; ride.see.crank = lerp(PARKED, ride.see.crank, ease(1.1, 1.75, t)); }
+    else if (this.stage === 'off') { steps = gettingOff(t, this.lies.over, how, this.upright ? this.leg.over : null); how.side = -1; ride.see.crank = lerp(ride.see.crank, PARKED + 2 * PI * Math.round((ride.see.crank - PARKED) / (2 * PI)), ease(.45, 1.0, t)); }
     rider.saddled = !steps; rider.tips = steps ? steps.tips - (this.stage === 'off' ? this.#leans() * ease(LAYS[0] - .2, LAYS[1] + .3, t) : 0) : 0; rider.update(dt, ride, pose, this.floor_);
     if (steps) this.#steps(dt, steps);
     this.#show(dt); this.#see(dt);
@@ -369,12 +325,12 @@ export class IbexRun {
 
   /** The body on the way on or off, and where its eyes come from or go to. */
   #steps(dt, how) {
-    const { pose, rider, ride, ground, walk, t } = this, on = this.stage === 'on'; beside(pose, rider, ride, how, this.floor_); rider.rig.lay(pose, _zero, 0); this.#eyes();
+    const { pose, rider, ride, ground, walk } = this, on = this.stage === 'on', t = on ? this.t - this.began : this.t; beside(pose, rider, ride, how, this.floor_); rider.rig.lay(pose, _zero, 0); this.#eyes();
     const much = on ? 1 - ease(.05, .85, t) : ease(1.15, OFF - .04, t); if (much > 0) {
       let to; if (on) to = this.fromEye.at; else { const dir = ground.toLocal(this.#besideAt(_a), _b).normalize(); to = ground.toPatch(_c.copy(dir).multiplyScalar(walk.eyeRadiusAt(ground.planet, dir) - walk.sunk), _f); }
       pose.pelvis.addScaledVector(_a.subVectors(to, this.head.position).applyQuaternion(_q.copy(rider.turn).invert()).clampLength(0, .6), much); beside.hands?.(pose); rider.rig.lay(pose, _zero, 0); this.#eyes();
     }
-    if (!on && t > LAYS[1] + .42 && !this.thud) this.#thuds(); void dt;
+    if (!on && !this.upright && t > LAYS[1] + .42 && !this.thud) this.#thuds(); void dt;
   }
   /** Where one stands beside it, in the axes of the ground. */
   #besideAt(out) { return out.set(BESIDE.x, 0, BESIDE.z).applyAxisAngle(UP, yawOf(this.ride.see.turn, _g)).add(this.ride.see.at); }
@@ -397,7 +353,7 @@ export class IbexRun {
     input.spin = !taken.side && since.side > .085 ? s : 0; input.flip = !taken.pitch && since.pitch > .085 ? e : 0;
     // (stood still, two fingers are on the brakes until it is to go)
     if (input.go || input.jet || input.crouch || !ride.grounded || ride.speed > 1.5) this.rests = false; else if (ride.speed < .3) this.rests = true; if (this.rests) input.brake = max(input.brake, STILL.brake);
-    if (this.race?.holds || this.halting || this.leaving || !this.minded) Object.assign(input, { go: 0, jet: false, crouch: false, brake: ride.speed > .25 ? 1 : STILL.brake, steer: this.minded ? input.steer * .5 : 0, trick: false });
+    if (this.race?.holds || this.leaving || !this.minded) Object.assign(input, { go: 0, jet: false, crouch: false, brake: ride.speed > .25 ? 1 : STILL.brake, steer: this.minded ? input.steer * .5 : 0, trick: false });
     return input;
   }
 
@@ -444,74 +400,52 @@ export class IbexRun {
     now.way = (now.way || new V()).copy(way); now.long = long; tell(true);
   }
 
-  // On the straps: they stay in the saddle, the hands on the bars, and are taken up with it. Out of their own eyes, all of it
-  #hangs(dt) {
-    const { work, ride, haulTo, ground } = this; if (!work) { this.#arrive(); return; }
-    // (there in the blink of an eye, if they would rather)
-    const { when } = work, may = work.t > when.taut + 2.6 && work.t < when.there - 4; this.mayJump = may;
-    if (may && this.keys.Space && !this.stale.space) this.jump = .001; this.stale.space = !!this.keys.Space;
-    if (this.jump) { this.jump += dt; if (this.jump > .42 && !this.jumped) { this.jumped = true; work.t = when.there - .9; work.swings = false; this.last = null; this.eye.cut(); this.cut(); } if (this.jump > 1.7) this.jump = this.jumped = 0; }
-    this.black = this.jump ? smooth(this.jump, 0, .4) * (1 - smooth(this.jump, 1.1, 1.7)) : 0;
-    this.#fly(dt); this.flown = true; const { t } = work;
-    if (t >= when.down && !this.landed) this.#lands();
-    if (t >= when.done) { this.#arrive(); return; }
-    // They face where it takes them; at the end, down the hill
-    const go = work.haul, ends = t > when.there - 5, way = ends ? this.#fallsAt(haulTo) : atan2(-go.x, -go.z), aloft = smooth(t, when.taut + .9, when.taut + 2.4); if (!this.landed) this.yawed += wrap(way - this.yawed) * aloft * (1 - exp(-dt * (ends ? .9 : .6)));
-    const k = work.hung = ease(when.taut, when.taut + 1.3, t) * (1 - ease(when.down, when.down + .7, t)); if (k <= 0) { ride.hung = 0; ride.update(dt, STILL); if (t < when.taut) { this.stand.at.copy(ride.see.at); this.stand.turn.copy(ride.see.turn); } return; }
-    const hook = ground.toPatch(work.pad.toLocal(work.hook, _a), _e), up = _c.copy(this.swing.up).applyQuaternion(work.pad.turn).applyQuaternion(ground.back), turn = _r.setFromUnitVectors(UP, up).multiply(_s.setFromAxisAngle(UP, this.yawed)).multiply(_s.setFromAxisAngle(X, -.05)).clone(), at = _f.set(0, -RIDDEN.over, -RIDDEN.z).applyQuaternion(turn).add(hook).clone();
-    if (k < 1) { at.lerpVectors(this.stand.at, _b.copy(at), k); turn.slerpQuaternions(this.stand.turn, _q.copy(turn), k); }
-    const vel = _d.subVectors(at, this.last ?? at).divideScalar(max(dt, 1e-3)); if (vel.lengthSq() > 8100) vel.setScalar(0); (this.last ??= new V()).copy(at); ride.hang(dt, at, turn, vel);
-  }
-  /** Which way the hill falls at the top, as a yaw in the axes of the ground. */
-  #fallsAt({ to }) { if (this.falls === undefined) { const e = 6, h = (x, z) => this.#hillAt(to.x + x, to.z + z), x = h(-e, 0) - h(e, 0), z = h(0, -e) - h(0, e); this.falls = hypot(x, z) > .2 ? atan2(-x, -z) : this.yawed; } return this.falls; }
-
-  /** The ground at the top is under them: that is the one from here on. */
-  #lands() {
-    const { ride, ground } = this; this.landed = true; this.#lay(ride.see.at); const { at, turn } = ride.see, was = { at: at.clone(), turn: turn.clone() };
-    ground.gather(at.x, at.y, at.z, null, 0); ride.hung = 0; ride.reset(at.x, at.z, yawOf(turn)); ride.update(1e-3, STILL); this.stand.at.copy(ride.see.at); this.stand.turn.copy(ride.see.turn); this.last.copy(was.at); this.pool.stirs(this.pool.pad(ground)); this.hit = 1.5; this.fx?.land(ride, 1.8);
-  }
-
-  /** And they are their own masters again. */
-  #arrive() {
-    const { ride, ground, haulTo, eye } = this, { planet } = ground; ride.hung = 0;
-    if (!this.landed) { ground.lay(planet, haulTo.top); ground.gather(0, 0, 0, null, 0); eye.cut(); this.black = 0; this.rider.reset(); ride.reset(0, 0, 0); ride.update(1e-3, STILL); }
-    ride.charge = 1; eye.first = !this.chase; eye.rest = 9; eye.turnYaw = eye.turnPitch = 0; this.stage = 'ride'; this.t = 0; this.stand = null; this.landed = false; this.falls = undefined; this.haulTo = null; this.mayJump = false; this.jump = this.jumped = 0; this.#stales();
-    const at = ground.toLocal(ride.pos, new V()); this.top = { planet, high: at.length(), dir: at.normalize() }; this.beganAt = this.time - 6;
-  }
-
-  // Where it is seen, whoever has hold of it: the hands of who rides, the straps, or nobody ------------------------
+  // Where it is seen, whoever has hold of it: the hands of who rides, the straps, its own leg, or nobody ------------------------
   #show(dt) {
-    const { ride, rider, bike, shown, work, ground } = this; if (!bike || !ground.planet) return; const by = this.aboard ? 'rider' : 'none', { see } = ride, was = _g.copy(shown.at), turned = _s.copy(shown.turn); let front, rear, fork, post = 0, pedals = null, brakes = null, crank = PARKED;
+    const { ride, rider, bike, shown, work, ground } = this; if (!bike || !ground.planet) return; const by = this.aboard ? 'rider' : 'none', { see } = ride, was = _g.copy(shown.at), turned = _s.copy(shown.turn), now = this.now ||= {}; let pedals = null, brakes = null;
     if (by === 'rider') {
-      shown.turn.copy(rider.turn).multiply(rider.frame.turn); shown.at.copy(rider.frame.at).applyQuaternion(rider.turn).add(rider.at); if (rider.tips < 0) shown.at.y += this.lies.up * smooth(-rider.tips / this.lies.over, .5, 1);
-      _q.copy(rider.frame.turn).invert(); pedals = this.pedals ||= [new Q(), new Q()]; rider.pedals.forEach((q, i) => pedals[i].copy(_q).multiply(q)); fork = rider.fork; ({ front, rear, crank } = see); post = rider.post; brakes = [ride.brake * .9, ride.brake];
+      shown.turn.copy(rider.turn).multiply(rider.frame.turn); shown.at.copy(rider.frame.at).applyQuaternion(rider.turn).add(rider.at); if (rider.tips < 0 && !this.upright) shown.at.y += this.lies.up * smooth(-rider.tips / this.lies.over, .5, 1);
+      _q.copy(rider.frame.turn).invert(); pedals = this.pedals ||= [new Q(), new Q()]; rider.pedals.forEach((q, i) => pedals[i].copy(_q).multiply(q)); Object.assign(now, { front: see.front, rear: see.rear, fork: rider.fork, post: rider.post, crank: see.crank }); brakes = [ride.brake * .9, ride.brake];
       if (this.stage === 'on' || this.stage === 'off') pedals.forEach((q) => q.slerp(_q.identity(), 1 - this.how.body));
     } else {
-      const m = this.moves; if (m) { m.t += dt; if (m.up) { this.tilt = lerp(m.from, HELD, ease(0, RISES, m.t)); if (m.t >= RISES) this.moves = null; } else { this.tilt = lerp(m.from, -this.lies.over, falls(m.t, 1.0)); if (m.t > .74 && !this.thud) this.#thuds(); if (m.t >= 1.05) this.moves = null; } }
-      const flat = smooth(-this.tilt / this.lies.over, 0, 1), s = SAG * .30 * (1 - flat); front = rear = s; fork = -.10 * (1 - flat) + .34 * flat;
-      shown.turn.copy(see.turn).multiply(_q.setFromAxisAngle(Z, this.tilt)); shown.at.set(0, -s, 0).applyQuaternion(shown.turn).add(this.#stood(_a)); shown.at.y += this.lies.up * flat;
+      const m = this.moves; if (m) { m.t += dt; this.tilt = lerp(m.from, -this.lies.over, falls(m.t, 1.0)); if (m.t > .74 && !this.thud) this.#thuds(); if (m.t >= 1.05) this.moves = null; }
+      const flat = smooth(-this.tilt / this.lies.over, 0, 1), s = SAG * .30 * (1 - flat); Object.assign(now, { front: s, rear: s, fork: lerp(-.20, .34, flat), post: 0, crank: PARKED });
+      leant(this.#stood(_a), see.turn, this.tilt, s, shown.at, shown.turn); shown.at.y += this.lies.up * flat;
       const hung = work?.hung ?? 0; if (hung > 0) {
         const { pose } = this.pool, t = work.t, hook = ground.toPatch(work.pad.toLocal(work.hook, _a), _e), turn = _q.setFromAxisAngle(UP, yawOf(see.turn, _b) + .22 * sin(t * .37) * smooth(pose.paid, 2, 6)).multiply(_r.setFromAxisAngle(X, .05 * sin(t * 1.9))).multiply(_r.setFromAxisAngle(Z, .07 * sin(t * 1.4 + 1)));
-        shown.turn.slerp(turn, hung); shown.at.lerp(_c.set(0, -EMPTY.over, -EMPTY.z).applyQuaternion(turn).add(hook), hung); front = rear = lerp(s, 0, hung); fork *= 1 - hung;
+        shown.turn.slerp(turn, hung); shown.at.lerp(_c.set(0, -EMPTY.over, -EMPTY.z).applyQuaternion(turn).add(hook), hung); now.front = now.rear = lerp(s, 0, hung); now.fork *= 1 - hung;
         // (on a slope one wheel is there first, and the other comes down about it)
         let low = 0; for (const z of [-AXLE, AXLE]) { _a.set(0, 0, z).applyQuaternion(shown.turn).add(shown.at); low = min(low, _a.y - this.#floor(_a.x, _a.z)); } shown.at.y -= low;
       }
     }
-    // (from one to the other nothing jumps)
-    if (shown.by && shown.by !== by) { shown.slide.subVectors(was, shown.at).clampLength(0, .5); shown.slew.copy(turned).multiply(_q.copy(shown.turn).invert()); } shown.by = by; shown.slide.multiplyScalar(exp(-dt * 9)); shown.slew.slerp(_q.identity(), 1 - exp(-dt * 9)); shown.at.add(shown.slide); shown.turn.premultiply(shown.slew);
-    bike.pose({ front, rear, fork, rollFront: see.rollFront, rollRear: see.rollRear, crank, post, pedals, brakes: brakes || [0, 0] }); this.#strapped();
+    // From one to the other nothing jumps: not it, and nothing of it
+    const { left } = shown, drawn = this.drawn ||= {}; if (shown.by && shown.by !== by) {
+      shown.slide.subVectors(was, shown.at).clampLength(0, .5); shown.slew.copy(turned).multiply(_q.copy(shown.turn).invert()); for (const k of ['front', 'rear', 'fork', 'post', 'crank']) left[k] = drawn[k] - now[k]; left.crank = wrap(left.crank); left.pedals = drawn.pedals.map((q) => q.clone());
+    }
+    shown.by = by; const fades = exp(-dt * 7); shown.slide.multiplyScalar(exp(-dt * 9)); shown.slew.slerp(_q.identity(), 1 - exp(-dt * 9)); shown.at.add(shown.slide); shown.turn.premultiply(shown.slew);
+    for (const k of ['front', 'rear', 'fork', 'post', 'crank']) { left[k] = (left[k] || 0) * fades; drawn[k] = now[k] + left[k]; } drawn.pedals ||= [new Q(), new Q()]; left.much = left.pedals ? (left.much ?? 1) * fades : 1; drawn.pedals.forEach((q, i) => { if (pedals) q.copy(pedals[i]); else q.identity(); if (left.pedals) q.slerp(left.pedals[i], left.much); }); if (left.pedals && left.much < .002) left.pedals = left.much = undefined;
+    bike.pose({ ...drawn, rollFront: see.rollFront, rollRear: see.rollRear, brakes: brakes || [0, 0], stand: this.#leg(dt) }); this.#strapped();
+  }
+
+  /** Its leg: down before it is let go of, and up when somebody has it or it is taken away. { swing: how far out, long } */
+  #leg(dt) {
+    const { leg, work, shown, t, stage } = this, hung = work?.hung ?? 0, out = this.upright && (this.aboard ? stage === 'on' && t < FREES && !this.held_ || stage === 'off' && t > DROPS : work?.kind === 'bring' ? work.t > work.when.down - 2 : !(hung > .2)), was = this.prop;
+    this.prop = clamp(was + (out ? dt : -dt) / PROPS, 0, 1); if (!this.prop) return NOT;
+    // (over the ground it is put to where that will be)
+    if (this.upright && hung < .02) props(shown.at, shown.turn, this.floor_, leg); if (this.prop === 1 && was < 1 && !work) this.#clicks(.10, 1.5);
+    const k = smooth(this.prop, 0, .68), l = smooth(this.prop, .40, 1); return { swing: leg.swing * k, long: lerp(SHUT, leg.long, l) };
   }
 
   #see(dt) {
     const { walk, eye, ride, ground, who, stage } = this; if (!this.stage) return; const steps = stage === 'on' || stage === 'off';
     const turned = this.told ? wrap(walk.yaw - this.told.yaw) : 0, tipped = this.told ? walk.pitch - this.told.pitch : 0; if (!steps && abs(turned) + abs(tipped) > 1e-5) eye.look(-turned, tipped);
-    this.#eyes(); who.position.copy(ride.see.mass); who.velocity.copy(ride.see.vel); if (stage === 'haul') who.velocity.y *= .1; who.up.copy(UP).applyQuaternion(ride.see.turn); who.aloft = !ride.grounded; who.left = ride.left; who.lands = ride.lands || null; who.hit = this.hit; who.rough = ride.rough; who.urge = ride.jet; who.gravity = this.g; who.facing = yawOf(ride.see.turn); this.hit = 0;
+    this.#eyes(); who.position.copy(ride.see.mass); who.velocity.copy(ride.see.vel); who.up.copy(UP).applyQuaternion(ride.see.turn); who.aloft = !ride.grounded; who.left = ride.left; who.lands = ride.lands || null; who.hit = this.hit; who.rough = ride.rough; who.urge = ride.jet; who.gravity = this.g; who.facing = yawOf(ride.see.turn); this.hit = 0;
     if (stage === 'on' && this.t > ON - .35) { eye.first = !this.chase; }      // (they look up first)
     eye.update(dt, who, this.sees);
     const at = _e.copy(eye.position), quat = _turn.copy(eye.quaternion);
     if (steps) {
       const own = stage === 'on' ? 1 - ease(1.45, ON - .05, this.t) : ease(.05, .55, this.t); quat.slerp(this.head.quaternion, own); at.lerp(this.head.position, own); if (this.chase) at.y += .46 * sin(PI * own);      // (over the shoulder, not through the pack)
-      if (stage === 'on') { const k = ease(0, .75, this.t); if (k < 1) quat.slerpQuaternions(this.fromEye.quat, _q.copy(quat), k); }
+      if (stage === 'on') { const k = ease(0, .75, this.t - this.began); if (k < 1) quat.slerpQuaternions(this.fromEye.quat, _q.copy(quat), k); }
       // (and by the time they have stepped off it is held level, as a walker's is)
       else if (this.t > 1.1) { const way = _a.set(0, 0, -1).applyQuaternion(quat), up = ground.toLocal(at, _b).normalize().applyQuaternion(ground.back); quat.slerp(_q.setFromRotationMatrix(_m.lookAt(_zero, way, up)), ease(1.1, OFF - .05, this.t)); }
     }
@@ -531,7 +465,9 @@ export class IbexRun {
     at.copy(dir).multiplyScalar(walk.eyeRadiusAt(planet, dir) - walk.sunk); const quat = walk.quat.clone();
     this.stage = null; this.told = null; this.left = this.time; walk.enter(planet, at, way.addScaledVector(dir, -way.dot(dir)).normalize());
     way.set(0, 0, -1).applyQuaternion(quat); walk.pitch = Math.asin(clamp(way.dot(dir), -1, 1)); walk.updateQuat?.(); eye.first = !this.chase;
-    const { pos } = ride; this.#parks(pos.x, pos.z, yawOf(ride.see.turn)); this.tilt = -this.lies.over; this.moves = null; this.rider.tips = 0;
+    const { pos } = ride, stood = this.upright, was = this.leg.over; this.#parks(pos.x, pos.z, yawOf(ride.see.turn)); this.rider.tips = 0; this.moves = null;
+    // (what was decided as they got off holds)
+    if (this.upright !== stood) { this.upright = stood; this.tilt = stood ? was : -this.lies.over; }
   }
 
   /** The planet is another one under them: nothing of it is left. */
@@ -544,7 +480,6 @@ export class IbexRun {
     const { back } = ground, place = (p) => ground.toPatch(p.applyQuaternion(turn).add(origin), p), way = (v) => v.applyQuaternion(turn).applyQuaternion(back), over = back.clone().multiply(turn), round = yawOf(over);
     ride.carry(place, way, over); this.rider.carry(place, over); eye.carry(place, way, round); way(this.offset); this.twist.premultiply(over).multiply(_q.copy(over).invert());
     place(shown.at); shown.turn.premultiply(over); way(shown.slide); if (this.fromEye) { place(this.fromEye.at); this.fromEye.quat.premultiply(over); }
-    if (this.haulTo?.to) place(this.haulTo.to); if (this.stage === 'haul') { this.yawed += round; if (this.falls !== undefined) this.falls += round; place(this.stand.at); this.stand.turn.premultiply(over); if (this.last) place(this.last); }
     fx?.relay({ place, way });
   }
 
@@ -563,8 +498,8 @@ export class IbexRun {
 
   /** The land under it is drawn finer or coarser as one comes and goes: it stays on it. */
   #settles(dt) {
-    const { ride } = this, at = this.#stood(_a), miss = this.#floor(at.x, at.z) - at.y; if (abs(miss) < .002) return; const by = miss * (1 - exp(-8 * dt)); for (const p of [ride.origin, ride.mass, ride.at, ride.see.at, ride.see.mass, ride.was.at, ride.now.at, ride.was.mass, ride.now.mass]) p.y += by;
-    if (abs(miss) > .03 && !this.moves && !this.work && this.tilt < -.5) { lying(this.#stood(_g), ride.see.turn, this.floor_, this.lies); this.tilt = damp(this.tilt, -this.lies.over, 8, dt); }
+    const { ride } = this, at = this.#stood(_a), miss = this.#floor(at.x, at.z) - at.y; if (!this.moves) this.tilt = damp(this.tilt, this.upright ? this.leg.over : -this.lies.over, 6, dt); if (abs(miss) < .002) return; const by = miss * (1 - exp(-8 * dt)); for (const p of [ride.origin, ride.mass, ride.at, ride.see.at, ride.see.mass, ride.was.at, ride.now.at, ride.was.mass, ride.now.mass]) p.y += by;
+    if (abs(miss) > .03 && !this.moves && !this.work) { const stood = this.upright, { over } = this.leg; this.#rests(ride.see.turn); if (this.upright !== stood) { this.upright = stood; if (stood) this.leg.over = over; } }
   }
 
   // Left lying, it is not left for good
@@ -578,7 +513,6 @@ export class IbexRun {
   /** The hoist was called off in the middle of it. */
   #lost() {
     const { kind } = this.work; this.work = null; this.flown = false;
-    if (this.stage === 'haul') { this.#arrive(); return; }
     if (kind === 'bring' && this.where === 'slung' || kind === 'fetch') this.where = 'orbit';
   }
 
@@ -594,9 +528,8 @@ export class IbexRun {
     const { bike, ride, ground, fx, shown } = this, { nav, night } = ctx, here = this.where !== 'orbit'; bike.root.visible = here && !(this.work?.kind === 'bring' && !(this.work.t > 0)); this.nav = nav;
     if (!here) { if (this.fx.lit) { this.#still(ctx); this.fx.lit = false; } return; } this.fx.lit = true;
     this.#place(bike.root, shown.at, shown.turn, nav); bike.setDetail(bike.root.position.length() / max(.25, ctx.zoom ?? 1)); bike.setEnvironment(ctx.environment, ctx.intensity);
-    // picking itself up it blows a little, from its nose and its tail
-    const up = this.moves?.up ? sin(PI * clamp(this.moves.t / RISES, 0, 1)) : 0; bike.blow(dt, this.aboard ? ride.thrust : _a.set(0, 3.2 * up, 0), this.aboard ? ride.trim : _b.set(.4 * up * sin(this.time * 9), 0, .3 * up), 1); bike.root.updateMatrixWorld(true);
-    const u = bike.uniforms, dim = lerp(1, .2, night), hot = max(bike.engines[0].burn, bike.engines[1].burn), lit = this.lit = damp(this.lit ?? .4, this.aboard || up ? 1 : .4, 2.5, dt), { surface, lies } = ground, soil = surface.kind === 'snow' || surface.kind === 'ice' ? lies.white ?? WHITE : lies.soil; this.burn = hot;
+    bike.blow(dt, this.aboard ? ride.thrust : _zero, this.aboard ? ride.trim : _zero, 1); bike.root.updateMatrixWorld(true);
+    const u = bike.uniforms, dim = lerp(1, .2, night), hot = max(bike.engines[0].burn, bike.engines[1].burn), lit = this.lit = damp(this.lit ?? .4, this.aboard ? 1 : .4, 2.5, dt), { surface, lies } = ground, soil = surface.kind === 'snow' || surface.kind === 'ice' ? lies.white ?? WHITE : lies.soil; this.burn = hot;
     // what it goes through settles on it, and water takes it off again
     const loose = { sand: .5, soil: .34, regolith: .5, snow: .30, wood: .22, grass: .12 }[surface.kind] ?? .08; this.grime = damp(this.grime ?? .1, surface.wet > .2 ? .03 : loose, this.aboard ? ride.speed / 220 : 0, dt); this.dust = (this.dust || new THREE.Color().copy(soil)).lerp(soil, 1 - exp(-dt * ride.speed / 60)); u.uDust.value.set(this.dust.r, this.dust.g, this.dust.b, this.grime);
     this.wet = damp(this.wet ?? 0, max(ctx.rain, surface.wet > .1 && this.aboard ? .9 : 0), surface.wet > .1 ? 3 : .05, dt); u.uWet.value = max(this.wet, ctx.rain); u.uUp.value.copy(bike.root.position).add(nav.pos).sub(ground.planet.posUniv).normalize();
@@ -612,7 +545,7 @@ export class IbexRun {
 
   #hears(dt, ctx) {
     const { audio, bike } = this, { sfx } = audio, near = this.work ? 1 / (1 + (this.distance() / 14) ** 1.6) : 0; this.wound = damp(this.wound || 0, this.work && !ctx.paused ? this.pool.pose.winds : 0, 6, dt); const winch = .15 * this.wound * near; if (winch > .001 || this.winch > 0) { this.winch = winch > .001 ? winch : 0; sfx?.loop?.('rover_winch', this.winch, .12); }
-    if (this.aboard || this.moves?.up) { this.silent = 0; if (!this.sound && sfx?.ctx && sfx.bus) { sfx.prewarm?.(['rover_hook', 'rover_winch', 'rover_thump']); this.sound = new IbexSound(sfx.ctx, sfx.bus); } } else if (this.sound && (this.silent = (this.silent || 0) + dt) > 2) { this.sound.end(); this.sound = null; }
+    if (this.aboard) { this.silent = 0; if (!this.sound && sfx?.ctx && sfx.bus) { sfx.prewarm?.(['rover_hook', 'rover_winch', 'rover_thump']); this.sound = new IbexSound(sfx.ctx, sfx.bus); } } else if (this.sound && (this.silent = (this.silent || 0) + dt) > 2) { this.sound.end(); this.sound = null; }
     this.sound?.update(this.ride, { burn: this.burn, nose: max(...bike.noses.map((n) => n.burn)), first: this.eye.first, air: ctx.air, quiet: ctx.paused || this.silent > 0 ? 1 : 0 });
   }
 
@@ -650,16 +583,12 @@ export class IbexRun {
 
   prompt(t) {
     if (this.race?.on && this.stage === 'ride') return this.race.prompt(t);
-    if (this.stage === 'haul') return this.mayJump ? t('bike.promptJump') : '';
-    if (this.stage === 'ride') return this.leaving ? '' : this.stuck > 1.6 ? t('bike.promptStuck') : this.ride.speed < LET && (this.time - this.beganAt > 14 || this.below > 25) && this.ride.grounded && !this.due ? t('bike.promptStill') : '';
+    if (this.stage === 'ride') return this.leaving ? '' : this.stuck > 1.6 ? t('bike.promptStuck') : this.ride.speed < LET && this.time - this.beganAt > 14 && this.ride.grounded ? t('bike.promptStill') : '';
     if (this.stage) return '';
     return this.near() ? t('bike.promptOn') : '';
   }
-  /** The key that calls the hoist, for the corner of the picture; it is there for as long as they ride. */
-  lift(t) {
-    if (this.stage !== 'ride') return null; if (this.race?.on) return this.race.lift(t);
-    return this.due === 'haul' || this.work?.kind === 'haul' && this.work.t < this.work.when.done ? { say: t('bike.liftComes'), coming: true } : { key: 'R', say: t('bike.lift'), far: this.below };
-  }
+  /** For the corner of the picture: in a race, the key that begins it again. */
+  lift(t) { return this.stage === 'ride' && this.race?.on ? this.race.lift(t) : null; }
 
   /** null: nothing to say. */
   hint(t) {
@@ -667,7 +596,7 @@ export class IbexRun {
     if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
     if (this.stage === 'ride') {
       const { trick } = this; if (trick && this.time < trick.until) return trickWords(t, trick);
-      const since = this.time - this.beganAt; if (since < 24) return t(since < 8 ? 'bike.hintGo' : since < 16 ? 'bike.hintAir' : 'bike.hintLift');
+      const since = this.time - this.beganAt; if (since < 24) return t(since < 8 ? 'bike.hintGo' : since < 16 ? 'bike.hintAir' : 'bike.hintOff');
       return '';
     }
     return this.aboard ? '' : null;

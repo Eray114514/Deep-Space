@@ -6,7 +6,8 @@ import { IbexRide, STEP } from '../src/surface/ibex/ride.js';
 import { Rider, PALM, SOLE } from '../src/surface/ibex/rider.js';
 import { Chase } from '../src/surface/ibex/chase.js';
 import { ACTS } from '../src/surface/ibex/tricks.js';
-import { WHEEL, rearHub } from '../src/surface/ibex/shape.js';
+import { SHUT, STAND, WHEEL, rearHub } from '../src/surface/ibex/shape.js';
+import { legTurn, standing } from '../src/surface/ibex/steps.js';
 import { Pose, Rig } from '../src/surface/explorer/rig.js';
 import { height, rough, middle, CLIFFS, SECTIONS, COURSE, KICKERS } from './ibex/course.js';
 import { Pilot } from './ibex/pilot.js';
@@ -133,11 +134,32 @@ check('every trick, to both sides, in the least time it may take: held, let go a
 check('the whole mountain, with a trick on every flight, in three gravities', () => {
   for (const gravity of G3) {
     const ride = new IbexRide({ height, rough, gravity }), pilot = new Pilot(), watch = new Watch(ride); ride.reset(middle(-12), -12); let tricks = 0, airs = 0;
-    for (let i = 0; i < 340 * 60 && -ride.mass.z < COURSE.long - 40; i++) { ride.update(DT, pilot.ask(DT, ride)); watch.look(); for (const e of told(ride)) { assert.notEqual(e.kind, 'fall', `down at ${(-ride.mass.z).toFixed(0)} m, gravity ${gravity}`); if (e.kind === 'land' && e.air > .5) { airs++; tricks += e.tricks.length + abs(e.over) + abs(e.turns); } } }
+    for (let i = 0; i < 400 * 60 && -ride.mass.z < COURSE.long - 40; i++) { ride.update(DT, pilot.ask(DT, ride)); watch.look(); for (const e of told(ride)) { assert.notEqual(e.kind, 'fall', `down at ${(-ride.mass.z).toFixed(0)} m, gravity ${gravity}`); if (e.kind === 'land' && e.air > .5) { airs++; tricks += e.tricks.length + abs(e.over) + abs(e.turns); } } }
     assert(-ride.mass.z >= COURSE.long - 40, `stuck at ${(-ride.mass.z).toFixed(0)} m`); assert(airs >= 12 && tricks >= 14, `${tricks} tricks in ${airs} flights`);
     assert(watch.room > -.018, `${watch.touch}, by ${(-watch.room * 100).toFixed(1)} cm, gravity ${gravity}`);
     assert(watch.hand < .01 && watch.foot < .01, `hand ${(watch.hand * 100).toFixed(2)}, foot ${(watch.foot * 100).toFixed(2)} cm off`); assert(watch.jolt < 660 && watch.pull < 560, `it jolts by ${watch.jolt.toFixed(0)}, ${watch.pull.toFixed(0)} m/s2: ${watch.where}`);
   }
+});
+
+check('its leg is laid back along it, swings out to the left, and finds the ground on any slope one would leave it on', () => {
+  const q = new THREE.Quaternion(), foot = (k, long) => new THREE.Vector3(0, 0, long).applyQuaternion(legTurn(q, k)).add(new THREE.Vector3(...STAND)), shut = foot(0, SHUT); assert.ok(shut.z > STAND[2] + .24 && Math.abs(shut.y - STAND[1]) < .03 && Math.abs(shut.x - STAND[0]) < .01, `laid back: ${shut.toArray().map((v) => v.toFixed(3))}`);
+  for (let k = 0, last = shut; k <= 1.001; k += .1) { const at = foot(k, SHUT); assert.ok(at.x < STAND[0] + .01 && at.y < STAND[1] + .03 && at.distanceTo(last) < .08, `never up into the frame: ${k.toFixed(1)}`); last = at; }
+  for (let along = -30; along <= 30; along += 15) for (let across = -40; across <= 40; across += 10) {
+    const s = Math.tan(across / 57.3), p = Math.tan(along / 57.3), floor = (x, z) => x * s - z * p, z = new THREE.Vector3(0, -p, 1).normalize(), x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z)), leg = {};
+    assert.ok(standing(new THREE.Vector3(), turn, floor, .03, leg), `it stands: ${across} across, ${along} up`); assert.ok(leg.over > .1 && leg.over < .31 && leg.swing > .2 && leg.long < .461);
+  }
+});
+check('whatever is asked of it, and however unevenly the pictures come, nothing of it leaps from one to the next', () => {
+  let n = 7; const r = () => { n = Math.imul(n, 1664525) + 1013904223 | 0; return (n >>> 0) / 4294967296; }, wrap = (a) => Math.atan2(sin(a), cos(a)), worst = { bars: 0, frame: 0, body: 0 }; let after = 0;
+  const ride = new IbexRide({ height, rough }), pilot = new Pilot({ tricks: false }), rider = new Rider(), pose = new Pose(), rig = new Rig(); ride.reset(middle(-12), -12); rider.stand.set(0); let plan = null, a = null, b = null;
+  for (let i = 0; i < 130 * 60 && -ride.mass.z < COURSE.long - 40; i++) {
+    const dt = 1 / (42 + 48 * r()), ask = { ...pilot.ask(dt, ride) }; if (ride.grounded) plan = null; else { plan ||= { at: .05 + r() * .3, every: .3 + r() * .5, side: [0, 1, -1][r() * 3 | 0], pitch: [0, 1, -1][r() * 3 | 0] }; ask.trick = ride.air > plan.at && (ride.air - plan.at) % plan.every < .1; ask.way = { side: plan.side, pitch: plan.pitch }; }
+    ride.update(dt, ask); for (const e of told(ride)) if (e.kind === 'trick') after++; rider.update(dt, ride, pose, height); rig.lay(pose, new V(), 0); const c = { dt, bars: rider.fork, turn: rider.frame.turn.clone(), body: rig.at.pelvis.clone() };
+    if (a && i > 60) { const u = 1 / (60 * c.dt), v = 1 / (60 * b.dt); worst.bars = max(worst.bars, abs(wrap(c.bars - b.bars) * u - wrap(b.bars - a.bars) * v)); worst.frame = max(worst.frame, abs(c.turn.angleTo(b.turn) * u - b.turn.angleTo(a.turn) * v)); worst.body = max(worst.body, c.body.clone().sub(b.body).multiplyScalar(u).sub(b.body.clone().sub(a.body).multiplyScalar(v)).length()); }
+    a = b; b = c;
+  }
+  assert(after > 12, `${after} tricks are too few to tell`); assert(worst.bars < .22 && worst.frame < .22 && worst.body < .16, `at worst the bars leap by ${(worst.bars * 180 / PI).toFixed(0)} degrees, the frame by ${(worst.frame * 180 / PI).toFixed(0)}, they by ${(worst.body * 100).toFixed(0)} cm`);
+  const slow = new IbexRide({ height: () => 0, rough }); slow.reset(0, 0); let was = 0, most = 0; for (let i = 0; i < 90; i++) { slow.update(DT, { brake: .58, steer: i < 40 ? 1 : 0 }); most = max(most, abs(slow.see.bars - was)); was = slow.see.bars; if (i === 39) assert(was > .6); } assert(most < .05 && abs(was) < .03, `let go, the bars come back by ${(most * 180 / PI).toFixed(1)} degrees a picture`);
 });
 
 check('left to itself it shows every trick there is', () => {
@@ -156,6 +178,23 @@ check('the eye that follows never goes into the ground, never jumps, and keeps t
   const ride = new IbexRide({ height, rough }), pilot = new Pilot(), eye = new Chase(), ground = { height }; ride.reset(middle(-12), -12); const who = { position: new V(), velocity: ride.see.vel, up: new V(0, 1, 0), aloft: false, left: 9, lands: null, hit: 0, rough: 0, urge: 0, facing: 0 }, last = new V(), way = new V(), was = new V(), q = new THREE.Quaternion(); let low = 9, jump = 0, out = 0, spin = 0, n = 0;
   for (let i = 0; i < 260 * 60 && -ride.mass.z < COURSE.long - 40; i++) { ride.update(DT, pilot.ask(DT, ride)); who.position.copy(ride.see.mass); who.aloft = !ride.grounded; who.left = ride.left; who.lands = ride.lands; for (const e of told(ride)) if (e.kind === 'land') who.hit = e.impact; eye.update(DT, who, ground); who.hit = 0; const p = eye.position; for (let r = 0; r < .5; r += .1) for (let a = 0; a < 6.3; a += r ? .785 : 9) { const up = p.y - height(p.x + r * cos(a), p.z + r * sin(a)); low = min(low, up > 0 ? hypot(r, up) : up); } if (n > 5) { way.subVectors(p, last).divideScalar(DT); if (n > 6) jump = max(jump, way.distanceTo(was)); was.copy(way); spin = max(spin, q.angleTo(eye.quaternion) / DT); } last.copy(p); q.copy(eye.quaternion); c.copy(who.position).sub(p).applyQuaternion(q.clone().invert()); const half = eye.fov * PI / 360; if (c.z > -.5 || abs(Math.atan2(c.y, -c.z)) > half * .95) out++; n++; }
   assert(low > .10, `it comes within ${low.toFixed(2)} m of the ground`); assert(out / n < .002, `they are out of the picture ${(100 * out / n).toFixed(1)} % of the time`); assert(jump < 7, `it jumps by ${jump.toFixed(1)} m/s in a frame`); assert(spin < 5, `it turns at ${spin.toFixed(1)} rad/s`);
+});
+
+// A mountain side is all hops: 24 degrees down, rolls and ledges on it, and no cliff.
+check('at a hop, and at a long one, the look stays behind them, as far off and as wide open as it was', () => {
+  const side = (x, z) => .44 * z + 1.5 * sin(z * .16 + .6 * sin(x * .05)) + .7 * sin(z * .41 + x * .13) + .35 * sin(x * .5) * sin(z * .7) + .9 * sin(x * .11), wrap = (a) => Math.atan2(sin(a), cos(a)), span = (l) => max(...l) - min(...l);
+  for (const g of [9.8, 1.6]) {
+    const ride = new IbexRide({ height: side, rough: () => .4, gravity: g }), eye = new Chase(), who = { position: new V(), velocity: ride.see.vel, up: new V(0, 1, 0), aloft: false, left: 9, lands: null, hit: 0, rough: .4, urge: 0, facing: 0, gravity: g }, way = new V(); ride.reset(0, -5); let one = null, n = 0;
+    for (let i = 0; i < 60 * 60; i++) {
+      ride.update(DT, { drive: 1, brake: 0, steer: -.02 * ride.mass.x, jet: 0 }); who.position.copy(ride.see.mass); who.aloft = !ride.grounded; who.left = ride.left; who.lands = ride.lands; for (const e of told(ride)) if (e.kind === 'land') who.hit = e.impact; eye.update(DT, who, { height: side }); who.hit = 0;
+      if (ride.grounded) {
+        if (one && one.round.length > 5) { n++; assert(span(one.round) < .25, `it goes ${(span(one.round) * 180 / PI).toFixed(0)} degrees round them in a flight of ${(one.round.length * DT).toFixed(1)} s`); assert(span(one.far) < .8, `it draws off by ${span(one.far).toFixed(1)} m`); assert(span(one.wide) < 7, `it opens by ${span(one.wide).toFixed(0)} degrees`); }
+        one = null; continue;
+      }
+      one ||= { round: [], far: [], wide: [] }; way.subVectors(eye.position, ride.see.mass); one.round.push(wrap(Math.atan2(way.x, way.z) - Math.atan2(-who.velocity.x, -who.velocity.z))); one.far.push(way.length()); one.wide.push(eye.fov);
+    }
+    assert(n > 8, `${n} flights are too few to tell`);
+  }
 });
 
 check('whoever brushes past a trunk in a bend is not hidden by it', () => {

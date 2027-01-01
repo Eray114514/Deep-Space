@@ -28,5 +28,9 @@ From the root of the project, some two minutes in all:
 
 The GLB is made by this: what is changed in it by hand is gone the next time.
 
+It stands on a leg of its own: `stand` is what that is pinned to, `stand leg` swings out about the pin
+and `stand foot` slides down out of it. Where it stands and how far it swings is `STAND`, `FOLDED` and
+`STOOD` in `shape.js`. `-- stand "stand low" folded --stands` takes pictures of it.
+
 The letters are Barlow, see [../rover/SOURCES.md](../rover/SOURCES.md). Every sound of it is made in
 `src/surface/ibex/sound.js`; there are no recordings.

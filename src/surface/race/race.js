@@ -17,7 +17,7 @@ import { PACE, charge, points } from './tricks.js';
 
 const { abs, atan2, cos, hypot, max, min, sin, sign, PI } = Math;
 const clamp = (x, a, b) => min(b, max(a, x)), smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, wrap = (a) => atan2(sin(a), cos(a));
-const NEAR = 60, GLIDES = 7;                      // metres from the start within which nobody is hoisted; and within which they are drawn there without the picture jumping
+const NEAR = 60, GLIDES = 7;                      // metres from the start within which nobody is hoisted (or, where nobody can be, the dark is short); and within which they are drawn there without the picture jumping
 const SHOWN = [2.6, .55], BEATS = [1, .72];       // seconds that it is looked at before the count, and to a beat of that; the first time, and again
 const KICK = 3.6, EARLY = .22, LATE = .30;        // metres a second for letting go in time, and how nearly that has to be
 const SURE = 2.6;                                 // seconds in which a second press means it
@@ -108,7 +108,7 @@ export class BoardRace {
   #sets(course, planet, waited = false) {
     const { run } = this, { ride, ground } = run; this.usual ??= { fills: ride.fills, power: ride.power }; this.course = course; this.planet = planet; this.key = this.keyOf(planet); this.waited = waited; this.#asks(); this.mark = null; this.result = null; this.tries = this.book.of(this.key, course.id, this.sport)?.runs ?? 0; this.goes = 0;
     if (this.free && !this.free(course, planet)) this.say('race.shipAside', null, 6); if (!waited) this.show?.sets(course, planet); const at = course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(at.x - course.start.x, at.z - course.start.z);
-    if (far > NEAR && run.sendTo(course.dir)) { this.state = 'lift'; this.sent = false; this.mine = true; this.far = far; return; }
+    if (far > NEAR && run.sendTo?.(course.dir)) { this.state = 'lift'; this.sent = false; this.mine = true; this.far = far; return; }
     this.state = 'lift'; this.sent = true;
   }
   #clear() { const { ride } = this.run; this.state = 'idle'; this.course = null; this.rivals = []; this.on_ = null; this.blink = null; this.black = 0; this.leaves = 0; this.holds = false; this.show?.clear(); if (this.usual) Object.assign(ride, this.usual); ride[this.kit.tank] = 1; if (this.mine) { this.run.due = null; this.mine = false; } }
@@ -226,13 +226,13 @@ export class BoardRace {
 
   #goes(dt) {
     const { run, state } = this;
-    if (this.blink) { const b = this.blink, was = b.t; b.t += dt; if (was < .16 && b.t >= .16) b.then(); this.black = smooth(0, .14, b.t) * (1 - smooth(.20, .46, b.t)); if (b.t > .46) { this.blink = null; this.black = 0; } if (b.t < .16) return; }
+    if (this.blink) { const b = this.blink, was = b.t, [shut, opens, over] = b.long ? [.42, .95, 1.60] : [.16, .20, .46]; b.t += dt; if (was < shut && b.t >= shut) b.then(); this.black = smooth(0, shut - .02, b.t) * (1 - smooth(opens, over, b.t)); if (b.t > over) { this.blink = null; this.black = 0; } if (b.t < shut) return; }
     if (state === 'lift') {
       if (this.waited) for (const r of this.rivals) r.waits(dt, false);
       if (run.stage === 'haul') { this.sent = true; this.mine = false; return; } if (run.due === 'haul') return; if (!this.sent) { this.#clear(); return; }      // (called off)
       // stood still first, then to the line
       const { ride, ground } = run, p = this.course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(p.x - this.course.start.x, p.z - this.course.start.z); this.holds = true; if (ride.speed > 1.2 && far > GLIDES || !ride.grounded || ride.down || this.free && !this.free(this.course, this.planet)) return;
-      if (far > NEAR * 3) { this.#clear(); return; } this.nearly = far < GLIDES; if (this.nearly) this.#stands(false); else this.blink ??= { t: 0, then: () => this.#stands(false) }; return;
+      if (far > NEAR * 3 && run.sendTo) { this.#clear(); return; } this.nearly = far < GLIDES; if (this.nearly) this.#stands(false); else this.blink ??= { t: 0, long: far > NEAR, then: () => this.#stands(false) }; return;
     }
     this.t += dt; const k = this.first ? 0 : 1; if (state === 'ready' || state === 'count') for (const r of this.rivals) r.waits(dt, state === 'count' && this.t > -BEATS[k] * 1.6);
     if (state === 'ready') { this.#where(dt); if (this.t >= SHOWN[k]) { this.state = 'count'; this.t = -3 * BEATS[k]; this.beat = null; } }

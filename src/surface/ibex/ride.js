@@ -6,7 +6,7 @@
 // (by its place, so that a thread can load this too)
 import * as THREE from '../../../vendor/three.core.js';
 import { WHEEL, TUBE, TRAVEL, REAR, FRONT, MASS, SHARE, GRIP, SADDLE, CRANK, rearHub, frontHub } from './shape.js';
-import { ACTS, FALL, FOLLOWS, RIGHTS, SLIDES, choose, follows, kicked } from './tricks.js';
+import { ACTS, HANDS_ON, FALL, FOLLOWS, RIGHTS, SLIDES, choose, follows, kicked } from './tricks.js';
 
 const { clamp, lerp } = THREE.MathUtils;
 const { abs, acos, asin, atan, atan2, cos, exp, hypot, max, min, round, sign, sin, sqrt, tan, PI } = Math;
@@ -35,6 +35,7 @@ export class Spring {
   set(x) { this.x = x; this.v = 0; return this; }
 }
 
+const FLIPS = .62;                                // metres there have to be under the wheels at the top of a flight to go over end for end
 const wrap = (a) => a - 2 * PI * round(a / (2 * PI));       // what is left of a turn over the whole ones
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _p = new V(), _n = new V(), _t = new V(), _w = new V(), _q = new Q(), _r = new Q(), _m = new THREE.Matrix4();
 const ANGLES = [-1.25, -.8, -.4, 0, .4, .8, 1.25];
@@ -72,7 +73,7 @@ export class IbexRide {
     q.setFromRotationMatrix(_m.makeBasis(_c.crossVectors(fore, up).normalize(), up, _d.copy(fore).negate()));
     this.vel.set(0, 0, 0); this.turning.set(0, 0, 0); this.baseTurn.set(0, 0, 0); this.travel.copy(fore); this.thrust.set(0, 0, 0); this.trim.set(0, 0, 0); this.lift.set(0, 0, 0); this.meets.copy(n); this.upright.copy(up);
     this.hung = 0; this.thrown = 0; (this.fallWay ||= new V(0, 0, -1)).set(0, 0, -1); this.legs = 0; this.legRate = 0; this.shifts.set(0); this.sides.set(0); this.load = 0; this.wound = 0; this.held = false; this.push = 0; this.pop = 0;
-    this.steer = 0; this.go = 0; this.brake = 0; this.jet = 0; this.bars = 0; this.lean = 0; this.leanRate = 0; this.slide = 0; this.oneUp = 0; this.speed = 0; this.slip = 0; this.pull = this.gravity;
+    this.steer = 0; this.go = 0; this.brake = 0; this.jet = 0; this.bars = this.arms = this.armsRate = 0; this.lean = 0; this.leanRate = 0; this.slide = 0; this.oneUp = 0; this.speed = 0; this.slip = 0; this.pull = this.gravity;
     this.crank = 0; this.crankRate = 0; this.pedals = 0; this.charge = 1; this.spent = false; this.bear = 1; this.off = 0; this.air = 0; this.left = 9; this.asks = 0; this.grounded = true; this.still = 0;
     this.act = null; this.next = null; this.count = 0; this.lastAct = null; this.done = []; this.tipped = this.flip = this.flipJerk = this.round = this.spin = this.spinJerk = 0; this.goals = [null, null]; this.ends = [0, 0]; this.over = this.around = 0;
     this.whip = this.spun = 0; this.down = 0; this.fell = 0; this.fallSide = 1; this.hit = 0; this.wobble = 0; this.catch = 0; this.help = 0; this.rough = 0; this.skid = 0; this.deep = 0; this.events.length = 0; this.owed = 0; this.trickHeld = false;
@@ -93,7 +94,7 @@ export class IbexRide {
   /** Held by something else for now, as it hangs in its straps: where, how turned, and how that goes. */
   hang(dt, at, turn, vel) {
     this.owed = 0; this.q.copy(turn); this.origin.copy(at); this.vel.copy(vel); this.speed = vel.length(); this.turning.set(0, 0, 0); this.baseTurn.set(0, 0, 0); this.normal.set(0, 1, 0);
-    for (const k of ['legs', 'steer', 'go', 'brake', 'jet', 'bars', 'lean', 'slide', 'oneUp', 'skid', 'pedals']) this[k] = damp(this[k], 0, 6, dt); for (const w of this.wheels) { w.s = damp(w.s, 0, 7, dt); w.on = false; w.load = 0; w.rate = damp(w.rate, 0, 2, dt); w.turn += w.rate * dt; }
+    for (const k of ['legs', 'steer', 'go', 'brake', 'jet', 'bars', 'arms', 'armsRate', 'lean', 'slide', 'oneUp', 'skid', 'pedals']) this[k] = damp(this[k], 0, 6, dt); for (const w of this.wheels) { w.s = damp(w.s, 0, 7, dt); w.on = false; w.load = 0; w.rate = damp(w.rate, 0, 2, dt); w.turn += w.rate * dt; }
     this.sides.to(0, dt); this.shifts.to(0, dt); this.thrust.set(0, 0, 0); this.trim.set(0, 0, 0); this.lift.set(0, 0, 0); this.grounded = true; this.down = 0; this.left = 9; this.hit = 0; this.act = this.next = null; this.off = 0; this.hung = 1; this.#pedal(dt, NONE);
     this.mass.copy(this.#com(_a)).applyQuaternion(turn).add(at); if (this.speed > .4) this.travel.copy(vel).divideScalar(this.speed); this.#keep(this.now); this.#keep(this.was); this.#show(1);
   }
@@ -119,7 +120,7 @@ export class IbexRide {
 
   #keep(to) {
     to.at.copy(this.origin); to.mass.copy(this.mass); to.turn.copy(this.q); to.vel.copy(this.vel);
-    to.legs = this.legs; to.shift = this.shifts.x; to.side = this.sides.x; to.bars = this.bars; to.crank = this.crank; to.whip = this.whip; to.spun = this.spun; to.front = this.front.s; to.rear = this.rear.s; to.rollFront = this.front.turn; to.rollRear = this.rear.turn;
+    to.legs = this.legs; to.shift = this.shifts.x; to.side = this.sides.x; to.bars = this.arms; to.crank = this.crank; to.whip = this.whip; to.spun = this.spun; to.front = this.front.s; to.rear = this.rear.s; to.rollFront = this.front.turn; to.rollRear = this.rear.turn;
   }
   #show(t) {
     const { was, now, see } = this; see.at.lerpVectors(was.at, now.at, t); see.mass.lerpVectors(was.mass, now.mass, t); see.turn.slerpQuaternions(was.turn, now.turn, t); see.vel.lerpVectors(was.vel, now.vel, t);
@@ -260,7 +261,7 @@ export class IbexRide {
     // (to the right is against the axis that stands on the ground)
     const quick = 17 * (front.on || rear.on ? 1 : .15); turning.addScaledVector(n, (-comes - rate) * (1 - exp(-quick * dt)));
     // the bars show it: turned in at a walk, almost straight at speed, and against a slide
-    const angle = clamp(atan(1.255 * comes / max(pace, 1.6)) * (v < 0 ? -1 : 1) - .55 * this.slide, -.95, .95) ; this.bars = damp(this.bars, lerp(angle, this.steer * .75, 1 - smoothstep(pace, .3, 2)), 14, dt);
+    const angle = clamp(atan(1.255 * comes / max(pace, 1.6)) * (v < 0 ? -1 : 1) - .55 * this.slide, -.95, .95) ; this.#steers(lerp(angle, this.steer * .75, 1 - smoothstep(pace, .3, 2)), 14, lerp(8.5, 17, smoothstep(pace, 1, 9)), dt);
     const roller = turning.dot(ahead), body = 12.5, stands = this.stands = damp(this.stands || 0, speed < .7 && this.go < .15 && !this.asks ? 1 : 0, 6, dt), tilt = wantLean * 1.16 - this.slide * .12 - .13 * stands;     // (stood, it leans on the left foot)
     turning.addScaledVector(ahead, ((body * body * (tilt - lies) - 2 * body * roller) * dt));
     this.sides.to(-tan(clamp(lies - this.lean, -.2, .2)) * .93 * (1 - .75 * light * smoothstep(this.legs, .06, .20)), dt);     // (deep in the knees there is no room beside the saddle)
@@ -308,9 +309,18 @@ export class IbexRide {
     return over(.10) > .07 && over(.30) > .42;
   }
 
+  /**
+   * Where the bars are for the law, `soon`; and as they are seen, turned by arms: on their way a moment later, and back to
+   * straight as they went, not at once.
+   */
+  #steers(to, soon, quick, dt) { this.bars = damp(this.bars, to, soon, dt); this.armsRate += (quick * quick * (to - this.arms) - 1.85 * quick * this.armsRate) * dt; this.arms += this.armsRate * dt; }
+
+  /** Whole turns are left out of the count; and out of what it was a step ago as well, or for one picture it would spin all the way back. */
+  #whole() { for (const k of ['whip', 'spun']) { const by = wrap(this[k]) - this[k]; this[k] += by; this.was[k] += by; this.now[k] += by; } }
+
   #leave() {
     this.grounded = false; this.air = this.off; this.base.copy(this.q); this.baseTurn.copy(this.turning); this.tipped = this.round = 0; this.flip = this.spin = this.flipJerk = this.spinJerk = 0; this.goals = [null, null]; this.over = this.around = 0; this.done = []; this.act = this.next = null; this.catch = 0; this.count = this.count | 0;
-    this.sinks = 0; this.left = this.#until(); this.pushing = 0; this.from = this.speed; this.events.push({ kind: 'leave', pop: this.leapt || 0, speed: this.speed, left: this.left }); this.leapt = 0; this.push = 0; this.slide = 0; this.load = 0; this.held = false; this.wound = 0; this.age = 0;
+    this.sinks = this.lifts = 0; this.left = this.#until(); this.pushing = 0; this.from = this.speed; this.events.push({ kind: 'leave', pop: this.leapt || 0, speed: this.speed, left: this.left }); this.leapt = 0; this.push = 0; this.slide = 0; this.load = 0; this.held = false; this.wound = 0; this.age = 0;
   }
 
   // In the air ----------------------------------------------------------------------------------
@@ -332,7 +342,8 @@ export class IbexRide {
       const { act } = this, rest = act.time * (1 - act.u); let pace = 1 / act.time; if (rest > spare) { const room = max(spare, .05); pace = min(pace * 1.55, (1 - act.u) / room); need = clamp((rest - room) * 3, 0, 1); }
       act.pace = damp(act.pace, pace, 14, dt); act.u = min(1, act.u + act.pace * dt); const { whip, bar } = ACTS[act.kind];
       if (whip) this.whip = act.side * 2 * PI * kicked(.13, .84, act.u); if (bar) this.spun = act.side * 2 * PI * kicked(.17, .79, act.u);
-      if (act.u >= 1) { this.whip = this.spun = 0; this.done.push(act.kind); this.lastAct = act.kind; this.events.push({ kind: 'trick', what: act.kind }); this.act = null; if (this.next && left - .2 > ACTS[this.next.kind]?.least * .8) this.#start(this.next.kind, this.next.side, left - .2); this.next = null; }
+      // (what is asked for next begins while the last of this one is still being done: the body goes from the one into the other)
+      const follows = this.next && left - .2 - (1 - act.u) / act.pace > ACTS[this.next.kind]?.least * .8; if (act.u >= (follows ? HANDS_ON : 1)) { this.#whole(); this.done.push(act.kind); this.lastAct = act.kind; this.events.push({ kind: 'trick', what: act.kind }); this.act = null; if (follows) this.#start(this.next.kind, this.next.side, left - .2); this.next = null; }
     }
     for (const k of [0, 1]) if (this.goals[k] !== null) need = max(need, clamp((this.ends[k] - spare) * 3, 0, 1));
 
@@ -340,7 +351,7 @@ export class IbexRide {
     this.help = damp(this.help, need, need > this.help ? 12 : 5, dt); const asked = this.asks && this.charge > .02 && !this.spent ? 1 : 0; this.jet = damp(this.jet, asked, 12, dt); if (!this.asks) this.spent = false; if (this.charge <= .02) this.spent = true;
     const bears = max(this.jet, this.help * .9) * clamp(G - (3.4 + vel.y) * 1.9 * sqrt(G / 9.8), .30 * G, 1.0 * G); this.charge = clamp(this.charge - dt * (asked + .45 * this.help) / LIFT.best, 0, 1);
     const flat = _b.copy(vel).setY(0), going = flat.length(); if (going > .3) flat.divideScalar(going); else flat.copy(this.F).setY(0).normalize();
-    const want = _a.set(0, bears, 0).addScaledVector(flat, this.jet * 4.6).clone(); this.sinks = asked ? 0 : (max(0, LIGHT_.least - G) + 1.3 * this.light * smoothstep(left, 2.8, 4.4) * smoothstep(this.air, .6, 1.4)) * smoothstep(this.air, .1, .35) * (1 - this.help); want.y -= this.sinks;
+    const want = _a.set(0, bears, 0).addScaledVector(flat, this.jet * 4.6).clone(); this.sinks = asked ? 0 : (max(0, LIGHT_.least - G) + 1.3 * this.light * smoothstep(left, 2.8, 4.4) * smoothstep(this.air, .6, 1.4)) * smoothstep(this.air, .1, .35) * (1 - this.help); want.y -= this.sinks; if (this.lifts > 0) { const more = min(this.lifts / dt, 9); want.y += more; this.lifts -= more * dt; }
     // beside a steep face it is drawn back to it
     if (!asked && !this.goals[0] && !this.goals[1]) { const far = this.#off(this.origin, _n), steep = smoothstep(_n.y, .62, .45); if (steep > 0 && far < 3.5) want.addScaledVector(_n, -steep * clamp(9 * far + 3.2 * vel.dot(_n) + G * .3, 0, 30) * (1 - smoothstep(far, 2.2, 3.5))); }
     // Falling harder than legs can take: braked, at the last, by no more than it needs
@@ -358,7 +369,7 @@ export class IbexRide {
 
     // The bicycle is drawn up under the body, and reached down with again
     const muscle = this.muscle, big = this.act && /superman|nohand|tailwhip/.test(this.act.kind) ? 0 : 1, falls = smoothstep(vel.y, 1, -13), drawn = (.155 - .085 * falls + .018 * sin(this.air * 3.3)) * big, up = lerp(drawn * smoothstep(this.air, 0, .26), -.10, soon * (1 - .6 * min(1, abs(this.flip) / 4))), mw = 11; muscle.air = SHARE * LIGHT * (mw * mw * (this.legs - up) + 2 * .9 * mw * this.legRate); muscle.legs = -.04;
-    this.shifts.to(lerp(.03 + .022 * sin(this.air * 2.3 + .6), .10 * smoothstep(-meets.dot(flat), -.1, -.6) + .05, soon), dt); this.sides.to(0, dt); this.bars = damp(this.bars, 0, 7, dt); this.steer *= exp(-6 * dt); this.lean = damp(this.lean, 0, 5, dt); this.oneUp = 0; this.skid *= exp(-9 * dt); this.pull = damp(this.pull, G, 4, dt); this.slip = 0; this.load = this.wound = 0; this.held = false;
+    this.shifts.to(lerp(.03 + .022 * sin(this.air * 2.3 + .6), .10 * smoothstep(-meets.dot(flat), -.1, -.6) + .05, soon), dt); this.sides.to(0, dt); this.#steers(0, 7, 8.5, dt); this.steer *= exp(-6 * dt); this.lean = damp(this.lean, 0, 5, dt); this.oneUp = 0; this.skid *= exp(-9 * dt); this.pull = damp(this.pull, G, 4, dt); this.slip = 0; this.load = this.wound = 0; this.held = false;
     this.bear = damp(this.bear, 0, 26, dt); const coming = vel.dot(meets);
     this.#springs(dt, muscle); for (const w1 of this.wheels) { w1.rate -= w1.rate * .12 * dt; w1.turn += w1.rate * dt; }
     if (front.on || rear.on) this.#land(coming); else if (this.mass.y < this.height(mass.x, mass.z) + .30) { this.#land(coming, true); }
@@ -376,7 +387,8 @@ export class IbexRide {
     const whole = 2 * PI, s = sign(ask), room = left - .13; let goal = this.goals[k];
     if (abs(ask) > .35) {
       const spare = room + min(.22, this.charge * .4), turns = goal === null ? 0 : abs(goal) / whole;
-      if (goal === null) { if (spare > least) { goal = s * whole; this.ends[k] = clamp(room * .78, least, 1.30); } }
+      // (going over end for end a wheel comes lower than they stand: where little pulls and a hop is long but flat, the jets lift it first)
+      if (goal === null) { if (spare > least) { goal = s * whole; this.ends[k] = clamp(room * .78, least, 1.30); if (!k) this.lifts = sqrt(2 * this.gravity * max(0, FLIPS - this.high)); } }
       else if (sign(goal) === s && abs(goal - this[at]) < 1.9 && turns < 5 && room > this.ends[k] + least * 1.08) { goal += s * whole; this.ends[k] += .80; }
       this.goals[k] = goal;
     }
@@ -397,7 +409,7 @@ export class IbexRide {
     }
     this.level(x, z, .55, _n, this.ahead); if (_n.y < .3) _n.lerp(Y, .6).normalize(); const near = clamp(t / .5, .25, 1); meets.lerp(_n, this.age < 5 ? 1 : 1 - .75 * near).normalize(); (this.lands ||= new V()).set(x, y, z);
     // straight down on to that plane
-    this.landsIn = max(.02, (mass.x - x) * _n.x + (mass.y - under - y) * _n.y + (mass.z - z) * _n.z); return max(.02, t);
+    this.high = high; this.landsIn = max(.02, (mass.x - x) * _n.x + (mass.y - under - y) * _n.y + (mass.z - z) * _n.z); return max(.02, t);
   }
 
   #land(coming, head = false) {
@@ -409,7 +421,7 @@ export class IbexRide {
     const easy = !head && !late && impact < 4.5 && up.y > .8, wrong = head ? 9 : min(easy ? .8 : 9, max(side / .95, over / 1.30, across / 1.25, late ? 1.5 : 0, impact / 17)), bad = wrong > 1;
     if (this.goals[0] !== null && abs(this.goals[0] - this.tipped) < .9) this.over += sign(this.goals[0]); if (this.goals[1] !== null && abs(this.goals[1] - this.round) < 1) this.around += sign(this.goals[1]);
     this.events.push({ kind: bad ? 'fall' : 'land', impact, air: this.air, over: this.over, turns: this.around, tricks: [...this.done, ...(this.act && this.act.u > .74 ? [this.act.kind] : [])], speed: this.speed, wrong });
-    this.lastAct = this.act?.kind || this.lastAct; this.act = this.next = null; this.whip = wrap(this.whip); this.spun = wrap(this.spun); this.goals = [null, null]; this.normal.copy(n); this.hit = impact; this.grounded = true; this.off = 0; this.left = 9; this.catch = 0; this.leapt = 0; this.push = 0;
+    this.lastAct = this.act?.kind || this.lastAct; this.act = this.next = null; this.#whole(); this.goals = [null, null]; this.normal.copy(n); this.hit = impact; this.grounded = true; this.off = 0; this.left = 9; this.catch = 0; this.leapt = 0; this.push = 0;
     if (bad) { this.#fall(impact, false, true); return; } this.wobble = clamp((wrong - .55) * 1.6, 0, 1);
   }
 
@@ -420,7 +432,7 @@ export class IbexRide {
   #fall(hard, struck = false, told = false) {
     const { vel, normal: n } = this; if (!told) this.events.push({ kind: 'fall', struck, impact: hard, air: this.air, over: 0, turns: 0, tricks: [], speed: this.speed, wrong: 2 });
     if (struck) { const into = _a.copy(vel).setY(0); vel.addScaledVector(into, -1.15); vel.y = max(vel.y, 0) * .4; }
-    this.act = this.next = null; this.whip = wrap(this.whip); this.spun = wrap(this.spun); this.push = 0; this.load = 0; this.held = false; this.slide = 0; this.oneUp = 0; this.jet = 0; this.grounded = true;
+    this.act = this.next = null; this.#whole(); this.push = 0; this.load = 0; this.held = false; this.slide = 0; this.oneUp = 0; this.jet = 0; this.grounded = true;
     // on ground one can stand on they part and find each other again (tumble.js); on a wall it is caught under them
     this.thrown = n.y > .62 ? struck ? 2 : 1 : 0; this.down = this.thrown ? FALL : 1.5; this.fell = 0; this.#axes(); this.fallWay.copy(vel).addScaledVector(n, -vel.dot(n)); if (this.fallWay.lengthSq() < .3 || struck) this.fallWay.copy(this.F).addScaledVector(n, -this.F.dot(n)); this.fallWay.normalize(); this.fallSide = this.R.dot(n) > 0 ? -1 : 1; if (abs(this.R.dot(n)) < .12) this.fallSide = this.lean < 0 ? -1 : 1;
   }
@@ -441,7 +453,7 @@ export class IbexRide {
     // it digs in, wherever that is, and lies still by the time they are round; then it comes up to them
     if (thrown) { const now = _a.copy(vel).addScaledVector(n, -vel.dot(n)), goes = now.length(), clear = this.follows ??= thrown === 1 && abs(this.height(mass.x + way.x * FOLLOWS, mass.z + way.z * FOLLOWS) - this.height(mass.x, mass.z) - way.y * FOLLOWS) < .8 ? 1 : 0; if (t < SLIDES) { if (goes > 1e-3) vel.addScaledVector(now, -min(1, dt / max(SLIDES - t, dt))); this.follows = undefined; } else { vel.sub(now); if (clear) vel.addScaledVector(way, FOLLOWS * (follows(t + dt) - follows(t)) / dt); } }
     mass.addScaledVector(vel, dt); this.#blow(_a.copy(n).multiplyScalar(9 * (thrown ? (1 - lies) * lies * 3 : (1 - lies) * smoothstep(this.down, .02, .25))), dt, 14); this.lift.multiplyScalar(0);
-    const muscle = .10 * lies; this.legRate += (90 * (muscle - this.legs) - 19 * this.legRate) * dt; this.legs += this.legRate * dt; this.shifts.to(.05, dt); this.sides.to(0, dt); this.bars = damp(this.bars, .5 * this.fallSide * lies, 7, dt); this.lean = damp(this.lean, 0, 6, dt); this.bear = damp(this.bear, 1 - lies, 12, dt);
+    const muscle = .10 * lies; this.legRate += (90 * (muscle - this.legs) - 19 * this.legRate) * dt; this.legs += this.legRate * dt; this.shifts.to(.05, dt); this.sides.to(0, dt); this.#steers(.5 * this.fallSide * lies, 7, 8.5, dt); this.lean = damp(this.lean, 0, 6, dt); this.bear = damp(this.bear, 1 - lies, 12, dt);
     for (const w of this.wheels) { this.#touch(w); w.s = damp(w.s, SAG * (1 - lies), 12, dt); w.v = 0; w.on = lies < .3; w.load = damp(w.load, (1 - lies) * G / 2, 12, dt); w.rate = damp(w.rate, w.on ? vel.dot(this.F) / WHEEL : w.rate * .9, 8, dt); w.turn += w.rate * dt; }
     this.skid = lies * smoothstep(speed, 1, 6); this.pull = G; this.off = 0; this.whip = damp(this.whip, 0, 9, dt); this.spun = damp(this.spun, 0, 9, dt); if (!this.down) { this.events.push({ kind: 'up', speed }); this.fell = 0; this.thrown = 0; }
   }
@@ -470,10 +482,10 @@ export class IbexRide {
   #pedal(dt, input) {
     const v = this.grounded ? this.vel.dot(this.F || Z) : 0, up = this.F ? this.F.y : 0, on = this.grounded && !this.down && this.go > .25 && this.brake < .3 && v < 12.5 && up > -.22 && !this.held && !this.oneUp && abs(this.lean) < .42 && this.off < .1; void input;
     this.pedals = damp(this.pedals, on ? 1 : 0, on ? 7 : 9, dt);
-    let want = on ? clamp(3.2 + v * .82, 3.2, 9.8) : 0;
+    let want = on ? clamp(3.2 + v * .82, 3.2, 9.8) : 0; if (on) this.level_ = undefined;
     if (!on) {              // on to the next level place, whichever way that is nearer; in a bend the outer foot goes down
-      const k = round(this.crank / PI - .12 * sign(this.lean) + (this.crankRate > 2 ? .35 : 0)), out = this.grounded ? smoothstep(abs(this.lean), .26, .62) * sign(this.lean) * (k & 1 ? -1 : 1) : 0;
-      if (this.level_ === undefined || this.crankRate > 2 || abs(this.crank - this.level_ * PI) > 1.9) this.level_ = k; want = clamp((this.level_ * PI + out * PI / 2 - this.crank) * 8, -8, 9); }
+      if (this.level_ === undefined || abs(this.crank - this.level_ * PI) > 1.9) this.level_ = round(this.crank / PI - .12 * sign(this.lean) + (this.crankRate > 2 ? .35 : 0));
+      const out = this.grounded ? smoothstep(abs(this.lean), .26, .62) * sign(this.lean) * (this.level_ & 1 ? -1 : 1) : 0; want = clamp((this.level_ * PI + out * PI / 2 - this.crank) * 5.5, -8, 9); }
     this.crankRate = damp(this.crankRate, want, on ? 7 : 10, dt); this.crank += this.crankRate * dt;
   }
 

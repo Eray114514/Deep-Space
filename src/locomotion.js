@@ -7,6 +7,8 @@ export const PACE = Object.freeze({ eye: 1.70, walk: 2.1, run: 5.6, crouch: 1.2,
 // A controller's left stick adds its analog tilt (a light push walks
 // slowly); it sprints by its sprint button, never by tilt alone.
 export function movementIntent(keys, crouch = false) {
+  // Led for a step or two (to a thing that is to be picked up): neither keys nor stick, and as slowly as they are led.
+  if (keys.lead) { const { forward, side } = keys.lead; return { forward, side, scale: PACE.walk / Math.max(1, Math.hypot(forward, side)), run: false, moving: forward !== 0 || side !== 0 }; }
   const pad = padWalkStick();
   const forward = Number(!!keys.KeyW) - Number(!!keys.KeyS) + (pad?.y || 0);
   const side = Number(!!keys.KeyD) - Number(!!keys.KeyA) + (pad?.x || 0);

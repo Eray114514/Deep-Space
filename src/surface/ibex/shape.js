@@ -17,6 +17,8 @@ export const GRIP = [.338, 1.086, -.437], GRIP_WAY = [.986, .087, .139], GRIP_RO
 export const SADDLE = [0, .925, .180], SADDLE_UP = .100;       // its top, put down; and how much higher its post takes it
 export const POST_WAY = [0, .885, .466];           // which it slides along
 export const HORN = [0, .660, -.005], MOUNT = [0, .735, -.205];    // the shock: where the rear arm shoves it, and where the frame holds it
+// The leg it stands on, by itself: what that turns about, the way it lies folded and the way it goes to be stood on (to the left); and how long it is, shut and drawn out
+export const STAND = [-.046, .290, .046], FOLDED = [0, .03997, .99920], STOOD = [-.49984, -.81974, .27991], SHUT = .256, DRAWN = .460;
 // What pushes: a pair beside the rear axle's yoke, which swing, and a small pair at the cheeks of the head tube that blow up or down
 export const JETS = { rear: [.098, .640, .395], mouth: .062, nose: [.054, .930, -.364], blow: .046 };
 

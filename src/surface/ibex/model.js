@@ -7,7 +7,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Machine } from '../../rover/model.js';
 import { finishTable } from '../../rover/finishes.js';
 import { releaseTable } from '../../binary-asset.js';
-import { AXIS, BB, CRANK, FRONT, HORN, JETS, MOUNT, PEDAL, PIVOT, POST_WAY, REAR, SADDLE, STEER_AT, armTurn, pedalAt } from './shape.js';
+import { AXIS, BB, CRANK, FRONT, HORN, JETS, MOUNT, PEDAL, PIVOT, POST_WAY, REAR, SADDLE, SHUT, STAND, STEER_AT, armTurn, pedalAt } from './shape.js';
+import { legTurn } from './steps.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, X = new V(1, 0, 0), Y = new V(0, 1, 0), Z = new V(0, 0, 1), AXLE = new V(...AXIS), { clamp, lerp } = THREE.MathUtils, { atan2, sin, cos, PI, hypot, min, max, abs } = Math;
 const place = (to, from = [0, 0, 0]) => new V(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
@@ -41,6 +42,7 @@ export class Ibex extends Machine {
     // each engine: `jet` is the middle of its mouth, and blows along its own +z
     this.engines = [-1, 1].map((s) => { const node = at(this.part('engine', { flip: s < 0, whole: true }), [s * JETS.rear[0], JETS.rear[1], JETS.rear[2]]), jet = new THREE.Object3D(); jet.position.z = JETS.mouth; node.add(jet); return { node, jet, aim: .25, burn: 0 }; });
     this.noses = [-1, 1].flatMap((s) => [-1, 1].map((e) => { const jet = new THREE.Object3D(); jet.position.set(s * JETS.nose[0], JETS.nose[1] + e * JETS.blow, JETS.nose[2]); jet.quaternion.setFromUnitVectors(Z, _a.set(0, e, 0)); this.root.add(jet); return { jet, side: s, up: e, burn: 0 }; }));
+    this.stand = at(this.part('stand', { whole: true }), STAND); this.stilt = at(this.part('stand leg', { whole: true }), STAND); this.foot = this.part('stand foot', { parent: this.stilt, whole: true });
     this.squeeze = [0, 0]; this.pose({ front: 0, rear: 0, fork: 0, rollFront: 0, rollRear: 0, crank: 0, post: 0 });
   }
 
@@ -49,8 +51,9 @@ export class Ibex extends Machine {
     for (const m of this.levels.near) m.visible = detail === 'near'; for (const m of this.levels.hull) m.visible = detail !== 'far' && (detail === 'near' || !m.name.endsWith('.fine')); for (const m of this.levels.far) m.visible = detail === 'far';
   }
 
-  /** front, rear: how far each wheel is up; fork: the bars, from straight, to the right; roll*: how far a wheel has turned; pedals: how each lies, in the frame. */
-  pose({ front, rear, fork, rollFront, rollRear, crank, post, pedals = null, brakes = [0, 0] }) {
+  /** front, rear: how far each wheel is up; fork: the bars, from straight, to the right; roll*: how far a wheel has turned; pedals: how each lies, in the frame; stand: how far its leg is swung out (0..1), and how long it is. */
+  pose({ front, rear, fork, rollFront, rollRear, crank, post, pedals = null, brakes = [0, 0], stand = null }) {
+    legTurn(this.stilt.quaternion, stand?.swing ?? 0); this.foot.position.z = stand?.long ?? SHUT;
     const a = armTurn(rear); this.arm.quaternion.setFromAxisAngle(X, -a); this.fork.quaternion.setFromAxisAngle(AXLE, -fork); this.lower.position.copy(this.leg).addScaledVector(AXLE, front);
     this.wheels[0].quaternion.setFromAxisAngle(X, -rollFront); this.wheels[1].quaternion.setFromAxisAngle(X, a - rollRear);
     this.seat.position.set(...SADDLE).addScaledVector(_a.set(...POST_WAY), post / POST_WAY[1]);

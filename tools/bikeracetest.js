@@ -43,7 +43,7 @@ async function rides(bodyId, near, bold) {
   assert.ok(bike.near(), `${bodyId}: beside it (${bike.distance().toFixed(1)} m)`); bike.use(); until(() => bike.stage === 'ride', 8, 'in the saddle'); const had = { fills: bike.ride.fills, power: bike.ride.power };
 
   assert.deepEqual(race.call(key), { key: 'G', say: 'race.begin' }); assert.ok(race.press()); const from = performance.now(); while (race.seeking) await new Promise((r) => setTimeout(r, 5)); say('looked for'.padEnd(26), (performance.now() - from).toFixed(0), 'ms', race.course?.kind, race.course?.long?.toFixed(0), 'm');
-  assert.ok(race.on, `${bodyId}: there is a race`); until(() => race.state === 'ready', 90, 'to the start', () => (bike.mayJump ? ['Space'] : [])); const { chart } = race.course, at = () => chart.fromLocal(bike.ground.toLocal(bike.ride.pos, new V()), new V());
+  assert.ok(race.on, `${bodyId}: there is a race`); until(() => race.state === 'ready', 90, 'to the start'); const { chart } = race.course, at = () => chart.fromLocal(bike.ground.toLocal(bike.ride.pos, new V()), new V());
   assert.ok(Math.hypot(at().x - race.course.start.x, at().z - race.course.start.z) < 1.5, `in the middle of the line: ${Math.hypot(at().x - race.course.start.x, at().z - race.course.start.z).toFixed(2)}`); assert.equal(race.rivals.length, 4); assert.ok(race.rivals.every((r) => r.ride.crank !== undefined || r.constructor.name === 'BikeDummy'), 'they ride bicycles too');
   assert.ok(Math.abs(bike.ride.charge - bikeRace.PACE.first) < .12, `what one starts with: ${bike.ride.charge}`); const stood = at();
   until(() => race.state === 'run', 9, 'three, two, one', () => ['KeyW']); assert.ok(at().distanceTo(stood) < .8, `held till then: ${at().distanceTo(stood).toFixed(2)} m`);

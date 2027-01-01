@@ -10,7 +10,7 @@ import { REST, Rig } from '../explorer/rig.js';
 import { handTurn, turned } from '../explorer/posture.js';
 import { rearHub, WHEEL, AXIS, BB, BIKE, GRIP, GRIP_WAY, MASS, RIDER, SADDLE, SADDLE_UP, SHARE, STEER_AT, TREAD, pedalAt } from './shape.js';
 import { SAG, Spring } from './ride.js';
-import { ACTS, FALL, RIGHTS, ease, swell } from './tricks.js';
+import { ACTS, FALL, RIGHTS, ease, stretch, swell } from './tricks.js';
 import { tumbled } from './tumble.js';
 import { HELD } from './steps.js';
 
@@ -42,7 +42,14 @@ class Doing {
     this.k = 0; this.at.set(0, 1.1, .2); this.fold = this.chest = this.yaw = this.roll = this.look = this.nod = this.stare = 0; this.tilt = this.swing = this.pitch = 0; this.slide = this.lift = this.ahead = 0; this.turn = 0; this.pinch = 0; this.kneel = 0; this.open = [0, 0];
     for (const l of [...this.hands, ...this.feet]) { l.hold = 1; l.on = 0; l.curl = .3; } return this;
   }
+  /** And at the same moment so much (w) of another. `hold` of a limb: how well it holds on meanwhile. */
+  add(e, w) {
+    const more = e.k * w; if (more > 0) { this.at.lerp(e.at, more / (this.k + more)); this.k = min(1, this.k + more); } for (const n of SUMS) this[n] += e[n] * w; for (const n of MOST) this[n] = max(this[n], e[n] * w);
+    for (const i of [0, 1]) { this.open[i] += e.open[i] * w; for (const of of ['hands', 'feet']) { const l = this[of][i], m = e[of][i], a = l.on ? 1 - l.hold : 0, b = m.on ? (1 - m.hold) * w : 0; if (!(b > 0)) continue; const k = b / (a + b); l.free.lerp(m.free, k); l.way.lerp(m.way, k); l.back.lerp(m.back, k); l.curl = lerp(l.curl, m.curl, k); l.on = k >= .5 ? m.on : l.on; l.hold = (1 - a) * (1 - b); } }
+    return this;
+  }
 }
+const SUMS = ['fold', 'chest', 'yaw', 'roll', 'look', 'nod', 'tilt', 'swing', 'pitch', 'slide', 'lift', 'ahead', 'turn'], MOST = ['stare', 'pinch', 'kneel'];
 
 // how the hips and the feet make way for the saddle in a tailwhip
 const CLEAR = { y: .06, z: .16, fold: .08, foot: -.05, back: .12 };
@@ -51,7 +58,7 @@ const letGo = (span, u) => span ? 1 - ease(span[0], span[0] + .17, u) * (1 - eas
 const DOES = {
   // the frame is scooped out from under both feet, goes round in front, and is caught one foot at a time
   tailwhip(d, u, s) {
-    const hang = swell(.28, .46, .56, .74, u), away = swell(.05, .20, .80, .98, u), clear = swell(.06, .20, .28, .42, u) + swell(.56, .68, .74, .90, u); d.k = away; d.at.set(-s * (.05 * hang + .085 * swell(.52, .66, .74, .92, u)), 1.215 - .085 * hang + CLEAR.y * clear, .33 + .01 * hang + CLEAR.z * clear);      // (up and back out of the way of the saddle, as it goes and as it comes)
+    const hang = stretch(.24, .46, .56, .78, u), away = swell(.02, .22, .78, .98, u), clear = swell(.06, .20, .28, .42, u) + swell(.56, .68, .74, .90, u); d.k = away; d.at.set(-s * (.05 * hang + .085 * swell(.52, .66, .74, .92, u)), 1.215 - .085 * hang + CLEAR.y * clear, .33 + .01 * hang + CLEAR.z * clear);      // (up and back out of the way of the saddle, as it goes and as it comes)
     d.fold = lerp(.26, -.16, hang) * away + CLEAR.fold * clear; d.chest = .10 * hang; d.yaw = -s * (.22 * swell(.02, .13, .22, .40, u) - .26 * hang); d.roll = s * .10 * hang; d.nod = -.30 * hang; d.stare = .6 * away;
     d.turn = s * .16 * Math.sin(2 * PI * ease(.12, .86, u)); d.lift = .05 * hang; d.pitch = .10 * hang;
     for (let i = 0; i < 2; i++) { const f = d.feet[i], e = i ? 1 : -1, last = e === s ? 1 : 0; f.free.set(e * lerp(.165, .115, hang) - s * .03 * hang, lerp(.71 + CLEAR.foot, .47, hang) + .03 * last, lerp(.80 + CLEAR.back, .47, hang) - .06 * last * (1 - hang)); f.on = away; f.way.set(e * .1, -.75, -.6); }
@@ -64,29 +71,29 @@ const DOES = {
   },
   // the bars are drawn into the lap, the body closes over them and the arms are thrown out like wings
   nohand(d, u, s) {
-    const shut = swell(.03, .24, .72, .95, u), wings = swell(.20, .44, .60, .80, u); d.k = shut; d.at.set(0, 1.12, -.02); d.fold = .20 * shut; d.chest = -.10 * wings; d.pitch = .24 * shut; d.ahead = -.03 * shut; d.nod = .16 * wings; d.stare = .5 * shut; void s;
+    const shut = swell(.0, .32, .66, .98, u), wings = stretch(.20, .48, .58, .84, u); d.k = shut; d.at.set(0, 1.12, -.02); d.fold = .20 * shut; d.chest = -.10 * wings; d.pitch = .24 * shut; d.ahead = -.03 * shut; d.nod = .16 * wings; d.stare = .5 * shut; void s;
     for (let i = 0; i < 2; i++) { const h = d.hands[i], e = i ? 1 : -1; h.free.set(e * lerp(.46, .74, wings), lerp(.08, .33, wings), lerp(-.32, .06, wings)); h.on = shut; h.way.set(e, .12 * wings, lerp(-.6, .25, wings)); h.back.set(-e * .1, 1, -.35); h.curl = lerp(.3, .08, wings); }
   },
   // both feet kicked out as wide as they go
   nofoot(d, u) {
-    const up = swell(.03, .22, .74, .95, u), wide = swell(.18, .42, .58, .82, u); d.k = up; d.at.set(0, 1.235, .13); d.fold = .02 * up; d.nod = -.15 * up; d.stare = .4 * up; d.lift = -.03 * wide; d.kneel = .3 * up * (1 - wide);
+    const up = swell(.02, .24, .72, .97, u), wide = stretch(.15, .44, .56, .85, u); d.k = up; d.at.set(0, 1.235, .13); d.fold = .02 * up; d.nod = -.15 * up; d.stare = .4 * up; d.lift = -.03 * wide; d.kneel = .3 * up * (1 - wide);
     for (let i = 0; i < 2; i++) { const f = d.feet[i], e = i ? 1 : -1; f.free.set(e * lerp(.27, .72, wide), lerp(.58, .76, wide), lerp(.18, .32, wide)); f.on = up; f.way.set(e * lerp(.3, .55, wide), lerp(-.35, -.55, wide), -1); }
   },
   // up tall off the lip, knees to the chest and a hand to the seat; then all of it stretched out behind, and gathered in again
   superman(d, u) {
-    const hop = swell(.0, .09, .12, .24, u), tuck = Math.min(1, swell(.09, .22, .30, .46, u) + swell(.62, .75, .83, .95, u)), out = swell(.28, .50, .63, .80, u), all = swell(.04, .20, .82, .97, u);
+    const hop = swell(.0, .09, .12, .24, u), tuck = Math.min(1, swell(.06, .23, .28, .48, u) + swell(.57, .78, .82, .98, u)), out = stretch(.22, .50, .57, .86, u), all = swell(.02, .22, .78, .98, u);
     d.k = all; d.at.set(0, lerp(1.22, 1.36, out) + .10 * hop, lerp(.24, .56, out)); d.fold = (.10 * tuck + .52 * out) * all - .18 * hop; d.chest = -.12 * out; d.nod = .30 * out; d.stare = .5 * all; d.ahead = -.09 * out; d.pitch = .10 * out; d.lift = -.05 * out; d.roll = .10 * out;
-    for (let i = 0; i < 2; i++) { const f = d.feet[i], e = i ? 1 : -1, kick = swell(.28 + .02 * i, .49 + .02 * i, .62 + .02 * i, .80, u); f.free.set(e * lerp(.13, .085, kick), lerp(.80, 1.30 + .03 * e, kick), lerp(.36, 1.45, kick)); f.on = all; f.way.set(e * .08, lerp(-.5, -.35, kick), lerp(-1, 1, kick) + .001); }
+    for (let i = 0; i < 2; i++) { const f = d.feet[i], e = i ? 1 : -1, kick = stretch(.22 + .02 * i, .50 + .02 * i, .56 + .02 * i, .87, u); f.free.set(e * lerp(.13, .085, kick), lerp(.80, 1.30 + .03 * e, kick), lerp(.36, 1.45, kick)); f.on = all; f.way.set(e * .08, lerp(-.5, -.35, kick), lerp(-1, 1, kick) + .001); }
     d.kneel = 1.0 * tuck + .3 * out;
     const h = d.hands[1]; h.on = 2; h.curl = .75;
   },
   // laid flat to one side, the bars turned across it
   table(d, u, s) {
-    const flat = swell(.05, .43, .55, .93, u); d.k = .9 * flat; d.open[0] = d.open[1] = .30 * flat; d.at.set(s * .085, 1.235, .25); d.tilt = -s * .97 * flat; d.swing = s * .20 * flat; d.pitch = .10 * flat; d.ahead = -.05 * flat; d.turn = s * .58 * flat; d.yaw = s * .10 * flat; d.roll = s * .30 * flat; d.fold = .10 * flat; d.slide = -s * .02 * flat; d.lift = .02 * flat; d.look = s * .25 * flat; d.stare = .3 * flat; d.kneel = .2 * flat;
+    const flat = swell(.03, .44, .54, .96, u); d.k = .9 * flat; d.open[0] = d.open[1] = .30 * flat; d.at.set(s * .085, 1.235, .25); d.tilt = -s * .97 * flat; d.swing = s * .20 * flat; d.pitch = .10 * flat; d.ahead = -.05 * flat; d.turn = s * .58 * flat; d.yaw = s * .10 * flat; d.roll = s * .30 * flat; d.fold = .10 * flat; d.slide = -s * .02 * flat; d.lift = .02 * flat; d.look = s * .25 * flat; d.stare = .3 * flat; d.kneel = .2 * flat;
   },
   // the tail thrown out, the front wheel left pointing the way they go
   whip(d, u, s) {
-    const out = swell(.05, .42, .50, .92, u); d.k = .92 * out; d.at.set(s * .05, 1.21, .16); d.tilt = -s * .48 * out; d.open[0] = d.open[1] = .45 * out; d.swing = s * .72 * out; d.pitch = .06 * out; d.turn = s * .62 * out; d.yaw = -s * .22 * out; d.roll = s * .14 * out; d.lift = .05 * out; d.kneel = .2 * out;
+    const out = swell(.03, .44, .50, .96, u); d.k = .92 * out; d.at.set(s * .05, 1.21, .16); d.tilt = -s * .48 * out; d.open[0] = d.open[1] = .45 * out; d.swing = s * .72 * out; d.pitch = .06 * out; d.turn = s * .62 * out; d.yaw = -s * .22 * out; d.roll = s * .14 * out; d.lift = .05 * out; d.kneel = .2 * out;
   },
 };
 
@@ -95,7 +102,7 @@ export class Rider {
     this.fold = new Spring(2.0, .80); this.yaw = new Spring(1.5, .85); this.roll = new Spring(1.8, .85); this.look = new Spring(2.1, .95); this.nod = new Spring(2.0, .95);
     this.sit = new Spring(1.15, 1); this.stand = new Spring(1.35, 1); this.dab = new Spring(1.9, .95); this.heel = new Spring(1.7, .9); this.wide = new Spring(1.6, .8); this.sway = new Spring(2.2, 1); this.fell = new Spring(1.9, .95); this.hangs = new Spring(3.4, 1); this.away = new Spring(1.6, .9); this.shake = new Spring(5, .28); this.pulls = new Spring(2.4, .9); this.seated = new Spring(1.4, 1); this.squat = new Spring(2.5, .9); this.leap = new Spring(4.2, .8); this.jars = new Spring(3.8, .6); this.sinks = new Spring(2.7, .6); this.floats = new Spring(.9, .9); this.lands = new Spring(2.2, .9);
     this.springs = [this.floats, this.lands, this.fold, this.yaw, this.roll, this.look, this.nod, this.sit, this.stand, this.dab, this.heel, this.wide, this.sway, this.fell, this.hangs, this.away, this.shake, this.pulls, this.squat, this.leap, this.jars, this.sinks];
-    this.rig = new Rig(); this.does = new Doing(); this.act = null; this.time = 0;
+    this.rig = new Rig(); this.does = new Doing(); this.also = new Doing(); this.act = null; this.tails = []; this.time = 0;
     this.at = new V(); this.turn = new Q();                        // where the body's space is in the world
     this.frame = { at: new V(), turn: new Q() }; this.fork = 0;    // the bicycle in that space; and its bars, from straight, in the frame
     this.bars = { at: new V(), turn: new Q() };                    // and what the bars hang on, before they are turned
@@ -105,7 +112,7 @@ export class Rider {
   }
   /** Told in another frame from now on. */
   carry(place, over) { place(this.at); place(this.plant.at); place(this.plant.from); this.turn.premultiply(over); }
-  reset() { for (const s of this.springs) s.set(0); this.fold.set(.78); this.stand.set(1); this.sit.set(0); this.act = null; this.hit = 0; this.drop.set(0, 0, 0); this.plant.set = false; this.plant.t = 1; this.calm = 0; this.pelvis.set(0, 1.1, .2); this.free_ ||= new V(); this.give ||= new V(); this.gives ||= new V(); this.fresh = true; this.side = 1; this.grounded = true; }
+  reset() { for (const s of this.springs) s.set(0); this.fold.set(.78); this.stand.set(1); this.sit.set(0); this.act = null; this.tails.length = 0; this.hit = 0; this.drop.set(0, 0, 0); this.plant.set = false; this.plant.t = 1; this.calm = 0; this.pelvis.set(0, 1.1, .2); this.free_ ||= new V(); this.give ||= new V(); this.gives ||= new V(); this.fresh = true; this.side = 1; this.grounded = true; }
 
   /** Give `pose` the body that `ride` carries; call once a frame. floor(x, z): how high the ground is, for a foot put down. */
   update(dt, ride, pose, floor = ride.height) {
@@ -165,7 +172,7 @@ export class Rider {
     const P = pose.pelvis.copy(this.pelvis), want = _e.set(see.side / SHARE, RIDER[1] - legs, RIDER[2] + see.shift - .85 * over(legs - .15, .06)).clone();
     want.x += .030 * step_; want.y += .012 * sways * cos(2 * see.crank) - .13 * squat + .09 * leap - sinks; want.z += .10 * squat + .11 * leap - .04 * jars; want.y += floats * (.12 + .03 * play[1]) + .055 * lands; want.z += floats * .04 * play[2];
     want.y += .12 * throwIn - .03 * over_; want.z += .13 * pull - .16 * over_ * (back > 0 ? 1 : .6) - .10 * throwIn; const seat = _c.copy(SEAT).add(_a.set(0, this.post + .100, .030 + .527 * this.post)).applyQuaternion(frame.turn).add(frame.at).clone();
-    rearHub(see.rear, this.hub ||= new V()); this.lies = max(fell, d.k > .5 && this.act?.kind === 'tailwhip' ? 1 : 0); const about_ = { d, pitch, floor, ride, stand, dab, fell, seat, round, over_ };
+    rearHub(see.rear, this.hub ||= new V()); this.lies = max(fell, d.k > .5 && (this.act?.kind === 'tailwhip' || this.tails.some((a) => a.kind === 'tailwhip')) ? 1 : 0); const about_ = { d, pitch, floor, ride, stand, dab, fell, seat, round, over_ };
     for (let k = 0; k < 13; k++) {
       this.#limbs(pose, about_); this.rig.lay(pose, _none, 0); if (k === 12) break;
       if (k < 4) { this.#weight(_a); P.addScaledVector(_b.copy(want).sub(_a), 1.08); if (k === 3) { P.lerp(seat, sit); P.x -= .045 * stand; P.y -= .035 * stand; P.lerp(d.at, d.k); P.lerp(_b.set(about * .235, .98, .40), fell); } }
@@ -197,11 +204,19 @@ export class Rider {
   /** What a turn over does with the body; and if the ground cuts it short, that is let go within a moment and not at once. */
   #lets(key, x, goal, dt) { return this[key] = goal ? x : damp(this[key] || 0, x, 13, dt); }
 
-  /** Whatever trick is being done, and the end of one that was cut short. */
+  /**
+   * Whatever trick is being done; and what is left of those before it. One that was all but done is brought to its end while
+   * the next begins; one that the ground cut short goes no farther, and is let go of.
+   */
   #tricks(dt, ride, d) {
-    const now = ride.act; if (now) { this.act = this.act && this.act.of === now ? this.act : { of: now, kind: now.kind, side: now.side, u: 0 }; this.act.u = now.u; } else if (this.act) { this.act.u += dt * 2.4; if (this.act.u >= 1) this.act = null; }
-    this.lets = [1, 1]; this.leaves = [1, 1]; if (!this.act) return; const { kind, u, side } = this.act, { hands, feet } = ACTS[kind], flip = /barspin|tailwhip/.test(kind) && side < 0; DOES[kind](d, u, side);
-    for (let i = 0; i < 2; i++) { this.lets[i] = letGo(hands?.[flip ? 1 - i : i], u); this.leaves[i] = letGo(feet?.[flip ? 1 - i : i], u); }
+    const now = ride.act, { tails } = this; if (this.act && this.act.of !== now) { tails.push(Object.assign(this.act, { w: 1, cut: this.act.u < .6 })); this.act = null; }
+    if (now) { this.act ||= { of: now, kind: now.kind, side: now.side, u: 0 }; this.act.u = now.u; this.act.pace = now.pace; }
+    for (const a of tails) if (a.cut) a.w -= dt / .26; else a.u += dt * clamp(a.pace || 0, 1, 2.4); this.tails = tails.filter((a) => a.w > 0 && a.u < 1);
+    for (const a of [...this.tails, ...(this.act ? [this.act] : [])]) {
+      const { kind, u, side } = a, e = this.also.clear(), { hands, feet } = ACTS[kind], flip = /barspin|tailwhip/.test(kind) && side < 0; DOES[kind](e, u, side);
+      for (let i = 0; i < 2; i++) { e.hands[i].hold = letGo(hands?.[flip ? 1 - i : i], u); e.feet[i].hold = letGo(feet?.[flip ? 1 - i : i], u); } d.add(e, a.w === undefined ? 1 : ease(0, 1, a.w));
+    }
+    this.lets = d.hands.map((h) => h.hold); this.leaves = d.feet.map((f) => f.hold);
   }
 
   /** The back: most of it bends at the hips, and the ribs stay open so that the eyes can look ahead. */
@@ -237,9 +252,11 @@ export class Rider {
       const s = i ? 1 : -1, hold = this.step[i], f = d.feet[i], flat = this.pedals[i], ankling = -.20 * ride.pedals * sin(ride.see.crank + i * PI) * 1; flat.copy(frame.turn).multiply(_s.setFromAxisAngle(X, (pitch + ankling) * 1));
       const q = this.foot[i].copy(flat).multiply(_s.setFromAxisAngle(Y, -s * .10)), ankle = this.ankle[i]; pedalAt(i, ride.see.crank, ankle).applyQuaternion(frame.turn).add(frame.at).sub(_a.copy(SOLE).applyQuaternion(q));
       if (hold < 1) {
-        const free = _b.copy(ankle), turn = _r.copy(q); if (f.on) { free.copy(f.free); handTurn(turn, f.way, _a.set(0, 1, f.way.z > 0 ? .8 : -.5).addScaledVector(f.way, 0)); }
-        const put = this.down[i]; if (put > .001) this.#ground(i, free, turn, put, f, k, floor, ride, stand, dab, fell);
-        const lift = sin(PI * hold) * .035; ankle.lerp(free, 1 - hold); if (!f.on) ankle.y += lift; q.slerp(turn, 1 - hold);
+        const free = _b.copy(ankle), turn = _r.copy(q), put = this.down[i];
+        // (a foot that was still down as the trick began goes over to it by as much as the trick has let it go)
+        const own = f.on ? put > .001 ? (1 - this.leaves[i]) / (1 - this.leaves[i] + put) : 1 : 0; if (own > 0) { free.lerp(f.free, own); handTurn(_s, f.way, _a.set(0, 1, f.way.z > 0 ? .8 : -.5)); turn.slerp(_s, own); }
+        if (put > .001) this.#ground(i, free, turn, 1 - own, k, floor, ride, stand, dab, fell);
+        const lift = sin(PI * hold) * .035; ankle.lerp(free, 1 - hold); ankle.y += lift * (1 - own); q.slerp(turn, 1 - hold);
         _a.subVectors(REST.hip, REST.pelvis); _a.x *= s; _a.applyQuaternion(pose.pelvisQ).add(P).sub(ankle).negate(); const far = _a.length(), ends = .845, soft = .74; if (far > soft) ankle.addScaledVector(_a, ((soft + (ends - soft) * (1 - exp(-(far - soft) / (ends - soft)))) / far - 1) * smooth(1 - hold, 0, .5));
       }
       pose.ankle[i].copy(ankle); pose.foot[i].copy(q); pose.toe[i] = 0;
@@ -249,14 +266,14 @@ export class Rider {
   }
 
   /** A foot on the ground beside it: stood on; or skimming it, held out ahead of a slide; or lain upon. */
-  #ground(i, free, turn, put, f, k, floor, ride, stand, dab, fell) {
+  #ground(i, free, turn, w, k, floor, ride, stand, dab, fell) {
     const s = i ? 1 : -1, { see } = ride, slides = max(dab, fell * .999), out = _c.set(s * lerp(.30, .40, slides), .13, lerp(.03, -.42, slides)); if (fell > .01) out.lerp(_a.set(s * .33, .36, -.50), fell);
     out.applyQuaternion(see.turn).add(see.at); const y = floor(out.x, out.z); if (fell < .5) out.y = y + REST.ankle.y + lerp(.012, .05, dab) - .01; else out.y = max(out.y, y + .11);
     if (i === 0 && stand > .01 && slides < .1) {                  // it stays where it was put, till that is too far off
       const { plant } = this; if (!plant.set) { plant.set = true; plant.at.copy(out); plant.t = 1; } if (plant.t >= 1 && hypot(plant.at.x - out.x, plant.at.z - out.z) > .26) { plant.from.copy(plant.at); plant.t = 0; }
       if (plant.t < 1) { plant.t = min(1, plant.t + .0165 / .32 / 10); const t = ease(0, 1, plant.t); plant.at.lerpVectors(plant.from, out, t); plant.at.y += .05 * sin(PI * t); } out.copy(plant.at);
     } else if (i === 0) this.plant.set = false;
-    _s.copy(see.turn).invert(); out.sub(see.at).applyQuaternion(_s); out.y = max(out.y, -.04); const w = f.on ? put : 1; free.lerp(out, w);
+    _s.copy(see.turn).invert(); out.sub(see.at).applyQuaternion(_s); out.y = max(out.y, -.04); free.lerp(out, w);
     // flat on the ground, or the heel ahead and the toes up
     _a.set(0, 1, 0).applyQuaternion(_s); _d.set(s * .22, 0, -1).addScaledVector(_a, -_d.dot(_a) + .30 * slides); handTurn(this.flat ||= new Q(), _d, _a.addScaledVector(_d, -.2 * slides)); turn.slerp(this.flat, w);
   }
@@ -277,6 +294,11 @@ export class Rider {
     }
     // the saddle and the frame under it
     if (sit < .99) { const s = _c.copy(SEAT).setY(SEAT.y + this.post - .02).applyQuaternion(this.frame.turn).add(this.frame.at); _a.subVectors(P, s); _a.x *= .55; _a.z *= .78; const far = _a.length(), much = over(.165 - far, .03) * (1 - sit); if (much) { _a.divideScalar(max(far, .01)); _a.y = abs(_a.y) + .25; _a.z += .25; move.addScaledVector(_a.normalize(), much * .9); } }
+    // and a thigh beside the saddle keeps beside it, however the frame is laid over
+    if (sit < .99) for (let i = 0; i < 2; i++) {
+      const s = _c.set(0, .895 + this.post, .16).applyQuaternion(this.frame.turn).add(this.frame.at), hip = at.hip[i], leg = _b.subVectors(at.knee[i], hip), t = clamp(_a.subVectors(s, hip).dot(leg) / max(leg.lengthSq(), .01), 0, 1); _a.copy(hip).addScaledVector(leg, t).sub(s); const far = _a.length(), much = over(lerp(.096, .112, d.k) - far, .03) * (1 - sit);
+      if (much) { _a.divideScalar(max(far, .01)).y += .4; move.addScaledVector(_a.normalize(), much * .8); }
+    }
     // nor on the back wheel, with it up in its arch
     if (this.hub) { _a.subVectors(P, _b.copy(this.hub).applyQuaternion(this.frame.turn).add(this.frame.at)); _a.x = 0; const far = _a.length(), much = over(WHEEL + .150 - far, .04) * (1 - this.lies); if (much) { _a.divideScalar(max(far, .01)); _a.y += .5; move.addScaledVector(_a.normalize(), much * .85); } }
     P.add(move);

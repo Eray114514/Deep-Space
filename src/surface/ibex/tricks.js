@@ -7,6 +7,8 @@ const clamp = (x, a, b) => min(b, max(a, x));
 export const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); };
 /** Up between a and b, down again between c and d. */
 export const swell = (a, b, c, d, x) => ease(a, b, x) * (1 - ease(c, d, x));
+/** The same, but nobody is held still between b and c: they go a little farther, and begin to come back. */
+export const stretch = (a, b, c, d, x) => swell(a, b, c, d, x) * (1 + min(.09, 5 * (c - b) ** 2) * Math.sin(Math.PI * clamp((x - b) / (c - b), 0, 1)) ** 2);
 
 // least, best: seconds. hands, feet: [when it is let go, when it is held again], the left one, the right one.
 // round: whole turns of the frame about the head (whip) or of the bars (bar); lay: laid flat.
@@ -14,11 +16,13 @@ export const ACTS = {
   table: { least: .52, best: .86, name: '压平车身' },
   whip: { least: .46, best: .80, name: '摆尾' },
   barspin: { least: .62, best: .82, name: '转把', bar: 1, hands: [[.18, .86], [.12, .80]] },
-  nohand: { least: .70, best: 1.02, name: '双手离把', hands: [[.16, .88], [.16, .88]] },
+  nohand: { least: .70, best: 1.02, name: '双手离把', hands: [[.19, .89], [.19, .89]] },
   nofoot: { least: .60, best: .92, name: '双脚离踏', feet: [[.13, .88], [.13, .88]] },
   tailwhip: { least: .72, best: .96, name: '甩车尾', whip: 1, feet: [[.08, .87], [.12, .96]] },
   superman: { least: .92, best: 1.25, name: '超人', hands: [null, [.08, .93]], feet: [[.10, .89], [.10, .91]] },
 };
+// So far along one is when the next may begin: the frame and the bars have come all the way round by then
+export const HANDS_ON = .86;
 export const NAMES = { back: '后空翻', front: '前空翻', spin: '转体', cork: '斜轴翻转' };
 
 // Thrown off it (tumble.js): seconds that takes in all; till what fell lies still; between which the bicycle comes up; metres

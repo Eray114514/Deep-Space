@@ -495,10 +495,43 @@ def engine():
     tube('Engine | feed', [(-.010, .0215, .0040), (-.006, .0250, .0120), (0, .0220, .0190), (.004, .0190, .0215)], .0026, 'cable', 8)
 
 
+# the leg it stands on: hung under the gearbox on a slanted pin, so that it goes from beside the wheel to out at the left in one swing
+STAND, FOLDED, OUT = (-.046, .290, .046), V((0, .04, 1)).normalized(), V((-.50, -.82, .28)).normalized()
+STAND_PIN = FOLDED.cross(OUT).normalized()
+def stand():
+    """What holds it: a shoe bolted up under the gearbox, and the two cheeks of the hinge."""
+    p = tuple(STAND_PIN)
+    loft('Stand | shoe', [[D(x, y, z) for x, z in rounded([(-.040+w, -.036+w), (.034-w, -.036+w), (.034-w, .020-w), (-.040+w, .026-w)], .008)] for w, y in ((.003, .0), (0, .003), (0, .0095), (.002, .0115))], 'graphite', .0008)
+    for x, z in ((.022, -.026), (.022, .010), (-.026, -.027)): screw(D(x, .0005, z), D(0, -1, 0), .0034, 'steel')
+    for e in SIDES: lathe('Stand | cheek', tuple(e*.0105*k for k in p), tuple(e*k for k in p), [(-.0022, 0), (-.0022, .0135), (.0006, .0142), (.0022, .0132), (.0024, .0070), (.0036, .0062), (.0036, 0)], 'machined', 36)
+    lathe('Stand | pin', tuple(-.014*k for k in p), p, [(0, 0), (0, .0050), (.028, .0050), (.028, 0)], 'steel', 24)
+
+
+def stand_leg():
+    """Its upper half, along +z from the pin: folded, as it is carried."""
+    q = V((0, 0, 1)).rotation_difference(FOLDED).inverted() @ STAND_PIN; p = tuple(q)
+    lathe('Stand | eye', tuple(-.0076*k for k in p), p, [(0, .0052), (0, .0112), (.0014, .0124), (.0138, .0124), (.0152, .0112), (.0152, .0052)], 'graphite', 36)
+    w = (0, 0, 1)
+    lathe('Stand | tube', (0, 0, .006), w, [(0, .0060), (.004, .0088), (.014, .0098), (.208, .0098), (.2095, .0112), (.2115, .0116), (.2235, .0116), (.2255, .0108), (.2255, .0070)], 'shell', 36)
+    lathe('Stand | band', (0, 0, .180), w, [(0, .0097), (0, .0103), (.0100, .0103), (.0100, .0097)], 'ochre', 36)
+    lathe('Stand | seal', (0, 0, .2254), w, [(0, .0104), (.0016, .0098), (.0022, .0072)], 'rubber', 30)
+    for k in range(3): box('Stand | slot', D(-.0100, 0, .050+.016*k), (.0016, .0034, .0100), 'void', .0006)
+
+
+def stand_foot():
+    """And its lower half, which comes out of it: told from the ground up, along -z."""
+    w = (0, 0, 1)
+    lathe('Stand | rod', (0, 0, -.256), w, [(0, 0), (0, .0062), (.0015, .0068), (.238, .0068), (.238, 0)], 'rod', 28)
+    for k in range(7): lathe('Stand | mark', (0, 0, -.212+.022*k), w, [(-.0006, .0067), (0, .0070), (.0006, .0067)], 'dark steel', 24)
+    lathe('Stand | ankle', (0, 0, -.022), w, [(-.004, .0068), (-.003, .0094), (.004, .0108), (.010, .0104), (.010, 0)], 'machined', 30)
+    lathe('Stand | pad', (0, 0, -.014), w, [(0, 0), (-.001, .0110), (.000, .0190), (.0035, .0225), (.0080, .0228), (.0105, .0205), (.0120, .0150), (.0128, 0)], 'rubber', 40)
+    lathe('Stand | rim', (0, 0, -.012), w, [(0, .0200), (.0006, .0232), (.0030, .0238), (.0036, .0226)], 'graphite', 40)
+
+
 PARTS = [('frame', (0, 0, 0), frame), ('arm', PIVOT, arm), ('fork', STEER, fork), ('lower', FRONT, lower), ('wheel', (1.2, 0, 0), wheel), ('gear', (1.2, 0, .8), gear), ('crank', (1.8, 0, 0), crank), ('pedal', (2.2, 0, 0), pedal), ('seat', SADDLE, seat),
-         ('shock', (2.6, 0, 0), shock), ('shock rod', (3.0, 0, 0), shock_rod), ('coil', (3.4, 0, 0), coil), ('lever', (3.8, 0, 0), lever), ('engine', (4.2, 0, 0), engine)]
+         ('shock', (2.6, 0, 0), shock), ('shock rod', (3.0, 0, 0), shock_rod), ('coil', (3.4, 0, 0), coil), ('lever', (3.8, 0, 0), lever), ('engine', (4.2, 0, 0), engine), ('stand', (4.6, 0, 0), stand), ('stand leg', (5.0, 0, 0), stand_leg), ('stand foot', (5.4, 0, 0), stand_foot)]
 # (drawn about their own point, not where they are on the machine)
-OWN = ('wheel', 'gear', 'crank', 'pedal', 'seat', 'shock', 'shock rod', 'coil', 'lever', 'engine')
+OWN = ('wheel', 'gear', 'crank', 'pedal', 'seat', 'shock', 'shock rod', 'coil', 'lever', 'engine', 'stand', 'stand leg', 'stand foot')
 
 
 def paints():
@@ -521,8 +554,8 @@ def build(only=None):
     bpy.context.view_layer.update()
 
 
-def assembled():
-    """Every piece, and where it is with both wheels hanging: (part, frame)."""
+def assembled(out_=0, long=.256):
+    """Every piece, and where it is with both wheels hanging: (part, frame). out_, long: how far its leg is let down, and how long that is."""
     T = Matrix.Translation; flip = Matrix.Diagonal((-1, 1, 1, 1)); at = lambda p: T(D(*p))
     way = D(*off(HORN, MOUNT)).normalized(); along = Y.rotation_difference(way).to_matrix().to_4x4()
     turn_ = lambda a: Matrix.Rotation(a, 4, 'X')
@@ -530,10 +563,14 @@ def assembled():
            ('shock', at(MOUNT) @ along), ('shock rod', at(HORN) @ along), ('coil', at(MOUNT) @ along @ T((0, .0384, 0)))]
     out += [('crank', at(BB) @ flip), ('crank', at(BB) @ turn_(pi)), ('pedal', at((-PEDAL, BB[1], -CRANK)) @ flip), ('pedal', at((PEDAL, BB[1], CRANK)))]
     out += [('lever', at(LEVER)), ('lever', at((-LEVER[0], *LEVER[1:])) @ flip), ('engine', at(JET)), ('engine', at((-JET[0], *JET[1:])) @ flip)]
+    # (D is half a turn about z and a change of axes: the same turn is told by what it does to the three axes)
+    game = Matrix((D(1, 0, 0), D(0, 1, 0), D(0, 0, 1))).transposed(); q = Quaternion(STAND_PIN, out_*FOLDED.angle(OUT)) @ V((0, 0, 1)).rotation_difference(FOLDED); m = (game @ q.to_matrix() @ game.inverted()).to_4x4()
+    out += [('stand', at(STAND)), ('stand leg', at(STAND) @ m), ('stand foot', at(STAND) @ m @ T(D(0, 0, long)))]
     return out
 
 
 SHOTS = {
+    'stand': ((-1.15, .42, .75), (-.05, .24, .10), 48, 1.5), 'stand low': ((-.75, .16, -.55), (-.06, .24, .08), 48, 1.5), 'folded': ((-.70, .34, .42), (-.05, .31, .13), 42, 1.5),
     'side': ((3.4, .75, -.15), (0, .62, -.17), 62, 1.6), 'left': ((-3.4, .85, -.15), (0, .62, -.17), 62, 1.6), 'hero': ((1.95, 1.15, -1.95), (0, .60, -.20), 50, 1.6), 'rear': ((1.35, 1.15, 1.75), (0, .62, .02), 50, 1.6),
     'mid': ((1.05, .82, -.02), (0, .62, -.05), 50, 1.5), 'head': ((.62, 1.28, -1.02), (0, .98, -.45), 55, 1.5), 'cockpit': ((.18, 1.62, .18), (0, 1.03, -.45), 40, 1.6), 'axle': ((-.75, .62, -1.25), (0, .47, -.80), 58, 1.5), 'engine': ((.62, .85, .85), (.03, .62, .30), 58, 1.5), 'tyre': ((.42, .60, -1.38), (0, .55, -1.05), 70, 1.5), 'shock': ((.55, .95, -.36), (0, .68, -.08), 58, 1.5), 'under': ((.75, .22, -.75), (0, .40, -.12), 55, 1.5), 'box': ((.62, .42, .22), (.03, .42, .10), 55, 1.5)}
 
@@ -555,7 +592,7 @@ if __name__ == '__main__' and '--' in sys.argv and Path(sys.argv[sys.argv.index(
         for o in v:
             if o.type in ('MESH', 'CURVE', 'FONT'): me = o.evaluated_get(dg).to_mesh(); me.calc_loop_triangles(); count[k] += len(me.loop_triangles)
     print('triangles', count, 'drawn', sum(count.get(k, 0) for k, m in assembled()), flush=True)
-    for k, m in assembled():
+    for k, m in assembled(*((1, .325) if '--stands' in args else ())):
         if k not in parts: continue
         inv = m @ pivots[k].inverted()
         for o in parts[k]:
