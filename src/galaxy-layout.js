@@ -10,6 +10,11 @@ export const GALAXY_SYSTEM_COUNT = 1024;
 // civilization selection stay in their original seed space.
 export const CELL = 12e9;
 export const SYSTEM_ENTRY = 8.5e9;
+// What a cell is on the map and in words: the disc is then as wide as the Galaxy is, and the home star as
+// far from its middle. (The flight between two stars goes by CELL.)
+export const CELL_LIGHT_YEARS = 960;
+/** Light years between two stars of the catalogue. */
+export const lightYearsBetween = ({ positionCells: a }, { positionCells: b }) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * CELL_LIGHT_YEARS;
 export const SYSTEM_SPACING = 18e9;
 export const GALAXY_RADIUS_CELLS = 52;
 export const HOME_SYSTEM_ID = '0,0,0';

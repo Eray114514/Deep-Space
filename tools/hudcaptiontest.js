@@ -138,6 +138,14 @@ for (; voyage.remaining > 0; voyage.remaining -= 2) {
   last = progress;
 }
 assert.ok(last > .85);
+// To another star: light years from the one to the other until she is there, then kilometres.
+{
+  const star = stars[3], spec = generateSystemSpec('MILKY-038', star), goal = { star, spec, label: spec.name, route: { target: {} } }, plan = { cross: 5e9, shift: 2e9, down: 9e9 };
+  const at = (s, between) => voyagePlace({ goal, flying: true, phase: 'run', plan, between, s, remaining: 9, distance: 1e10 - s, shown: 2e9 }, { lightYears: 2074 }).mid.facts;
+  const ly = coursePlace(goal, { distance: 1e10, lightYears: 2074 }).mid.figure; assert.match(ly.value, /^2.?070$/); assert.notEqual(ly.unit, 'km');
+  assert.deepEqual(at(1e9, false)[0], ly); assert.match(at(5.5e9, true)[0].value, /^1.?040$/); assert.equal(at(9e9 - 1, true)[0].value, '0'); assert.notEqual(at(5.5e9, true)[1].unit, at(1e9, false)[1].unit);
+  assert.deepEqual(at(9.2e9, false)[0], coursePlace(goal, { distance: 8e8 }).mid.figure);
+}
 
 // Real ground: its section, its slope, and a ship standing on it.
 const planet = new Planet({ seed: 'caption', radius: 2.5e6, type: 'lush', name: '试验星', posUniv: new Vector3(), deferRoots: true });

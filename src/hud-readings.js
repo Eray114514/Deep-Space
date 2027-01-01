@@ -28,6 +28,9 @@ export function distanceFigure(metres) {
   return { value: v < 100 ? v.toFixed(1) : formatNumber(Math.round(v)), unit: step[1] };
 }
 export const distanceText = metres => Object.values(distanceFigure(metres)).join(' ');
+/** From one star to another: 712 光年, 2,070 光年, 26,700 光年. */
+export const starFigure = lightYears => ({ value: formatNumber(lightYears < 1 ? 0 : +lightYears.toPrecision(3)), unit: t('unit.lightYears') });
+export const starDistanceText = lightYears => Object.values(starFigure(lightYears)).join(' ');
 
 export function timeFigure(seconds) {
   const s = Math.max(1, Math.ceil(seconds));
@@ -161,6 +164,9 @@ export function systemPlace(system, position) {
 
 // ---- right: there -------------------------------------------------------------
 
+/** What a goal is called, and what it is: { name, kind, facts }. */
+export const goalWords = (goal) => target(goal);
+
 function target(goal) {
   if (goal.port) return { name: localName(goal.port.site.name), kind: t('reading.station'), facts: [{ value: goal.port.bay.id, unit: t('reading.berth') }] };
   if (goal.hole) return { name: localName(goal.hole.name), kind: worldKind({ type: 'blackHole' }), facts: [] };
@@ -177,9 +183,9 @@ function target(goal) {
   return { name: localName(spec.name), kind: starKind(starClass(spec.stars[0])), facts: worlds ? [{ value: String(worlds), unit: t('reading.planets', { n: worlds }) }] : [] };
 }
 
-/** A locked destination. `seconds` is the flight there when it is known. */
-export function coursePlace(goal, { distance, seconds = null }) {
-  const { name, kind, facts } = target(goal), line = { kind: 'route', progress: 0 }, figure = distanceFigure(distance);
+/** A locked destination. `seconds` is the flight there when it is known; `lightYears`: how far its star is, when that is another. */
+export function coursePlace(goal, { distance, lightYears = 0, seconds = null }) {
+  const { name, kind, facts } = target(goal), line = { kind: 'route', progress: 0 }, figure = lightYears ? starFigure(lightYears) : distanceFigure(distance);
   const eta = seconds && { ...timeFigure(seconds), before: t('reading.about') }, action = t('prompt.depart');
   return {
     key: goal.label,
@@ -201,8 +207,17 @@ export function wayPlace({ name, world, distance, seconds, share, down, flown })
   };
 }
 
+// Between two systems she counts off the light years from the one star to the other.
+function wayFigures(voyage, distance, lightYears) {
+  const { plan, between, s } = voyage;
+  if (!lightYears || !plan?.cross || !between && s >= plan.shift) return [distanceFigure(distance), speedFigure(voyage.shown)];
+  if (!between) return [starFigure(lightYears), speedFigure(voyage.shown)];
+  const each = lightYears / (plan.down - plan.shift);
+  return [starFigure(each * (plan.down - s)), { value: starFigure(each * voyage.shown).value, unit: t('unit.lightYearsPerSecond') }];
+}
+
 /** On the way. The line runs with the clock, not the distance: that goes in the last seconds. */
-export function voyagePlace(voyage, { distance = voyage.distance } = {}) {
+export function voyagePlace(voyage, { distance = voyage.distance, lightYears = 0 } = {}) {
   const { goal, flying, plan } = voyage, { remaining } = voyage, to = target(goal);
   voyage.total = Math.max(voyage.total || 0, flying ? remaining : 0);
   const leaving = voyage.phase === 'drop' || voyage.phase === 'done';
@@ -211,7 +226,7 @@ export function voyagePlace(voyage, { distance = voyage.distance } = {}) {
     mid: { eyebrow: [voyagePhase(voyage), to.on].filter(Boolean), name: to.name,
       figure: plan && !leaving ? { before: flying ? t('reading.remaining') : t('reading.flightTime'), ...timeFigure(remaining) } : undefined,
       line: { kind: 'route', progress: leaving ? 1 : flying && voyage.total ? clamp(1 - remaining / voyage.total, 0, 1) : 0 },
-      facts: [distanceFigure(distance), speedFigure(voyage.shown)],
+      facts: wayFigures(voyage, distance, lightYears),
       action: voyage.between || leaving ? '' : flying ? t('prompt.exit') : t('prompt.cancel') },
   };
 }

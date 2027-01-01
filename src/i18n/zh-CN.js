@@ -1038,6 +1038,8 @@ export default {
     'unit.seconds': '秒',
     'unit.minutes': '分',
     'unit.lightSpeed': '倍光速',
+    'unit.lightYears': '光年',
+    'unit.lightYearsPerSecond': '光年/秒',
 
     'world.lush.planet': '繁茂类地行星',
     'world.lush.moon': '繁茂卫星',
@@ -1728,8 +1730,6 @@ export default {
     'map.advisory.prospect': '强引力井',
     'map.status.unclaimed': '无登记管辖星域',
     'map.advisory.unclaimed': '标准星系入口',
-    'map.thousandKm': '{n} 千公里',
-    'map.millionKm': '{n} 百万公里',
     'map.noData': '数据不足',
     'map.hole.gravity': '无静止表面 · 潮汐梯度极强',
     'map.hole.temperature': '{k} K · 吸积盘峰值',

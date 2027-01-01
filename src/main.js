@@ -109,7 +109,7 @@ import { holdsShip } from './world-flight.js';
 import { coordinateAxis } from './arrival-target.js';
 import { trueFall } from './atlas/falls.js';
 import { Navigator, etaText } from './voyage-nav.js';
-import { celsius, coursePlace, wayPlace, distanceText, groundPlace, landingPlace, skyName, systemPlace, voyagePlace, worldKind, worldPlace } from './hud-readings.js';
+import { celsius, coursePlace, wayPlace, distanceText, groundPlace, landingPlace, skyName, goalWords, starDistanceText, systemPlace, voyagePlace, worldKind, worldPlace } from './hud-readings.js';
 import { keyText, onInputDevice } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
@@ -129,7 +129,7 @@ import { WristInGame } from './atlas/in-game.js';
 import { FieldCamera } from './field-camera.js';
 import { Surveyor, subjectName } from './survey/surveyor.js';
 import { falling } from './survey/sight.js';
-import { HOME_SYSTEM_ID } from './galaxy-layout.js';
+import { HOME_SYSTEM_ID, lightYearsBetween } from './galaxy-layout.js';
 import { Farshore } from './farshore/in-game.js';
 import { screenMark } from './screen-mark.js';
 import { firstMorning } from './farshore/record.js';
@@ -7366,7 +7366,7 @@ function updateDestinationMarker() {
     return;
   }
   showDestination(pendingRoute ? pendingRoute.target.center : target.posUniv, { name: localName(pendingRoute?.label || goal.label),
-    metres: distance - (pendingRoute ? 0 : target.R || 0),
+    metres: distance - (pendingRoute ? 0 : target.R || 0), lightYears: pendingRoute ? 0 : lightYearsTo(goal),
     tail: pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage ? '' : ' · ' + t('marker.go', { key: keyText('KeyG') }) });
 }
 
@@ -7378,8 +7378,13 @@ function wayTail() {
   return captionsSpeak() ? '' : ' · ' + t('way.key', { key: keyText('KeyT') });
 }
 
-function showDestination(at, { name, metres, tail }) {
-  ui.setDestinationMarker({ show: true, name, distance: distanceText(metres) + tail, ...onScreen(at) });
+// (the system changes half way there: what it was before that stays with the goal)
+const lightYearsTo = (goal) => goal.star && universe.system?.star && goal.star.id !== universe.system.star.id ? goal.lightYears = lightYearsBetween(universe.system.star, goal.star) : 0;
+
+function showDestination(at, { name, metres, lightYears = 0, tail }) {
+  // (from the seat what is ten degrees and more below the bow lies behind the instruments)
+  const way = _v.copy(at).sub(nav.pos).applyQuaternion(_q.copy(nav.quat).invert()), hidden = shipView.isCockpit() && way.z < 0 && -way.y > .19 * Math.hypot(way.x, way.z) && Math.abs(way.x) < -way.z;
+  ui.setDestinationMarker({ show: true, name, distance: (lightYears ? starDistanceText(lightYears) : distanceText(metres)) + tail, hidden, ...onScreen(at) });
 }
 
 // Where a place in the world is on the screen, or at the edge of it one has to turn to.
@@ -7481,7 +7486,7 @@ function updateCaptions(dt, overGround) {
   let course = null;
   if (flying && goal && !voyage) {
     const distance = far(goal);
-    course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance) });
+    course = coursePlace(goal, { distance, lightYears: lightYearsTo(goal), seconds: secondsTo(goal, distance) });
   } else if (flying && !voyage && !goal) {
     const place = wristMap.bound(nearest, nav.pos), way = place && !wristMap.before && worldCourse.way(nav);
     if (way) course = wayPlace({ name: place.name, world: localName(nearest.name), distance: place.metres, ...way, flown: !!spaceCtl.program });
@@ -7490,7 +7495,7 @@ function updateCaptions(dt, overGround) {
   const over = nearest ? 1 - smoothstep(.5, 3, nearestAlt / nearest.R) : 0;
   ui.shipHud.captions.update({
     place: hereWords(), course,
-    voyage: flying && voyage?.plan ? voyagePlace(voyage, { distance: voyage.between || voyage.goal.destination?.place ? voyage.distance : far(voyage.goal) }) : null,
+    voyage: flying && voyage?.plan ? voyagePlace(voyage, { distance: voyage.between || voyage.goal.destination?.place ? voyage.distance : far(voyage.goal), lightYears: voyage.goal.lightYears ?? lightYearsTo(voyage.goal) }) : null,
     ground: flying && overGround && performance.now() > groundWordsAfter ? groundWords(activeWeather) : null,
   }, envDay * Math.max(envInAtmo, .7 * over));
 }

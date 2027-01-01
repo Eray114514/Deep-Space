@@ -1,8 +1,9 @@
 // The stars and worlds of the galaxy as Farshore speaks of them: what they are called, how
 // far they are, and what is known of each that somebody could want something of.
 import { generateSystemSpec } from '../astronomy.js';
+import { lightYearsBetween } from '../galaxy-layout.js';
 
-const LIGHT_YEARS = 5.2, KEEP = 40;      // light years to a cell of the star map; systems remembered
+const KEEP = 40;      // systems remembered
 const RAINS = ['lush', 'ocean', 'exotic', 'toxic', 'swamp', 'jungle'];
 
 /** What a board needs to know of the worlds of a system. marks(body): what is on the map of it; touched(body); near: the one we are at. */
@@ -22,7 +23,7 @@ export class Worlds {
     spec = generateSystemSpec(this.g.seed, star); if (this.specs.size > KEEP) this.specs.delete(this.specs.keys().next().value); this.specs.set(id, spec); return spec;
   }
   body(id, bodyId) { return [...this.spec(id)?.bodies ?? []].find((b) => b.bodyId === bodyId) ?? null; }
-  lightYears(id) { const a = this.g.here()?.positionCells, b = this.g.star(id)?.positionCells; return a && b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * LIGHT_YEARS : 0; }
+  lightYears(id) { const a = this.g.here(), b = this.g.star(id); return a?.positionCells && b?.positionCells ? lightYearsBetween(a, b) : 0; }
   /** The stars about, as boards: only what can be known from afar. */
   around(n = 4) {
     const here = this.g.here(); if (this.about?.id === here?.id) return this.about.list;

@@ -13,7 +13,8 @@ import { SystemView } from './sysview.js';
 import { arrivalOptions, coordinateAxis } from './arrival-target.js';
 import { surfaceGravity } from './universe-scale.js';
 import { portEntriesFor } from './station/registry.js';
-import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS } from './galaxy-layout.js';
+import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS, lightYearsBetween } from './galaxy-layout.js';
+import { starDistanceText } from './hud-readings.js';
 import { applySystemBodyTuning } from './world-config.js';
 import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
@@ -28,7 +29,6 @@ const _padRight = new THREE.Vector3();
 const _padUp = new THREE.Vector3();
 const _padMove = new THREE.Vector3();
 
-const AU = 149_597_870_700;
 const STAR_LIMIT = 320;
 const GALAXY_DEFAULT_DISTANCE = 22;
 const GALAXY_MIN_DISTANCE = 5;
@@ -52,12 +52,6 @@ function overviewMix(distance) {
 function physicalStarClass(star) {
   const code = star.spectralClass?.[0] || 'G', kind = star.spectralClass?.endsWith('III') ? 'III' : code;
   return { code, label: 'OBAFGKMD'.includes(code) ? t(`map.starClass.${kind}`) : t('name.star'), temp: `${formatNumber(Math.round(star.temperatureK))} K` };
-}
-
-function distanceText(metres) {
-  if (metres < 1e9) return t('map.thousandKm', { n: (metres / 1e6).toFixed(0) });
-  if (metres < AU * 0.15) return t('map.millionKm', { n: (metres / 1e9).toFixed(2) });
-  return `${(metres / AU).toFixed(3)} AU`;
 }
 
 function navigationStatus(preview) {
@@ -1852,7 +1846,6 @@ export class StarMap {
     const cls = preview.isBlackHoleSystem
       ? { code: 'BH', label: t('map.holeSystem'), temp: t('map.holeTemp') }
       : physicalStarClass(preview.stars[0]);
-    const distance = star.pos.distanceTo(this.getNav().pos);
     const primaryCount = preview.bodies.filter((body) => !body.isMoon && body.type !== 'blackHole').length;
     const moonCount = preview.bodies.length - primaryCount;
     const compactCount = preview.bodies.filter((body) => body.type === 'blackHole').length;
@@ -1880,7 +1873,7 @@ export class StarMap {
       ? 'hazard'
       : (preview.isHome || siteLabel) ? 'core' : 'normal';
     this.buildGlyph(preview);
-    this.els.distance.textContent = isCurrent ? t('map.here') : distanceText(distance);
+    this.els.distance.textContent = isCurrent ? t('map.here') : starDistanceText(lightYearsBetween(this.getUniverse().system.star, star));
     this.els.planets.textContent = [t('map.planets', { n: primaryCount }), t('map.moonsShort', { n: moonCount - compactCount }),
       compactCount ? t('map.compact', { n: compactCount }) : ''].filter(Boolean).join(' / ');
     this.els.temperature.textContent = cls.temp;

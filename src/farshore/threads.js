@@ -157,7 +157,7 @@ export const THREADS = [
     ['yuanlu', 8, ['知道了以后，再看就觉得它有点孤单。', 'Now that I know, it looks a little lonely.']],
     ['tidal', .2, ['这个我没有数据。', 'I have no data on that.']],
   ] },
-  { id: 'grass', tag: 'talk', ago: 137, title: ['隔着几十光年，草为什么还是草', 'tens of light years apart, and grass is still grass. why'], posts: [
+  { id: 'grass', tag: 'talk', ago: 137, title: ['隔着几千光年，草为什么还是草', 'thousands of light years apart, and grass is still grass. why'], posts: [
     ['bantang', 0, ['我去了三颗有草的星球。草都长得差不多。\n这不奇怪吗？？只有我觉得奇怪吗？？', 'I have been to three worlds with grass now. It is much the same grass.\nIs that not strange?? Is it only me??']],
     ['laozhou', .5, ['种的呗。', 'Somebody planted it.']],
     ['tidal', .4, ['有这个说法。人还没出发的时候，先放出去一批没有人的船，带着种子和蛋，走了很多年。后来的人到的时候，草已经在了。', 'That is one account. Long before any people set out, ships with nobody in them were sent ahead with seeds and eggs. By the time anyone arrived the grass was already there.']],

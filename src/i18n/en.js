@@ -1038,6 +1038,8 @@ export default {
     'unit.seconds': 's',
     'unit.minutes': 'min',
     'unit.lightSpeed': '× c',
+    'unit.lightYears': 'ly',
+    'unit.lightYearsPerSecond': 'ly/s',
 
     'world.lush.planet': 'Verdant world',
     'world.lush.moon': 'Verdant moon',
@@ -1728,8 +1730,6 @@ export default {
     'map.advisory.prospect': 'Strong gravity wells',
     'map.status.unclaimed': 'Unclaimed space',
     'map.advisory.unclaimed': 'Standard system entry',
-    'map.thousandKm': '{n} thousand km',
-    'map.millionKm': '{n} million km',
     'map.noData': 'Insufficient data',
     'map.hole.gravity': 'No static surface · Extreme tidal gradient',
     'map.hole.temperature': '{k} K · Accretion disc peak',

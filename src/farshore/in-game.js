@@ -13,6 +13,7 @@ import { LIVERIES, mayWear } from '../halcyon/ship/livery.js';
 import { keyOf } from './jobs.js';
 import { subjectName } from '../survey/surveyor.js';
 import { formatPrompt } from '../key-glyphs.js';
+import { starFigure } from '../hud-readings.js';
 import { isChinese, t } from '../i18n/index.js';
 import { localName } from '../i18n/names.js';
 
@@ -72,7 +73,7 @@ export class Farshore {
   place({ star, body, kind = null, named = null }) {
     const world = this.worlds.body(star, body), here = this.g.star()?.id === star, name = localName(world?.name ?? '');
     return { text: named ? `${name} · ${named[i()]}` : kind ? `${name} · ${subjectName(kind)}` : name, away: here ? t(this.g.near()?.bodyId === body && this.g.foot() ? 'farshore.underfoot' : 'farshore.sameStar')
-      : `${localName(this.worlds.spec(star)?.name ?? '')} · ${t('farshore.lightYears', { n: Math.max(1, Math.round(this.worlds.lightYears(star))) })}` };
+      : `${localName(this.worlds.spec(star)?.name ?? '')} · ${t('farshore.lightYears', { n: starFigure(this.worlds.lightYears(star)).value })}` };
   }
 
   // ---- the page ------------------------------------------------------------------------
