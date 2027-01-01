@@ -203,6 +203,7 @@ fn streamer(eye: vec3f, way: vec3f, tip: vec4f, side: f32, solid: f32, lit: f32)
   let b: f32 = dot(way, axis);
   let open: f32 = max(.004, 1.0 - b*b);
   let along: f32 = (b*dot(way, root - eye) - dot(axis, root - eye))/open;
+  if (along <= -6.0) { return vec4f(0.0); }
   let s: f32 = clamp(along, 0.0, 95.0);
   let run: f32 = U.uHeat.z;
   let sway: vec4f = fogAt(vec3f((s - run*.9)*.0085, .31*side + tip.y*.07, .5));
@@ -210,6 +211,9 @@ fn streamer(eye: vec3f, way: vec3f, tip: vec4f, side: f32, solid: f32, lit: f32)
   let t: f32 = dot(way, core - eye);
   if (t < 0.0 || t > solid) { return vec4f(0.0); }
   let off: vec3f = eye + way*t - core;
+  // At eleven widths even the broad sleeve transmits less than 2e-7.
+  let edge = 11.0 * 1.65 * (.13 + .021*s);
+  if (dot(off, off) > edge*edge) { return vec4f(0.0); }
   let fray: vec4f = fogAt(vec3f(off.xy*.09 + vec2f(tip.x*.03, .2), (s - run)*.0135));
   let curl: vec4f = fogAt(vec3f(off.xy*.31 + vec2f(.6, tip.y*.05) + fray.xy*.12, (s - run*1.1)*.036));
   let wide: f32 = (.13 + .021*s)*(.40 + 1.25*fray.x);
@@ -266,7 +270,10 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
   // Over her plating the streaks would read as the grain of the plating itself.
   var grain: f32 = 1.0;
   if (solid < 1e5) { grain = .25; }
-  var t: f32 = first + .9*plasmaHash(pixel);
+  // Nothing in front of this plane contributes, even to refraction.
+  // Leave the thin, incandescent sheet finely sampled at full heat.
+  let stride = 1.0 + 1.65*(1.0 - smoothstep(.03, .44, U.uHeat.x));
+  var t: f32 = max(first, U.uEye.w*.35) + .9*plasmaHash(pixel);
   var light: vec3f = vec3f(0.0);
   var thick: f32 = 0.0;
   // Seen from astern the wake is looked through end to end. Take each sheet of it
@@ -294,10 +301,12 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
       continue;
     }
     // Out among the tongues nothing is thin.
+    ds *= stride;
     if (shock > 1.7) { ds = ds*2.0; }
-    if (outside < .5) {
-      if (hullDistance(p) < .02) { t = t + .4; continue; }
-    }
+    // Past the stern only the sheet and its refraction survive.
+    var hull: f32 = 1e4;
+    if (aft <= 0.0 || outside < .5) { hull = hullDistance(p); }
+    if (outside < .5 && hull < .02) { t = t + .4; continue; }
     let mark: vec4f = heatAt(cell);
     let run: f32 = U.uHeat.z;
     // Streaks lie along the paths the air took round her.
@@ -315,7 +324,7 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
     let strand: f32 = smoothstep(cut, cut + .17, mesh);
     var hot: f32 = 0.0;
     if (mark.x > .10 && aft <= 0.0) {
-      let off: f32 = max(0.0, hullDistance(p))/.50;
+      let off: f32 = max(0.0, hull)/.50;
       hot = pow(mark.x, 2.2)*exp(-off*off)*(.7 + .6*thread);
     }
     let edge: f32 = (shock - .75)/.30;
@@ -326,13 +335,13 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
     let sheet: f32 = air.z*exp(-aft/22.0)*(2.7*strand*strand)*(1.0 - .5*min(1.0, hot))*exp(-age/34.0)*inner*far;
     // The layer between hull and shock flares in clumps that lick out past her outline.
     // Seen best from astern, where it stands round her against the ground.
-    let clear0: f32 = max(0.0, hullDistance(p));
+    let clear0: f32 = max(0.0, hull);
     let room: f32 = (1.4 + .34*clamp(p.z + 25.0, 0.0, 32.0))*mix(.45, 1.0, behind);
     let lobe: f32 = .5*broad.w + .3*fine.x + .2*fine.w;
     let tongue: f32 = room*smoothstep(.36, .74, lobe) + .05;
     let flare: f32 = (1.0 - smoothstep(.10, 1.0, clear0/tongue));
     var licks: f32 = 0.0;
-    if (flare > .01) {
+    if (flare > .01 && p.z < 22.0 && p.z > -26.0) {
       let silk: vec4f = fogAt(vec3f(path*.62 + hair.xy*.10, (p.z - run*1.15)*.0085));
       licks = .08 + .95*smoothstep(.40, .64, .55*hair.x + .45*fine.w) + 1.15*smoothstep(.52, .74, .7*silk.x + .3*hair.w);
     }
