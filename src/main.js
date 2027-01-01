@@ -106,6 +106,7 @@ import { WorldCourse } from './world-course.js';
 import { WorldSights, stormAhead } from './world-sights.js';
 import { holdsShip } from './world-flight.js';
 import { coordinateAxis } from './arrival-target.js';
+import { trueFall } from './atlas/falls.js';
 import { Navigator, etaText } from './voyage-nav.js';
 import { celsius, coursePlace, wayPlace, distanceText, groundPlace, landingPlace, skyName, systemPlace, voyagePlace, worldKind, worldPlace } from './hud-readings.js';
 import { keyText, onInputDevice } from './key-glyphs.js';
@@ -2304,7 +2305,12 @@ const voyageNav = new Navigator({
   release: releaseFarCourse,
   arrived(goal) {
     if (goal.port) focusPlanet = spaceCtl.focus = goal.port.planet;
-    if (!goal.star) return void ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint : t('arrival.arrivedAt', { name: localName(goal.label) }), false);
+    if (!goal.star) {
+      ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint : t('arrival.arrivedAt', { name: localName(goal.label) }), false);
+      // What is looked at from one spot is flown to as far as that.
+      if (goal.destination && goal.body) queueMicrotask(() => { if (state === 'space' && nearest === goal.body && !spaceCtl.voyage && placeHere()?.view) worldCourse.engage(nav, true); });
+      return;
+    }
     const { system } = universe, body = system.bodyById.get(goal.bodyId);
     ui.showArrival(body?.name || system.name, system.name, () => t('arrival.voyage'));
     // The rest of the way to one place on it is a flight of its own.
@@ -2314,12 +2320,13 @@ const voyageNav = new Navigator({
   },
 });
 // A place on the world below is flown to over that world (world-course.js), and not by a voyage.
-const placeSpot = { body: null, dir: new THREE.Vector3(), mark: null };
+const placeSpot = { body: null, dir: new THREE.Vector3(), mark: null, view: null };
 function placeHere() {
-  const body = spaceCtl.program?.body ?? nearest, { goal } = worldPlaces;
-  const dir = goal && body && !body.isGasGiant ? worldPlaces.goalOn(Places.key(universe.system?.star?.id, body.bodyId)) : null;
-  if (!dir) return null;
-  placeSpot.body = body; placeSpot.dir.set(dir.x, dir.y, dir.z); placeSpot.mark = goal;
+  const body = spaceCtl.program?.body ?? nearest, key = worldPlaces.goal && body && !body.isGasGiant ? Places.key(universe.system?.star?.id, body.bodyId) : null;
+  if (!key || !worldPlaces.goalOn(key)) return null;
+  // (an old goal that leads to no water is another one from here on)
+  const view = wristMap.sight(body), dir = worldPlaces.goalOn(key); if (!dir) return null;
+  placeSpot.body = body; placeSpot.dir.set(dir.x, dir.y, dir.z); placeSpot.mark = worldPlaces.goal; placeSpot.view = view;
   return placeSpot;
 }
 const placeHereName = () => goalName(worldPlaces.goal?.kind);
@@ -2336,7 +2343,7 @@ const worldCourse = new WorldCourse({
       ui.setHint(() => t('way.engaged', { name: placeHereName(), eta: etaWords(seconds) }) + (state === 'space' ? t('way.takeBack') : ''), false);
     } else ui.setHint(() => t('way.' + kind), false);
   },
-  arrived: () => wristMap.arrive(),
+  arrived: () => wristMap.arrive(true),
 });
 // What comes up ahead on the way over a world, and is worth turning aside for (Y).
 const worldKeyHere = () => Places.key(universe.system?.star?.id, spaceCtl.world?.body.bodyId);
@@ -2380,7 +2387,7 @@ function updateSleep(helm) {
     spaceCtl.resetDrive(); nodePipeline.invalidateTemporalHistory('slept');
     sleeping.stage = 'put'; return 'put';
   } else if (stage === 'put') {
-    worldCourse.release(); wristMap.arrive();
+    worldCourse.release(); wristMap.arrive(true);
     sleeping.stage = 'waking'; sleeping.at = now; return 'awake';
   } else if (stage === 'waking' && over > 1600 && (pendingChunks() < 8 || over > 9000)) {
     aimWeather(null); ui.fadeTo(0, '#000', 2200);
@@ -7261,7 +7268,7 @@ function updateDestinationMarker() {
 
 // What the mark says of the way to it: how long the program takes, or by hand when to start down.
 function wayTail() {
-  const way = worldCourse.way(nav); if (!way) return '';
+  const way = !wristMap.before && worldCourse.way(nav); if (!way) return '';
   if (spaceCtl.program) return ' · ' + etaText(way.seconds);
   if (way.down !== null && (spaceCtl.cruise || spaceCtl.speed > 1000)) return ' · ' + (way.down > 1000 ? t('way.downIn', { distance: distanceText(way.down) }) : t('way.downNow'));
   return captionsSpeak() ? '' : ' · ' + t('way.key', { key: keyText('KeyT') });
@@ -7382,7 +7389,7 @@ function updateCaptions(dt, overGround) {
     const distance = far(goal);
     course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance) });
   } else if (flying && !voyage && !goal) {
-    const place = wristMap.bound(nearest, nav.pos), way = place && worldCourse.way(nav);
+    const place = wristMap.bound(nearest, nav.pos), way = place && !wristMap.before && worldCourse.way(nav);
     if (way) course = wayPlace({ name: place.name, world: localName(nearest.name), distance: place.metres, ...way, flown: !!spaceCtl.program });
   }
   // Bright behind the corners by day in the air, and over the lit side of a world.
@@ -7519,6 +7526,7 @@ const wristMap = new WristInGame({
   radio, hearRadio: unlockAudio, radioPanel: () => { unlockAudio(); radioUI.open(); },
   holdMouse: () => { if (!screenUp() && !starMap?.isOpen && !album?.isOpen) void takeMouse(); },
   say: (words) => ui.setHint(words, false),
+  eye: () => nav.pos,
   world: (key) => universe.system?.planets.find((planet) => planet.height && !planet.isGasGiant && Places.key(universe.system.star?.id, planet.bodyId) === key) ?? null,
   shown: (scene) => nodePipeline.post?.holo.ahead(scene),
   course: (body, dir, label) => setCourse({ body, destination: { kind: 'coordinates', label, place: true,
@@ -7616,7 +7624,7 @@ surveyor = new Surveyor({
     const planet = surveyBody(), foot = state === 'walk' && !!walkCtl.planet;
     return { world: planet?.name || universe.system?.name || '', place: foot ? walkGround.place?.name ?? null : null, hours: planet && !planet.isGasGiant ? localSolarTimeAt(planet, nav.pos) : null };
   },
-  meet: (key, thing) => { if (worldPlaces.meet(key, thing, thing.dir)) wristMap.map.model = null; },
+  meet: (key, thing) => { wristMap.done(thing.kind); if (worldPlaces.meet(key, thing, thing.dir)) wristMap.map.model = null; },
 });
 // The album lies over everything, and the game waits under it: from the wrist it is gone back
 // to on foot, from the pause menu to the menu.
@@ -7666,9 +7674,12 @@ const bodyKey = (body) => (body?.bodyId ? Places.key(universe.system.star?.id, b
 const whereabout = () => (state === 'walk' ? walkCtl.planet : departure?.port.planet ?? ((state === 'landed' || state === 'shipwalk') && ship.parkedPlanet || bodyHere()));
 /** What is meant by a place of a kind on a world: the one that is named, or the nearest that is known. */
 function placeFor({ star, body, kind = null, dir = null }) {
-  if (dir) return Array.isArray(dir) ? { x: dir[0], y: dir[1], z: dir[2] } : dir; if (!kind) return null;
+  const named = Array.isArray(dir) ? { x: dir[0], y: dir[1], z: dir[2] } : dir; if (!kind) return named;
   const key = Places.key(star, body), stood = wristMap.standing(), up = stood?.key === key ? stood.self : null, far = ({ dir: d }) => (up ? -(d.x * up.x + d.y * up.y + d.z * up.z) : 0);
-  return worldPlaces.of(key).filter((place) => place.kind === kind).sort((a, b) => far(a) - far(b))[0]?.dir ?? null;
+  const known = kind === 'falls' || !named ? worldPlaces.of(key).filter((place) => place.kind === kind).sort((a, b) => far(a) - far(b)).map((place) => place.dir) : [];
+  const [at, ...others] = named ? [named, ...known] : known, world = kind === 'falls' && star === universe.system?.star.id ? universe.system.bodyById.get(body) : null;
+  // A waterfall is one where water comes down (on a world of another star that is asked once one is there)
+  return at && world?.landform ? trueFall(world, at, others)?.site.dir ?? null : at ?? null;
 }
 let boardEscHeld = false;
 window.addEventListener('keyup', (e) => { if (e.key === 'Escape' && boardEscHeld) { boardEscHeld = false; if (!screenUp() && !starMap?.isOpen && !fleet.isOpen) void takeMouse(); } }, true);

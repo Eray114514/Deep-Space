@@ -5,12 +5,13 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { WORLD_FLIGHT, WorldPilot, endOf, holdsShip, timeThere, wayDown, worldPace } from './world-flight.js';
 import { DRIVE } from './flight-drive.js';
 
-const NEAR = 1200, AGAIN = 4, TURNED = .35, HANDS = 2 | 1 | 4 | 8 | 16 | 32 | 64 | 128;
+const NEAR = 1200, CLOSE = 60, AGAIN = 4, TURNED = .35, HANDS = 2 | 1 | 4 | 8 | 16 | 32 | 64 | 128;
 const _rel = new Vector3(), _up = new Vector3(), _dir = new Vector3(), _q = new Quaternion(), _m = new Matrix4();
 
 /**
  * g: { ctl, place() → { body, dir, mark } | null, clear(), said(kind), arrived(place) }
- *   place   where the traveller is bound on a world: dir in its own frame, mark the same object while it is the same place
+ *   place   where the traveller is bound on a world: dir in its own frame, mark the same object while it is the same place,
+ *           view the spot it is looked at from, where there is one (endOf)
  *   clear   metres to the land or the water under the ship
  */
 export class WorldCourse {
@@ -41,7 +42,7 @@ export class WorldCourse {
     // (from another side there are other hills before it)
     if (this.mark !== place.mark || _dir.copy(_up).angleTo(this.from) > TURNED) {
       this.mark = place.mark; this.from.copy(_up); this.told.at = -1e9; this.told.whole = 0;
-      this.end = endOf(WorldCourse.ground(place.body), place.body.R, place.dir, _up);
+      this.end = endOf(WorldCourse.ground(place.body), place.body.R, place.dir, _up, place.view);
     }
     return place;
   }
@@ -49,7 +50,7 @@ export class WorldCourse {
   /** How it stands with the way: { left, seconds, down, share } or null. down: metres of it left before she should start down, null where that does not matter. */
   way(pose) {
     const place = this.#bound(pose), { ctl } = this.g, { told, end } = this; if (!place) return null;
-    const r = pose.pos.distanceTo(place.body.posUniv), left = Math.max(0, _up.angleTo(place.dir) * end.R - end.short);
+    const r = pose.pos.distanceTo(place.body.posUniv), left = Math.max(0, _up.angleTo(end.place) * end.R - end.short);
     if (this.clock - told.at > AGAIN || told.seconds == null) { told.at = this.clock; told.seconds = timeThere(left, r, ctl.speed, end); told.stamp = left; }
     told.whole = Math.max(told.whole, left);
     const seconds = Math.max(1, told.seconds - (this.clock - told.at)), high = r - end.R;
@@ -62,8 +63,8 @@ export class WorldCourse {
   engage(pose, quiet = false) {
     const { g } = this, { ctl } = g, place = this.#bound(pose);
     if (!place || ctl.voyage) { if (!quiet) g.said('nowhere'); return false; }
-    if (_up.angleTo(place.dir) * place.body.R < NEAR) { if (!quiet) g.said('near'); return false; }
-    ctl.program = new WorldPilot({ body: place.body, place: place.dir, end: this.end, goal: place.mark });
+    if (_up.angleTo(this.end.place) * place.body.R < (place.view ? CLOSE : NEAR)) { if (!quiet) g.said('near'); return false; }
+    ctl.program = new WorldPilot({ body: place.body, place: this.end.place, end: this.end, goal: place.mark });
     this.held = ctl.handsOn(); ctl.steerInput.x = ctl.steerInput.y = 0;
     this.told.at = -1e9; g.said('engaged'); return true;
   }
@@ -95,10 +96,12 @@ export class WorldCourse {
   /** For a traveller who sleeps through it: where she would be at the end of it, in the world's own frame. */
   static settle({ body, place, end }, from, pose) {
     const axis = new Vector3().crossVectors(place, from); if (axis.lengthSq() < 1e-12) axis.set(place.y, place.z, place.x).cross(place);
-    const up = place.clone().applyAxisAngle(axis.normalize(), end.short / end.R), ahead = place.clone().addScaledVector(up, -place.dot(up)).normalize();
-    pose.pos.copy(up).multiplyScalar(end.radius);
+    const up = place.clone().applyAxisAngle(axis.normalize(), end.short / end.R), ahead = place.clone();
+    pose.pos.copy(up).multiplyScalar(end.look ? end.hang : end.radius); let tip = 0;
+    if (end.look) { ahead.copy(end.look).sub(pose.pos).normalize(); tip = Math.asin(ahead.dot(up)) - WORLD_FLIGHT.under; }
+    ahead.addScaledVector(up, -ahead.dot(up)).normalize();
     const side = new Vector3().crossVectors(ahead, up).normalize();
-    pose.quat.setFromRotationMatrix(_m.makeBasis(side, up, ahead.negate()));
+    pose.quat.setFromRotationMatrix(_m.makeBasis(side, up, ahead.negate())).multiply(_q.setFromAxisAngle(_rel.set(1, 0, 0), tip));
     return pose;
   }
 }

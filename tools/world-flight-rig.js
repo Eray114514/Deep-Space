@@ -44,9 +44,9 @@ export class Rig {
     ctl.world = { body, R: body.R, high, pace: worldPace(high, body.R) };
   }
 
-  bound(place) {
-    const { body } = this, end = endOf((d) => this.ground(d), body.R, place, this.up);
-    return (this.ctl.program = new WorldPilot({ body, place, end }));
+  bound(place, view = null) {
+    const { body } = this, end = endOf((d) => this.ground(d), body.R, place, this.up, view);
+    return (this.ctl.program = new WorldPilot({ body, place: end.place, end }));
   }
 
   step() {

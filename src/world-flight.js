@@ -26,8 +26,11 @@ export const WORLD_FLIGHT = Object.freeze({
   short: 900,         // m before it, so that the place lies ahead of the glass
   turn: .30,          // rad/s, no quicker round a corner
   tip: .13,           // and up or down
+  sink: 14,           // m/s straight down, where hills have kept her high over the place
+  face: .5,           // rad/s round to what is to be seen from there,
+  under: .05,         // rad below the middle of it the nose comes to rest, so that her own hull does not hide it
 });
-const F = WORLD_FLIGHT;
+const F = WORLD_FLIGHT, CLOSE_BY = 1200;
 
 /** The most she may fly at, `high` metres over a world of radius R. */
 export function worldPace(high, R) {
@@ -48,22 +51,28 @@ export const wayDown = (r, end) => (r > end.radius ? run(r, end.radius, end.glid
 /**
  * Where the flight ends for a place on a world, and how steeply it comes down there. `ground(dir)`
  * is the radius of the land or sea under a direction; `place` and `from` are directions, unit length.
+ * `view` is there for what is looked at from one spot and no other (atlas/falls.js): { stand, over, water }, the direction
+ * she hangs in, how high over R, and what she turns to, a point in the world's own frame.
+ * -> { place, radius, hang, look, ... }: she flies to `place` at `radius`, and goes straight down from there to `hang`.
  */
-export function endOf(ground, R, place, from) {
+export function endOf(ground, R, place, from, view = null) {
+  if (view) place = new Vector3(view.stand.x, view.stand.y, view.stand.z).normalize();
   const axis = new Vector3().crossVectors(place, from), angle = place.angleTo(from), dir = new Vector3();
   if (axis.lengthSq() < 1e-14) axis.set(place.y, place.z, place.x).cross(place);
   axis.normalize();
   const at = metres => ground(dir.copy(place).applyAxisAngle(axis, metres / R)), base = at(0), way = angle * R;
-  const short = min(F.short, .5 * way);
+  const short = view ? 0 : min(F.short, .5 * way);
   // She hangs clear of what is under her there and between her and the place
-  let radius = base + F.over;
-  for (let i = 0; i <= 8; i++) radius = max(radius, at(short * i / 8) + (i > 5 ? F.over : 120));
+  let radius = view ? R + view.over : base + F.over; const hang = view && radius;
+  for (let i = 0; i <= 8 && !view; i++) radius = max(radius, at(short * i / 8) + (i > 5 ? F.over : 120));
   let glide = F.glide;
   const hills = [];
   for (let i = 1; i <= 56; i++) { const far = 60000 * (i / 56) ** 1.7; if (short + far < way) hills.push([far, at(short + far) + min(900, 90 + .12 * far)]); }
-  for (const [far, high] of hills) glide = max(glide, min(F.steepest, atan2(high - radius, far)));
+  // (what stands right before a low place is come down over at the end, and is no reason to come down steeply all the way)
+  for (const [far, high] of hills) if (!view || far > CLOSE_BY) glide = max(glide, min(F.steepest, atan2(high - radius, far)));
   for (const [far, high] of hills) radius = max(radius, high - tan(glide) * far);
-  return { radius, short, glide, R, ground: base };
+  const crest = hills.reduce((most, [, high]) => max(most, high), radius);
+  return { place, radius, hang: hang ?? radius, crest, short, glide, R, ground: base, look: view && new Vector3(view.water.x, view.water.y, view.water.z) };
 }
 
 /** How high to go for a way of d metres, so that there is some of it left to look at from the top. */
@@ -72,8 +81,8 @@ export function topOf(d, r, end) {
   let top = clamp(F.top * d, 0, most);
   const fits = h => (R + h > r ? run(r, R + h, F.climb, R) : 0) + run(max(R + h, end.radius), end.radius, end.glide, R) < .72 * d;
   for (let i = 0; i < 40 && !fits(top); i++) top *= .93;
-  // (from high up there is no need to come down before it is time)
-  return max(R + top, min(r, R + most * 12), end.radius);
+  // (from high up there is no need to come down before it is time; and a short hop goes over the hills on its way, not at them)
+  return max(R + top, min(r, R + most * 12), end.radius, d > 6000 ? (end.crest ?? 0) + 160 : 0);
 }
 
 /** The speed she may still have so far from the end. */
@@ -94,10 +103,10 @@ export function timeThere(d, r, speed, end) {
     v += clamp(want - v, -1e6, v < DRIVE.boostLimit ? 62 * dt : .3 * v * dt);
     v = max(v, 8); left -= v * cos(slope) * dt * R / r; r = max(end.radius, r + v * sin(slope) * dt); seconds += dt;
   }
-  return seconds + 9;
+  return seconds + 9 + (end.look ? 8 + max(0, end.radius - end.hang) / F.sink : 0);
 }
 
-const _up = new Vector3(), _to = new Vector3(), _aim = new Vector3(), _side = new Vector3();
+const _up = new Vector3(), _to = new Vector3(), _aim = new Vector3(), _side = new Vector3(), _look = new Vector3();
 
 /** The tangent at `up` that leads to `place`. */
 export function bearing(up, place, out) {
@@ -140,9 +149,9 @@ export class WorldPilot {
     const along = _side.dot(_aim), off = flat < .05 ? 0 : atan2(-_side.cross(_aim).dot(_up), along);
     this.top ||= topOf(left, r, end);
     const { phase } = this;
-    if (phase !== 'near' && phase !== 'there') {
+    if (phase !== 'near' && phase !== 'there' && phase !== 'sink' && phase !== 'face') {
       // Tipping over takes its time, and from a climb it carries her higher first
-      const tip = max(this.lean ?? 0, 0), lead = speed * ((tip + end.glide) / (1.5 * F.tip) + tip * tip / (1.6 * F.tip) / tan(end.glide));
+      const tip = max(this.lean ?? 0, 0), slow = high > 14000 ? .75 : 1.5, lead = speed * ((tip + end.glide) / (slow * F.tip) + tip * tip / (1.6 * F.tip) / tan(end.glide));
       if (abs(off) > (phase === 'turn' ? .35 : 1.1) && high < 12000 && left > 3000) this.phase = 'turn';
       // (begun too soon, from high up, it would be a long way low down: she goes on level until it is time)
       else if (phase === 'down' && high > 14000 && left > 1.4 * (wayDown(r, end) + lead)) { this.phase = 'level'; this.top = r; }
@@ -156,26 +165,45 @@ export class WorldPilot {
       case 'climb': lean = clamp(acos(clamp(1 - .62 * F.tip * (this.top - r) / max(speed, 300), -1, 1)), .02, F.climb); break;
       case 'level': lean = clamp((this.top - r) / (9 * max(speed, 200)), -.12, .12); break;
       case 'down': lean = -min(1.3, atan2(R * log(max(1e-9, r / end.radius)), max(left, 200))); break;
-      default: lean = clamp(atan2(end.radius - r, left + 160), -.6, .35);
+      default: lean = clamp(atan2(end.radius - r, left + 160), -1.1, .35);
     }
     // Where the ground comes up under her, that is what counts
-    if (clear < 260 && this.phase !== 'near') lean = max(lean, .1 + .3 * (1 - clear / 260));
+    if (clear < 260 && !/near|there|sink|face/.test(this.phase)) lean = max(lean, .1 + .3 * (1 - clear / 260));
     want = min(want, slowing(sqrt(left ** 2 + (max(0, r - end.radius) * .8) ** 2)));
-    if (this.phase === 'near' && speed > 0 && left < speed * speed / 165 + 15) this.phase = 'there';
+    // (only what of it goes over the ground: coming down steeply she is not there yet when she is high over the place)
+    const over = speed * max(.3, flat); if (this.phase === 'near' && speed > 0 && left < over * over / 165 + 15) this.phase = 'there';
     this.brake = false;
-    if (this.phase === 'there') { lean = -.05; want = 0; this.brake = speed > .5; this.still = speed < 2 ? this.still + dt : 0; this.done = this.still > .8; }
+    const sinking = this.phase === 'sink'; let yaw = this.phase === 'there' ? 0 : off, turnMost = F.turn, lower = false;
+    if (this.phase === 'there' || sinking || this.phase === 'face') {
+      lean = end.look ? 0 : -.05; want = 0;
+      // What is to be seen from there: where it stands from her, to the side and up or down
+      let seen = !end.look, turned = seen;
+      if (end.look) {
+        _look.copy(end.look).applyQuaternion(turn).sub(rel); const far = _look.length(), rise = _look.dot(_up); _look.addScaledVector(_up, -rise).normalize();
+        _side.set(0, 0, -1).applyQuaternion(quat); _side.addScaledVector(_up, -_side.dot(_up)).normalize(); const ahead = _side.dot(_look);
+        yaw = atan2(-_side.cross(_look).dot(_up), ahead); turnMost = F.face; turned = abs(yaw) < .03;
+        if (this.phase === 'face') { lean = asin(clamp(rise / far, -.8, .8)) - F.under; seen = turned && abs(lean - nose) < .03; }
+      }
+      const drop = r - end.hang;
+      if (sinking) { lower = drop > 3 && clear > 30; want = lower ? min(F.sink, 2.5 + sqrt(2 * 7 * max(0, drop - 3))) : 0; if (!lower) this.phase = 'face'; }
+      this.brake = !lower && speed > .5; this.still = speed < 2 ? this.still + dt : 0;
+      // (turned and level first: she goes down along her own keel, and with a wing or the nose low that would carry her away)
+      if (this.phase === 'there' && this.still > .3) this.phase = !end.look || drop <= 24 ? 'face' : turned && abs(nose) < .03 ? 'sink' : 'there';
+      this.turned = this.phase === 'face' ? (this.turned ?? 0) + dt : 0;
+      this.done = this.phase === 'face' && this.still > .8 && (seen || this.turned > 16);
+    }
     this.lean ??= nose; const asked = this.lean, most = F.tip * dt * (1 + 1.4 * step(.35, .9, abs(lean - asked)));
     this.lean += clamp(lean - asked, -most, most);
-    const pitch = clamp(this.lean - nose, -.5, .5), yaw = this.phase === 'there' ? 0 : off;
+    const pitch = clamp(this.lean - nose, -.5, .5);
     // The servo turns her at about .55 of a full rate for half a stick, see steerResponseCurve
     const held = (error, rate, full, limit) => { const x = clamp(1.15 * error / full, -limit, limit); return sign(x) * (sqrt(1 + 1.35 * abs(x)) - 1) / .62 * rate; };
-    stick.x += (held(yaw, 1, .89, F.turn / .89) - stick.x) * (1 - exp(-3.2 * dt));
+    stick.x += (held(yaw, 1, .89, turnMost / .89) - stick.x) * (1 - exp(-3.2 * dt));
     stick.y += (-held(pitch, 1, 1.04, .3) - stick.y) * (1 - exp(-4 * dt));
     this.ceiling = want;
-    this.gear = this.phase !== 'turn' && this.phase !== 'near' && this.phase !== 'there' && want > DRIVE.boostLimit * 1.02 && !(this.phase === 'down' && high < 13000);
+    this.gear = !/turn|near|there|sink|face/.test(this.phase) && want > DRIVE.boostLimit * 1.02 && !(this.phase === 'down' && high < 13000);
     // Over 500 m/s takes the boosters, under it the main engines do
     const slow = speed < .97 * want;
-    this.mask = this.gear || this.brake ? 0 : slow ? want > DRIVE.normalLimit ? 65 : 1 : 0;
+    this.mask = lower ? slow ? 32 : 0 : this.gear || this.brake || want <= 0 ? 0 : slow ? want > DRIVE.normalLimit ? 65 : 1 : 0;
     return this;
   }
 }

@@ -39,6 +39,20 @@ const store = () => { const kept = new Map(); return { getItem: (k) => kept.get(
   disk.setItem('deepspace.places.v1', '{broken'); assert.ok(new Places(disk).of(home).length >= 5, 'a spoilt record is begun anew');
 }
 
+// ---- old marks are held against the ground: where no water comes down it is no waterfall any more
+{
+  const disk = store(), places = new Places(disk), key = Places.key('MW-0010', 'planet-1'), at = (a) => unit(Math.cos(a), 0.2, Math.sin(a)), fall = (dir, high = 52) => ({ dir, high });
+  places.begin(key, [{ kind: 'falls', figure: 62, dir: Object.values(at(0)) }, { kind: 'peak', figure: 5000, dir: [0, 1, 0] }]);
+  places.meet(key, { kind: 'falls', figure: 40 }, at(1)); places.meet(key, { kind: 'falls', figure: 33 }, at(2)); places.meet(key, { kind: 'falls' }, at(3)); places.toggle(key, 'falls', 30, at(4)); places.toggle(key, 'falls', 30, at(5));
+  const dirs = places.doubtful(key); assert.equal(dirs.length, 6, 'all that are called so');
+  const near = (a, b) => angleTo(a, b) < 3e-5, answer = (d) => (near(d, at(0)) ? { site: null, other: fall(at(0.01)) } : near(d, at(1)) ? { site: fall(at(1.0002)), other: null } : near(d, at(5)) ? { site: fall(at(5)), other: null } : { site: null, other: fall(at(2.01)) });
+  assert.equal(places.mend(key, dirs, dirs.map(answer)), true); assert.deepEqual(places.doubtful(key), [], 'asked once'); const now = new Places(disk).of(key), falls = now.filter(({ kind }) => kind === 'falls');
+  assert.deepEqual(falls.map(({ sort }) => sort), ['first', 'met', 'kept']); assert.ok(near(falls[0].dir, at(0.01)) && near(falls[1].dir, at(1.0002)) && near(falls[2].dir, at(5)), 'a true one in its place, or the mark on the brink');
+  const spots = now.filter(({ kind }) => kind === null); assert.deepEqual(spots.map(({ sort }) => sort), ['met', 'kept'], 'where one has been, and what one kept, is still on the map'); assert.ok(near(spots[0].dir, at(3)) && near(spots[1].dir, at(4)));
+  assert.ok(!now.some(({ dir }) => near(dir, at(2))), 'what was only flown past is not'); assert.ok(now.some(({ kind }) => kind === 'peak'));
+  places.reload(); assert.equal(places.doubtful(key).length, 3, 'and another save is looked through anew'); assert.equal(places.mend(key, places.doubtful(key), falls.map(({ dir }) => ({ site: fall(dir) }))), false, 'nothing to mend');
+}
+
 // ---- what is pointed at on the table is what is drawn there, hills and all
 {
   const camera = new PerspectiveCamera(52, 16 / 9, 0.03, 1e4); camera.updateMatrixWorld();
@@ -86,6 +100,7 @@ const there = (away, high, foot, named, from) => reached({ away, high, foot, nam
 assert.ok(there(4000, 1500, false, false) && there(2500, 900, false, true), 'from the air a place is reached when it lies before one');
 assert.ok(there(800, 0, true, false) && !there(1400, 0, true, false) && there(500, 0, true, true), 'on foot a point on a globe is reached within a kilometre');
 assert.ok(!there(3000, 9000, false, false) && !there(9000, 200, false, false), 'it is not reached from far above, nor from far off');
+const sees = (seen, from) => reached({ away: seen, high: 200, foot: false, named: true, from, seen }); assert.ok(sees(600) && !sees(1400) && !sees(600, 700), 'what is looked at is reached when it fills some of the view');
 assert.ok(!there(700, 0, true, false, 720) && there(250, 0, true, false, 720) && !there(300, 0, true, false, 310), 'one picked close by is walked to first');
 // Plates change their size all day long: none lies on another or over the edge, and what is left is used again
 {

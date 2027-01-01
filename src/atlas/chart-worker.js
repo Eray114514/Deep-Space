@@ -1,7 +1,8 @@
 // Fills maps, a few rows at a time so that a more pressing question can overtake another.
 import { TerrainHeightField } from '../terrain-height-field.js';
 import { fillFace, fillSheet } from './chart-tiles.js';
-import { fallsNear, notable, survey } from './notable.js';
+import { FALLS, fallAbout, fallAt, sitesAbout } from './falls.js';
+import { notable, survey } from './notable.js';
 import { runNear } from './slopes.js';
 import { ahead, around } from './around.js';
 
@@ -21,6 +22,9 @@ async function pause(than) {
     await run(waiting.splice(i, 1)[0]);
   }
 }
+
+// The highest fall one could have come upon here.
+function highest(field, dir) { let best = null; for (const site of sitesAbout(field, dir, FALLS.met)) if (!(best?.high >= site.high)) best = site; return best; }
 
 async function run(job) {
   try { await fulfil(job); } catch (e) { self.postMessage({ kind: 'failed', key: job.key, what: job.kind, why: String(e.stack || e) }); }
@@ -42,11 +46,15 @@ async function fulfil(job) {
       if (made) self.postMessage({ kind: 'sheet', key, serial: job.serial, ...made }, [made.height.buffer, made.colour.buffer]);
     }
   } else if (job.kind === 'here') {
-    self.postMessage({ kind: 'here', key, falls: fallsNear(field, job.dir)[0] ?? null, place: notable(field, job.dir), run: job.run ? runNear(field, job.dir) : null });
+    self.postMessage({ kind: 'here', key, falls: highest(field, job.dir), place: notable(field, job.dir), run: job.run ? runNear(field, job.dir) : null });
   } else if (job.kind === 'around' || job.kind === 'ahead') {
     const walk = job.kind === 'around' ? around(field, job.dir, job) : ahead(field, job.dir, job.way, job); let step;
     while (!(step = walk.next()).done) await pause(3);
     self.postMessage({ kind: job.kind, key, found: step.value });
+  } else if (job.kind === 'mend') {
+    // Marks that say there is a fall: the one that is meant, or what there is instead
+    const found = []; for (const dir of job.marks) { const site = fallAt(field, dir); await pause(3); found.push({ site, other: site ? null : fallAbout(field, dir) }); await pause(3); }
+    self.postMessage({ kind: 'mend', key, found });
   } else if (job.kind === 'survey') {
     const walk = survey(field, job); let step;
     while (!(step = walk.next()).done) await pause(3);

@@ -4,10 +4,11 @@
 // in steps, so that it can give way to other work.
 import { smoothstep } from '../noise.js';
 import { fallsOfNode, nodesAbout } from '../landform/fall-places.js';
+import { FALLS, hasFalls, siteOf } from './falls.js';
 import { runNear, snowy, worth, compassAt, step } from './slopes.js';
 
 export const AROUND = { reach: 40000, near: 1600, most: 7 };
-const RINGS = 15, FALLS = 12;          // how many rings of places are looked at, and the least fall that is told of, metres
+const RINGS = 15;                      // how many rings of places are looked at
 const HIGH = 650;                      // metres of a summit before it is called a peak
 const TWICE = new Set(['falls', 'peak']);
 // (in the order they are worth the way, where two are equally good of their kind)
@@ -64,9 +65,9 @@ function climb(field, from, way, see) {
   return d;
 }
 
-function settled(field, { kind, dir, score, high }) {
+function settled(field, { kind, dir, score, fall }) {
   const { R } = field, fine = R / 30, round = (dir) => ({ kind, score, figure: null, dir });
-  if (kind === 'falls') return { ...round(dir), figure: high };
+  if (kind === 'falls') { const site = siteOf(field, fall); return site && { ...round(site.dir), figure: site.high, site }; }
   if (kind === 'peak') { const top = climb(field, dir, 1, fine), h = field.height(top, fine); const figure = h - (field.hasLiquid ? field.seaLevel : h - lie(field, top, h, 3600, R / 180).over); return { ...round(top), kind: figure < HIGH ? 'rise' : kind, figure }; }
   if (kind === 'gorge' || kind === 'canyon' || kind === 'basin') { const low = climb(field, dir, -1, fine), h = field.height(low, fine), { high: top } = lie(field, low, h, kind === 'basin' ? 3600 : 620, fine); return h > (field.hasLiquid ? field.seaLevel + .5 : -Infinity) && top - h > (kind === 'basin' ? 240 : 130) ? { ...round(low), figure: top - h } : null; }
   if (kind === 'slope') { const run = runNear(field, dir, 900); return run && worth(run) > 0 ? { ...round(run.dir), figure: run.long, score: score + run.long / 3000 } : null; }
@@ -88,18 +89,18 @@ function* choose(field, best, { most, taken, between, seen = null, takes = () =>
 
 function gather() {
   const best = new Map(), seen = { all: 0 };
-  return { best, seen, offer(kind, score, d, high) {
+  return { best, seen, offer(kind, score, d, fall = null) {
     seen[kind] = (seen[kind] ?? 0) + 1;
     const list = best.get(kind) ?? best.set(kind, []).get(kind); if (list.length > 7 && list.at(-1).score >= score) return;
-    list.push({ kind, score: Math.min(1.4, score), dir: { x: d.x, y: d.y, z: d.z }, high }); list.sort((a, b) => b.score - a.score); if (list.length > 8) list.pop();
+    list.push({ kind, score: Math.min(1.4, score), dir: { x: d.x, y: d.y, z: d.z }, fall }); list.sort((a, b) => b.score - a.score); if (list.length > 8) list.pop();
   } };
 }
 
 function fallsAt(field, d, cells, within, offer, met) {
-  if (!field.landform || field.type === 'toxic' || !field.hasLiquid) return;
+  if (!hasFalls(field)) return;
   for (const node of nodesAbout(field.landform, d.x, d.y, d.z, cells)) {
     if (met.has(node)) continue; met.add(node);
-    for (const fall of fallsOfNode(field.landform, node)) { const dir = { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] }; if (fall.high > FALLS && within(dir)) offer('falls', .45 + fall.high / 110, dir, fall.high); }
+    for (const fall of fallsOfNode(field.landform, node)) { const dir = { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] }; if (fall.high >= FALLS.high && within(dir) && field.snowWeightAt(dir, field.height(dir, field.R / 30)) < .3) offer('falls', .45 + fall.high / 110, dir, fall); }
   }
 }
 
@@ -114,7 +115,7 @@ export function* around(field, dir, { reach = AROUND.reach, most = AROUND.most, 
     for (let i = 0; i < k; i++) {
       compassAt(here, _a, _b); const a = (i + .37 * ring) * 2 * Math.PI / k, d = { ...step(here, _a, _b, Math.cos(a) * far, Math.sin(a) * far, R) };
       seen.all++; weigh(field, d, (kind, score, at) => offer(kind, score * (1 - .3 * far / reach), at));
-      fallsAt(field, d, 0, within, (kind, score, at, high) => offer(kind, score * (1 - .3 * apart(at, here, R) / reach), at, high), met);
+      fallsAt(field, d, 0, within, (kind, score, at, fall) => offer(kind, score * (1 - .3 * apart(at, here, R) / reach), at, fall), met);
       if (i % 6 === 5) yield;
     }
     yield;

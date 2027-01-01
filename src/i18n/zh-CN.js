@@ -260,6 +260,10 @@ export default {
     'wrist.boundAbroad': '目的地：{name} · 登船起飞后按 [G] 前往',
     'wrist.unbound': '已取消目的地',
     'wrist.arrived': '已到达：{name}',
+    'wrist.ahead': '已到达：{name}，就在正前方',
+    'wrist.atMark': '已到达：{name}，就在标记处',
+    'wrist.fallMoved': '那里没有水落下来，已改去最近的一道瀑布',
+    'wrist.fallNone': '那里没有水落下来，目的地已取消',
     'wrist.found': '已记入地图：{name}',
     'wrist.boundNear': '目的地：{name} · 就在 {distance} 外',
 

@@ -25,7 +25,7 @@ export const LETTERS = [
     ['laozhou', .5, ['三年了终于有人看不下去。', 'Three years, and somebody finally could not stand it.']],
     ['cat', .2, ['本喵提议挂本喵。', 'this cat proposes hanging this cat.']],
     ['port', .3, ['不予采纳。', 'Not adopted.']],
-  ], job: { want: [{ shot: ['falls'] }], star: '0,0,0', body: 'planet-0', kind: 'falls', pay: 40 },
+  ], job: { want: [{ shot: ['falls'] }], star: '0,0,0', body: 'planet-0', kind: 'falls', dir: [.705588, .426646, .565791], pay: 40 },
   after: [['port', .4, ['照片收到，已挂墙。拍摄者姓名附后。\n谢谢。', 'Received and hung, with the name beside it.\nThank you.']], ['cat', 1.1, ['看过了。挂歪了一点，本喵没说。', 'went to look. it is a little crooked. this cat said nothing.']], ['bantang', 2, ['这个角度是站在哪儿拍的？！', 'WHERE were you standing for that']]] },
 
   { id: 'first-race', by: 'snowline', tag: 'job', first: 2, title: ['瑞亚那条坡 我的时间挂着呢 有人吗', 'that slope on rhea. my time is up there. anyone'], posts: [

@@ -3,6 +3,7 @@
 // in the sky is looked for where it stands, behind no hill and no cloud. Nothing is judged.
 //
 // A generator, so that it can be spread over many frames while one is only looking about.
+import { flowing } from '../atlas/falls.js';
 import { fallsNear, notable } from '../atlas/notable.js';
 import { inOrder } from './subjects.js';
 
@@ -104,10 +105,10 @@ export function* look(view) {
         if (fall.high < FALLS.high || s > FALLS.reach || fall.high / s < FALLS.seen || down < fall.high * .1) continue;
         for (const share of [0, .3, .55, .8]) {
           const at = share && toward(dir, -fall.high * share, full), k = share && 8 / at.s, m = share ? { x: at.d.x + wx * k, y: at.d.y + wy * k, z: at.d.z + wz * k } : d;
-          if (inside(m, .97) && run(m, (share ? at.s : s) - 14) === Infinity) { add('falls', { figure: fall.high, dir }); break; }
+          if (inside(m, .97) && run(m, (share ? at.s : s) - 14) === Infinity) { if (yield* flowing(field, fall)) add('falls', { figure: fall.high, dir }); break; }
           yield;
         }
-        if (!found.has('rainbow') && bowed(fall, dir)) add('rainbow'); yield;
+        if (!found.has('rainbow') && bowed(fall, dir) && (yield* flowing(field, fall))) add('rainbow'); yield;
         if (found.has('falls')) break;
       }
       yield;

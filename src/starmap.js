@@ -2070,6 +2070,8 @@ export class StarMap {
     if (solid && this.places && chart?.faces && this.places.needsSurvey(key)) {
       if (chart.found) this.places.begin(key, chart.found); else this.charts?.survey(chart, [], SIGHTS);
     }
+    // (falls that were marked before it was asked whether the river runs)
+    const old = solid && chart?.faces && chart.source ? this.places?.doubtful(key) ?? [] : []; if (old.length) this.charts?.seek('mend', key, chart.source, { marks: old }, (found) => { this.places.mend(key, old, found); });
     const marks = solid ? this.marksHere() : [], sun = record?.body === body && solid ? this.sysview.sunOver() : null, looking = solid && this.places?.needsSurvey(key);
     const drawn = JSON.stringify([key, looking, this.place?.id, marks.map((m) => [m.id, m.sort, m.dir.x, m.way?.x])]); if (drawn === this.sightsDrawn) return;
     if (!this.sightsDrawn) this.updateHints();

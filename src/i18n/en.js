@@ -260,6 +260,10 @@ export default {
     'wrist.boundAbroad': 'Destination: {name} · take off and press [G]',
     'wrist.unbound': 'Course cleared',
     'wrist.arrived': 'Arrived: {name}',
+    'wrist.ahead': 'Arrived: {name}, straight ahead',
+    'wrist.atMark': 'Arrived: {name}, at the mark',
+    'wrist.fallMoved': 'No water comes down there. Now bound for the nearest waterfall',
+    'wrist.fallNone': 'No water comes down there. Course cleared',
     'wrist.found': 'Added to the map: {name}',
     'wrist.boundNear': 'Destination: {name} · {distance} away',
 

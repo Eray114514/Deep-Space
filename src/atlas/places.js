@@ -9,7 +9,7 @@ export const FIRST = 5;       // how many a world begins with
 
 // The home world begins with places that were picked by eye.
 const PICKED = { [`${HOME_SYSTEM_ID}/planet-0`]: [
-  ['falls', null, 0.15436, -0.62703, 0.76355], ['flowers', null, 0.25672, 0.35341, -0.89954], ['marsh', null, 0.56967, 0.28110, -0.77231],
+  ['falls', null, 0.15429, -0.62712, 0.76349], ['flowers', null, 0.25672, 0.35341, -0.89954], ['marsh', null, 0.56967, 0.28110, -0.77231],
   ['peak', null, 0.0117, -0.75426, 0.65647], ['cliff', null, -0.01817, -0.76954, 0.63834], ['meadow', null, 0.33174, -0.34536, -0.87788],
   ['slope', 2800, 0.157467, -0.896439, -0.414248], ['slope', 1248, 0.226756, 0.939109, 0.258179],
 ] };
@@ -23,7 +23,7 @@ export class Places {
     this.store = store; this.reload();
   }
   reload() {
-    this.worlds = {}; this.goal = null;
+    this.worlds = {}; this.goal = null; this.mended = new Set();
     try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
   }
 
@@ -41,6 +41,31 @@ export class Places {
     const w = this.#world(key); if (!this.needsSurvey(key)) return;
     const marks = found.map(({ kind, figure, dir }) => [kind, figure ? Math.round(figure) : null, ...dir.map(short)]);
     w.first = w.first ? [...w.first, ...marks.filter(([kind]) => kind === 'slope')] : marks; w.runs = 1; this.#save();
+  }
+
+  /**
+   * Marks are kept for a long time, and some say there is a waterfall where none comes down: they were made on older ground, or when nobody
+   * asked whether the river runs. Those of a world that are still to be held against the ground, as directions; [] once that is done.
+   */
+  doubtful(key) { return this.mended.has(key) ? [] : this.#falls(key).map(({ mark: [, , ...d] }) => unit(d)); }
+  #falls(key) { const w = this.#world(key); return ['first', 'met', 'kept'].flatMap((sort) => (sort === 'first' && PICKED[key] ? [] : w[sort] ?? []).filter(([kind]) => kind === 'falls').map((mark) => ({ sort, mark }))); }
+
+  /**
+   * And what the ground says to each of them (falls.js): { site, other }, the fall it means, or the nearest true one. A mark is moved to the brink of
+   * its fall. Without one, a place the world began with becomes the other one; what was only come upon is struck out; and where the traveller has
+   * been, or what they kept, stays where it is and is no longer called a waterfall. True where the map is another for it.
+   */
+  mend(key, dirs, found) {
+    const w = this.#world(key), marks = this.#falls(key); let changed = false; this.mended.add(key);
+    for (const { sort, mark } of marks) {
+      const was = unit(mark.slice(2)), i = dirs.findIndex((d) => d.x === was.x && d.y === was.y && d.z === was.z), { site, other } = found[i] ?? {}, to = site ?? (sort === 'first' ? other : null), list = w[sort]; if (i < 0) continue;
+      if (to) {
+        if (angleTo(was, to.dir) < 2e-5) continue; changed = true;
+        if (list.some((m) => m !== mark && m[0] === 'falls' && angleTo(unit(m.slice(2)), to.dir) < 2e-5)) list.splice(list.indexOf(mark), 1);
+        else mark.splice(1, 4, mark[1] === null ? null : Math.round(to.high), short(to.dir.x), short(to.dir.y), short(to.dir.z));
+      } else { changed = true; if (sort === 'first' || sort === 'met' && mark[1] !== null) list.splice(list.indexOf(mark), 1); else { mark[0] = null; mark[1] = null; } }
+    }
+    if (changed) this.#save(); return changed;
   }
 
   /** What is worth a visit from where one is (around.js): shown while one is about there, and not written down. */

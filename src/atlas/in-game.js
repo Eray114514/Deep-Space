@@ -3,6 +3,7 @@
 // `g` is what the game shows of itself (main.js).
 import { Vector3 } from 'three';
 import { angleTo } from './places.js';
+import { remember, trueFall } from './falls.js';
 import { WristMap, goalName, placeName } from './wrist.js';
 import { distanceText } from '../hud-readings.js';
 import { pad, registerPadSurface } from '../pad-state.js';
@@ -12,13 +13,15 @@ import { tutorialHintsEnabled } from '../game-prefs.js';
 import { t } from '../i18n/index.js';
 
 const COUNTRY = 6000, MOVED = 9000;      // m up, below which the country about one is looked over, and how far one goes before it is another
-const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24;
+const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_HIGH = 25, QUIET = 24;
 // How near is there: a place that was only pointed at on a globe is not looked for to the metre,
 // and from the air it is reached when it lies before one. [with a name, without], in metres.
 const RUNS_EVERY = 500;       // metres from one look for a run down the snow to the next
-const THERE = { ground: [600, 1000], air: [3000, 5000] }, LOOK_GOAL = 0.4;
-/** away: metres over the ground to where one is bound, from: what they were when it was picked. */
-export const reached = ({ away, high, foot, named, from = Infinity }) => Math.hypot(away, high) < Math.min(THERE[foot ? 'ground' : 'air'][named ? 0 : 1], Math.max(80, from * 0.4));
+// What is looked at from one spot is reached when it fills some of the view, and its mark stays till one
+// has walked up to it, has it in a picture, or has gone off again.
+const THERE = { ground: [600, 1000], air: [3000, 5000], seen: 750 }, LOOK_GOAL = 0.4, AT_IT = 130, OFF = 9000;
+/** away: metres over the ground to where one is bound, from: what they were when it was picked; seen: metres through the air to what is to be seen there. */
+export const reached = ({ away, high, foot, named, from = Infinity, seen = null }) => (seen !== null ? seen < Math.min(THERE.seen, Math.max(80, from * 0.7)) : Math.hypot(away, high) < Math.min(THERE[foot ? 'ground' : 'air'][named ? 0 : 1], Math.max(80, from * 0.4)));
 const _dir = new Vector3(), _place = new Vector3();
 
 export class WristInGame {
@@ -128,6 +131,21 @@ export class WristInGame {
     if (!flown) this.g.say(() => (goal ? t(here && this.g.wrist.key(here) !== goal.key ? 'wrist.boundAbroad' : 'wrist.boundFor', { name: goalName(goal.kind, goal.name) }) : t('wrist.unbound')));
   }
 
+  /**
+   * The fall one is bound for, on the world it is on: where its water is, and the spot to see it from (falls.js). Null for any other goal.
+   * A goal that leads to none, out of an old save, is changed here for the nearest that runs, and that is said.
+   */
+  sight(planet) {
+    const { places } = this, { goal } = places; if (goal?.kind !== 'falls' || !planet?.landform) return null; if (this.asked?.goal === goal) return this.asked.site;
+    const key = this.g.wrist.key(planet), dir = places.goalOn(key); if (!dir) return null;
+    const near = places.of(key).filter(({ kind }) => kind === 'falls').map((p) => p.dir).sort((a, b) => angleTo(a, dir) - angleTo(b, dir)), found = trueFall(planet, dir, near);
+    if (!found || found.moved) {
+      const words = found ? 'wrist.fallMoved' : 'wrist.fallNone', { name } = goal; places.setGoal(found && { key, kind: 'falls', dir: found.site.dir, ...(name && { name }) }); this.map.model = null;
+      if (this.offered === goal) this.offered = places.goal; if (this.abroad === goal) this.abroad = places.goal; this.g.say(() => t(words));
+    }
+    this.asked = { goal: places.goal, site: found?.site ?? null }; return this.asked.site;
+  }
+
   /** Bound for a place on this world or another of its system, and what is to be said of it. */
   bind(goal, words) { this.places.setGoal(goal); this.offered = null; this.abroad = this.places.goal; this.map.model = null; this.word = words; }
 
@@ -140,10 +158,11 @@ export class WristInGame {
     this.near = LOOK_GOAL;
     const { planet, up, high, foot, flying } = at, key = this.g.wrist.key(planet), goal = places.goalOn(key);
     if (goal) {
-      const away = angleTo(goal, up) * planet.R;
+      const site = this.sight(planet), away = angleTo(site?.dir ?? goal, up) * planet.R, seen = site && this.bound(planet, this.g.eye()).metres;
       if (this.set !== places.goal) { this.set = places.goal; this.from = away; }      // (set from close by, it is not reached at once)
+      if (this.before) { if (foot && seen < AT_IT || away > OFF) this.done(); }
       // (the ship's program says itself when it is there)
-      if (!this.g.flown() && reached({ away, high, foot, named: !!places.goal.kind, from: this.from })) this.arrive();
+      else if (places.goal && !this.g.flown() && reached({ away, high, foot, named: !!places.goal.kind, from: this.from, seen })) this.arrive();
     }
     // One that was picked on another world: the way there is flown first.
     else if (flying && places.goal && this.abroad === places.goal && this.offered !== places.goal) {
@@ -153,30 +172,38 @@ export class WristInGame {
     this.look = LOOK_ABOUT;
     if (foot) places.visit(key);
     this.charts.of(key, planet, true, true);        // (so that a map opened here is there at once)
+    const old = places.doubtful(key); if (old.length) this.charts.seek('mend', key, planet, { marks: old }, (found) => { for (const { site } of found) remember(planet, site); if (places.mend(key, old, found)) this.map.model = null; });
     // What there is for a day's outing from here, looked over again once one has gone some way
     if (high < COUNTRY && !this.g.flown() && !(this.about?.key === key && angleTo(this.about.at, up) * planet.R < MOVED)) {
       const spot = { x: up.x, y: up.y, z: up.z }, keep = places.of(key).filter(({ sort }) => sort !== 'near').map(({ dir }) => ({ x: dir.x, y: dir.y, z: dir.z }));
-      if (this.charts.seek('around', key, planet, { dir: spot, keep }, (found) => { places.about(key, spot, found); this.map.model = null; })) this.about = { key, at: spot };
+      if (this.charts.seek('around', key, planet, { dir: spot, keep }, (found) => { for (const { site } of found) remember(planet, site); places.about(key, spot, found); this.map.model = null; })) this.about = { key, at: spot };
     }
     if (high > LOW || this.quiet > 0) return;
     const spot = { x: up.x, y: up.y, z: up.z };
     const run = foot && !(this.ran?.key === key && angleTo(this.ran.at, spot) * planet.R < RUNS_EVERY);
     if (this.charts.ask(key, planet, spot, ({ falls, place, run }) => {
-      const near = falls && { x: falls.dir[0], y: falls.dir[1], z: falls.dir[2] };
-      if (near && falls.high > FALLS_HIGH && angleTo(near, spot) * planet.R < FALLS_FROM && this.#met(key, { kind: 'falls', figure: falls.high }, near)) return;
+      remember(planet, falls);
+      if (falls?.high > FALLS_HIGH && this.#met(key, { kind: 'falls', figure: falls.high }, falls.dir)) return;
       if (place && this.#met(key, place, spot)) return;
       if (run) this.#met(key, { kind: 'slope', figure: run.long }, run.dir);
     }, run) && run) this.ran = { key, at: spot };
   }
 
-  /** There. */
-  arrive() {
+  /** There. ahead: the ship's program has brought one, and turned her to it. */
+  arrive(ahead = false) {
     const { goal } = this.places; if (!goal) return;
-    const dir = this.places.goalOn(goal.key);
-    this.places.setGoal(null); this.map.model = null; this.g.say(() => t('wrist.arrived', { name: goalName(goal.kind, goal.name) })); this.quiet = QUIET;
+    const dir = this.places.goalOn(goal.key), stays = this.asked?.goal === goal && !!this.asked.site;
+    if (stays) this.there = goal; else this.places.setGoal(null);
+    this.map.model = null; this.g.say(() => t(stays ? ahead ? 'wrist.ahead' : 'wrist.atMark' : 'wrist.arrived', { name: goalName(goal.kind, goal.name) })); this.quiet = QUIET;
     // (one that was only suggested is on the map from now on; a storm moves on)
     if (goal.kind && goal.kind !== 'storm' && dir) this.places.meet(goal.key, { kind: goal.kind }, dir);
   }
+
+  /** True while one is before what one came to see, and only its mark is left to show. */
+  get before() { return !!this.there && this.there === this.places.goal; }
+
+  /** What one came to see has been seen: nothing more needs to point at it. */
+  done(kind = null) { if (!this.before || kind && this.there.kind !== kind) return; this.there = null; this.places.setGoal(null); this.map.model = null; }
 
   #met(key, place, dir) {
     if (!this.places.meet(key, place, dir)) return false;
@@ -186,9 +213,10 @@ export class WristInGame {
   /** The place one is bound for on this world: { name, at (universe), metres }, or null. */
   bound(planet, from) {
     if (!planet || planet.isGasGiant || !this.places.goal) return null;
-    const { goal } = this.places, dir = this.places.goalOn(this.g.wrist.key(planet)); if (!dir) return null;
+    const site = this.sight(planet), { goal } = this.places, dir = this.places.goalOn(this.g.wrist.key(planet)); if (!dir) return null;
     if (this.stood !== goal) { this.stood = goal; this.ground = planet.surfaceRadius(_dir.set(dir.x, dir.y, dir.z)); }
-    planet.localPositionToWorld(_dir.set(dir.x, dir.y, dir.z).multiplyScalar(this.ground), _place);
+    // (of a fall it is the water that is pointed at, and not the ground over it)
+    planet.localPositionToWorld(site ? _dir.set(site.water.x, site.water.y, site.water.z) : _dir.set(dir.x, dir.y, dir.z).multiplyScalar(this.ground), _place);
     const metres = _place.distanceTo(from); return { name: goalName(goal.kind, goal.name), at: _place, metres, text: distanceText(metres) };
   }
 }

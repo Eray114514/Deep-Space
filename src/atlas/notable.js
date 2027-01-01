@@ -4,9 +4,11 @@
 import { smoothstep } from '../noise.js';
 import { fallsOfNode, nodesAbout } from '../landform/fall-places.js';
 import { faceDirection } from './chart-tiles.js';
+import { hasFalls, siteOf } from './falls.js';
 import { runFrom, snowy, worth } from './slopes.js';
 
 export const KINDS = ['falls', 'peak', 'rainforest', 'marsh', 'flowers', 'dunes', 'icecap', 'basin', 'canyon', 'cliff', 'river'];
+const TRIED = 240, GOOD = 10;           // falls that are looked at for the best of a world, and how many true ones will do
 const RUNS = 2, RUN_LOOKS = 420;       // how many runs down the snow a world begins with, beside the rest, and how often one is tried for
 
 const about = (d, metres, turn, R, out) => {
@@ -61,7 +63,7 @@ function placeAt(field, dir, see) {
   return null;
 }
 
-/** The falls near a direction, highest first, as { dir, high }. */
+/** The steps in the rivers near a direction, highest first, as { dir, high }: whether water comes down one is asked of falls.js. */
 export function fallsNear(field, dir, cells = 1) {
   if (!field.landform || field.type === 'toxic') return [];
   const found = [];
@@ -76,7 +78,7 @@ const apart = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.x * b.x + a.y * b.y
  * Returns [{ kind, figure, dir: [x, y, z] }]. `rest()` is called now and then, and may say stop.
  */
 export function* survey(field, { keep = [], most = 5 } = {}) {
-  const best = new Map(), n = 96, d = { x: 0, y: 0, z: 0 }, live = field.landform && field.type !== 'toxic', see = 0.4 * field.R / 9000, close = field.R / 60; let looks = 0;
+  const best = new Map(), steps = new Map(), n = 96, d = { x: 0, y: 0, z: 0 }, live = field.landform && field.type !== 'toxic', see = 0.4 * field.R / 9000, close = field.R / 60; let looks = 0;
   const offer = (kind, score, figure, dir) => {
     if (Math.abs(dir.y) > 0.86 && kind !== 'icecap') score *= 0.4;
     const list = best.get(kind) ?? best.set(kind, []).get(kind);
@@ -89,7 +91,8 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
       faceDirection(face, (i + u) / n * 2 - 1, (j + v) / n * 2 - 1, d);
       const found = placeAt(field, d, see); if (found) offer(found.kind, found.score, found.figure, d);
       if (live && (i + 2 * j) % 5 === 0 && Math.abs(d.y) < 0.86 && field.height(d, 60) > 60 && field.landMoisture(d, 60) > 0) {
-        const [fall] = fallsNear(field, d, 1); if (fall) offer('falls', fall.high, fall.high, { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] });
+        // (the highest about there, and the one with the most water)
+        const near = hasFalls(field) ? fallsNear(field, d, 1) : []; if (near.length) for (const fall of [near[0], near.reduce((a, b) => (b.half * Math.min(b.high, 45) > a.half * Math.min(a.high, 45) ? b : a))]) steps.set(fall.id, fall);
       }
       if (looks < RUN_LOOKS && (i + 3 * j + 2 * face) % 7 === 0 && Math.abs(d.y) < 0.988) {
         const h = field.height(d, close); if (!snowy(field, d, h)) continue;
@@ -101,6 +104,9 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
   }
   // (the great mountains of a frozen world are few, and hardly one look in thousands falls on them: their flanks are tried for themselves)
   let tried = 0; if (field.bare?.spec?.form === 'ice') for (const p of field.bare.form?.giants?.flanks(96) ?? []) { const run = runFrom(field, p), score = worth(run); if (score > 0) offer('slope', score, run.long, p); if (++tried % 12 === 0) yield; }
+  // Of the steps in the rivers, the best that have water and a place to see it from
+  const wide = [...steps.values()].sort((a, b) => b.half * Math.min(b.high, 45) - a.half * Math.min(a.high, 45)).slice(0, TRIED);
+  for (let i = 0, good = 0; i < wide.length && good < GOOD; i++) { const site = siteOf(field, wide[i]); if (site) { good++; offer('falls', site.score, site.high, site.dir); } yield; }
   // a summit is walked up to, from wherever on the mountain the lattice met it
   for (const kind of ['peak', 'basin']) for (const p of best.get(kind) ?? []) {
     const way = kind === 'peak' ? 1 : -1; let h = field.height(p.dir, field.R / 200) * way;
