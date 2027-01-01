@@ -10,7 +10,7 @@ import { makeRng } from '../../rng.js';
 import { direction } from '../../vegetation/cell-grid.js';
 import { cellsAround } from '../race/cells.js';
 import { Chart } from '../race/chart.js';
-import { courseId, stonesBy, treesBy } from '../race/course.js';
+import { clearTop, courseId, stonesBy, treesBy } from '../race/course.js';
 import { Line, wrap } from '../race/line.js';
 import { steepAtLip } from '../race/ramps.js';
 import { BikeDummy, gripAt } from './race-dummy.js';
@@ -189,7 +189,7 @@ export function planCourse(field, run, { rocks = null, trees = [] } = {}) {
   let stones = [...stonesBy(field, rocks, chart, slide, 40), ...treesBy(trees, chart, slide, 40)], way = bends(field, chart, slide, stones, sharp, rng), line = new Line(way); if (line.long < 380) return null;
   const course = { id, sport: 'bike', kind: kindOf(run), chart, line, lies, stones, gates: [], g, hard, start: { ...line.at(4), s: 4 } }, lay = (list) => { way = list; course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 }; };
   for (let n = 0; n < 2; n++) lay(straightened(line, flights(goes(course, calm(.75, `${id}:scout`)).way, .7), sharp));
-  lay(around(way, stones, sharp)); stones = course.stones = beside(line, stones).filter((o) => abs(o.off) < 20).sort((a, b) => a.s - b.s);
+  lay(clearTop(around(way, stones, sharp), stones)); stones = course.stones = beside(line, stones).filter((o) => abs(o.off) < 20).sort((a, b) => a.s - b.s);
   const first = goes(course, calm(.5, `${id}:first`)), stop = first.way.find((w) => w.t > LASTS.best) ?? first.way.at(-1), end = min(stop.s, line.long - 40); if (first.one.unstuck > 1 || first.one.fell > 2 || end < 340 || (first.way.find((w) => w.s >= end)?.t ?? 0) < LASTS.least * (g < LIGHT ? .75 : 1)) return null;
   course.gates = gatesOn(line, end, hard, stones, first.way, roomy(g)); chart.ramps = rampsOn(course, first.way, end, course.gates, stones);
   // The gates to where they do come by, the careful and the bold; and none where no two of them do

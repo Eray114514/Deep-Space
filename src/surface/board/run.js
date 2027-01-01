@@ -736,7 +736,7 @@ export class BoardRun {
 
   /** null: nothing to say. */
   hint(t) {
-    if (this.race?.on && this.stage === 'ride') return '';
+    const said = this.race?.says(t); if (said || this.race?.on && this.stage === 'ride') return said;
     if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
     if (this.stage === 'ride') {
       const { trick } = this; if (trick && this.time < trick.until) return trickWords(t, trick);

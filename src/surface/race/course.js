@@ -72,7 +72,16 @@ export function stonesBy(field, rocks, chart, line, wide = 26) {
   return found.sort((a, b) => a.s - b.s);
 }
 /** Trees, as the woods tell of them: [{ root, radius }]. */
-export function treesBy(trees, chart, line, wide = 26) { const at = new Vector3(), out = []; for (const { root, radius } of trees) { chart.fromLocal(root, at); const i = line.near(at.x, at.z), off = line.across(at.x, at.z, i); if (abs(off) < wide) out.push({ x: at.x, z: at.z, r: radius + .2, high: 6, s: line.along(at.x, at.z, i), off }); } return out; }
+export function treesBy(trees, chart, line, wide = 26) { const at = new Vector3(), out = []; for (const { root, radius } of trees) { chart.fromLocal(root, at); const i = line.near(at.x, at.z), off = line.across(at.x, at.z, i); if (abs(off) < wide) out.push({ x: at.x, z: at.z, r: radius + .2, high: 6, tree: true, s: line.along(at.x, at.z, i), off }); } return out; }
+/** The way without so much of its top that whoever waits there, and the eye behind them, are clear of every crown; or as clear as it gets. */
+export function clearTop(way, stones, { room = 6.5, most = 120 } = {}) {
+  const line = new Line(way), trees = stones.filter((o) => o.tree), last = min(most, line.long * .16); let best = 4, much = -1;
+  for (let s = 4; s <= last; s += 4) {
+    const p = line.at(s), sn = sin(p.yaw), cs = cos(p.yaw); let least = Infinity; for (const back of [-7, -3, 1, 5, 9]) for (const o of trees) least = min(least, hypot(p.x + back * sn - o.x, p.z + back * cs - o.z));
+    if (least > much + .5) { much = least; best = s; } if (least >= room) break;
+  }
+  if (best === 4) return way; const from = best / 4 - 1; return Array.from({ length: line.n - from }, (_, i) => ({ x: line.x[from + i], z: line.z[from + i] }));
+}
 
 /** The way it would slide by itself, as points in the chart. */
 const slideOf = (chart, run) => { const p = new Vector3(); return run.path.map((d) => { chart.fromLocal(p.set(d.x, d.y, d.z), p); return { x: p.x, z: p.z }; }); };
@@ -176,7 +185,7 @@ export function planCourse(field, run, { rocks = null, trees = [] } = {}) {
   const course = { id, chart, line, stones, gates: [], g, hard, start: { ...line.at(4), s: 4 } };
   // Where the hill throws the bold ones up they cannot turn: it goes straight there
   for (let k = 0; k < 2; k++) { way = straightened(line, flights(goes(course, calm(.8, `${id}:scout`)).way, .75), BENDS[hard]); course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 }; }
-  way = around(way, stones, BENDS[hard]); course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 };
+  way = clearTop(around(way, stones, BENDS[hard]), stones); course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 };
   stones = course.stones = beside(line, stones).filter((o) => abs(o.off) < 24).sort((a, b) => a.s - b.s);
   const first = goes(course, calm(.55, `${id}:first`)), stop = first.way.find((w) => w.t > LASTS.best) ?? first.way.at(-1), end = min(stop.s, line.long - 60); { const took = first.way.find((w) => w.s >= end)?.t ?? 0; if (end < 380 || took < LASTS.least) return null; }
   course.gates = gatesOn(line, end, hard, stones, first.way); chart.ramps = rampsOn(course, first.way, end, course.gates, stones);

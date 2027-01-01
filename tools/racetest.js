@@ -55,6 +55,10 @@ for (const g of gates) for (const o of course.stones) assert.ok(Math.hypot(o.x -
 {
   const trees = [.22, .41, .63, .8].map((k, i) => { const p = line.beside(course.long * k, [0, 1, -1, .5][i]); return { root: chart.toLocal(new V(p.x, chart.snow(p.x, p.z), p.z), new V()), radius: [.4, 2, 1.2, 2.5][i] }; }), past = findCourse(planet, BEST, { ...wide, trees }).course; assert.ok(past, 'a race among trees');
   let least = 99; for (const o of past.stones) if (o.s > 0 && o.s < past.long) least = Math.min(least, Math.abs(o.off) - o.r); say('trees', past.stones.length, 'nearest to the line', least.toFixed(1)); assert.ok(past.stones.length >= 3 && least > 1.6, `${least} m between the line and a tree`);
+  // and nobody waits for the start in the crown of one
+  const wood = [[6, 0], [14, 2], [22, -2]].map(([s, off]) => { const p = line.beside(s, off); return { root: chart.toLocal(new V(p.x, chart.snow(p.x, p.z), p.z), new V()), radius: .4 }; }), clear = findCourse(planet, BEST, { ...wide, trees: wood }).course; assert.ok(clear, 'a race out of a wood');
+  let near = 99; for (const o of clear.stones.filter((q) => q.tree)) for (const back of [0, 7]) near = Math.min(near, Math.hypot(clear.start.x + back * Math.sin(clear.start.yaw) - o.x, clear.start.z + back * Math.cos(clear.start.yaw) - o.z)); for (const t of wood) { const q = clear.chart.fromLocal(t.root, new V()); near = Math.min(near, Math.hypot(clear.start.x - q.x, clear.start.z - q.z)); }
+  say('start in a wood', near.toFixed(1), 'm from a tree'); assert.ok(near > 6, `the start is ${near.toFixed(1)} m from a tree`);
 }
 
 // ---- they ride it as fast as they dare, whatever a frame takes --------------------------------------

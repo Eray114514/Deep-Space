@@ -222,6 +222,8 @@ export class BoardRace {
 
   // ---- what the corner and the prompt say ------------------------------------------------------
 
+  /** What it has to say, in the place where hints stand. */
+  says(t) { const { words } = this; return words && this.time < words.until ? t(words.key, words.vars) : ''; }
   prompt(t) {
     if (this.state === 'run' && this.leaves > this.time) return t('race.promptLeave'); if (this.state === 'count' || this.state === 'ready') return t('race.promptStart');
     return '';
