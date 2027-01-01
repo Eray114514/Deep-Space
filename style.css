@@ -1558,6 +1558,35 @@ body.input-gamepad kbd.kc-static[data-pad] { font-size: 0 !important; letter-spa
 body.input-gamepad kbd.kc-static[data-pad]::after { content: attr(data-pad); font-size: 10px; letter-spacing: .04em; }
 body.input-gamepad kbd.kc-static:not([data-pad]) { display: none !important; }
 
+/* ---- opening: the name of the game, over the first flight out of the port ----
+   The lockup of the title screen on the axis of the picture, as at the head of a
+   film. The instruments wait until it has gone (.title-up). */
+#film-title {
+  position: fixed; z-index: 15; inset: 0; display: grid; justify-items: center; align-content: start;
+  padding-top: 12.5vh; pointer-events: none; color: #f2efe4;
+}
+#film-title.hidden, .hide-hud #film-title, .starmap-open #film-title, .on-voyage #film-title { display: none; }
+#film-title::before {                       /* a little of the light taken off the picture behind it */
+  content: ''; position: absolute; left: 50%; top: 12.5vh; width: min(78vw, 1500px); height: 46vh; transform: translate(-50%, -32%);
+  background: radial-gradient(closest-side, rgba(3, 7, 10, .46), rgba(3, 7, 10, .2) 55%, transparent);
+}
+.film-title-card { position: relative; width: clamp(400px, min(36vw, 64vh), 860px); display: grid; justify-items: center; }
+.film-title-card .brand-stripe { width: 72px; height: 5px; }
+.film-title-card .title-mark { margin-top: 26px; filter: drop-shadow(0 0 22px rgba(0, 6, 10, .55)); }
+.film-title-card span { margin: 30px 0 0 1.5em; font: 400 clamp(17px, 1.25vw, 26px)/1 var(--font-latin); letter-spacing: 1.5em; text-shadow: 0 0 12px rgba(0, 6, 10, .8); }
+#film-title.is-shown { animation: film-hold 7.2s linear both; }
+#film-title.is-shown .film-title-card { animation: film-near 7.2s cubic-bezier(.2, .5, .4, 1) both; }
+#film-title.is-shown .brand-stripe { animation: film-draw 1.5s cubic-bezier(.65, 0, .35, 1) .3s backwards; }
+#film-title.is-shown .title-mark { animation: film-light 2s ease-out .55s backwards; }
+#film-title.is-shown span { animation: film-light 1.8s ease-out 1.35s backwards; }
+@keyframes film-hold { 0% { opacity: 0; } 9% { opacity: 1; } 76% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes film-near { from { transform: scale(.975); } to { transform: none; } }
+@keyframes film-draw { from { transform: scaleX(0); } }
+@keyframes film-light { from { opacity: 0; filter: blur(7px); } }
+.title-up :is(#ship-hud-stage, #hud-captions, #destination-marker, #sight-marker, #hint) { opacity: 0 !important; transition: opacity .5s ease; }
+.title-up #hint { transition: none; }          /* (it would only just be coming up) */
+@media (prefers-reduced-motion: reduce) { #film-title.is-shown :is(.film-title-card, .brand-stripe, .title-mark, span) { animation: none; } }
+
 /* ---- opening: location card -------------------------------------------------- */
 #location-card {
   position: fixed; z-index: 15; left: 5.4vw; bottom: 21vh; pointer-events: none;

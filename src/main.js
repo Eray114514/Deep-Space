@@ -7687,7 +7687,7 @@ farshore = new Farshore({
   },
   live: () => loadingCleared && !paused && !arrival && !document.body.classList.contains('hero-active'), hours: () => celestialClock.hours,
   // a word would not be in the way: not with the hands full, nor in the last of a landing
-  calm: () => !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !astride()?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
+  calm: () => !ui.titleUp && !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !astride()?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
     && ['hangar', 'walk', 'shipwalk', 'landed', 'space'].includes(state) && !(state === 'space' && nearestAlt < 400),
   say: (words) => ui.setHint(words, false), wristUp: () => wristMap.map.awake,
   cue: (kind) => (kind === 'pen' || kind === 'stamp' ? homeSounds.play(kind) : kind === 'dm' ? homeSounds.play('message') : audio.playUi?.(kind === 'done' ? 'ui_click' : 'ui_hover')),
@@ -10232,7 +10232,7 @@ function updateFrame(rafTs) {
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
       // The first time out of the gate has the name of the game over it.
-      if (!farshore.record.out) { farshore.record.out = 1; farshore.record.save(); ui.showLocation({ eyebrow: () => 'DEEP SPACE', title: () => t('app.name'), sub: '' }); }
+      if (!farshore.record.out) { farshore.record.out = 1; farshore.record.save(); ui.showFilmTitle(); }
       else if (!shipView.isCockpit() && tutorialHintsEnabled()) {
         ui.setHint(() => t('hint.launched'));
       }

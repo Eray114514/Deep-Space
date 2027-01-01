@@ -469,6 +469,16 @@ export class UI {
     }, 5200);
   }
 
+  /** The name of the game over the first flight out of the port; the instruments come on when it has gone. */
+  showFilmTitle() {
+    const card = document.getElementById('film-title'), up = (on) => { this.titleUp = on; document.body.classList.toggle('title-up', on); };
+    if (!card) return;
+    card.classList.remove('hidden', 'is-shown'); void card.offsetWidth;
+    card.classList.add('is-shown'); up(true); this.shipHud.captions.hush(5.9);
+    clearTimeout(this._titleTimer);
+    this._titleTimer = setTimeout(() => { up(false); this._titleTimer = setTimeout(() => card.classList.add('hidden'), 1500); }, 5900);
+  }
+
   flashSaved() {
     const el = document.getElementById('save-indicator');
     if (!el) return;
