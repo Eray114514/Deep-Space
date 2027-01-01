@@ -1,6 +1,7 @@
 // What has been ridden, kept between visits: for each course the best time with its splits,
 // the medal, how often. The hills may be made anew one day; what was ridden on the old ones
 // stays on a board of its own.
+import { saves } from '../../saves.js';
 import { LAND } from './course.js';
 
 // What a hill is ridden on. The board came first, and its times are kept under the bare name of the hill.
@@ -15,7 +16,7 @@ export const better = (a, b) => ORDER.indexOf(a) > ORDER.indexOf(b);
 export const medalOf = (medals, time) => (time <= medals.gold ? 'gold' : time <= medals.silver ? 'silver' : time <= medals.bronze ? 'bronze' : null);
 
 export class Records {
-  constructor(store = globalThis.localStorage) {
+  constructor(store = saves) {
     this.store = store; this.reload();
   }
   reload() {

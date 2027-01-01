@@ -537,6 +537,9 @@
           <button id="hero-continue-btn" class="hero-menu-item menu-item hidden" type="button" disabled aria-disabled="true">
             <span data-i18n="menu.continue" class="menu-item-label">继续航行</span><small data-i18n="menu.noSave">暂无存档</small>
           </button>
+          <button id="hero-saves-btn" class="hero-menu-item menu-item" type="button" aria-haspopup="dialog">
+            <span data-i18n="saves.title" class="menu-item-label">存档</span><small></small>
+          </button>
           <button id="hero-news-btn" class="hero-menu-item menu-item" type="button" aria-haspopup="dialog">
             <span data-i18n="news.title" class="menu-item-label">更新日志</span><small></small>
           </button>
@@ -548,6 +551,10 @@
           </button>
         </nav>
         <div class="hero-card-foot"><span data-i18n="app.tagline">深空 · 连续宇宙</span><span data-i18n-nodes="menu.select menu.confirm"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></div>
+        <div id="hero-opening-hint" class="hero-opening-hint" hidden>
+          <p><b data-i18n="saves.newOpening">开场重做过了</b><span data-i18n="saves.newOpeningHow">会另开一份存档，你原来的进度不动</span></p>
+          <button type="button" data-i18n="saves.newOpeningGo">去看看</button><button type="button" data-i18n="saves.newOpeningNo">不用了</button>
+        </div>
         <button id="hero-perf-hint" class="hero-perf-hint hidden" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">
           <i class="hero-perf-hint-glyph" aria-hidden="true"></i>
           <span class="hero-perf-hint-copy">

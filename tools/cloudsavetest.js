@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { localDesk } from '../server/local.js';
 import { merge } from '../src/account/merge.js';
 import { Account, pack, unpack } from '../src/account/sync.js';
-import { KEPT } from '../src/account/keys.js';
+import { KEPT, outline } from '../src/account/keys.js';
 import { Survey } from '../src/survey/record.js';
 import { Places } from '../src/atlas/places.js';
 import { Records } from '../src/surface/race/records.js';
@@ -60,6 +60,25 @@ await a.account.logout(); assert.equal(a.account.on, false); assert.ok(a.survey.
 await signIn(a, 'kim@example.com'); assert.equal(plain(a.account.here().survey), plain(kim.account.here().survey), 'it is theirs now'); await a.account.logout(); await signIn(a, MAIL); assert.deepEqual([...a.survey.got(HOME)].sort(), ['cliff', 'falls', 'peak'], 'and back');
 // the account is done away with: nothing is left there, all of it here
 await b.account.forget(); assert.equal(desk.db.prepare('SELECT count(*) n FROM saves').get().n, 1); assert.ok(b.survey.standing > 0); assert.equal(b.account.on, false); a.account.met = false; await a.account.sync(); assert.equal(a.account.on, false, 'the other one finds itself signed out');
+
+// ---- several games side by side
+{
+  const c = computer(line()), d = computer(line()), TWO = 'two@example.com', second = (own) => own.account.saves.of(2), play = (own, hours, name = '') => second(own).setItem(KEPT.farshore, JSON.stringify({ ...JSON.parse(own.store.getItem(KEPT.farshore)), hours, name })), kept = (own) => outline(second(own)), again = async (own) => { own.account.met = false; await own.account.sync(); };
+  assert.equal(kept(c), null); shoot(c, HOME, 'falls', V(1, 0, 0)); play(c, 6, '小满'); await signIn(c, TWO); await signIn(d, TWO); assert.deepEqual(kept(d), { name: '小满', hours: 6, standing: 0, worlds: 0, medals: 0 }, 'the second one comes along'); assert.deepEqual([...d.survey.got(HOME)], ['falls']);
+  const all = () => desk.db.prepare("SELECT account, data FROM saves WHERE account LIKE ?||'%' ORDER BY account").all(c.account.kept.id); assert.equal(all().length, 2, 'nothing is sent of one that nobody has begun');
+  play(d, 9, '小满'); await d.account.sync(); await again(c); assert.equal(kept(c).hours, 9); const n = asked; await c.account.sync(); assert.equal(asked, n);
+  // done away with: gone on both, and the first is not touched
+  c.account.drop(2); await c.account.running; assert.equal(kept(c), null); assert.equal(all()[1].data, ''); await again(d); assert.equal(kept(d), null); assert.deepEqual([...d.survey.got(HOME)], ['falls']);
+  // begun anew in its place
+  play(d, 1, '阿树'); await d.account.sync(); await again(c); assert.equal(kept(c).name, '阿树');
+  // gone on with on the other one meanwhile, or right now: it stays
+  c.account.drop(2); await c.account.running; play(d, 3, '阿树'); await again(d); assert.equal(kept(d).hours, 3); await again(c); assert.equal(kept(c).hours, 3);
+  c.account.drop(2); await c.account.running; d.account.playing = (slot) => slot === 2; await again(d); assert.equal(kept(d).hours, 3); d.account.playing = () => false; await again(c); assert.equal(kept(c).hours, 3);
+  play(d, 5, '阿树'); await d.account.sync(); down = true; c.account.drop(2); await c.account.running?.catch(() => {}); down = false; assert.equal(kept(c), null); await again(c); assert.equal(kept(c).hours, 5, 'what had been played since is not lost');
+  // one from before there were several
+  const old = { ...c.account.kept, rev: c.account.kept.slots[1].rev, base: c.account.kept.slots[1].base }; delete old.slots; const e = computer(line()); for (const [k, v] of c.store.kept) if (!k.includes('#')) e.store.setItem(k, v); e.store.setItem('deepspace.account.v1', JSON.stringify(old)); const f = new Account({ store: e.store }); assert.equal(f.kept.slots[1].rev, old.rev); assert.deepEqual(f.kept.slots[1].base, old.base); assert.equal(f.kept.rev, undefined);
+  await c.account.forget(); assert.equal(all().length, 0);
+}
 
 // how large it gets, and what comes from a later release is left alone
 const big = {}; for (let i = 0; i < 1500; i++) big[`MW-${i}/planet-${i % 7}`] = { name: `世界${i}`, got: ['falls', 'peak', 'cliff'], last: i, spots: [['falls', i / 1500, .3, .5, 'dawn,rain']] }; const packed = await pack({ survey: { standing: 1, shots: 1, granted: [], worlds: big } }); assert.ok(packed.length < 120e3, `${packed.length}`); assert.equal(Object.keys((await unpack(packed)).survey.worlds).length, 1500);

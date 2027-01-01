@@ -2,6 +2,7 @@
 // come upon since, what the traveller has kept, and where they are bound. Directions are
 // those of the planet itself, so a mark stays on its hill whatever the hour.
 import { HOME_SYSTEM_ID } from '../galaxy-layout.js';
+import { saves } from '../saves.js';
 
 const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90, NEAR_SAME = 4e-4, NAMED = .004;
 export const FIRST = 5;       // how many a world begins with
@@ -18,7 +19,7 @@ export const angleTo = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.x * b.x + 
 const short = (v) => Math.round(v * 1e5) / 1e5;
 
 export class Places {
-  constructor(store = globalThis.localStorage) {
+  constructor(store = saves) {
     this.store = store; this.reload();
   }
   reload() {

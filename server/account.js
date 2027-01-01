@@ -10,6 +10,7 @@ const MINUTE = 60e3, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const CODE_FOR = 10 * MINUTE, TRIES = 5, SESSION_FOR = 365 * DAY, LARGEST = 700e3;
 // The free plan sends a hundred letters a day, and the domain has other uses for some of them.
 const LIMITS = { mailDay: [70, DAY], mailTo: [5, HOUR], mailGap: [1, 50e3], mailFrom: [12, HOUR], tryFrom: [60, HOUR], write: [150, HOUR] };
+const SLOTS = 3;
 const COOKIE = '__Host-deepspace', STATE = '__Host-deepspace-state';
 
 const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -53,6 +54,8 @@ class Desk {
       case 'GET github/callback': return this.githubBack();
       case 'GET save': return this.load();
       case 'PUT save': return this.keep();
+      case 'DELETE save': return this.drop();
+      case 'GET saves': return this.standing();
       default: throw new Refusal(404, 'nothing');
     }
   }
@@ -99,7 +102,7 @@ class Desk {
   async logout() { const token = cookieOf(this.request, COOKIE); if (token) await this.run('DELETE FROM sessions WHERE token = ?1', await sha(token)); return json({ in: false }, 200, { 'set-cookie': cookie(COOKIE, '', 0) }); }
   /** The account and everything that was kept for it. */
   async forget() {
-    const id = await this.must(); await this.db.batch([['saves', 'account'], ['ways', 'account'], ['sessions', 'account'], ['accounts', 'id']].map(([table, column]) => this.db.prepare(`DELETE FROM ${table} WHERE ${column} = ?1`).bind(id)));
+    const id = await this.must(); await this.db.batch([['saves', 'account'], ['ways', 'account'], ['sessions', 'account'], ['accounts', 'id']].map(([table, column]) => this.db.prepare(`DELETE FROM ${table} WHERE ${column} = ?1${table === 'saves' ? " OR account LIKE ?1 || '/%'" : ''}`).bind(id)));
     return json({ in: false }, 200, { 'set-cookie': cookie(COOKIE, '', 0) });
   }
 
@@ -156,13 +159,25 @@ class Desk {
     return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DEEP SPACE</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0d0f;color:#e8eaeb;font:16px/1.7 system-ui"><p style="max-width:24em;padding:2em">${words}</p><script>try{new BroadcastChannel('deepspace-account').postMessage('${how}')}catch{}close()</script>`, { headers });
   }
 
-  // ---- the save --------------------------------------------------------------------------
-  async load() { const id = await this.must(), save = await this.one('SELECT rev, at, data FROM saves WHERE account = ?1', id); return json(save ?? { rev: 0, at: null, data: null }); }
+  // ---- the saves -------------------------------------------------------------------------
+  /** Of several games the first is kept under the account itself, as the only one was; the others under 'account/2'. */
+  slot(id) { const n = Number(this.url.searchParams.get('slot') ?? 1); if (!Number.isInteger(n) || n < 1 || n > SLOTS) throw new Refusal(400, 'slot'); return n === 1 ? id : `${id}/${n}`; }
+  async load() { const save = await this.one('SELECT rev, at, data FROM saves WHERE account = ?1', this.slot(await this.must())); return json(save ?? { rev: 0, at: null, data: null }); }
+  /** Which there are, and how far each has come: { 1: { rev, at } }. */
+  async standing() {
+    const id = await this.must(), { results } = await this.db.prepare(`SELECT account, rev, at FROM saves WHERE account IN (${Array.from({ length: SLOTS }, (_, i) => `?${i + 1}`)})`).bind(...Array.from({ length: SLOTS }, (_, i) => (i ? `${id}/${i + 1}` : id))).all();
+    return json({ saves: Object.fromEntries(results.map(({ account, rev, at }) => [account.slice(id.length + 1) || 1, { rev, at }])) });
+  }
+  /** What is done away with leaves its number behind, so that the other computers hear of it. */
+  async drop() {
+    const id = this.slot(await this.must()), rev = Number(this.url.searchParams.get('rev')); if (!Number.isInteger(rev) || rev < 1) throw new Refusal(400, 'rev');
+    const gone = await this.one("UPDATE saves SET rev = rev + 1, at = ?1, data = '' WHERE account = ?2 AND rev = ?3 RETURNING rev, at", this.now, id, rev); if (!gone) throw new Refusal(409, 'behind'); return json(gone);
+  }
   /** ?rev= the one this was made from. Where another computer has been first, it has to be read and put together there. */
   async keep() {
-    const id = await this.must(), rev = Number(this.url.searchParams.get('rev')); if (!Number.isInteger(rev) || rev < 0) throw new Refusal(400, 'rev');
+    const who = await this.must(), id = this.slot(who), rev = Number(this.url.searchParams.get('rev')); if (!Number.isInteger(rev) || rev < 0) throw new Refusal(400, 'rev');
     if (Number(this.request.headers.get('content-length') ?? 0) > LARGEST) throw new Refusal(413, 'large'); const data = await this.request.text(); if (data.length > LARGEST) throw new Refusal(413, 'large'); if (!/^[A-Za-z0-9+/]{8}/.test(data)) throw new Refusal(400, 'unread');
-    await this.count('write', id);
+    await this.count('write', who);
     const kept = rev ? await this.one('UPDATE saves SET rev = rev + 1, at = ?1, data = ?2 WHERE account = ?3 AND rev = ?4 RETURNING rev, at', this.now, data, id, rev)
       : await this.one('INSERT INTO saves (account, rev, at, data) VALUES (?1, 1, ?2, ?3) ON CONFLICT DO NOTHING RETURNING rev, at', id, this.now, data);
     if (!kept) throw new Refusal(409, 'behind'); return json(kept);

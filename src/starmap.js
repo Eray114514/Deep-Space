@@ -19,6 +19,7 @@ import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { applyDom, formatNumber, isChinese, onLanguageChange, say, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
+import { saves } from './saves.js';
 import { Places } from './atlas/places.js';
 import { closePanel, openPanel, turnPage } from './panel-motion.js';
 import { hourAt, placeName } from './atlas/wrist.js';
@@ -1239,7 +1240,7 @@ export class StarMap {
     if (this.discoverySeed === discoveryKey) return;
     this.discoverySeed = discoveryKey;
     try {
-      const saved = JSON.parse(localStorage.getItem(discoveryKey) || '[]');
+      const saved = JSON.parse(saves.getItem(discoveryKey) || '[]');
       this.visitedSystems = new Set(Array.isArray(saved) ? saved : []);
     } catch {
       this.visitedSystems = new Set();
@@ -1251,7 +1252,7 @@ export class StarMap {
     if (this.visitedSystems.has(id)) return;
     this.visitedSystems.add(id);
     try {
-      localStorage.setItem(this.discoverySeed, JSON.stringify([...this.visitedSystems]));
+      saves.setItem(this.discoverySeed, JSON.stringify([...this.visitedSystems]));
     } catch { /* private browsing can deny persistence */ }
   }
 

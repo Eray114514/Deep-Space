@@ -41,6 +41,11 @@ const put = (ask, rev, data) => ask('PUT', `save?rev=${rev}`, data, { raw: true 
 assert.equal((await put(a, 0, 'AAAAAAAAone')).rev, 1); assert.equal((await put(b, 0, 'AAAAAAAAtwo')).error, 'behind'); assert.equal((await b('GET', 'save')).data, 'AAAAAAAAone'); assert.equal((await put(b, 1, 'AAAAAAAAtwo')).rev, 2); assert.equal((await put(a, 1, 'AAAAAAAAsix')).status, 409); assert.equal((await a('GET', 'save')).data, 'AAAAAAAAtwo');
 assert.equal((await put(a, 2, 'A'.repeat(700001))).status, 413); assert.equal((await put(a, 2, '<script>')).status, 400); assert.equal((await put(a, 'x', 'AAAAAAAA')).status, 400);
 
+// several games: each has its own number, and one that is done away with leaves it behind
+const two = (ask, method, rev, data) => ask(method, `save?slot=2${rev == null ? '' : `&rev=${rev}`}`, data, { raw: true }); assert.equal((await two(b, 'GET')).rev, 0); assert.equal((await two(b, 'PUT', 0, 'AAAAAAAAsecond')).rev, 1); assert.equal((await b('GET', 'save')).data, 'AAAAAAAAtwo');
+assert.deepEqual(Object.entries((await b('GET', 'saves')).saves).map(([slot, { rev }]) => [slot, rev]), [['1', 2], ['2', 1]]); assert.equal((await two(b, 'DELETE', 5)).error, 'behind'); assert.equal((await two(b, 'DELETE', 1)).rev, 2); const ended = await two(b, 'GET'); assert.equal(ended.data, ''); assert.equal(ended.rev, 2);
+assert.equal((await two(b, 'PUT', 2, 'AAAAAAAAthird')).rev, 3); for (const slot of [0, 4, 1.5, 'x', '']) assert.equal((await b('GET', `save?slot=${slot}`)).error, 'slot'); assert.equal((await browser()('GET', 'saves')).status, 401); assert.equal((await browser()('DELETE', 'save?slot=2&rev=3')).status, 401);
+
 // GitHub: the same address is the same person, the window has to be the one that was opened here
 const c = browser('3.3.3.3'), out = await c('GET', 'github'), { searchParams } = new URL(out.to); assert.equal(out.status, 302); assert.equal(searchParams.get('redirect_uri'), `${AT}/api/github/callback`);
 assert.match((await c('GET', 'github/callback?code=good&state=other')).text, /postMessage\('no'\)/); assert.equal((await c('GET', 'me')).in, false);

@@ -1,9 +1,11 @@
 // What Farshore remembers of its reader between visits: the name on the departure sheet, how
 // long they have been about, what they have read and said, and every job they have taken.
+import { saves } from '../saves.js';
+
 const KEY = 'deepspace.farshore.v1';
 
 export class Record {
-  constructor(store = globalThis.localStorage) {
+  constructor(store = saves) {
     this.store = store; this.reload();
   }
   reload() {

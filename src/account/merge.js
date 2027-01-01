@@ -51,7 +51,7 @@ const JOINS = {
     }) };
   },
   farshore(base, mine, theirs) {
-    const RANK = { taken: 1, seen: 2, done: 3 }, b = base ?? {}, first = (m, h) => (m === undefined ? h : h === undefined ? m : Math.min(m, h)), out = copy({ ...theirs, ...mine });
+    const RANK = { taken: 1, seen: 2, done: 3 }, b = base ?? {}, first = (m, h) => (m === undefined ? h : h === undefined ? m : m === null || h === null ? null : Math.min(m, h)), out = copy({ ...theirs, ...mine });
     // (everybody begins under the number of the ship; a name that was chosen is worth more)
     out.name = base ? pick(b.name, mine.name, theirs.name) : mine.name && mine.name !== '2291' ? mine.name : theirs.name || mine.name;
     out.signed = mine.signed == null || theirs.signed == null ? mine.signed ?? theirs.signed ?? null : Math.min(mine.signed, theirs.signed);

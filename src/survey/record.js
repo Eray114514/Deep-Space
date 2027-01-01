@@ -1,6 +1,7 @@
 // What the surveyor has brought back, kept between visits: which things have been
 // photographed on which world, where each of them stood and under what sky, and the standing
 // it has all come to. A line once filled stays filled, whatever becomes of the ground later.
+import { saves } from '../saves.js';
 import { SUBJECTS, inOrder } from './subjects.js';
 import { fills, progress } from './sheet.js';
 
@@ -10,7 +11,7 @@ const apart = (a, b) => Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * 
 const dirOf = ({ x, y, z }) => { const k = 1 / (Math.hypot(x, y, z) || 1); return [x * k, y * k, z * k]; };
 
 export class Survey {
-  constructor(store = globalThis.localStorage) {
+  constructor(store = saves) {
     this.store = store; this.reload();
   }
   /** (also when another computer's has been put together with what was here) */

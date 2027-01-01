@@ -131,6 +131,9 @@ import { office } from './station/dispatch-office.js';
 import { wear } from './halcyon/ship/livery.js';
 import { Album } from './album.js';
 import { AccountPage } from './account/page.js';
+import { outline } from './account/keys.js';
+import { SavesPage } from './saves-page.js';
+import { saves } from './saves.js';
 import { Account } from './account/sync.js';
 import { sightOf } from './survey/sight.js';
 import { goalName, placeName, wayTo } from './atlas/wrist.js';
@@ -7707,12 +7710,22 @@ farshore = new Farshore({
 for (const race of [boardRace, bikeRace]) race?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? race.planet?.name ?? '', long: race.course?.long ?? 0 }));
 
 // The cloud save. What another computer has added is read again by everybody who keeps some of it.
-const account = new Account({ taken() {
+function gameChanged(another = false) {
   const coatOf = () => farshore.record.look.ship ?? 'works', was = coatOf();
-  surveyor.survey.reload(); worldPlaces.reload(); boardRace?.book.reload(); farshore.reload(); starMap.rediscover();
+  surveyor.survey.reload(); worldPlaces.reload(); boardRace?.book.reload(); farshore.reload(another); starMap.rediscover();
   if (shipDressed && coatOf() !== was) wear(ship, coatOf());
-} });
+}
+let begun = false; window.addEventListener('game-user-start', () => { begun = true; }, { once: true });
+const account = new Account({ playing: (slot) => begun && slot === saves.active, taken(slot) { if (slot === saves.active) gameChanged(); savesPage?.tell(); } });
 new AccountPage(document.getElementById('hero-cloud-btn'), account); account.start();
+
+// Several games side by side (src/saves.js). Another one can only be taken up on the title.
+const keptGames = {
+  saves, about: (slot) => outline(saves.of(slot)), picture: (slot) => surveyor.film.last(slot), synced: () => account.on, full: () => savesPage.open(),
+  begin(slot, once = false) { if (slot !== saves.active || once) { saves.use(slot, { once }); gameChanged(true); } document.getElementById('hero-start-btn').click(); },
+  drop(slot) { account.drop(slot); void surveyor.film.clear(slot); if (slot === saves.active) gameChanged(true); },
+};
+var savesPage = new SavesPage(document.getElementById('hero-saves-btn'), keptGames);
 
 let shipDressed = false;
 function updateWrist(dt) {

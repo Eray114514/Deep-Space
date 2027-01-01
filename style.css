@@ -963,6 +963,13 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 }
 .hero-card-foot kbd { margin: 0 2px; min-width: 18px; padding: 2px 4px; font-size: 9px; }
 .hero-card .hero-perf-hint { width: 100%; margin-top: 16px; }
+.hero-opening-hint { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 12px 14px; background: linear-gradient(90deg, rgba(232, 234, 235, .13), rgba(17, 19, 21, .6)); text-shadow: none; }
+.hero-opening-hint[hidden] { display: none; }
+.hero-opening-hint p { flex: 1; min-width: 0; margin: 0; display: grid; gap: 5px; font: 400 12px/1.35 var(--font-latin); letter-spacing: .03em; color: var(--menu-dim); }
+.hero-opening-hint b { color: var(--menu-ink); font-weight: 600; font-size: 14px; }
+.hero-opening-hint button { flex: none; min-height: 34px; padding: 0 12px; border: 0; color: var(--menu-ink); background: none; font: 500 13px/1 var(--font-latin); letter-spacing: .03em; cursor: inherit; }
+.hero-opening-hint button:first-of-type { color: var(--menu-select-ink); background: var(--menu-select); }
+.hero-opening-hint button:focus-visible { outline: 1px solid var(--menu-ink); outline-offset: 2px; }
 
 /* Right-hand counterweight: a dossier of the world the backdrop shows. */
 .hero-dossier {
