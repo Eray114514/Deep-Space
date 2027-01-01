@@ -19,8 +19,11 @@ const short = (v) => Math.round(v * 1e5) / 1e5;
 
 export class Places {
   constructor(store = globalThis.localStorage) {
-    this.store = store; this.worlds = {}; this.goal = null;
-    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
+    this.store = store; this.reload();
+  }
+  reload() {
+    this.worlds = {}; this.goal = null;
+    try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
   }
 
   static key(systemId, bodyId) { return `${systemId ?? HOME_SYSTEM_ID}/${bodyId}`; }

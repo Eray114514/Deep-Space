@@ -1,0 +1,21 @@
+# The site on Cloudflare Pages, and the one thing behind it: the cloud save (functions/api, server/).
+# Its keys are kept there and nowhere here:
+#   npx wrangler pages secret put RESEND_API_KEY --project-name deep-space
+#   (and GITHUB_CLIENT_SECRET; a way in without its key is not offered)
+# The tables: npx wrangler d1 execute deep-space-players --remote --file server/schema.sql
+name = "deep-space"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-07-21"
+
+# (not a secret: everybody who signs in by GitHub is shown it)
+[vars]
+GITHUB_CLIENT_ID = "Ov23liOHETldqNQsXa73"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "deep-space-players"
+database_id = "c5b4a0c5-1c93-44d8-85d1-7a85277fe2b2"
+
+# A preview has no business with the players' saves.
+[env.preview]
+d1_databases = []

@@ -51,6 +51,9 @@ export class Forum {
     if (Math.floor(record.hours * 20) !== Math.floor(before * 20)) { this.#over(); this.#birth(); record.save(); } this.#arrive(before - .05, record.hours);
   }
 
+  /** What is written down has been added to from another computer. */
+  reload() { this.record.reload(); this.offers = null; this.#jobs(); this.#birth(); }
+
   // ---- jobs ---------------------------------------------------------------------------
   #jobs() {
     this.taken = Object.entries(this.record.jobs).filter(([, { state }]) => state === 'taken').map(([id, kept]) => this.#open(id, kept)).filter(Boolean);

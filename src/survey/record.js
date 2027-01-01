@@ -11,8 +11,12 @@ const dirOf = ({ x, y, z }) => { const k = 1 / (Math.hypot(x, y, z) || 1); retur
 
 export class Survey {
   constructor(store = globalThis.localStorage) {
-    this.store = store; this.standing = 0; this.worlds = {}; this.shots = 0; this.granted = [];
-    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.standing = kept.standing | 0; this.shots = kept.shots | 0; this.granted = kept.granted ?? []; } } catch { /* begun anew */ }
+    this.store = store; this.reload();
+  }
+  /** (also when another computer's has been put together with what was here) */
+  reload() {
+    this.standing = 0; this.worlds = {}; this.shots = 0; this.granted = [];
+    try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.standing = kept.standing | 0; this.shots = kept.shots | 0; this.granted = kept.granted ?? []; } } catch { /* begun anew */ }
   }
 
   #save() { try { this.store?.setItem(KEY, JSON.stringify({ standing: this.standing, shots: this.shots, granted: this.granted, worlds: this.worlds })); } catch { /* private mode */ } }

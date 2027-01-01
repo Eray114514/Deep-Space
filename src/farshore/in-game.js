@@ -52,6 +52,8 @@ export class Farshore {
     this.line = document.createElement('div'); this.line.id = 'errand-line'; this.line.innerHTML = '<small></small><span></span><i><b></b></i>'; document.body.append(this.line);
   }
 
+  reload() { this.forum.reload(); if (!this.signed) this.forum.sign('2291'); this.boards(); }
+
   get signed() { return this.forum.signed; }
   get isOpen() { return this.view.isOpen; }
   /** Somebody has written, and it has not been looked at yet. */

@@ -25,13 +25,20 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false, cacheAssets = false } = {}) {
+export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false, cacheAssets = false, desk = null } = {}) {
   const bootstrap = infinitePulse ? DEV_PLAYTEST_BOOTSTRAP : DEV_BOOTSTRAP;
   let geometryBake;
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
         let p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+        // The cloud save, over a database in memory. Codes are printed here instead of being sent.
+        if (p.startsWith('/api/')) {
+          const { localDesk, serveAccount } = await import('../server/local.js');
+          desk ??= localDesk({ told: ({ subject }) => console.log('mail:', subject) });
+          await serveAccount(desk, req, res);
+          return;
+        }
         if (p === '/') p = '/index.html';
         const file = normalize(join(ROOT, p));
         if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }

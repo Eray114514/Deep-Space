@@ -21,7 +21,8 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
 .menu-page-note { color: #a4aaad; font-size: clamp(13px, 1vw, 17px); }
 
 /* ---- 更新日志 ---- */
-.hero-menu #hero-news-btn small { font-size: 13px; letter-spacing: .04em; }
+.hero-menu :is(#hero-news-btn, #hero-cloud-btn) small { font-size: 13px; letter-spacing: .04em; }
+.hero-menu-item[hidden] { display: none; }
 .hero-menu .has-news small { color: var(--menu-ink); }
 .hero-menu .has-news.is-current small { color: inherit; }
 .news-part { display: grid; grid-template-columns: clamp(110px, 12vw, 180px) minmax(0, 1fr); gap: clamp(16px, 2.4vw, 44px); padding: clamp(20px, 3.4vh, 38px) 0; }
@@ -39,3 +40,37 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
 .news-part ul { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; color: #c9ced1; font: 400 clamp(14px, 1vw, 17px)/1.7 var(--font-latin); }
 @media (max-width: 760px) { .news-part, .news-part article { grid-template-columns: minmax(0, 1fr); } .news-part > header { position: static; grid-auto-flow: column; align-items: baseline; justify-content: start; } .menu-page-side { display: none; } }
 @media (prefers-reduced-motion: reduce) { .menu-page { animation: none; } }
+
+/* ---- 云存档 ---- */
+.cloud-grid { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 10fr); gap: clamp(28px, 6vw, 110px); padding: clamp(22px, 5vh, 60px) 0; }
+.cloud-do { display: grid; gap: 16px; align-content: start; justify-items: start; max-width: 520px; }
+.cloud-do h3 { margin: 0; font: 500 clamp(20px, 1.75vw, 31px)/1.3 var(--font-latin); letter-spacing: .03em; }
+.cloud-do p, .cloud-what p { margin: 0; font: 400 clamp(14px, 1.06vw, 18px)/1.75 var(--font-latin); }
+.cloud-what { display: grid; gap: 14px; align-content: start; color: #c9ced1; }
+.cloud-what ul { margin: 0 0 8px; padding: 0; list-style: none; color: var(--menu-ink); font: 400 clamp(14px, 1.06vw, 18px)/1.5 var(--font-latin); }
+.cloud-what li { padding: 9px 0; border-bottom: 1px solid var(--menu-line); }
+.menu-page .cloud-soft { color: #a4aaad; }
+.cloud-field { display: grid; gap: 8px; width: 100%; margin-top: 4px; }
+.cloud-field small { color: #a4aaad; font: 500 clamp(13px, .95vw, 16px)/1.3 var(--font-latin); }
+.cloud-field input { width: 100%; height: clamp(46px, 5.6vh, 58px); box-sizing: border-box; padding: 0 2px; color: #fff; background: none; border: 0; border-bottom: 2px solid var(--menu-line-strong); border-radius: 0; font: 500 clamp(18px, 1.5vw, 26px)/1 var(--font-latin); user-select: text; }
+.menu-page .cloud-field input:focus { outline: 0; border-color: var(--menu-ink); }
+.cloud-field input::placeholder { color: rgba(255, 255, 255, .26); }
+.cloud-field .cloud-digits { font: 500 clamp(30px, 2.6vw, 46px)/1 var(--font-hud); letter-spacing: .34em; height: clamp(58px, 7.4vh, 78px); }
+.menu-page .cloud-act { display: inline-flex; align-items: center; justify-content: center; gap: 11px; min-height: clamp(42px, 5vh, 52px); padding: 0 clamp(16px, 1.5vw, 26px); background: var(--menu-row); font-size: clamp(14px, 1.06vw, 18px); letter-spacing: .03em; }
+.menu-page .cloud-act:hover { background: rgba(255, 255, 255, .17); }
+.menu-page .cloud-act.is-main { color: var(--menu-select-ink); background: var(--menu-select); }
+.menu-page .cloud-act.is-main:hover { background: #fff; }
+.menu-page .cloud-act:disabled { color: var(--menu-faint); background: none; padding-left: 0; }
+.menu-page .cloud-act.is-quiet { min-height: 0; padding: 8px 0; margin-top: 8px; color: #a4aaad; background: none; }
+.menu-page .cloud-act.is-quiet:hover { color: #fff; text-decoration: underline; text-underline-offset: 5px; }
+.cloud-act svg { width: 18px; height: 18px; fill: currentColor; }
+.menu-page .cloud-or { color: #a4aaad; }
+.menu-page .cloud-aside.is-wrong { color: var(--menu-warn); }
+.cloud-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.cloud-do dl { display: grid; gap: 2px; width: 100%; margin: 0; }
+.cloud-do dl > div { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--menu-line); font: 400 clamp(14px, 1.06vw, 18px)/1.4 var(--font-latin); }
+.cloud-do dt { color: #a4aaad; }
+.cloud-do dd { margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.menu-page .cloud-state.is-trouble { color: var(--menu-warn); }
+.is-busy .cloud-do { opacity: .55; pointer-events: none; }
+@media (max-width: 760px) { .cloud-grid { grid-template-columns: minmax(0, 1fr); } }

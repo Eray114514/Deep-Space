@@ -18,6 +18,8 @@ import { localName } from '../src/i18n/names.js';
 import { StarMap } from '../src/starmap.js';
 import { PhotoMode } from '../src/photo-mode.js';
 import { Album } from '../src/album.js';
+import { AccountPage } from '../src/account/page.js';
+import { Account } from '../src/account/sync.js';
 import { Surveyor } from '../src/survey/surveyor.js';
 import { Forum } from '../src/farshore/forum.js';
 import { Record as Farshore } from '../src/farshore/record.js';
@@ -221,6 +223,15 @@ function pauseFoot() {
 }
 
 // Somebody who was last here some releases ago.
+// Where the cloud save stands: what its server would say, and nobody asked.
+const BY = { mail: 'no***@example.com', github: 'nova-reed' };
+async function cloud({ on = false, sent = false, trouble = null, shut = false } = {}) {
+  hero(); const ways = { mail: true, github: true }, answer = (path) => (path === '/api/me' ? { in: on, id: 'x', ways, by: BY } : path === '/api/code' ? { wait: 50 } : { error: trouble ?? 'broken' });
+  const account = new Account({ store: null, fetch: async (path) => { if (shut) throw new TypeError(); const a = answer(path); return new Response(JSON.stringify(a), { status: a.error ? 400 : 200 }); } });
+  $('hero-cloud-btn').hidden = false; const page = new AccountPage($('hero-cloud-btn'), account); page.open(); await new Promise((r) => setTimeout(r, 120));
+  if (on) { account.kept.at = Date.UTC(2027, 0, 1, 5, 20); account.kept.by = BY; account.state = trouble ? 'trouble' : 'idle'; account.trouble = trouble; account.changed(); }
+  if (sent) { page.body.querySelector('input').value = 'nova.reed@example.com'; page.body.querySelector('.cloud-act.is-main').click(); await new Promise((r) => setTimeout(r, 120)); page.body.querySelector('input').value = '4071'; if (trouble) { const input = page.body.querySelector('input'); input.value = '407136'; input.dispatchEvent(new Event('input')); } }
+}
 function news() { hero(); ui.news.read.read = '0.119.0'; ui.news.tell(); }
 
 function settings(tab) {
@@ -332,6 +343,7 @@ const states = {
   hero,
   'hero-slow-gpu': () => { hero(); ui.setHeroPerfHint(true, said('示例核显', 'Sample iGPU')); },
   news: () => { news(); ui.news.open(); }, 'hero-news': news,
+  cloud: () => cloud(), 'cloud-code': () => cloud({ sent: true }), 'cloud-wrong': () => cloud({ sent: true, trouble: 'code' }), 'cloud-on': () => cloud({ on: true }), 'cloud-trouble': () => cloud({ on: true, trouble: 'offline' }), 'cloud-shut': () => cloud({ shut: true }),
   'perf-tutorial': () => { hero(); ui.showPerfTutorial(true); },
   'network-slow': () => {
     fly(CRUISE);

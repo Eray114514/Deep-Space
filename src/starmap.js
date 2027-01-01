@@ -1230,6 +1230,8 @@ export class StarMap {
   }
 
   // ---- data -------------------------------------------------------------------
+  /** What is kept of it has been added to from another computer. */
+  rediscover() { this.discoverySeed = null; this.refreshDiscoveryState(); }
   refreshDiscoveryState() {
     const seed = this.getSeed();
     const universe = this.getUniverse();

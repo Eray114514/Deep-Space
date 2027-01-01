@@ -128,6 +128,8 @@ import { Farshore } from './farshore/in-game.js';
 import { office } from './station/dispatch-office.js';
 import { wear } from './halcyon/ship/livery.js';
 import { Album } from './album.js';
+import { AccountPage } from './account/page.js';
+import { Account } from './account/sync.js';
 import { sightOf } from './survey/sight.js';
 import { goalName, placeName, wayTo } from './atlas/wrist.js';
 import { ChartCard } from './atlas/chart-card.js';
@@ -7633,6 +7635,14 @@ farshore = new Farshore({
   spot() { const stood = state === 'walk' && wristMap.standing(); return stood ? { key: stood.key, dir: { x: stood.self.x, y: stood.self.y, z: stood.self.z }, world: walkCtl.planet.name } : null; },
 }, { surveyor, places: worldPlaces });
 boardRace?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? boardRace.planet?.name ?? '', long: boardRace.course?.long ?? 0 }));
+
+// The cloud save. What another computer has added is read again by everybody who keeps some of it.
+const account = new Account({ taken() {
+  const coatOf = () => farshore.record.look.ship ?? 'works', was = coatOf();
+  surveyor.survey.reload(); worldPlaces.reload(); boardRace?.book.reload(); farshore.reload(); starMap.rediscover();
+  if (shipDressed && coatOf() !== was) wear(ship, coatOf());
+} });
+new AccountPage(document.getElementById('hero-cloud-btn'), account); account.start();
 
 let shipDressed = false;
 function updateWrist(dt) {

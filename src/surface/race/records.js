@@ -14,8 +14,11 @@ export const medalOf = (medals, time) => (time <= medals.gold ? 'gold' : time <=
 
 export class Records {
   constructor(store = globalThis.localStorage) {
-    this.store = store; this.courses = {}; this.levels = {};
-    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.courses) { this.courses = kept.courses; this.levels = { ...kept.levels, ...(kept.level != null && { [BOARD]: kept.level }) }; } } catch { /* begun anew */ }
+    this.store = store; this.reload();
+  }
+  reload() {
+    this.courses = {}; this.levels = {};
+    try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.courses) { this.courses = kept.courses; this.levels = { ...kept.levels, ...(kept.level != null && { [BOARD]: kept.level }) }; } } catch { /* begun anew */ }
   }
   #save() { try { this.store?.setItem(KEY, JSON.stringify({ levels: this.levels, courses: this.courses })); } catch { /* private mode */ } }
 
