@@ -316,7 +316,7 @@ function shapeStick(x, y, inner) {
 const curve = (v, power) => Math.sign(v) * Math.abs(v) ** power;
 
 // ---- menus ------------------------------------------------------------------
-const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="option"]';
+const FOCUSABLE = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="option"]';
 function focusables(scope) {
   if (!scope) return [];
   const list = [...scope.querySelectorAll(FOCUSABLE)];
@@ -344,6 +344,7 @@ const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 // The nearest control in a direction, by edge distance with a penalty for
 // sideways offset, so a column walks down itself before jumping across.
+// What lies straight above or below has no offset, however wide it is.
 export function spatialTarget(from, dir, scope) {
   const [dx, dy] = DIRS[dir];
   const a = from.getBoundingClientRect();
@@ -363,7 +364,7 @@ export function spatialTarget(from, dir, scope) {
       along = dy > 0 ? b.top - a.bottom : a.top - b.bottom;
       if ((by - ay) * dy <= 2) continue;
       const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-      across = overlap > 0 ? Math.abs(bx - ax) * 0.15 : Math.abs(bx - ax);
+      across = ax >= b.left && ax <= b.right ? 0 : overlap > 0 ? Math.abs(bx - ax) * 0.15 : Math.abs(bx - ax);
     }
     const score = Math.max(0, along) + across * 2.2;
     if (score < bestScore) { bestScore = score; best = el; }
