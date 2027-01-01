@@ -49,7 +49,6 @@ export class HomeStay {
     port.group.add(this.ring, this.foot); this.ring.visible = this.foot.visible = false; port.stay = this;
     this.leaves = [['liftup', 'LandingUp'], ['liftlow', 'LandingLow']].map(([end, like]) => { const mesh = port.rooms?.meshes.find(({ name }) => name.endsWith(end)); return mesh && { mesh, y: mesh.position.y, travel: home.moves?.[like]?.slide[1] ?? 0 }; });
     this.beyond = port.rooms?.meshes.filter(({ userData }) => userData?.deck) ?? [];
-    this.lock = port.rooms?.meshes.find(({ name }) => name.endsWith('A01 gate'));
   }
 
   // ---- where that is -----------------------------------------------------------------
@@ -220,7 +219,6 @@ export class HomeStay {
     if (!this.inside) port.away = false;
     // The shaft stands where the flight deck is. Whoever can look into the one cannot look through the gate at the other.
     const crowded = this.inside ? this.place === 'a01' : this.foot.visible && !this.#gateway(); for (const mesh of this.beyond) mesh.visible = !crowded;
-    if (this.lock) this.lock.visible = !(this.inside && crowded);       // its housing reaches into the shaft
     if (home.state.trunk !== (crowded || this.away)) home.set({ trunk: crowded || this.away });
   }
   /** Does one see the flight deck from here: through the pressure gate, or standing beyond it? (from beside it the near corner of its frame is in the way) */
@@ -250,7 +248,7 @@ export class HomeStay {
   /** How bright it is about one, 0 to 1. */
   get lit() { return this.place === 'a01' || !this.cabin ? .75 : .06 + .18 * this.lamps.bed + .44 * this.lamps.ceiling + .30 * this.shade; }
 
-  dispose() { for (const mesh of [...this.beyond, this.lock]) if (mesh) mesh.visible = true; this.ring.removeFromParent(); this.foot.removeFromParent(); this.home.dispose(); }
+  dispose() { for (const mesh of this.beyond) mesh.visible = true; this.ring.removeFromParent(); this.foot.removeFromParent(); this.home.dispose(); }
 }
 
 export async function homeStay(port, g, options) { const home = await loadHabitat(options); return new HomeStay(port, home, g); }

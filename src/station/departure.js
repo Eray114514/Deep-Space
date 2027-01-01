@@ -407,6 +407,9 @@ export class Departure {
         target.x=target.x-min[0]<max[0]-target.x ? min[0] : max[0];
       } else target.y=target.y-min[1]<max[1]-target.y ? min[1] : max[1];
     }
+    // Two things close together: what leads round the one must not lead into the other.
+    const held=(x,z)=>blocks.some(({min,max})=>x>min[0] && x<max[0] && z>min[1] && z<max[1]);
+    if (held(target.x,target.y) && !held(eye.x,eye.z)) target.set(eye.x,eye.z);
     return zone;
   }
 

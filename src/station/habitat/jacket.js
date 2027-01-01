@@ -26,6 +26,7 @@ function shell(groups) {
   };
 }
 
+const REVEAL = [-.684, -.59, .684, 2.234];       // behind the casting of the landing door, past the edges of its leaves
 const BENDS = [-2.72, 8.72], FRONT = .18, BEYOND = .64;      // the corridor's ends turn away to the front, past where the middle is closed off
 
 /** window: habplan's cabin and look, each with its radius last. -> { rooms, car, blind }: geometries in the frame of the plan;
@@ -34,6 +35,7 @@ export function jackets(window, groups) {
   const rooms = shell(groups), all = [-9.6, -.75, 15.6, 3.8], car = shell(groups), box = [-1.34, -.06, 1.34, 2.52], pane = (w) => rounded(w.slice(0, 4), w[4], HOLE);
   rooms.sheet(all, -6.80, [pane(window.cabin), pane(window.look)]); rooms.sides(all, -6.80, BEYOND);
   const [x0, y0, x1, y1] = all, [left, right] = BENDS; rooms.sheet([left, y0, right, y1], FRONT, [square(-.72, -.70, .72, 2.26)]); rooms.sheet([x0, y0, left, y1], BEYOND); rooms.sheet([right, y0, x1, y1], BEYOND); rooms.sides([left, y0, right, y1], FRONT, BEYOND);
+  rooms.sides(REVEAL, .0975, FRONT);
   car.sides(box, .185, 2.80); car.sheet(box, .185, [square(-.68, -.05, .68, 2.24)]);
   const blind = shell(groups), top = shell(groups), foot = shell(groups), trunk = [-4.3, 2.5, 4.3, 11.9]; blind.sheet(box, 2.80); top.lid(trunk, MODULE); foot.lid(trunk, 0);
   return { rooms: rooms.geometry(), car: car.geometry(), blind: blind.geometry(), top: top.geometry(), foot: foot.geometry() };

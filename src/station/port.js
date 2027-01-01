@@ -163,6 +163,17 @@ export class OrbitalPort {
 // The carriage takes over between turn[0] and turn[1] m out.
 const funnel = Object.freeze({ range: 2300, near: 100, far: 1500, radius: 380, cone: .58, speed: 120, turn: [142, 360] });
 
+// What stands on the floor of the stores, as it measures in interior.glb (freight.py, stands.py):
+// the rails between the stands on both sides, then the loads. x0, x1, z0, z1.
+const ROOM = .3;                         // from the middle of a walker to his side
+const STORES = [
+  ...[-213.98, -207.7, -201.43, -195.15].flatMap(z => [[-13.65,-6.9,z-.17,z+.17], [6.9,13.65,z-.17,z+.17]]),
+  [-12.6,-10.6,-193.7,-190.3], [-9.9,-7.95,-194.35,-192.6], [-9.9,-7.95,-192.2,-189.8],
+  [-9.95,-8,-200.35,-198.6], [-9,-8.05,-197.85,-196.1], [-9.95,-8.1,-206.55,-203],
+  [7.9,9.6,-193.4,-191.65], [9.9,11.9,-193.35,-189.85], [8.15,9.95,-200.25,-196.7],
+  [8,9.95,-206.8,-204.35], [8,9.95,-204.05,-202.3], [8.1,9.9,-212.9,-208.95],
+].map(([x0,x1,z0,z1]) => ({ min: [x0-ROOM,z0-ROOM], max: [x1+ROOM,z1+ROOM] }));
+
 export const A01 = Object.freeze({
   id: 'A01', yaw: 0, x: 0, y: 180, z: 43500, aperture: [96, 44], sill: -22,
   // Local to the portal. Keep these volumes clear of exterior structure.
@@ -177,11 +188,13 @@ export const A01 = Object.freeze({
     guide: -178,
     zones: [
       // Stores, the short passage to the dispatch desk and the cargo airlock.
-      { min: [-6.35,-217], max: [6.35,-188], surface: 'deck' },
+      { min: [-6.35,-218.3], max: [6.35,-188], surface: 'deck' },
+      // between the stands on either side, up to the racks
+      { min: [-13.35,-217.75], max: [-6.35,-189.35], surface: 'deck' },
+      { min: [6.35,-217.75], max: [13.35,-187.65], surface: 'deck' },
       { min: [-10.45,-188.36], max: [6.35,-188], surface: 'deck' },
       // and to the lifts: up to the door of L1, and through it when it is open
-      { min: [6.35,-189.75], max: [10.4,-187.75], surface: 'deck' },
-      { min: [9.13,-187.75], max: [9.97,-184.9], surface: 'deck' },
+      { min: [7.6,-188.3], max: [13.7,-184.85], surface: 'deck' },
       { min: [9.13,-184.9], max: [9.97,-184.4], surface: 'deck', lift: true },
       { min: [-4.47,-188], max: [4.47,-184], surface: 'deck' },
       { min: [-4.47,-184], max: [4.47,-175.6], surface: 'hangar' },
@@ -190,6 +203,7 @@ export const A01 = Object.freeze({
     ],
     // Gear on the deck: PLACES in tools/blender/tianque/hangar/apron.py.
     blocks: [
+      ...STORES,
       { min: [30.3,-130.6], max: [33,-116.6] },
       { min: [-34.4,-107.2], max: [-29.6,-96.4] },
       { min: [38.2,-52.4], max: [43.8,-42.6] },

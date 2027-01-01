@@ -462,6 +462,35 @@ async function loadScreens() {
 
 const inverse = new THREE.Quaternion();
 
+// The gate and the floor of the stores are one mesh. The right end of its frame stands where the
+// shaft of the lift is drawn: that much is a mesh of its own, and goes when the deck beyond does.
+const SHAFT = { x: 4.9, z: -184.3 };
+export function partHousing(geometry) {
+  const { position } = geometry.attributes, from = geometry.index.array, stays = [], goes = [];
+  for (let i = 0; i < from.length; i += 3) {
+    const [a, b, c] = [from[i], from[i + 1], from[i + 2]], x = Math.max(position.getX(a), position.getX(b), position.getX(c));
+    const into = x > SHAFT.x && x < 8 && Math.min(position.getZ(a), position.getZ(b), position.getZ(c)) > SHAFT.z;
+    (into ? goes : stays).push(a, b, c);
+  }
+  const part = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) part.setAttribute(name, attribute);
+  part.setIndex(new THREE.BufferAttribute(new Uint32Array(goes), 1)); part.computeBoundingSphere();
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(stays), 1));
+  return part;
+}
+
+// Behind the casting round the door of L1 (../../tools/blender/tianque/interior/lift.py), past the
+// edges of its leaves: without it one looks in beside them, out of the stores.
+export function liftReveal() {
+  const [x0, x1, y0, y1, z0, z1] = [9.55 - .684, 9.55 + .684, -22.59, -22 + 2.234, -184.4025, -184.30], g = new THREE.BufferGeometry();
+  const walls = [[x0, y0, x0, y1], [x0, y1, x1, y1], [x1, y1, x1, y0]], position = [], index = [];
+  walls.forEach(([ax, ay, bx, by], i) => { position.push(ax, ay, z0, bx, by, z0, bx, by, z1, ax, ay, z1); index.push(...[0, 1, 2, 0, 2, 3].map((k) => i * 4 + k)); });
+  const n = position.length / 3, all = (kind, four) => new THREE.BufferAttribute(new kind(Array.from({ length: n * four.length }, (_, i) => four[i % four.length])), four.length, true);
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(position), 3)); g.setAttribute('normal', all(Int8Array, [0, 0, -127]));
+  g.setAttribute('aBase', all(Uint8Array, [0, 0, 0, 14 * 16])); g.setAttribute('aLight', all(Uint16Array, [0, 0, 0, 0]));      // (14: void, in finish.py)
+  g.setIndex(index); return g;
+}
+
 /** `light`: the uniforms of the station's finish, for its sun and beacons. */
 export async function loadTianqueRooms(options, light) {
   const [rooms, hangar, probeMap, deckProbe, screens] = await Promise.all([
@@ -509,6 +538,9 @@ export async function loadTianqueRooms(options, light) {
       meshes.push(mesh);
     }
   }
+  const add = (name, geometry, deck) => { const mesh = new THREE.Mesh(geometry, finishes[0]); mesh.name = 'Tianque / A01 ' + name; mesh.userData.hall = true; mesh.userData.deck = deck; meshes.push(mesh); };
+  add('gate housing', partHousing(meshes.find(({ name }) => name.endsWith('A01 gate')).geometry), true);
+  add('lift reveal', liftReveal(), false);
   // What hangs on the walls of the recess wears the same finish, with a canvas of its own behind the glass.
   const wall = tianqueWall(), hung = port(new THREE.ShaderMaterial({ name: 'Tianque / A01 wall', uniforms: { ...uniforms, screenMap: { value: wall.texture } }, side: THREE.DoubleSide }), false, false);
   const frames = Object.entries(wall.geometries).map(([slot, geometry]) => { const mesh = new THREE.Mesh(geometry, hung); mesh.name = 'Tianque / A01 wall ' + slot; mesh.userData.hall = true; mesh.userData.slot = slot; meshes.push(mesh); return mesh; });
