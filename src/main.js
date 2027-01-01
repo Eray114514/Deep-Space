@@ -5208,6 +5208,8 @@ function tryLand({ hover = false } = {}) {
     }
     cancelTimeWarp();
     departure = new Departure(port,ship,shipView,nav,true);
+    // (a port one comes to from another star is a new one: its lift and the ring above are fetched on the way in)
+    void openHome(port);
     setState('takeoff');
     return;
   }

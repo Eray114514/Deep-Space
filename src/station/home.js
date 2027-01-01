@@ -136,7 +136,7 @@ export class HomeStay {
       ride.t += dt;
       if (ride.phase === 'shut' && ride.t > TIMES.shut + TIMES.lead + TIMES.hold) { ride.phase = 'run'; ride.t = 0; this.car = 'shaft'; this.g.sound('lift-run', { seconds: TIMES.ride }); }
       else if (ride.phase === 'run') {
-        const m = gone(Math.min(ride.t, TIMES.ride)), metres = ride.down ? m : LENGTH - m; home.set({ metres }); const place = metres > CHANGE ? 'a01' : 'ring'; if (place !== this.place) { this.#put(place); if (place === 'ring') this.#hang(); this.g.changed?.(); }
+        const m = gone(Math.min(ride.t, TIMES.ride)), metres = ride.down ? m : LENGTH - m; home.set({ metres }); const place = metres > CHANGE ? 'a01' : 'ring'; if (place !== this.place) { this.#put(place); if (place === 'ring') { this.#turn(); this.#hang(); } this.g.changed?.(); }
         { const mark = Math.round(metres / LENGTH * 12); if (mark !== ride.drawn) { ride.drawn = mark; home.page.redraw({ moving: mark / 12, floor: metres < LENGTH / 2 ? 'R' : '01' }); } }
         if (ride.t >= TIMES.ride) { ride.phase = 'settle'; ride.t = 0; this.#car(ride.down ? 'a01' : 'ring'); }
       } else if (ride.phase === 'settle' && ride.t > TIMES.settle) { this.ride = null; this.g.sound('lift-here'); this.#landing(true); this.g.arrived?.(this.car); }
