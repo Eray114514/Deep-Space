@@ -153,17 +153,19 @@ fn projectDeck(rd: vec3f, dist: f32) -> vec3f {
   return vec3f(ndcToUv(clip.xy / clip.w), clip.w);
 }
 
-var<workgroup> wgCount: atomic<u32>;
-var<workgroup> wgBase: u32;
-
-@compute @workgroup_size(8, 8)
+// Keep neighbouring rays together through the long cloud march. Atomic
+// allocation per pixel interleaves rows with unrelated blocks of sky.
+var<workgroup> rays: array<atomic<u32>, 8>;
+var<workgroup> offsets: array<u32, 8>;
+@compute @workgroup_size(256)
 fn main(
-  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(workgroup_id) block: vec3u,
   @builtin(local_invocation_index) lid: u32,
 ) {
-  if (lid == 0u) { atomicStore(&wgCount, 0u); }
-  workgroupBarrier();
-
+  let row = lid >> 5u;
+  let bit = 1u << (lid & 31u);
+  let tile = vec2u((row & 1u) * 8u, (row >> 1u) * 4u);
+  let gid = block.xy * 16u + tile + vec2u(lid & 7u, (lid >> 3u) & 3u);
   let inBounds = gid.x < U.uDimsX && gid.y < U.uDimsY;
   var mustTrace = false;
   let pix = vec2i(i32(gid.x), i32(gid.y));
@@ -405,16 +407,24 @@ fn main(
     }
   }
 
-  var slot = 0u;
-  if (mustTrace) { slot = atomicAdd(&wgCount, 1u); }
+  if (mustTrace) { atomicOr(&rays[row], bit); }
   workgroupBarrier();
-  let total = atomicLoad(&wgCount);
-  if (lid == 0u && total > 0u) {
-    wgBase = atomicAdd(&indirectArgs[3], total);
-    atomicMax(&indirectArgs[0], (wgBase + total + 63u) / 64u);
+  if (lid == 0u) {
+    var count = 0u;
+    for (var i = 0u; i < 8u; i++) {
+      offsets[i] = count;
+      count += countOneBits(atomicLoad(&rays[i]));
+    }
+    if (count > 0u) {
+      let begin = atomicAdd(&indirectArgs[3], count);
+      atomicMax(&indirectArgs[0], (begin + count + 63u) / 64u);
+      for (var i = 0u; i < 8u; i++) { offsets[i] += begin; }
+    }
   }
   workgroupBarrier();
   if (mustTrace) {
+    let wgBase = offsets[row];
+    let slot = countOneBits(atomicLoad(&rays[row]) & (bit - 1u));
     activeList[wgBase + slot] = (gid.y << 16u) | gid.x;
   }
 }
@@ -730,7 +740,7 @@ export class CloudSparse {
     classify.buffer(17, this.traceIndirectBuf);
     let pass = encoder.beginComputePass({ label: 'Cloud classify' });
     classify.bind(pass, this.passes.classify.pipeline);
-    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+    pass.dispatchWorkgroups(Math.ceil(width / 16), Math.ceil(height / 16));
     pass.end();
 
     const trace = this.traceGroup;
