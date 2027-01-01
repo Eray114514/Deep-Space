@@ -3,6 +3,14 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.125.0', date: '2027-01-01', items: [
+    { id: 'rooms', pic: 'rooms', title: ['你住的那一层', 'The deck you live on'],
+      text: ['房间、走廊和电梯厅都重新建过：被子掀在床边，外套挂在门口，桌上的电脑里是你今天的安排。走廊尽头是一扇厚重的气密门。', 'The cabin, the corridor and the lift lobby have been built again. The quilt is pushed aside, a jacket hangs by the door, and your day is on the desk computer. A heavy pressure door closes the end of the corridor.'],
+      how: ['停在天阙港时，从 A01 坐电梯上去。', 'While docked at Tianque, take the lift up from A01.'] },
+  ], also: [
+    ['起床是完整的动作了：撑起身，把脚放到地上，再站起来。', 'Getting up is a proper movement now: up on a hand, feet to the floor, then standing.'],
+    ['有旧进度的玩家也能看新的开场：标题菜单里会另开一份存档，原来的进度不动。', 'With an older game you can see the new opening too: the title menu starts another save, and yours stays as it is.'],
+  ] },
   { version: '0.124.0', date: '2027-01-01', items: [
     { id: 'wake', pic: 'wake', title: ['第一天早上，重新来过', 'The first morning, made again'],
       text: ['窗外是瑞亚，闹钟在响。你睁开眼，坐到床边，踏勘处的第一条消息就到了：你是谁，今天要做什么，都写在里面。', 'Rhea is at the window and the alarm is going. You open your eyes, sit up, and the Survey Office writes: who you are, and what there is to do.'] },
