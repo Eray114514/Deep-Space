@@ -9,7 +9,7 @@ import { Vector3 } from 'three';
 import { GLOBE, KIND } from './holo-scene.js';
 import { Shelves } from './shelves.js';
 
-const PX = 5, WIDE = 2048, HIGH = 2048;           // pixels to a millimetre; the canvas
+const PX = 5, WIDE = 2048, HIGH = 2560;           // pixels to a millimetre; the canvas
 const WHITE = '#f6f9fb', CREAM = '#fff0d0', COOL = '#bfe2f8', DIM = 'rgba(214,226,234,.72)', LINE = 'rgba(206,230,246,.34)', INK = '#0b1116';
 const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGHT = [0.86, 0.94, 1.0];
 // The sheet: how it bends, half its width, and from the middle of the globe the lines
