@@ -2,7 +2,7 @@
 // it sets the ship down, what the legs do, and that nothing jumps.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createHoverEntrySequence, createLandingSequence, createRecallFlyInSequence, createTakeoffSequence, evaluateTripodPad, findLandingSite, findRecallSite } from '../src/ship-landing.js';
+import { createHoverEntrySequence, createLandingSequence, createRecallFlyInSequence, createStandAsideSequence, createTakeoffSequence, evaluateTripodPad, findLandingSite, findRecallSite } from '../src/ship-landing.js';
 import { aroundParked, chooseObserver, comeDown, hiddenShare, turnTo, viewOfParked } from '../src/landing-camera.js';
 import { STRIDE, X, Y, Z, clearGround, flyDescent } from '../src/landing-dynamics.js';
 import { beyondHull, laidFlat, takes, wayOver } from '../src/landing-clearing.js';
@@ -98,6 +98,14 @@ for (const [name, rise] of [['across', (x, z) => 0.21 * x], ['nose uphill', (x, 
   let least = Infinity, stood = 0;
   for (let t = 0; t <= seq.duration; t += DT) { run(seq, t / seq.duration); const c = clearance(planet, ship.landingPose); if (!t) stood = c; least = Math.min(least, c); }
   assert.ok(least > Math.min(0.1, stood - 0.06), `take-off ${name}: the hull stays off the ground (${least.toFixed(2)} m, parked ${stood.toFixed(2)} m)`);
+  // With nobody aboard, out of the way: over everybody's head soon, out of sight at the end, and never through the hill.
+  Object.assign(ship, { gearOffsets: pad.gearOffsets, landingPose: null });
+  const aside = createStandAsideSequence({ planet, ship, shipView: { closeRamp() {} } });
+  let free = null; least = Infinity;
+  for (let t = 0; t <= aside.duration; t += DT) { const { risen } = aside.step(t / aside.duration); if (risen > 14) free ??= t; least = Math.min(least, clearance(planet, ship.landingPose)); }
+  assert.ok(least > Math.min(0.1, stood - 0.06), `out of the way ${name}: the hull stays off the ground (${least.toFixed(2)} m)`);
+  assert.ok(free < 4.6, `out of the way ${name}: in ${free?.toFixed(1)} s`);
+  assert.ok(ship.landingPose.p.distanceTo(pad.padLocal) > 1500, `out of the way ${name}: a speck at the end (${ship.landingPose.p.distanceTo(pad.padLocal).toFixed(0)} m)`);
 }
 
 // Nowhere to land: it stops in the air instead.

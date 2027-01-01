@@ -30,10 +30,11 @@ const KEY = 'G';                                     // begins one, and leaves i
 export class BoardRace {
   /**
    * run: the BoardRun; planner: the Planner; records; keyOf(planet), nameOf(planet); cut(): the picture has jumped;
-   * show: a RaceShow, or null where nothing is drawn; audio.
+   * show: a RaceShow, or null where nothing is drawn; audio; free(course, planet): whether nothing stands on the way,
+   * asked until it does not (who is asked has it moved).
    */
-  constructor({ run, planner, records = new Records(), keyOf, nameOf = () => '', show = null, audio = null, kit = boardKit }) {
-    this.kit = kit; this.sport = kit.sport; LANDS[kit.sport] = kit.LAND; Object.assign(this, { run, planner, book: records, keyOf, nameOf, show, audio }); run.race = this;
+  constructor({ run, planner, records = new Records(), keyOf, nameOf = () => '', show = null, audio = null, free = null, kit = boardKit }) {
+    this.kit = kit; this.sport = kit.sport; LANDS[kit.sport] = kit.LAND; Object.assign(this, { run, planner, book: records, keyOf, nameOf, show, audio, free }); run.race = this;
     this.state = 'idle'; this.course = null; this.rivals = []; this.seeking = null; this.told = []; this.listeners = new Set(); this.time = 0; this.black = 0; this.tries = 0; this.who = null; this.on_ = null;
     this.me = { name: null, pace: null }; this.words = null;
   }
@@ -91,7 +92,7 @@ export class BoardRace {
 
   #sets(course, planet) {
     const { run } = this, { ride, ground } = run; this.usual ??= { fills: ride.fills, power: ride.power }; this.course = course; this.planet = planet; this.key = this.keyOf(planet); this.mark = null; this.result = null; this.tries = this.book.of(this.key, course.id, this.sport)?.runs ?? 0; this.goes = 0;
-    this.show?.sets(course, planet); const at = course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(at.x - course.start.x, at.z - course.start.z);
+    if (this.free && !this.free(course, planet)) this.say('race.shipAside', null, 6); this.show?.sets(course, planet); const at = course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(at.x - course.start.x, at.z - course.start.z);
     if (far > NEAR && run.sendTo(course.dir)) { this.state = 'lift'; this.sent = false; this.mine = true; this.far = far; return; }
     this.state = 'lift'; this.sent = true;
   }
@@ -192,7 +193,7 @@ export class BoardRace {
     if (state === 'lift') {
       if (run.stage === 'haul') { this.sent = true; this.mine = false; return; } if (run.due === 'haul') return; if (!this.sent) { this.#clear(); return; }      // (called off)
       // stood still first, then to the line
-      const { ride, ground } = run, p = this.course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(p.x - this.course.start.x, p.z - this.course.start.z); this.holds = true; if (ride.speed > 1.2 && far > GLIDES || !ride.grounded || ride.down) return;
+      const { ride, ground } = run, p = this.course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(p.x - this.course.start.x, p.z - this.course.start.z); this.holds = true; if (ride.speed > 1.2 && far > GLIDES || !ride.grounded || ride.down || this.free && !this.free(this.course, this.planet)) return;
       if (far > NEAR * 3) { this.#clear(); return; } this.nearly = far < GLIDES; if (this.nearly) this.#stands(false); else this.blink ??= { t: 0, then: () => this.#stands(false) }; return;
     }
     this.t += dt; const k = this.first ? 0 : 1; if (state === 'ready' || state === 'count') for (const r of this.rivals) r.waits(dt, state === 'count' && this.t > -BEATS[k] * 1.6);

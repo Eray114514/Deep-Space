@@ -70,6 +70,7 @@ import {
   findDropSite,
   createRecallFlyInSequence,
   createAutoDepartSequence,
+  createStandAsideSequence,
   createTakeoffSequence,
 } from './ship-landing.js';
 import { viewOfParked } from './landing-camera.js';
@@ -2820,7 +2821,7 @@ if (qs.get('rover') !== '0') {
     return { name: t('board.name'), label: t(out && at.can ? 'board.putAway' : 'board.name'), note: at.why === 'board.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(boardRun) : t('wrist.inOrbit'), can: !!at.can };
   } });
   const records = new Records(), keyOf = (planet) => Places.key(universe.system?.star?.id, planet.bodyId);
-  boardRace = new BoardRace({ run: boardRun, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER }),
+  boardRace = new BoardRace({ run: boardRun, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER }),
     planner: new Planner({ rocks: rockField, flora: farFlora, keyOf, known: (planet) => worldPlaces.runs(keyOf(planet)), ridden: (planet) => records.on(keyOf(planet)) }) });
   boardRace.who = regulars; boardRace.sounds = new RaceSound(audio).tells; raceHud = new RaceHud(boardRace);
   bikeRun = outings.add('bike', new IbexRun({
@@ -2830,7 +2831,7 @@ if (qs.get('rover') !== '0') {
     const out = bikeRun.spot(walkCtl.planet), at = full || out ? bikeRun.about() : {};
     return { name: t('bike.name'), label: t(out && at.can ? 'bike.putAway' : 'bike.name'), note: at.why === 'bike.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(bikeRun) : t('wrist.inOrbit'), can: !!at.can };
   } });
-  bikeRace = new BoardRace({ run: bikeRun, kit: bikeKit, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER, kit: bikeKit }),
+  bikeRace = new BoardRace({ run: bikeRun, kit: bikeKit, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER, kit: bikeKit }),
     planner: new Planner({ kit: bikeKit, rocks: rockField, flora: farFlora, keyOf, ridden: (planet) => records.on(keyOf(planet), 'bike') }) });
   bikeRace.who = regulars; bikeRace.sounds = boardRace.sounds;
 }
@@ -5282,6 +5283,60 @@ function tryEnterShipFromRamp() {
   return true;
 }
 
+/** Where nobody is aboard and she is in the way: up by herself, to wait there till she is called. Whether she goes. */
+function sendShipUp() {
+  if (state !== 'walk' || recallInFlight || ship.rises || ship.orbitalStandby || ship.hoverMode === 'high'
+    || !ship.parkedPlanet || !ship.parkedLocal || ship.parkAmt < 0.98) return false;
+  const planet = ship.parkedPlanet, pad = ship.parkedLocal, hovers = Boolean(ship.hoverMode);
+  const ground = hovers || ship.afloat ? null : groundPointUnder(planet, pad, new THREE.Vector3());
+  landingAfter?.(Infinity); landingAfter = null;
+  surveyUnits.recall();
+  if (shipView.rampTarget > 0.5) ship.emit('ramp-close', [0, 1.2, ship.def.dims.rampHingeZ]);
+  if (ship.afloat) { audio.cue('water-splash'); shipWaterSplash(planet, pad, 0.8); }
+  beginLandingWash(planet, ground || groundPointUnder(planet, pad, new THREE.Vector3()),
+    new THREE.Vector3(0, 0, -1).applyQuaternion(ship.parkedLocalQuat), { afloat: ship.afloat });
+  const way = hovers ? createAutoDepartSequence({ planet, ship, shipView }) : createStandAsideSequence({ planet, ship, shipView });
+  const rises = ship.rises = { height: 0 };
+  // (called back, or flown off in, before she is gone: another has the hull then)
+  const hers = () => ship.rises === rises && ship.parkedLocal === pad && !recallInFlight;
+  way.step(0);
+  addTween(way.duration, (k) => {
+    if (!hers()) { if (ship.rises === rises) ship.rises = null; return; }
+    engineScript = way.step(k);
+    rises.height = engineScript.risen;
+    if (ground) vegetationDisturbance.setDownwash(ground, DOWNWASH_RADIUS, Math.min(1, engineScript.lift) * Math.exp(-Math.max(0, rises.height) / 16) * 0.95);
+  }, () => {
+    const gone = hers();
+    if (ship.rises === rises) ship.rises = null;
+    if (!gone) return;
+    engineScript = null;
+    standShipBy();
+  });
+  return true;
+}
+
+/** Whether nothing stands on the way down; a ship that does is sent up. */
+const SHIP_ROOM = 34, SHIP_OVERHEAD = 14;
+function racewayFree(course, planet) {
+  if (ship.rises) return ship.rises.height > SHIP_OVERHEAD;
+  if (ship.parkedPlanet !== planet || !ship.parkedLocal || ship.orbitalStandby || recallInFlight) return true;
+  const { chart, line, start, end } = course, at = chart.fromLocal(ship.parkedLocal, new THREE.Vector3());
+  let near = Infinity;
+  for (let s = start.s - 8; s < start.s + course.long + 40 && s < line.long; s += 8) { const p = line.at(s); near = Math.min(near, Math.hypot(p.x - at.x, p.z - at.z)); }
+  if (near > SHIP_ROOM || ship.parkedLocal.angleTo(course.dir) * planet.R > course.long + 400 || !sendShipUp()) return true;
+  return false;
+}
+
+function standShipBy() {
+  ship.landingPose = null;
+  ship.orbitalStandby = true;
+  ship.hoverMode = null;
+  ship.parkedLocal = null;
+  ship.parkedLocalQuat = null;
+  ship.parkedPosUniv = null;
+  ship.parkAmt = 0;
+}
+
 function scheduleHoverShipAutoDepart(planet) {
   let departed = false;
   addTween(1.8, () => {}, () => {
@@ -5296,13 +5351,7 @@ function scheduleHoverShipAutoDepart(planet) {
     }, () => {
       if (!recallInFlight) engineScript = null;
       if (ship.hoverMode !== 'high' || recallInFlight) return;
-      ship.landingPose = null;
-      ship.orbitalStandby = true;
-      ship.hoverMode = null;
-      ship.parkedLocal = null;
-      ship.parkedLocalQuat = null;
-      ship.parkedPosUniv = null;
-      ship.parkAmt = 0;
+      standShipBy();
     });
   });
 }
@@ -5448,6 +5497,7 @@ function recallShip() {
   if (!target) return false;
 
   recallInFlight = true;
+  ship.rises = null;
   surveyUnits.recall();
   ship.orbitalStandby = false;
   ship.hoverMode = target.mode === 'hover-extract' ? 'extract' : null;
@@ -7350,7 +7400,7 @@ function updateWalkHud(dt) {
   }
 
   const wrist = wristMap.map.wanted || wristMap.map.active || !!fieldCamera?.active;      // (either has the picture to itself)
-  const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight;
+  const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight && !ship.rises;
   // Back beside it, or it beside the walker: the way in is worth a word again.
   if (recallInFlight || shipFar > BOARD_DISTANCE) shipLeft = true;
   const callShip = { key: 'T', say: t('walk.callShip'), far: parked ? shipFar : 0 };
@@ -10607,12 +10657,12 @@ function updateFrame(rafTs) {
   // or aboard, when actually landed on the ground); taking off or hovering recalls them.
   const onGroundAroundShip = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
   if (surveyUnits.materials && ship.parkedPlanet && ship.parkedLocal
-    && !ship.hoverMode && !ship.afloat && !ship.orbitalStandby && !recallInFlight
+    && !ship.hoverMode && !ship.afloat && !ship.orbitalStandby && !recallInFlight && !ship.rises
     && onGroundAroundShip
     && (state !== 'walk' || walkCtl.planet === ship.parkedPlanet)) {
     surveyUnits.deploy(ship.parkedPlanet, ship.parkedLocal, ship.parkedLocalQuat);
   } else if (surveyUnits.deployed
-    && (!ship.parkedPlanet || ship.hoverMode || ship.afloat || ship.orbitalStandby || recallInFlight
+    && (!ship.parkedPlanet || ship.hoverMode || ship.afloat || ship.orbitalStandby || recallInFlight || ship.rises
       || !onGroundAroundShip)) {
     surveyUnits.recall();
   }

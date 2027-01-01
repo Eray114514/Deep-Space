@@ -1377,6 +1377,7 @@ export default {
     'race.nearest': '这一带的雪坡不够长 · 最近的雪坡在 {far} km 外，手环上能找到',
     'race.nowhere': '这一带的雪坡不够长，比不了赛',
     'race.noWay': '附近排不出能比赛的下坡路，换个地方再试',
+    'race.shipAside': '飞船停在赛道上，先升空让路，要用时按 T 叫回',
     'race.left': '离赛道太远，比赛已结束',
     'race.promptStart': '按住 [Space]，喊出发时松开，起步更快',
     'race.promptLeave': '再按一次 [G] 退出比赛',

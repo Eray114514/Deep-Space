@@ -1264,7 +1264,7 @@ export function createAutoDepartSequence({
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
     ship.setLandingPose(shipWorld, shipWorldQuat, 0);
-    return { lift: now[LIFT], drive: now[DRIVE], height: 1e3 };
+    return { lift: now[LIFT], drive: now[DRIVE], height: 1e3, risen: now[Y] };
   }
 
   return { duration: track.duration, step };
@@ -1299,6 +1299,47 @@ function levelOff(track, frame, planet) {
   for (let i = 0; i < track.count; i++) track.data[i * STRIDE + LEAN] = lean(i * STEP, late);
 }
 
+/** The track of a lift-off from where the ship stands: uphill she has to climb harder than the usual departure does. */
+function liftoffTrack(planet, ship, frame, ahead, options) {
+  let climb = 0;
+  for (const d of ahead) climb = Math.max(climb, (frame.floor(0, -d) + 7) / d - 0.2);
+  const track = flyLiftoff({
+    gravity: planet.gravity, afloat: ship.afloat, seed: flightSeed(ship.parkedLocal), climb: clamp(climb, 0, 0.9), ...options,
+  });
+  if (!ship.afloat) levelOff(track, frame, planet);
+  return track;
+}
+const LIFTOFF_AHEAD = [25, 50, 80, 120, 180, 260];
+const gearAfter = (track, t) => clamp(0.94 - 0.64 * (t - track.touchdown - 0.55) / 2.2, 0, 0.94);
+
+/**
+ * Up from the ground by herself, whoever came in her staying behind: the same
+ * lift-off as with somebody aboard, and on until she is a speck.
+ */
+export function createStandAsideSequence({ planet, ship, shipView }) {
+  const frame = padFrame(planet, ship.parkedLocal.clone(), ship.parkedLocalQuat);
+  const rest = [...(ship.gearOffsets || [0, 0, 0])];
+  const track = liftoffTrack(planet, ship, frame, [...LIFTOFF_AHEAD, 420, 700, 1100, 1600, 2200], { duration: 10.5 });
+  const now = new Float32Array(STRIDE);
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
+
+  shipView.closeRamp();
+
+  function step(k) {
+    const t = clamp(k, 0, 1) * track.duration;
+    sampleTrack(track, t, now);
+    frame.pose(now, shipLocal, shipLocalQuat);
+    planet.localPositionToWorld(shipLocal, shipWorld);
+    shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
+    for (let i = 0; i < 3; i++) ship.gearOffsets[i] = clamp(rest[i] + now[STRUT + i], STRUT_MIN, STRUT_MAX);
+    ship.setLandingPose(shipWorld, shipWorldQuat, gearAfter(track, t));
+    return { lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: now[Y], risen: now[Y] };
+  }
+
+  return { duration: track.duration, step };
+}
+
 /**
  * Take-off from the ground, the water or a hover, from the seat or from
  * outside, with V free to change between them on the way. The legs unload, the
@@ -1319,15 +1360,7 @@ export function createTakeoffSequence({
   const camStart = shipView.captureShipLocalCamera();
   const rest = [...(ship.gearOffsets || [0, 0, 0])];
 
-  // Uphill it has to climb harder than the usual departure does.
-  let climb = 0;
-  if (!wasHover) {
-    for (const d of [25, 50, 80, 120, 180, 260]) climb = Math.max(climb, (frame.floor(0, -d) + 7) / d - 0.2);
-  }
-  const track = wasHover ? null : flyLiftoff({
-    gravity: planet.gravity, afloat: ship.afloat, seed: flightSeed(startLocal), climb: clamp(climb, 0, 0.9),
-  });
-  if (track && !ship.afloat) levelOff(track, frame, planet);
+  const track = wasHover ? null : liftoffTrack(planet, ship, frame, LIFTOFF_AHEAD);
   const duration = wasHover ? 0.85 : track.duration;
 
   const now = new Float32Array(STRIDE);
@@ -1350,7 +1383,7 @@ export function createTakeoffSequence({
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
     if (track) for (let i = 0; i < 3; i++) ship.gearOffsets[i] = clamp(rest[i] + now[STRUT + i], STRUT_MIN, STRUT_MAX);
-    const gear = wasHover ? 0 : clamp(0.94 - 0.64 * (t - track.touchdown - 0.55) / 2.2, 0, 0.94);
+    const gear = wasHover ? 0 : gearAfter(track, t);
     ship.setLandingPose(shipWorld, shipWorldQuat, gear);
 
     const load = clamp(now[LIFT], 0, 1.6), near = Math.exp(-Math.max(0, now[Y]) / 13);
