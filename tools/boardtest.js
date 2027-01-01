@@ -109,4 +109,34 @@ for (const k of KICKERS) {
   for (const steer of [-1, 1]) { ride.reset(KICKERS[6].x, KICKERS[6].z + 21); const j = jump(ride, true, { steer }); assert(j.kind === (steer > 0 ? 2 : 1) && j.down.kind === 'land', 'the wrong hold in a turn'); }
 }
 
+// Whatever is asked of it, and however unevenly the pictures come, nothing of it or of who rides it leaps from one to the
+// next; and a turn goes through them from the top down: the eyes, the shoulders, the hips, and the board last
+{
+  const { Pose, Rig } = await import('../src/surface/explorer/rig.js'), { Rider, ACROSS } = await import('../src/surface/board/stance.js'), rig = new Rig(), none = new THREE.Vector3(), body = new THREE.Quaternion(), slope = (x, z) => .3 * z + .05 * Math.sin(z / 1.3) + .03 * Math.sin(x / .9 + z / .7);
+  const wave = (t, T) => (t % T < T / 2 ? 1 : -1), worst = { place: 0, turn: 0 };
+  const shows = (ride, rider, pose) => { rig.lay(pose, none, 0); body.copy(ride.turn).multiply(ACROSS); const { at, turn } = rig, out = [at.head, at.chest, at.pelvis, ...at.wrist, ...at.elbow, ...at.knee].map((v) => v.clone().applyQuaternion(body)); return { places: out, turns: [body.clone().multiply(turn.chest), body.clone().multiply(turn.head), ride.turn.clone()] }; };
+  const rides = {
+    turns: [slope, 13, 7, (t) => ({ steer: wave(t, 1.5) })], stop: [slope, 15, 7, (t) => (t < 1 ? {} : t < 3.4 ? { brake: 1 } : { tuck: 1 })], jump: [null, 18, 7, (t, r) => (r.grounded ? { crouch: t < 2 } : { grab: r.air > .2 ? 4 : 0 })], turn: [null, 18, 7, (t, r) => (r.grounded ? { crouch: t < 2, steer: t > .6 ? .4 : 0 } : { steer: r.air < .8 ? 1 : 0 })], flip: [null, 19, 7, (t, r) => (r.grounded ? { crouch: t < 2 } : { flip: r.air < .9 ? 1 : 0 })],
+    struck: [slope, 14, 7, () => ({}), (t, r, once) => { if (t > 1.2 && once()) r.strike(r.travel.x, r.travel.z, 0, 3); }], thrown: [null, 18, 8, () => ({}), (t, r) => { if (!r.grounded && r.air > .3) { r.fuel = 0; r.flip += .5; } }],
+  };
+  for (const [name, [h, speed, secs, ask, stir]] of Object.entries(rides)) {
+    let s = 7, done = false, fell = false; const r = () => { s = Math.imul(s, 1664525) + 1013904223 | 0; return (s >>> 0) / 4294967296; }, k = KICKERS[6], ride = new Ride({ height: h ?? height }), rider = new Rider(), pose = new Pose(), once = () => !done && (done = true); if (h) ride.reset(0, 0); else ride.reset(k.x, k.z + k.long + 22); ride.vel.copy(ride.nose).multiplyScalar(speed); ride.speed = speed;
+    for (let i = 0; i < 20; i++) rider.update(DT, ride, pose); let a = null, b = null, was = 0;
+    for (let t = 0; t < secs;) {
+      const dt = r() < .04 ? .05 : 1 / (34 + 50 * r()); t += dt; stir?.(t, ride, once); ride.update(dt, asks(ask(t, ride))); fell ||= told(ride).some((e) => e.kind === 'fall'); rider.update(dt, ride, pose); const c = shows(ride, rider, pose);
+      // (how far it is from where it would be, had it gone on as it went)
+      if (a) { c.places.forEach((p, i) => { const off = p.clone().sub(b.places[i]).divideScalar(dt).sub(b.places[i].clone().sub(a.places[i]).divideScalar(was)).length() * dt; if (off > worst.place) Object.assign(worst, { place: off, where: `${name} ${t.toFixed(2)}` }); }); c.turns.forEach((q, i) => { const off = abs(b.turns[i].angleTo(q) / dt - a.turns[i].angleTo(b.turns[i]) / was) * dt; if (off > worst.turn) Object.assign(worst, { turn: off, round: `${name} ${t.toFixed(2)}` }); }); }
+      a = b; b = c; was = dt; if (!a) a = null;
+    }
+    assert.equal(fell, name === 'struck' || name === 'thrown', `${name}: ${fell ? 'it falls' : 'no fall'}`);
+  }
+  assert(worst.place < .24 && worst.turn < .30, `at worst they leap by ${(worst.place * 100).toFixed(0)} cm (${worst.where}), and turn by ${(worst.turn * 57.3).toFixed(0)} degrees (${worst.round})`);
+
+  // who is first: how long after the key each has gone half of its way over
+  const ride = new Ride({ height: (x, z) => .3 * z }), rider = new Rider(), pose = new Pose(), half = {}, from = {}; ride.reset(0, 0); ride.vel.copy(ride.nose).multiplyScalar(13); ride.speed = 13; const way = (q) => { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q); return atan2(-f.x, -f.z); }, goes = () => atan2(-ride.travel.x, -ride.travel.z), out = [];
+  for (let t = 0; t < 2.2; t += DT) { ride.update(DT, asks({ steer: t < 1.4 ? -1 : 1 })); rider.update(DT, ride, pose); const c = shows(ride, rider, pose), g = goes(), un = (a) => atan2(Math.sin(a), Math.cos(a)); out.push({ t, eyes: un(way(c.turns[1]) - g), shoulders: un(way(c.turns[0]) - g), hips: c.places[2].dot(new THREE.Vector3(-ride.travel.z, 0, ride.travel.x)), edge: -ride.edge }); }
+  for (const n of ['eyes', 'shoulders', 'hips', 'edge']) { const a = out.find((o) => o.t >= 1.4 - 1e-6)[n], b = out.at(-1)[n]; from[n] = a; half[n] = out.find((o) => o.t > 1.4 && (o[n] - a) / (b - a) > .5).t - 1.4; }
+  assert(half.eyes < half.shoulders && half.shoulders < half.hips && half.hips <= half.edge + .02, `a turn goes through them as ${Object.entries(half).map(([n, t]) => `${n} ${t.toFixed(2)}`).join(', ')}`);
+}
+
 console.log(`board: rides clear of the snow (${BOARD.half * 2} m of it), turns whole, comes down on its pack`);

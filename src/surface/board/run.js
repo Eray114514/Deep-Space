@@ -613,7 +613,7 @@ export class BoardRun {
     const { ground, ride, eye, spray } = this, { planet } = ground, turn = ground.turn.clone(), origin = ground.origin.clone(), local = ground.toLocal(at, new V());
     ground.lay(planet, local); ground.gather(0, 0, 0, null, 0);
     const back = ground.back, place = (p) => ground.toPatch(p.applyQuaternion(turn).add(origin), p), way = (v) => v.applyQuaternion(turn).applyQuaternion(back), over = back.clone().multiply(turn);
-    ride.carry(place, way, over); eye.carry(place, way); way(this.offset); this.twist.premultiply(over).multiply(_q.copy(over).invert());
+    ride.carry(place, way, over); this.rider.carry(over); eye.carry(place, way); way(this.offset); this.twist.premultiply(over).multiply(_q.copy(over).invert());
     if (this.haulTo?.to) place(this.haulTo.to);
     if (this.stage === 'haul') { const by = _a.set(0, 0, -1).applyQuaternion(over), d = atan2(-by.x, -by.z); this.yawed += d; this.sling.turned(d); place(this.stand.at); this.stand.turn.premultiply(over); if (this.last) place(this.last); }
     for (const d of spray ? [spray.sheet, spray.powder, spray.grain] : []) d.relay({ place, way });

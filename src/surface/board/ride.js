@@ -55,6 +55,8 @@ export class Ride {
     this.up = new V(0, 1, 0);         // the way the body is held over it
     this.travel = new V(0, 0, -1);    // where it is going, along the snow
     this.lean = new Follow(1.55, .86);
+    this.tip = new V();               // that, as how far it is off upright along the snow
+    this.give = new Q();              // what the board has still to turn to lie as the snow has it
     this.events = [];
     this.reset(0, 0, 0);
   }
@@ -62,20 +64,20 @@ export class Ride {
   reset(x, z, yaw = 0) {
     this.pos.set(x, this.height(x, z), z); this.vel.set(0, 0, 0);
     this.level(x, z, this.normal); this.nose.set(-sin(yaw), 0, -cos(yaw)); this.#flat(this.nose);
-    this.travel.copy(this.nose); this.up.copy(this.normal); this.lean.set(0);
+    this.travel.copy(this.nose); this.up.copy(this.normal); this.lean.set(0); this.tip.set(0, 0, 0); this.give.identity(); this.lies = false; this.fresh = true;
     this.way = 1;                     // -1: riding tail first
     this.slip = 0; this.speed = 0; this.edge = 0; this.press = 0; this.grounded = true; this.air = 0;
-    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0; this.kept = 0; this.last = 0; this.tilt = [0, 0, 0];
+    this.load = 0; this.held = false; this.fuel = 1; this.burn = 0; this.pack = 0; this.help = 0; this.spent = false; this.rest = 9; this.wobble = 0; this.rise = 0; this.tail = 0; this.spin = 0; this.flip = 0; this.spun = 0; this.flipped = 0; this.grab = 0; this.grabbed = 0; this.kept = 0; this.last = 0; this.tilt = [0, 0, 0]; this.tilts = [0, 0, 0];
     this.stand = BOARD.stand; this.prop = 0; this.wound = 0; this.back = 0; this.rate = 0;
-    this.down = 0; this.hit = 0; this.brakeSide = -1; this.brake = 0; this.steer = 0; this.tuck = 0; this.left = 9; this.squeeze = 1; this.skid = 0; this.events.length = 0;
+    this.down = 0; this.hit = 0; this.brakeSide = -1; this.brake = 0; this.steer = this.wish = 0; this.tuck = 0; this.left = 9; this.squeeze = 1; this.skid = 0; this.events.length = 0;
     this.#stand();
   }
 
   /** Told in another frame from now on: what `place` and `way` do to a place and a direction, and `turn` to a turning. */
   carry(place, way, turn) {
     for (const p of [this.pos, this.at, this.mass]) if (p) place(p);
-    for (const v of [this.vel, this.nose, this.normal, this.up, this.travel, this.meets]) if (v) way(v);
-    this.turn.premultiply(turn); this.base.premultiply(turn);
+    for (const v of [this.vel, this.nose, this.normal, this.up, this.travel, this.tip, this.meets]) if (v) way(v);
+    this.turn.premultiply(turn); this.base.premultiply(turn); this.give.premultiply(turn).multiply(_q.copy(turn).invert());
     if (this.under) this.under.premultiply(turn).multiply(_q.copy(turn).invert());
   }
 
@@ -94,7 +96,7 @@ export class Ride {
 
   #step(dt, input) {
     const { pos, vel } = this;
-    this.steer = damp(this.steer, this.down > 0 ? 0 : clamp(input.steer || 0, -1, 1), 11, dt);
+    this.wish = this.down > 0 ? 0 : clamp(input.steer || 0, -1, 1); this.steer = damp(this.steer, this.wish, 11, dt);
     if (!input.jet) this.spent = false;
     // the pack bears one up and the board's own engines push; what is wanted to come down well it gives unasked
     const jet = this.jet = !!input.jet && this.fuel > PACK.keeps && !this.spent && !this.down, aloft = !this.grounded, help = aloft && this.fuel > 0 ? this.help : 0;
@@ -132,11 +134,13 @@ export class Ride {
     const upright = this.parked ? 0 : 1 - smoothstep(vel.length(), .4, 2.6), aside = _a.crossVectors(nose, n).multiplyScalar(this.way);
     this.prop = damp(this.prop, upright * clamp(atan2(aside.y, n.y), -.62, .62) * (1 - smoothstep(abs(nose.y), .10, .34)), 5, dt);
     if (lies) {
+      if (!this.lies) { this.lies = true; this.lean.set(0); this.back = 0; }
       vel.multiplyScalar(exp(-dt * 16)); if (vel.lengthSq() < 1e-4) vel.set(0, 0, 0);
       this.#flat(nose); travel.copy(nose).multiplyScalar(this.way); this.slip = damp(this.slip, 0, 6, dt); this.tuck = damp(this.tuck, 0, 5, dt); this.brake = damp(this.brake, 0, 6, dt);
       this.press = this.skid = this.rate = 0; this.load = max(0, this.load - dt * 5); this.wound = 0; this.back = damp(this.back, 0, 9, dt); this.lean.to(0, dt); this.squeeze = damp(this.squeeze, 1, 9, dt);
       pos.addScaledVector(vel, dt); pos.y = this.height(pos.x, pos.z); this.#stand(this.lean.x); return;
     }
+    this.lies = false;
     // over a lip it goes on the way it was going. Legs that are drawn up give it all they have there, let go or not
     const rising = vel.dot(n);
     if (rising > .04 && !this.down && this.#clears()) { const wound = this.held ? max(this.wound, .3) : 0, pop = this.held ? 2.1 + 2.7 * wound : .5; vel.addScaledVector(n, pop); pos.addScaledVector(vel, dt); this.held = false; this.#leave(this.wound ? pop : 0, wound); return; }
@@ -152,8 +156,10 @@ export class Ride {
       const slow = min(speed, (speed > 3 ? 7.5 : 4) * dt); vel.addScaledVector(travel, -slow);
       // the pack stands one up again, and the board comes round under it, its nose to the front
       if (this.down < .8) this.pack = max(this.pack, .9 * smoothstep(this.down, 0, .2));
-      this.slip = damp(this.slip, this.down > .75 ? 1.2 * sign(this.slip || 1) : 0, this.down > .75 ? 4 : 4.6, dt);
+      // (come to rest it has no way of its own, and off again it is told from how it lies)
+      if (speed <= .25) this.slip = 0; else if (this.rests) this.#heads(); else this.slip = damp(this.slip, this.down > .75 ? 1.2 * sign(this.slip || 1) : 0, this.down > .75 ? 4 : 4.6, dt);
     }
+    this.rests = speed <= .25;
     // Tail first for a while, or with the engines lit: it is swung round, so that they blow behind
     this.tail = this.way < 0 && !this.down ? this.tail + dt : 0;
     if (this.way < 0 && !this.down && speed > .3 && (this.jet || (this.tail > 1.3 && !input.crouch))) { this.way = 1; this.slip += PI * ((this.slip || -this.steer || 1) > 0 ? 1 : -1); this.swing = 1; }
@@ -176,7 +182,7 @@ export class Ride {
     // how far across its own way it lies: a little in any turn, all of it to stop
     const wantSlip = this.steer * (.05 + .30 * abs(this.steer) ** 2.2 * (1 - .45 * smoothstep(speed, 12, 26))) * free + this.brakeSide * brake * 1.38;
     if (!this.down) this.slip = damp(this.slip, wantSlip, brake > .1 ? 5.2 : 5.6, dt);
-    if (speed > .25) {
+    if (speed > .25 && !(this.down && this.rests)) {
       const to = _b.copy(travel).applyAxisAngle(n, -this.slip).multiplyScalar(this.way);
       if (idle > 0) nose.applyAxisAngle(n, atan2(_c.crossVectors(nose, to).dot(n), nose.dot(to)) * (1 - exp(-dt * lerp(1.5, 300, (1 - idle) ** 3)))); else nose.copy(to);
     }
@@ -232,24 +238,36 @@ export class Ride {
     if (into <= 0) return 0;
     const over = this.grounded ? 1.22 : 1.35; vel.x -= x * into * over; vel.z -= z * into * over; if (this.grounded) vel.addScaledVector(this.normal, -vel.dot(this.normal));
     if (into > hard && this.grounded && !this.down) { this.events.push({ kind: 'fall', struck: true, impact: into, air: 0, turns: 0, over: 0, grab: 0, speed: this.speed }); this.down = 1.7; vel.multiplyScalar(.55); }
-    this.speed = vel.length(); return into;
+    this.speed = vel.length(); if (this.grounded) this.#heads(); return into;
+  }
+
+  /** The way it goes has changed at once: the board lies as it lay, and is told from that anew. */
+  #heads() {
+    const { vel, normal: n, nose, travel } = this; if (vel.lengthSq() < .0625) return;
+    travel.copy(vel).normalize(); this.#flat(travel); let a = atan2(_a.crossVectors(travel, nose).dot(n), travel.dot(nose)); this.way = 1;
+    if (abs(a) > PI / 2 && !this.down) { this.way = -1; a -= sign(a) * PI; } this.slip = -a;
   }
 
   /** The board over the snow at a lean, and the body over the board. */
   #stand(lean = 0) {
-    lean += this.prop;                // (upright on a hillside, and not square to it)
-    const { normal: n, nose, turn, up, way } = this, right = _c.crossVectors(this.travel, n);
-    up.copy(n).addScaledVector(right, tan(clamp(lean, -1.15, 1.15))).addScaledVector(this.travel, -this.back).normalize();
+    const { normal: n, nose, turn, up, way, tip, give, prop } = this, want = _c.crossVectors(this.travel, n).multiplyScalar(tan(clamp(lean, -1.15, 1.15))).addScaledVector(this.travel, -this.back);
+    // (upright on a hillside, and not square to it)
+    if (prop) want.addScaledVector(_a.crossVectors(nose, n).normalize(), tan(prop) * way);
+    if (this.fresh) tip.copy(want); else { tip.addScaledVector(n, -tip.dot(n)); want.sub(tip); const far = want.length(), most = (this.lies ? 2.4 : 9) * STEP; tip.addScaledVector(want, this.lies ? 1 - exp(-STEP * 7) : far > most ? most / far : 1); }
+    up.copy(n).add(tip).normalize(); lean += prop;
     // the edge it stands on: the inner one of a turn, the hinder one of a slide
     const across = sin(this.slip), bite = across * smoothstep(abs(across), .12, .9) * lerp(.12, .46, this.brake) * smoothstep(this.speed, .3, 3);
-    this.edge += (clamp((lean * cos(this.slip) * 1.06 + bite) * way, -1.15, 1.15) - this.edge) * (1 - exp(-STEP * 30));
+    // (the body goes over first, and its knees take the board with them)
+    this.edge += (clamp((lean * cos(this.slip) * 1.06 + bite) * way, -1.15, 1.15) - this.edge) * (1 - exp(-STEP * 12));
     const side = _c.crossVectors(nose, n).normalize().applyAxisAngle(nose, this.edge), top = _n.crossVectors(side, nose).normalize();
-    turn.setFromRotationMatrix(_m.makeBasis(side, top, _a.copy(nose).negate()));
+    _r.setFromRotationMatrix(_m.makeBasis(side, top, _a.copy(nose).negate()));
+    if (this.fresh) { this.fresh = false; give.identity(); } else if (this.comes) give.copy(turn).multiply(_q.copy(_r).invert()); this.comes = false;
+    give.slerp(_q.identity(), 1 - exp(-STEP * (this.down ? 8 : 26))); turn.copy(give).multiply(_r);
   }
 
   #leave(pop, wound) {
     const { travel, turn } = this;
-    this.grounded = false; this.air = 0; this.spun = this.flipped = 0; this.grabbed = 0; this.help = this.catch = 0;
+    this.give.identity(); this.lies = false; this.grounded = false; this.air = 0; this.spun = this.flipped = 0; this.grabbed = 0; this.help = this.catch = 0;
     this.goals = [null, null];
     this.spin = this.steer * (pop ? lerp(1.6, 3.8, wound) : .5); this.flip = 0; if (!pop) this.steer = 0;
     this.wound = 0; this.load = 0; this.press = this.skid = 0; this.squeeze = 0; this.back = 0; this.swing = 0;
@@ -307,8 +325,9 @@ export class Ride {
     // held as long as it is asked for, and long enough to be seen; let go in time to stand on it
     if (this.grab) { this.kept += dt; if (this.kept > .28) this.grabbed = this.grab; if (left < .34 || !input.grab && this.kept > .55) this.grab = 0; }
     else if (input.grab && left > .62 && this.air > .06) { this.grab = input.grab === true ? this.#hold(flip) : input.grab; this.kept = 0; this.last = this.grab; }
-    const { toes, nose, aside } = HOLDS[this.grab] || _flat, quick = this.grab ? 7 : 11; this.tilt[0] = damp(this.tilt[0], toes, quick, dt); this.tilt[1] = damp(this.tilt[1], nose, quick, dt);
-    this.tilt[2] = damp(this.tilt[2], aside * (1 - smoothstep(max(abs(this.spin), abs(this.flip)), .8, 3)), quick * .7, dt);
+    // (and the longer it is held the farther it is shown)
+    const { toes, nose, aside } = HOLDS[this.grab] || _flat, { tilt, tilts } = this, more = .72 + .50 * smoothstep(this.kept, .15, .95), calm = 1 - smoothstep(max(abs(this.spin), abs(this.flip)), .8, 3);
+    for (let i = 0; i < 3; i++) { const w = this.grab ? 9 : 14; tilts[i] += (w * w * ([toes, nose, aside * calm][i] * more - tilt[i]) - 2 * w * tilts[i]) * dt; tilt[i] += tilts[i] * dt; }
     const small = this.grab ? 1.15 : 1;                         // drawn together it goes round faster
     this.short = 0;
     this.spin = this.#pace(0, this.round, this.spin, this.steer, PI, ROUND * small, left, dt);
@@ -374,11 +393,12 @@ export class Ride {
     const turns = Math.round(this.spun / PI) * 180, over = Math.round(this.flipped / (2 * PI));
     this.events.push({ kind: bad ? 'fall' : 'land', saved, impact, air: this.air, turns, over, grab: this.grabbed, speed, switch: this.way < 0 });
     vel.multiplyScalar(1 - .30 * sin(a) ** 2);
-    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0; this.help = 0; this.tail = 0; this.grab = 0; this.tilt.fill(0);
+    this.grounded = true; this.hit = impact; this.squeeze = min(4, 1 + impact * .35); this.spin = this.flip = 0; this.left = 9; this.air = 0; this.help = 0; this.tail = 0; this.grab = 0; this.tilt.fill(0); this.tilts.fill(0);
     this.wobble = saved ? 1 : bad ? 0 : clamp((wrong - .6) * 1.5, 0, .6);
     this.catch = 0; if (saved) { this.fuel = max(0, this.fuel - PACK.keeps); this.pack = 1.3; }
     // it comes down with the lean it had
-    this.lean.set(clamp(atan2(_a.crossVectors(travel, n).dot(this.up), this.up.dot(n)), -.7, .7));
+    this.lean.set(clamp(atan2(_a.crossVectors(travel, n).dot(this.up), this.up.dot(n)), -.7, .7)); this.back = clamp(-this.up.dot(travel) / max(this.up.dot(n), .3), -.8, .8);
+    this.tip.copy(this.up).divideScalar(max(this.up.dot(n), .3)).sub(n).addScaledVector(n, -this.tip.dot(n)).clampLength(0, 1.2); this.comes = true;
     // (whichever end was ahead, it is stood up again with the nose there)
     if (bad) { this.down = 1.7; this.way = 1; this.slip = -round; }
     this.#stand(this.lean.x);
