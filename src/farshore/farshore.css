@@ -58,6 +58,7 @@ body:has(#farshore:not(.hidden)) #pause-overlay { visibility: hidden; }
 .fs-where { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 24px; padding: 14px 0; border-block: 1px solid var(--line); }
 .fs-where strong { display: block; font-weight: 600; }
 .fs-where small, .fs-errand dd small { display: block; margin-top: 2px; color: var(--soft); font: 400 var(--small)/1.35 var(--font-latin); }
+.fs-post .fs-where { margin: 10px 0 0 calc(var(--own) + 12px); padding: 9px 14px; border-block: 0; border-radius: var(--corner); background: var(--up); }
 .fs-errand { margin-top: clamp(20px, 3vh, 32px); padding: clamp(15px, 2.1vh, 21px) clamp(17px, 1.5vw, 24px); border-radius: var(--corner); background: var(--up); }
 .fs-errand ul { list-style: none; padding: 0; }
 .fs-errand li { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-weight: 600; line-height: 1.45; }

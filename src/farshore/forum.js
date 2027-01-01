@@ -4,8 +4,9 @@
 //
 // Its clock (`record.hours`) counts the hours of the sky the reader has been about for, so an
 // answer that takes three hours takes nine minutes of play, or no time at all if they sleep.
-import { THREADS } from './threads.js';
-import { LETTERS } from './letters.js';
+import { THREADS as TALK } from './threads.js';
+import { LETTERS as WRITTEN } from './letters.js';
+import { HILLS, HILL_JOBS } from './grounds.js';
 import { REMARKS, ANY } from './chatter.js';
 import { PEOPLE } from './people.js';
 import { Jobs, hereFor, keyOf, shotDoes } from './jobs.js';
@@ -16,6 +17,7 @@ import { strHash32 } from '../rng.js';
 
 const FIRST_AGO = [52, 20, 9], ANSWER = 2, DAY_ONE = 5497, LIGHT = 2009;     // hours, hours, her days, days
 export const MOTTOS = [['路过，拍了一张。', 'Passing by. Took one.'], ['没什么说的，看图。', 'Nothing to say. Have a look.'], ['给没去过的人看看。', 'For those who have not been.'], ['有人认得这是哪儿吗？', 'Does anyone know this place?']];
+const LETTERS = [...WRITTEN, ...HILL_JOBS], THREADS = [...TALK, ...HILLS];
 const letterOf = Object.fromEntries(LETTERS.map((letter) => [letter.id, letter]));
 const threadOf = Object.fromEntries(THREADS.map((thread) => [thread.id, thread]));
 
@@ -151,9 +153,9 @@ export class Forum {
     return this.#say(pair).replace('{name}', this.name).replace('{day}', day).replace('{due}', DAY_ONE + LIGHT + Math.max(0, Math.round(((lit ?? at) - (this.record.born['watch-1'] ?? 0)) / 24)));
   }
 
-  /** Every post of a thread, whenever it comes: [{ by, at, text, photo, mine }]. */
+  /** Every post of a thread, whenever it comes: [{ by, at, text, photo, place, mine }]. */
   #posts(id) {
-    const { record } = this, own = record.mine.find((one) => one.id === id), out = [], run = (list, from) => { let at = from; for (const [by, wait, words] of list) { at += wait; out.push({ by, at, text: this.#text(words, at) }); } return at; };
+    const { record } = this, own = record.mine.find((one) => one.id === id), out = [], run = (list, from) => { let at = from; for (const [by, wait, words, place = null] of list) { at += wait; out.push({ by, at, text: this.#text(words, at), ...(place && { place }) }); } return at; };
     if (own) {
       out.push({ by: 'me', at: own.at, text: this.#say(MOTTOS[own.say] ?? MOTTOS[0]), photo: own.photo });
       const seed = strHash32(own.id + own.photo), apt = own.kinds.flatMap((kind) => REMARKS[kind] ?? []), said = new Set(); let at = own.at, n = 0;
@@ -187,7 +189,7 @@ export class Forum {
     const posts = this.#posts(id).filter(({ at }) => at <= hours), state = piece?.job ? this.state(id) : null, tell = state === 'seen';
     record.read[id] = posts.length; record.save();
     const says = !record.said[id] && (tell ? piece.tell : piece?.reply)?.map(({ say }) => this.#say(say)) || null;
-    return { id, tag: piece?.tag ?? 'sights', title: own ? this.#ownTitle(own) : this.#say(piece.title), posts, says, tell, place: piece?.place ?? (piece?.job?.star ? { star: piece.job.star, body: piece.job.body, kind: piece.job.kind } : null), job: state && { id, state, ...piece.job } };
+    return { id, tag: piece?.tag ?? 'sights', title: own ? this.#ownTitle(own) : this.#say(piece.title), posts, says, tell, place: piece?.place ?? (piece?.job?.star ? { star: piece.job.star, body: piece.job.body, kind: piece.job.kind, dir: piece.job.dir, named: piece.job.named } : null), job: state && { id, state, ...piece.job } };
   }
 
   // ---- what is written to the reader alone ----------------------------------------------------

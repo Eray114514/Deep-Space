@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { Forum } from '../src/farshore/forum.js';
 import { Record } from '../src/farshore/record.js';
-import { THREADS, TAGS } from '../src/farshore/threads.js';
-import { LETTERS } from '../src/farshore/letters.js';
+import { THREADS as TALK, TAGS } from '../src/farshore/threads.js';
+import { LETTERS as WRITTEN } from '../src/farshore/letters.js';
+import { HILLS, HILL_JOBS } from '../src/farshore/grounds.js';
 import { REMARKS, ANY } from '../src/farshore/chatter.js';
 import { PEOPLE, RACERS } from '../src/farshore/people.js';
 import { ordersAt, orderWords, orderThanks, SLOTS } from '../src/farshore/board.js';
@@ -15,13 +16,14 @@ import { generateSystemSpec } from '../src/astronomy.js';
 import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { getGalaxyConfig } from '../src/world-config.js';
 
+const THREADS = [...TALK, ...HILLS], LETTERS = [...WRITTEN, ...HILL_JOBS];
 const store = () => { const kept = new Map(); return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), kept }; };
 const seed = getGalaxyConfig().seed, catalog = new GalaxyCatalog(seed), specOf = (id) => generateSystemSpec(seed, catalog.getSystem(id));
 const specs = new Map(), spec = (id) => { if (!specs.has(id)) specs.set(id, specOf(id)); return specs.get(id); };
 
 // ---- every word is there twice, and every name in it is somebody or somewhere ----------------
 const pair = (words, where) => { assert.equal(words?.length, 2, `${where}: Chinese and English`); for (const s of words) assert.equal(typeof s, 'string', where); assert.ok(!/[\u4e00-\u9fff]/.test(words[1]), `${where}: no Chinese in the English`); };
-const posts = (list, where) => list.forEach(([by, wait, words], i) => { assert.ok(PEOPLE[by], `${where}: who is ${by}`); assert.ok(wait >= 0, `${where}: in order`); pair(words, `${where} ${i}`); assert.ok(words[0], where); });
+const posts = (list, where) => list.forEach(([by, wait, words, at], i) => { if (at) { assert.ok(specOf(at.star).bodies.find(({ bodyId }) => bodyId === at.body)?.landable, `${where} ${i}: nowhere to land`); if (at.named) pair(at.named, where); } assert.ok(PEOPLE[by], `${where}: who is ${by}`); assert.ok(wait >= 0, `${where}: in order`); pair(words, `${where} ${i}`); assert.ok(words[0], where); });
 const ids = new Set();
 for (const piece of [...THREADS, ...LETTERS]) {
   assert.ok(!ids.has(piece.id), `twice: ${piece.id}`); ids.add(piece.id); pair(piece.title, piece.id); posts(piece.posts, piece.id); assert.ok(TAGS[piece.tag], piece.id);
@@ -104,7 +106,7 @@ forum.take('watch-5'); keep(12, { ...calm, night: true, lamp: true, homeward: tr
 
 // the rest of them can be done too, and then nothing of theirs is left on the board
 for (const { id, job } of LETTERS) if (job && forum.state(id) !== 'done') {
-  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
+  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); if (want.race) { assert.equal(forum.jobs.raced(key, { place: want.race + 1 }), 0, `${id}: not good enough`); forum.jobs.raced(key, { place: want.race }); } } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
 }
 live(10); assert.ok(!forum.board().some(({ letter }) => letter));
 

@@ -7614,8 +7614,8 @@ farshore = new Farshore({
   },
   go(at) {
     const star = universe.starById(at.star), key = Places.key(at.star, at.body), dir = placeFor(at), kind = dir ? at.kind ?? null : null, here = at.star === universe.system.star.id && whereabout()?.bodyId === at.body; if (!star) return;
-    const label = placeName(kind), destination = dir && { kind: 'coordinates', label, place: true, latitude: Math.asin(clamp(dir.y, -1, 1)) * 180 / Math.PI, longitude: Math.atan2(-dir.z, dir.x) * 180 / Math.PI };
-    if (dir) wristMap.goal({ key, kind, dir }, !here || state === 'space');
+    const name = dir && at.named ? at.named[isChinese() ? 0 : 1] : null, label = placeName(kind, name), destination = dir && { kind: 'coordinates', label, place: true, latitude: Math.asin(clamp(dir.y, -1, 1)) * 180 / Math.PI, longitude: Math.atan2(-dir.z, dir.x) * 180 / Math.PI };
+    if (dir) wristMap.goal({ key, kind, dir, name }, !here || state === 'space');
     if (here && state !== 'space') return; if (state === 'space') headFor(star, at.body, destination || null); else setPlan({ star, bodyId: at.body, destination: destination || null });
   },
   // at: a job, or null for anywhere at all

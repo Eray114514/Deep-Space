@@ -65,9 +65,9 @@ export class Farshore {
   }
 
   /** Where that is, in words: { text, away }. */
-  place({ star, body, kind = null }) {
+  place({ star, body, kind = null, named = null }) {
     const world = this.worlds.body(star, body), here = this.g.star()?.id === star, name = localName(world?.name ?? '');
-    return { text: kind ? `${name} · ${subjectName(kind)}` : name, away: here ? t(this.g.near()?.bodyId === body && this.g.foot() ? 'farshore.underfoot' : 'farshore.sameStar')
+    return { text: named ? `${name} · ${named[i()]}` : kind ? `${name} · ${subjectName(kind)}` : name, away: here ? t(this.g.near()?.bodyId === body && this.g.foot() ? 'farshore.underfoot' : 'farshore.sameStar')
       : `${localName(this.worlds.spec(star)?.name ?? '')} · ${t('farshore.lightYears', { n: Math.max(1, Math.round(this.worlds.lightYears(star))) })}` };
   }
 
