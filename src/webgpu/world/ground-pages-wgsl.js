@@ -2,6 +2,7 @@
 // lookup that the terrain and the sea read it back with.
 import { LAKES, MARSH } from '../../landform/channel.js';
 import { WADES } from '../../vegetation/river-bank.js';
+import { BELTS_WGSL } from '../../climate-belts.js';
 import { TREE_LINE_WGSL } from '../../vegetation/tree-line.js';
 import { OPENED, OPENINGS } from '../../vegetation/woodland-pattern.js';
 import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
@@ -238,13 +239,13 @@ fn moistureOf(d: vec3f, st: vec2f, g: Ground) -> f32 {
   return c + 0.22 * shade + (0.34 * mix(0.25, 1.0 - smoothstep(20.0, 200.0, g.floor_), told) - 0.05 * told * clamp(g.crease, -1.0, 1.0)) * (1.0 - g.wet) * (1.0 - c);
 }
 
-${TREE_LINE_WGSL}
+${BELTS_WGSL}${TREE_LINE_WGSL}
 // The share of the ground under trees: the field they are planted by.
 fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   if (world.cover.x > 1e8) { return 0.0; }   // (no snow line, no trees: a world of minerals)
-  let R = world.R; let see = page.see; let snow = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)));
+  let R = world.R; let see = page.see; let lat = beltAt(world.zone, d); let snow = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
   let told = admit(R / 6000.0, see);   // whether a valley, a bank or a beach can be told from the land beside it
-  let last = lastTrees(snow, world.cover.y, abs(d.y), moist); let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (last - g.h) / treeBand(world.cover.x) - 0.5), (moist - 0.09) / 0.24);
+  let last = lastTrees(snow, woodCap(world.zone, world.cover.y), lat, moist); let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (last - g.h) / treeBand(world.cover.x) - 0.5), (moist - 0.09) / 0.24);
   let large = R / 3600.0; let wide = R / 1300.0; let fine = R / 240.0; let wideK = admit(wide, see); let fineK = admit(fine, see); let largeK = admit(large, see); var drift = 0.0;
   if (largeK > 0.0) { drift = largeK * noise(1u, d.yzx * large + vec3f(3.0, -11.0, 47.0)); }
   var patch_ = drift * 0.34; var small = 0.0;

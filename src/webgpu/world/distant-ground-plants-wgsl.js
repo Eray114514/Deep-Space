@@ -71,12 +71,12 @@ fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.y) / sow.land.z), s
 // (hemOf in plant-placement.js)
 fn hemOf(d: vec3f, h: f32) -> f32 {
   if (sow.snow.w < 0.5) { return 0.0; }
-  let lat = abs(d.y); let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat));
+  let lat = beltAt(world.zone, d); let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat));
   return ramp(${f(HEM[0])}, ${f(HEM[1])}, (h - line) / sow.snow.y);
 }
 fn snowOf(d: vec3f, h: f32) -> f32 {
   if (sow.snow.w < 0.5) { return 0.0; }
-  let lat = abs(d.y) + noise(2u, d * 2.0) * 0.06; let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat)); let band = sow.snow.y;
+  let lat = beltAt(world.zone, d) + noise(2u, d * 2.0) * 0.06; let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat)); let band = sow.snow.y;
   let polar = ramp(sow.snow.z, sow.snow.z + 0.07, lat); let p = d * (world.R + h);
   let high = h + (terrainField(p * 0.00075 + 2.9) - 0.5) * band * 2.6 + (terrainField(p.zxy * 0.0052) - 0.5) * band * 1.1;
   return max(ramp(line, line + band * 0.55, high), polar);

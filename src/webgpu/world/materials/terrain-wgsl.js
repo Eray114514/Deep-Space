@@ -1,5 +1,6 @@
 import { RIPPLE_WRAP } from '../water-ripples.js';
 import { STIR_LAYOUT, FROTH_WGSL, stirTexture, stirWGSL, stirUniforms, fitStir, seabedWGSL } from './ripples-wgsl.js';
+import { BELTS_WGSL } from '../../../climate-belts.js';
 import { compactGroundFragment } from './terrain-compact-wgsl.js';
 import { lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, layWoodCharts, woodChartUniforms, woodChartWGSL } from '../../../vegetation/understorey-light.js';
@@ -114,7 +115,7 @@ export const TERRAIN_LAYOUT = [
   ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
   ...LAND_LAYOUT, ['uEyeFar', 'vec3f'], ['uEyeNear', 'vec3f'], ['uGroundHome', 'vec4f'], ['uSkyDust', 'vec4f'], ['uSkyHaze', 'f32'], ['uPlunge', 'vec4f'], ['uPlungeBy', 'vec2f'], ['air_uBetaMieScatter', 'vec3f'], ['air_uMieAsymmetry', 'f32'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
-  ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
+  ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'], ['uBelts', 'vec4f'],
   ['uLandT', 'array<vec4f, 7>'], ['uLandC', 'array<vec3f, 7>'],
   ['uSeaT', 'array<vec4f, 7>'], ['uSeaC', 'array<vec3f, 7>'],
   ['uPlanetR', 'f32'], ['uLandN', 'f32'], ['uSeaN', 'f32'], ['uHasSea', 'f32'],
@@ -314,7 +315,7 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
 
 const terrainText = /* wgsl */`
 //#land
-${GROUND_LOOKUP}${LAND_COVER_WGSL}
+${GROUND_LOOKUP}${BELTS_WGSL}${LAND_COVER_WGSL}
 var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0; var<private> gCragFrost: f32 = 0.0;
 var<private> gStream: f32 = 0.0;   // share of the pixel that is running water
 var<private> gStirFroth: vec2f = vec2f(0.0); var<private> gStirRise: f32 = 0.0;
@@ -1560,7 +1561,7 @@ override fromOrbit: bool = false;
       let rise = normalize(vLocalNrm);
       let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
       let craggy = max(smoothstep(0.12, 0.40, ground.rock), smoothstep(0.36, 0.62, climb)) * U.uNearReady;
-      var crag = Crag(vec3f(0.0), 1.0); let lineHere = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(nd.y)) - 0.33 * smoothstep(0.88, 0.99, abs(nd.y))); gCragFrost = smoothstep(0.66, 0.90, (hgt - U.uT0) / lineHere); var shelf = vec3f(0.0); var hollow = 0.0;
+      var crag = Crag(vec3f(0.0), 1.0); let belt = beltAt(U.uBelts, nd); let lineHere = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, belt) - 0.33 * smoothstep(0.88, 0.99, belt)); gCragFrost = smoothstep(0.66, 0.90, (hgt - U.uT0) / lineHere); var shelf = vec3f(0.0); var hollow = 0.0;
       if (!fromOrbit) { if (craggy > 0.0) {
         let dx = -(U.uTerrainViewToLocal * dpdx(vViewPosition)); let dy = -(U.uTerrainViewToLocal * dpdy(vViewPosition));
         if (cragMade(NEAR_CRAG) && !distantLand) {

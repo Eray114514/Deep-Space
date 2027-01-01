@@ -72,7 +72,7 @@ function from(widths, least) { let a = 0, b = widths.length; while (a < b) { con
 // shader has the two of the three points about it.
 // (what is far too low and too warm for any need not be asked twenty questions)
 const snowOn = (planet, up, h) => {
-  const lat = Math.abs(up.y), line = planet.snowLineAt(lat), high = h - planet.seaLevel;
+  const lat = planet.beltAt(up), line = planet.snowLineAt(lat), high = h - planet.seaLevel;
   return high - line < -0.25 * planet.hAmp && lat + 0.05 + 0.1 * high / line < planet.pal.capLat - 0.02 ? 0 : snowThere(planet, _snow.copy(up));
 };
 const _snow = new THREE.Vector3();

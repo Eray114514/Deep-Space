@@ -6,6 +6,7 @@ import { cellIndex, hash3, STEP_I, STEP_J } from './lattice.js';
 import { carve } from './carve.js';
 import { createCrustMap } from './crust-map.js';
 import { solveClimate } from './climate.js';
+import { layGreen } from '../climate-belts.js';
 
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const mix = (a, b, t) => a + (b - a) * t;
@@ -17,7 +18,7 @@ export function gridFor(R) {
   return clamp(n, 64, 512);
 }
 
-export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200, lone = 0 }) {
+export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200, lone = 0, where = null, cold = null }) {
   const nz = new TerrainSimplex(makeRng(seed + ':landform:N'));
   const map = createCrustMap({ seed, land, shelf, relief, activity, water, islands, lone, R });
   const salt = Math.floor(makeRng(seed + ':landform:jitter')() * 0x7fffffff);
@@ -67,6 +68,7 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
   }
   const mean = new Float32Array(count); for (let i = 0; i < count; i++) mean[i] = H[i] + S[i] * Math.max(0, 0.119 * cell - 0.5 * W[i]);
   const { m, moist } = solveClimate({ n, height: mean, sea, area, rain, noise: (x, y, z) => nz.noise(x, y + 80, z) });
+  if (where) layGreen({ n, R, P, height: mean, sea, area, run, moist, noise: (x, y, z) => nz.noise(x + 31, y, z - 17), where, cold });
   const shared = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
   const packed = packMap({ n, R, salt, snow, H, S, W, code, sea }, shared ? SharedArrayBuffer : ArrayBuffer);
   if (!shared) return { ...packed, m, moist };

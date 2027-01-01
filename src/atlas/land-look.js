@@ -78,7 +78,7 @@ export class LandLook {
     const { field: f, look: { land: pal }, pen } = this, R = f.R, x = d.x * R, y = d.y * R, z = d.z * R, N = (a, b, c) => f.fieldAt(a, b, c);
     const shield = N(x * 0.0000031 + 2.1, y * 0.0000031 + 2.1, z * 0.0000031 + 2.1), w = shield - 0.5;
     const province = N(y * 0.0000078 + w * 3.4 + 5, z * 0.0000078 - w * 2.6 + 5, x * 0.0000078 + w * 1.9 + 5);
-    const high = h / f.snowLineAt(Math.abs(d.y)), moist = m - 0.1 * g.crease, cold = smoothstep(0.74, 1.04, high), bald = smoothstep(0.42, 0.90, high - 0.25 * moist);
+    const high = h / f.snowLineAt(f.beltAt(d)), moist = m - 0.1 * g.crease, cold = smoothstep(0.74, 1.04, high), bald = smoothstep(0.42, 0.90, high - 0.25 * moist);
     const wet = smoothstep(-0.2, 0.2, moist), hold = (0.84 + 0.22 * wet) * (1 - bald) + 0.56 * bald;
     const steep = smoothstep(hold, hold + 0.36, tilt), rock = Math.max(steep, g.rock * ((0.44 - 0.28 * wet) * (1 - bald) + 1.14 * bald));
     const green = smoothstep(-0.30, 0.34, moist), bare = 1 - smoothstep(-0.74, -0.42, moist);
@@ -97,7 +97,7 @@ export class LandLook {
 
   // How much of the ground is under trees: coverOf, for a pixel that size
   woods(d, h, g, moist, see) {
-    const f = this.field, R = f.R, snow = f.snowLineAt(Math.abs(d.y)), told = admit(R / 6000, see), { nC, nD } = f, last = f.lastTreesAt(d, moist), band = treeBand(f.pal.snowLine);
+    const f = this.field, R = f.R, snow = f.snowLineAt(f.beltAt(d)), told = admit(R / 6000, see), { nC, nD } = f, last = f.lastTreesAt(d, moist), band = treeBand(f.pal.snowLine);
     const margin = Math.min(lerp(1, (h - 6) / 9, told), (last - h) / band - 0.5, (moist - 0.09) / 0.24);
     const large = R / 3600, wide = R / 1300, wideK = admit(wide, see), largeK = admit(large, see), region = R / 24000, belt = R / 7200, mid = R / 2100;
     const drift = largeK ? largeK * nC.noise(d.y * large + 3, d.z * large - 11, d.x * large + 47) : 0;

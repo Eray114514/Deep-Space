@@ -113,7 +113,7 @@ export const FARFLORA_LAYOUT = [
   // how much of the stand colours this world takes, and the heights between which its woods turn grey
   ['uStandTone', 'vec3f'],
   // the snow line, one over the breadth of its hem, the latitude of the polar cap, 1 where there is snow (bough-snow-wgsl.js)
-  ['uTreeSnow', 'vec4f'],
+  ['uTreeSnow', 'vec4f'], ['uTreeBelts', 'vec4f'],
   ['uTreeOrigin', 'vec4f'],
   // where real leaves stand for the cards (leaf-sprigs.js): x out to how many
   // metres (0: nowhere), y the same in the shadow maps, z and w which vertices
@@ -127,7 +127,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uMossShown', 'uTreeLod',
-  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeSnow', 'uTreeOrigin',
+  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeSnow', 'uTreeBelts', 'uTreeOrigin',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -1938,7 +1938,7 @@ export function farFloraUniforms(material, fieldUniforms) {
     // (leaf-sprigs.js sets both when it has leaves for this tree)
     uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
     leafTable: { value: null },
-    uTreeSnow: { value: new THREE.Vector4(1e9, 0, 9, 0) },
+    uTreeSnow: { value: new THREE.Vector4(1e9, 0, 9, 0) }, uTreeBelts: { value: new THREE.Vector4(1, 0, 1, 0) },
     ...(fieldUniforms || {}),
     uStrikes: { get value() { return trees.texture; } },
     uStrikeTurn: { get value() { return trees.turn.value; } },

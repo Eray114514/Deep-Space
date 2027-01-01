@@ -41,7 +41,7 @@ fn fieldBy(near: vec3f, far: vec3f, step_: vec2f) -> f32 {
 fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandCover {
   var out: LandCover; let p = up * U.uPlanetR;
   let level = max(dot(n, up), 0.05); let tilt = sqrt(max(0.0, 1.0 - level * level)) / level;
-  let line = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(up.y)) - 0.33 * smoothstep(0.88, 0.99, abs(up.y))); out.high = h / line;
+  let belt = beltAt(U.uBelts, up); let line = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, belt) - 0.33 * smoothstep(0.88, 0.99, belt)); out.high = h / line;
   // away from the sun's daily path it is colder and damper
   let shade = dot(n, (vec3f(0.0, 1.0, 0.0) - up * up.y) * sign(up.y));
   // country, slope, and hummock; each leaves before a pixel spans it
@@ -119,7 +119,7 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   let spread = 1.0 + metres / 320.0; let over = (h - line) / U.uSnowBand;
   // (a gully shelters it, the wide floor of a valley does not)
   let lying = (over + 0.75 * shade - 0.6 * clamp(g.crease, -0.8, 1.2) + 1.1 * broken) / spread;
-  let lat = abs(up.y) + (terrainField(up * 9.0) - 0.5) * 0.09 + 0.10 * out.high; let cap = smoothstep(U.uSnowCap - 0.02, U.uSnowCap + 0.05, lat);
+  let lat = belt + (terrainField(up * 9.0) - 0.5) * 0.09 + 0.10 * out.high; let cap = smoothstep(U.uSnowCap - 0.02, U.uSnowCap + 0.05, lat);
   // gullies stay full long after the ribs between them have shed theirs
   let sheds = smoothstep(0.80, 1.34, tilt + 0.30 * clamp(g.crease, -0.8, 1.2) + 0.5 * (d - 0.5) + 0.4 * (c - 0.5) + 0.3 * (b - 0.5));
   out.snow = max(smoothstep(-0.35, 0.55, lying), cap) * (1.0 - 0.96 * sheds);

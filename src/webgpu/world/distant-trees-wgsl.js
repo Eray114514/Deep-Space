@@ -38,9 +38,9 @@ fn swell(i: u32, p: vec3f) -> f32 { let turns = (dot(sow.waves[i].xyz, p) + sow.
 
 // how much of a cell's wood is rainforest (rainShare in cell-sampling.js, rainforestAt in terrain-height-field.js)
 fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
-  if ((bitcast<u32>(sow.kinds.x) & ${RAIN_BITS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
+  if ((bitcast<u32>(sow.kinds.x) & ${RAIN_BITS}u) == 0u ) { return 0.0; } let belt = beltAt(world.zone, d); if (belt > 0.38) { return 0.0; }
   let land = landOf(h); if (land >= 0.34) { return 0.0; }
-  let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
+  let lat = belt + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   let rain = (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
   if (rain <= 0.0 || rain >= 1.0) { return saturate(rain); }
   let a = world.R / ${f(RAIN_STAND_M[0])}; let b = world.R / ${f(RAIN_STAND_M[1])};
@@ -89,9 +89,9 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   }
   let cover = select(0.0, groveCover / f32(max(inside, 1)), inside > 0); let closed = ${f(WOOD)} * min(1.0, 0.45 + cover);
   if (inside == 0 && open == 0.0) { return; }
-  let lat = abs(centre.y); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
+  let lat = beltAt(world.zone, centre); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
   let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, winterAt((here.h - last) / world.cover.w, lat, world.cover.y), steps, bitcast<u32>(sow.kinds.x));
-  let stand = stature(centre, stuntedAt((here.h - lastTrees(last, world.cover.y, lat, here.moist)) / treeBand(world.cover.x) - districtAt(centre)));
+  let stand = stature(centre, stuntedAt((here.h - lastTrees(last, woodCap(world.zone, world.cover.y), lat, here.moist)) / treeBand(world.cover.x) - districtAt(centre)));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = groveAt(groves.x, groves.y, u32(lane)); let crowd = crowdAt(groves.x, groves.y, u32(lane), u32(LANES), cover);

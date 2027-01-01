@@ -35,14 +35,14 @@ fn smoothField(at: vec3f) -> f32 {
 }
 fn snowAt(d: vec3f, h: f32) -> f32 {
   if (cover.snow == 0.0) { return 0.0; }
-  let lat = abs(d.y) + 0.06 * noise(2u, d * 2.0); let line = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
+  let lat = beltAt(world.zone, d) + 0.06 * noise(2u, d * 2.0); let line = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
   let polar = smoothstep(cover.cap, cover.cap + 0.07, lat); if (polar == 1.0 || h > line + 2.401 * cover.band) { return 1.0; } if (h < line - 1.851 * cover.band) { return polar; }
   let q = d * (world.R + h); let ragged_ = h + cover.band * (2.6 * (smoothField(q * 0.00075 + 2.9) - 0.5) + 1.1 * (smoothField(q.zxy * 0.0052) - 0.5));
   return max(smoothstep(line, line + 0.55 * cover.band, ragged_), polar);
 }
 fn rainforestAt(d: vec3f, tall: f32, moist: f32) -> f32 {
-  if (abs(d.y) > 0.38 || tall >= 0.34) { return 0.0; }
-  let warm = 1.0 - smoothstep(0.2, 0.3, abs(d.y) + 0.07 * noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0))); if (warm <= 0.0) { return 0.0; }
+  let belt = beltAt(world.zone, d); if (belt > 0.38 || tall >= 0.34) { return 0.0; }
+  let warm = 1.0 - smoothstep(0.2, 0.3, belt + 0.07 * noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0))); if (warm <= 0.0) { return 0.0; }
   return warm * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, tall));
 }
 fn swardAt(d: vec3f) -> f32 {

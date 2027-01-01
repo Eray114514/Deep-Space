@@ -53,7 +53,7 @@ fn lieAt(p: vec2f) -> Lie {
 
 fn lineOf(y: f32) -> f32 { return world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, y) - 0.33 * smoothstep(0.88, 0.99, y)); }
 fn snowAt(d: vec3f, h: f32) -> f32 {
-  let lat = abs(d.y) + 0.06 * noise(2u, d * 2.0); let line = lineOf(lat); let band = look.snow.y;
+  let lat = beltAt(world.zone, d) + 0.06 * noise(2u, d * 2.0); let line = lineOf(lat); let band = look.snow.y;
   let polar = smoothstep(look.snow.x, look.snow.x + 0.07, lat); if (polar == 1.0 || h > line + 2.401 * band) { return 1.0; } if (h < line - 1.851 * band) { return polar; }
   let q = d * (world.R + h); let torn = h + band * (2.6 * (N(q * 0.00075 + 2.9) - 0.5) + 1.1 * (N(q.zxy * 0.0052) - 0.5));
   return max(smoothstep(line, line + band * 0.55, torn), polar);
@@ -65,7 +65,7 @@ fn land(i: i32) -> vec3f { return look.land[i].xyz; }
 // LandLook.cover
 fn living(d: vec3f, g: Lie, metres: f32) -> vec3f {
   let p = d * world.R; let shield = N(p * 0.0000031 + 2.1); let w = shield - 0.5; let province = N(p.yzx * 0.0000078 + w * vec3f(3.4, -2.6, 1.9) + 5.0);
-  let high = g.h / lineOf(abs(d.y)); let moist = g.moist - 0.1 * g.crease; let cold = smoothstep(0.74, 1.04, high); let bald = smoothstep(0.42, 0.90, high - 0.25 * moist);
+  let high = g.h / lineOf(beltAt(world.zone, d)); let moist = g.moist - 0.1 * g.crease; let cold = smoothstep(0.74, 1.04, high); let bald = smoothstep(0.42, 0.90, high - 0.25 * moist);
   let wet = smoothstep(-0.2, 0.2, moist); let hold = (0.84 + 0.22 * wet) * (1.0 - bald) + 0.56 * bald;
   let rock = max(smoothstep(hold, hold + 0.36, g.tilt), g.rock * ((0.44 - 0.28 * wet) * (1.0 - bald) + 1.14 * bald));
   let green = smoothstep(-0.30, 0.34, moist); let bare = 1.0 - smoothstep(-0.74, -0.42, moist);

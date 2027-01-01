@@ -160,7 +160,7 @@ export const VALLEY = 2048;
 // What is green thins out under the snow and is gone where its lowest drifts lie,
 // which is lower than snowWeightAt knows: in heights of the band over which it closes
 export const HEM = [-0.45, -0.27];
-const hemOf = (p, dir, h) => (p.pal.snow && p.pal.snowLine < 1e8 ? smooth(...HEM, (h - p.snowLineAt(Math.abs(dir.y))) / (0.1 * p.hAmp)) : 0);
+const hemOf = (p, dir, h) => (p.pal.snow && p.pal.snowLine < 1e8 ? smooth(...HEM, (h - p.snowLineAt(p.beltAt(dir))) / (0.1 * p.hAmp)) : 0);
 
 // How thick a plant stands at a place for the drifts of its rule alone, 0..1:
 // thick in the middle of one, a stray plant or none between them. The place is

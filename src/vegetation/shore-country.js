@@ -262,7 +262,7 @@ export class ShoreSower {
   // Sedge from the top of a bank out into water to the knee. Under the trees there is less of
   // it: stands of broad dark leaves on stalks have the shallows, and ferns what is over them.
   reeds(ring, { face, x, y, n }, origin, out) {
-    const { planet: p, seed, snow } = this, { lanes, large } = ring, { nC, nD, R } = p, cold = ramp(0.62, 0.86, Math.abs(_up.y)), country = 0.96 * (1 - ramp(0.15, 0.5, snow));
+    const { planet: p, seed, snow } = this, { lanes, large } = ring, { nC, nD, R } = p, cold = ramp(0.62, 0.86, p.beltAt(_up)), country = 0.96 * (1 - ramp(0.15, 0.5, snow));
     const wave = (N, metres, k) => { const f = R / metres; return N.noise(_up.x * f + k, _up.y * f - 0.7 * k, _up.z * f + 1.9 * k); };
     const woods = this.around({ face, x, y, n }, (c) => this.felled(c));
     for (let lane = 0; lane < lanes * lanes; lane++) {
@@ -397,7 +397,7 @@ export class ShoreSower {
   grass(ring, { face, x, y, n }, shore, origin, out) {
     BENDS.fill(NaN);
     const { planet: p, seed, moist, snow } = this, { lanes, large } = ring, f = p.R / 41;
-    const country = 0.93 * (1 - ramp(0.15, 0.5, snow)) * mix(0.4, 1, ramp(-0.75, -0.35, moist)), warm = 1 - ramp(0.62, 0.74, Math.abs(_up.y));
+    const country = 0.93 * (1 - ramp(0.15, 0.5, snow)) * mix(0.4, 1, ramp(-0.75, -0.35, moist)), warm = 1 - ramp(0.62, 0.74, p.beltAt(_up));
     const parched = 1 - ramp(-0.45, 0.2, moist);
     for (let lane = 0; lane < lanes * lanes; lane++) {
       const own = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0), roll = unit(own, 0);

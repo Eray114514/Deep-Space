@@ -70,7 +70,7 @@ export function landColourAt(field, dir, h, slope, out, leaves = false) {
   const f = (province - 0.5) * 2.6, weave = field.fieldAt(z * 0.000027 + f, x * 0.000027 + f, y * 0.000027 + f) - 0.5, q = weave * 2.2, twill = field.fieldAt(x * 0.000071 + q, y * 0.000071 + q, z * 0.000071 + q) - 0.5;
   const torn = 0.55 * weave + 0.36 * twill + 0.22 * (field.fieldAt(y * 0.00019 + twill, z * 0.00019 + twill, x * 0.00019 + twill) - 0.5);
   const p = field._land ??= landPalette(field.pal), g = field.groundAt(dir), level = Math.max(0.05, 1 - slope), laid = g.rock, river = g.river;
-  const tilt = Math.sqrt(Math.max(0, 1 - level * level)) / level, high = h / field.snowLineAt(Math.abs(dir.y)), moist = field.landMoisture(dir) - 0.1 * g.crease;
+  const tilt = Math.sqrt(Math.max(0, 1 - level * level)) / level, high = h / field.snowLineAt(field.beltAt(dir)), moist = field.landMoisture(dir) - 0.1 * g.crease;
   const cold = smoothstep(0.74, 1.04, high), bald = smoothstep(0.42, 0.90, high - 0.25 * moist), sod = (1 - bald) * smoothstep(-0.2, 0.2, moist), hold = 0.84 - 0.28 * bald + 0.22 * sod;
   const steep = smoothstep(hold, hold + 0.36, tilt + 0.08 * g.crease), rock = Math.max(steep, tilt > 0.3 ? smoothstep(0.44, 0.78, laid * (0.52 + 0.62 * bald)) : 0);
   const scree = clamp(Math.max(smoothstep(0.40 + 0.28 * sod, 0.62 + 0.36 * sod, tilt) * (1 - steep) * (1 - 0.35 * sod), cold * 0.55), 0, 1);
@@ -104,7 +104,7 @@ export function landRockAt(field, dir, h, out) {
   const dip = 700 * (F(x, y, z, 0.000043, 2.7) - 0.5) + 170 * (country - 0.5) + 46 * (slope - 0.5), region = F(x, y, z, 0.0000215, 7.7);
   const kind = field.fieldAt((h + dip + 0.031 * x - 0.022 * y + 0.026 * z) * 0.0061, country * 1.7, 4.1);
   mix(b, p[DARK], p[PALE], smoothstep(0.26, 0.70, kind + 0.30 * (region - 0.5))); mix(b, b, p[RUST], smoothstep(0.55, 0.80, region) * smoothstep(0.35, 0.65, kind) * 0.8);
-  const moist = field.landMoisture(dir), dry = 0.75 * (1 - smoothstep(-0.72, -0.34, moist)), worn = (1 - smoothstep(0.74, 1.04, h / field.snowLineAt(Math.abs(dir.y)))) * smoothstep(-0.05, 0.45, moist) * (0.45 + 0.55 * hummock);
+  const moist = field.landMoisture(dir), dry = 0.75 * (1 - smoothstep(-0.72, -0.34, moist)), worn = (1 - smoothstep(0.74, 1.04, h / field.snowLineAt(field.beltAt(dir)))) * smoothstep(-0.05, 0.45, moist) * (0.45 + 0.55 * hummock);
   return out.setRGB(...b.map((v, i) => v * (1 + (VARNISH[i] - 1) * dry) * (1 + (LICHEN[i] - 1) * worn)));
 }
 

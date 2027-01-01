@@ -4,6 +4,7 @@
 import { clamp } from '../noise.js';
 import { makeRng } from '../rng.js';
 import { buildLandform } from './build.js';
+import { beltsFor } from '../climate-belts.js';
 import { scriptBack, scriptLost } from '../worker-loss.js';
 
 const KEEP = 8, THREADS = 2, maps = new Map(), pending = new Map();
@@ -19,7 +20,8 @@ export function landformSpec({ seed, R, type, formation, tuning }) {
     activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.45, 0.9), relief: 1, snow: 2400, rain: 0.34, ...loneOn(seed, R) };
   if (type !== 'lush' && type !== 'ocean') return null;
   const wet = type === 'ocean' ? 0.17 : 0.78 * (1 - (formation?.climate?.sea?.coverage ?? 0.54));
-  return { seed, R, water: true, land: tuning?.landShare ?? clamp(wet, 0.05, 0.7), islands: type === 'ocean' ? 0.95 : 0.5,
+  const { where, cold } = beltsFor({ seed, type, formation, tuning });
+  return { seed, R, water: true, ...(where && { where, cold }), land: tuning?.landShare ?? clamp(wet, 0.05, 0.7), islands: type === 'ocean' ? 0.95 : 0.5,
     activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.2, 0.9), relief: 1,
     // the height of the snow line on the equator, as Planet's palette has it
     snow: Math.round(clamp(((formation?.climate?.meanK ?? 288) - 261) / 0.0061 * 0.78, 900, 4600)),

@@ -44,7 +44,7 @@ const swampAt=(p,at)=>p.landform ? ramp(0.3,0.7,p.groundAt(at).marsh) : 0;
 function woodOf(p,centre,h,cover,jungle,data) {
   const kinds=p.flora?.trees?.kinds;
   if (!kinds?.length) { data[21]=0xffffff; data[22]=data[23]=0; return; }
-  const land=p.landT(h), temperate=p.type==='lush' || p.type==='ocean', lat=Math.abs(centre.y);
+  const land=p.landT(h), temperate=p.type==='lush' || p.type==='ocean', lat=p.beltAt(centre);
   place.inside=ramp(0.3,0.75,cover); place.high=ramp(UPLAND[0],UPLAND[1],land);
   place.cold=temperate ? coldAt(h/p.snowLineAt(lat),lat) : undefined;
   place.winter=temperate && p.pal.snow ? winterAt((h-p.snowLineAt(lat))/(0.1*p.hAmp),lat,p.pal.capLat || 9) : 0;
@@ -93,7 +93,7 @@ function rockAt(p,dir,h,tilt,crease,bare,moist) {
   const a=p.fieldAt(x*0.00041+5.3,y*0.00041+5.3,z*0.00041+5.3), ka=a*1.6, b=p.fieldAt(y*0.0027+ka,z*0.0027+ka,x*0.0027+ka);
   const kb=b*1.3, c=p.fieldAt(z*0.017+kb,x*0.017+kb,y*0.017+kb), kc=c*1.1, d=p.fieldAt(x*0.094+kc,y*0.094+kc,z*0.094+kc);
   const broken=(b-0.5)*0.55+(c-0.5)*0.6+(d-0.5)*0.45;
-  const high=h/p.snowLineAt(Math.abs(dir.y)), cold=ramp(0.74,1.04,high+0.22*broken), bald=ramp(0.42,0.90,high+0.16*(a-0.5)-0.25*moist);
+  const high=h/p.snowLineAt(p.beltAt(dir)), cold=ramp(0.74,1.04,high+0.22*broken), bald=ramp(0.42,0.90,high+0.16*(a-0.5)-0.25*moist);
   const rooted=(1-bald)*ramp(-0.2,0.2,moist), hold=0.84-0.28*bald+0.22*rooted;
   laid.rock=Math.max(ramp(hold,hold+0.36,tilt+broken*(0.62-0.22*rooted)+0.08*crease),ramp(0.44,0.78,bare*(0.44+0.70*bald-0.28*rooted)+0.72*broken+0.16*crease));
   laid.broken=broken; laid.high=high; laid.cold=cold; laid.rooted=rooted; return laid;
@@ -296,9 +296,9 @@ function describeScrub(p,cell,field) {
   data[11]=1; centre.toArray(data,16);
   // no colour of the ground's, but how dry it is there
   const mid=p.height(centre,p.fullMaxFreq), moist=p.solvedMoisture(centre,p.fullMaxFreq);
-  data[20]=-1; data[21]=scrubDry(moist,mid/p.snowLineAt(Math.abs(centre.y)),mid-p.seaLevel);
+  data[20]=-1; data[21]=scrubDry(moist,mid/p.snowLineAt(p.beltAt(centre)),mid-p.seaLevel);
   // (and the most that a place in it may hold: more only where a rainforest can be, or reeds)
-  data[22]=(Math.abs(centre.y)<0.39 && moist>-0.3 && p.landT(mid)<0.40) || p.groundAt(centre,p.fullMaxFreq).river<44 ? SCRUB_WALL : SCRUB_MOST;
+  data[22]=(p.beltAt(centre)<0.39 && moist>-0.3 && p.landT(mid)<0.40) || p.groundAt(centre,p.fullMaxFreq).river<44 ? SCRUB_WALL : SCRUB_MOST;
   return {origin,data,seed,steep};
 }
 

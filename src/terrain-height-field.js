@@ -1,6 +1,7 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
 import { treesBeside, WADES } from './vegetation/river-bank.js';
+import { beltAt, woodCap } from './climate-belts.js';
 import { gladesAt, lastTrees, slidesAt, treeBand } from './vegetation/tree-line.js';
 import { OPENED, OPENINGS, forestRelief, underTrees } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
@@ -52,7 +53,7 @@ const PARAMETERS = [
   'regFreq', 'beltBias', 'warpFreq', 'warpAmp', 'contFreq', 'contAmp',
   'mountMaskLo', 'mountMaskHi', 'mountFreq', 'mountAmp', 'detailFreq',
   'detailAmp', 'plainsCalm', 'plateauAmt', 'plateauH', 'canyonAmp',
-  'type', 'craterAmp', 'craterFreq', 'blobAmp',
+  'belts', 'type', 'craterAmp', 'craterFreq', 'blobAmp',
   'blobFreq', 'duneAmp', 'duneFreq', 'spikeAmp', 'spikeFreq',
   // generator v2: physical-wavelength relief (see height())
   'landDatum', 'landRise', 'rangeFreq', 'rangeBias', 'ridgeFreq', 'ridgeAmp', 'alpineStrength',
@@ -62,6 +63,7 @@ const NOISE_FIELDS = ['nA', 'nB', 'nC', 'nD', 'nOceanBasin'];
 
 export class TerrainHeightField {
   constructor() {
+    this.belts = [1, 0, 1, 0];
     this._craterField = new TerrainCraterField();
     this._channel = {};
     this._deformation = {};
@@ -164,7 +166,7 @@ export class TerrainHeightField {
     // tall grass through unbroken snow and bare ground under the grass line.
     // Not carried: the shader thins snow on steep faces, and frays the polar
     // cap with a texture where this uses the planet's own noise.
-    const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
+    const lat = this.beltAt(dir) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
     const sl = this.snowLineAt(lat);
     const band = this.hAmp * 0.1, r = this.R + h;
     // Both fields interpolate unit hashes, so snowH differs from h by at
@@ -225,12 +227,15 @@ export class TerrainHeightField {
     return this.woodlandCover(dir, tl, moist, maxFreq);
   }
 
+  // The latitude that the warmth of a place goes by (climate-belts.js).
+  beltAt(dir) { return beltAt(this.belts, dir); }
+
   // Height of the snow line here, and of the last trees below it. On a solved
   // landform it comes down to the sea around the poles.
   snowLineAt(y) { return this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, y) - (this.landform ? 0.33 * smoothstep(0.88, 0.99, y) : 0)); }
 
   // Height over the sea of the last trees here, on a solved landform.
-  lastTreesAt(dir, moisture) { const lat = Math.abs(dir.y); return lastTrees(this.snowLineAt(lat), this.pal.capLat || 9, lat, moisture); }
+  lastTreesAt(dir, moisture) { const lat = this.beltAt(dir); return lastTrees(this.snowLineAt(lat), woodCap(this.belts, this.pal.capLat || 9), lat, moisture); }
 
   woodlandCover(dir, landT, moisture, maxFreq) {
     if (this.type === 'toxic') return 0;   // ground of bare minerals
@@ -300,7 +305,7 @@ export class TerrainHeightField {
       const swamp = g.marsh > 0 ? told * smoothstep(0.3, 0.7, g.marsh) : 0; if (swamp) cover = lerp(cover, lerp(0.18, 0.96, smoothstep(0.35, 0.65, g.carr)), swamp);
       // Roots hold wet ground to half a right angle. Towards the last trees
       // frost and slides take the steep and the rocky from them sooner.
-      const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
+      const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(this.beltAt(dir)));
       const holds = lerp(0.98, 0.72, upper), over = (g.h - last) / treeBand(this.pal.snowLine) - district;
       // (the last of them stand in clumps with open ground between)
       cover *= gladesAt(over, 0.50 * clump + 0.30 * tuft + 0.45 * small, clumpsWeight) * (1 - told * slidesAt(over, g.crease, pitch));
@@ -336,8 +341,8 @@ export class TerrainHeightField {
   rainforestAt(dir, h, sampledMoisture) {
     if (this.type !== 'lush' && this.type !== 'ocean') return 0;
     // the belt's wandering edge never reaches this far: spare the noise
-    if (Math.abs(dir.y) > 0.38 || this.landT(h) >= 0.34) return 0;
-    const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
+    if (this.beltAt(dir) > 0.38 || this.landT(h) >= 0.34) return 0;
+    const lat = this.beltAt(dir) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
     const warm = 1 - smoothstep(0.2, 0.3, lat);
     if (warm <= 0) return 0;
     const moist = sampledMoisture ?? this.landMoisture(dir);

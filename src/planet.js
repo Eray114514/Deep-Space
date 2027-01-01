@@ -33,6 +33,7 @@ import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
 import { SWARD, bareSpec } from './landform/bare.js';
+import { beltsFor } from './climate-belts.js';
 import { landformMap, landformSpec } from './landform/world.js';
 import { landColourAt } from './landform/palette.js';
 import { VolcanicPlumes } from './volcanic-plumes.js';
@@ -335,6 +336,7 @@ export class Planet extends TerrainHeightField {
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (formation?.orbit) this.crust = crustFor(this, formation);
+    this.belts = [...beltsFor({ seed, type, formation, tuning: this.tuning }).cold];
     const land = landformSpec({ seed, R: this.R, type, formation, tuning: this.tuning });
     const bare = land ? null : bareSpec({ seed, R: this.R, type, isMoon, gravity: this.gravity / 9.81, formation, airless: this.airless });
     if (this.canyonAmp && !land && !bare) this.drainage = buildDrainage(this);

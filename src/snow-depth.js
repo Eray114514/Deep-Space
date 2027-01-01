@@ -16,7 +16,7 @@ const THIN = 0.018, WHOLE = 0.165, FROST = 0.034;
 export function snowLies(planet, dir, h) {
   if (!planet.landform || !planet.fieldAt || !planet.pal) return planet.snowWeightAt?.(dir, h) ?? 0;
   const { R, pal } = planet; if (!pal.snow || !(pal.snowLine < 1e8)) return 0;
-  const lat = Math.abs(dir.y), line = planet.snowLineAt(lat), high = h - (planet.hasLiquid ? planet.seaLevel : -0.85 * planet.contAmp), over = (high - line) / (0.1 * planet.hAmp), cap = pal.capLat || 9;
+  const lat = planet.beltAt(dir), line = planet.snowLineAt(lat), high = h - (planet.hasLiquid ? planet.seaLevel : -0.85 * planet.contAmp), over = (high - line) / (0.1 * planet.hAmp), cap = pal.capLat || 9;
   // (what follows moves the edge by two and a half bands at most)
   const near = lat + 0.10 * high / line; if (over > 3 || near > cap + 0.1) return 1; if (over < -3 && near < cap - 0.07) return 0;
   const N = (x, y, z) => planet.fieldAt(x, y, z), x = dir.x * R, y = dir.y * R, z = dir.z * R, g = planet.groundAt(dir, planet.fullMaxFreq);

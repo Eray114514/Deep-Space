@@ -281,6 +281,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
     shader.uniforms.uSnowColor = { value: pal && pal.snow ? pal.snow : new THREE.Color(1, 1, 1) };
     shader.uniforms.uSnowLine = { value: pal ? pal.snowLine : 1e9 };
     shader.uniforms.uSnowBand = { value: planet.hAmp * 0.1 };
+    shader.uniforms.uBelts = { value: new THREE.Vector4(...planet.belts) };
     shader.uniforms.uSnowCap = { value: pal && pal.capLat ? pal.capLat : 9.0 };
     shader.uniforms.uPlanetR = { value: planet.R };
     // the whole palette, evaluated per-pixel

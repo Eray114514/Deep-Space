@@ -1,4 +1,5 @@
 import { LAND } from '../../../landform/palette.js';
+import { BELTS_WGSL } from '../../../climate-belts.js';
 import { OWN_AIR_WGSL } from './surface-atmosphere-wgsl.js';
 
 const own = Object.fromEntries(LAND.map(([name], i) => [name, i]));
@@ -6,7 +7,7 @@ const own = Object.fromEntries(LAND.map(([name], i) => [name, i]));
 // Keep the full vertex morph and landing offset. A streamed page supplies
 // the slope, tree cover and water channels; its parent or mesh covers cache misses.
 export function compactGroundFragment(land, mineral = false) {
-  return OWN_AIR_WGSL + /* wgsl */`
+  return OWN_AIR_WGSL + BELTS_WGSL + /* wgsl */`
 override distantLand: bool = false;
 fn waterNoise(uv: vec2f) -> f32 {
   let base = floor(uv);
@@ -62,7 +63,7 @@ fn waterNoise(uv: vec2f) -> f32 {
     // landCover's straw, turf, heath and soils, by the same moisture and height.
     let north = dot(localNormal,(vec3f(0.0,1.0,0.0) - up*up.y)*sign(up.y));
     let damp = ground.moist + 0.10*north - 0.10*ground.crease;
-    let line = U.uSnowLine * (1.0 - 0.65*smoothstep(0.45,0.95,abs(up.y)) - 0.33*smoothstep(0.88,0.99,abs(up.y)));
+    let belt = beltAt(U.uBelts, up); let line = U.uSnowLine * (1.0 - 0.65*smoothstep(0.45,0.95,belt) - 0.33*smoothstep(0.88,0.99,belt));
     let high = (h-U.uT0) / max(1.0,line);
     let green = smoothstep(-0.26,0.28,damp);
     let region = waterNoise((up.xz + up.y*vec2f(0.61,-0.37))*U.uPlanetR*0.0000078 + 40.0);
@@ -80,7 +81,7 @@ fn waterNoise(uv: vec2f) -> f32 {
   color = mix(color, U.uForestC * mix(1.0,0.62,smoothstep(8.0,60.0,footprint)), saturate(trees) * 0.82 * U.uEarthLike);
   color = mix(color,U.uRockC,stone);
   ${land ? `// Follow landCover's sea-relative snow line and polar cap without its detail fields.
-  let latitude = abs(up.y);
+  let latitude = beltAt(U.uBelts, up);
   let line = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45,0.95,latitude) - 0.33 * smoothstep(0.88,0.99,latitude));
   let height = h - U.uT0;
   let shade = dot(localNormal, (vec3f(0.0,1.0,0.0) - up * up.y) * sign(up.y));

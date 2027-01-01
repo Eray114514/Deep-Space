@@ -33,7 +33,7 @@ fn streamBeside(d: vec3f, metres: f32) -> f32 {
   return min(soilAt(askedAt + step).river, soilAt(askedAt - step).river);
 }
 fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.y) / sow.land.z), sow.land.w); }
-fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)))); }
+fn highOf(d: vec3f, h: f32) -> f32 { let lat = beltAt(world.zone, d); return h / (world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat))); }
 @compute @workgroup_size(16) fn plant(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x); if (k >= sow.cells.x * sow.cells.y) { return; }
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let corner = vec2f(ij); let own = cellSeed(sow.first + ij);

@@ -2,18 +2,20 @@
 // its boughs that whitens. A mesh, its leaves, a picture and the voxels of one tree all
 // ask here, so that nothing of it is whiter at one distance than at the next.
 
+import { BELTS_WGSL } from '../../../climate-belts.js';
+
 /** [height of the snow line, one over the breadth of its hem, latitude of the polar cap, 1 where there is snow] for uTreeSnow. */
 export function treeSnowOf(planet) {
   const { snow, snowLine, capLat } = planet.pal ?? {};
   return planet.landform && snow && snowLine < 1e8 ? [snowLine, 1 / (planet.hAmp * 0.1), capLat || 9, 1] : [1e9, 0, 9, 0];
 }
 
-export const BOUGH_SNOW_WGSL = /* wgsl */`
+export const BOUGH_SNOW_WGSL = /* wgsl */`${BELTS_WGSL}
 const SNOW_ALBEDO = vec3f(0.74, 0.79, 0.86);
 // how much of it the tree rooted there has, 0 to 1 (planet frame)
 fn boughSnow(root: vec3f, rand: f32) -> f32 {
   if (U.uTreeSnow.w <= 0.0) { return 0.0; }
-  let far = length(root); let lat = abs(root.y) / far;
+  let far = length(root); let lat = beltAt(U.uTreeBelts, root / far);
   let line = U.uTreeSnow.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
   let p = root * 0.0031; let fold = sin(p + p.yzx * 0.64 + sin(p.zxy * 1.83)); let lee = dot(fold, vec3f(0.32, 0.42, 0.26));
   let lies = max(smoothstep(-0.20, 0.50, (far - U.uTreeOrigin.w - line) * U.uTreeSnow.y + 0.16 * lee), smoothstep(U.uTreeSnow.z, U.uTreeSnow.z + 0.05, lat + 0.012 * lee));
