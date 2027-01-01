@@ -46,31 +46,34 @@ export class SuitWash {
     this.frame = { planet: null, origin: new THREE.Vector3(), turn: new THREE.Quaternion() };
   }
 
-  #lay(planet, dir, ground) {
+  #lay(planet, dir, ground, sheet) {
     const { frame, dust } = this, at = _v.copy(dir).multiplyScalar(ground);
     if (frame.planet === planet && dust.live > 0 && at.distanceTo(frame.origin) < 40) return;
     frame.planet = planet; frame.origin.copy(at); frame.turn.setFromUnitVectors(Y, dir);
     dust.life.fill(0); dust.age.fill(0);
     dust.kind = looseGround(planet, _up.copy(dir), dust.colour);
+    if (sheet) dust.colour.multiplyScalar(4.2);      // (lit through from every side, it stands out pale on the ground)
   }
 
-  #ring(p, many, hard, high) {
+  #ring(p, many, hard, high, sheet) {
     const { dust } = this;
     for (let k = 0; k < many; k++) {
       const a = Math.PI * 2 * (k + dust.random()) / many, c = Math.cos(a), s = Math.sin(a), r = 0.18 + 0.30 * dust.random(), v = hard * (0.7 + 0.6 * dust.random());
-      dust.puff(p.x + c * r, p.y + 0.05, p.z + s * r, c * v, 0.15 + 0.4 * dust.random(), s * v, Math.min(1, 0.45 + 0.5 * high), 0.55 + 0.35 * high);
+      // (with no air to roll it up it goes out flat and straight, far and fast)
+      if (sheet) dust.puff(p.x + c * r * 2, p.y + 0.05, p.z + s * r * 2, c * v * 2.1, 0.5 + 1.1 * dust.random(), s * v * 2.1, Math.min(1, 0.6 + 0.5 * high), 0.9 + 0.7 * high);
+      else dust.puff(p.x + c * r, p.y + 0.05, p.z + s * r, c * v, 0.15 + 0.4 * dust.random(), s * v, Math.min(1, 0.45 + 0.5 * high), 0.55 + 0.35 * high);
     }
   }
 
-  /** at: the eye, about the planet's middle; over: how high that is above the ground; kicked: this frame. */
-  update(dt, { planet, at, over, power, kicked, light, nav, gravity }) {
-    const { dust, frame } = this, near = planet && power > 0.02 ? Math.max(0, 1 - (over - 1.6) / REACHES) : 0;
+  /** at: the eye, about the planet's middle; over: how high that is above the ground; kicked: this frame; reach: metres down that the ground is stirred (further, where no air is in between); sheet: there is none. */
+  update(dt, { planet, at, over, power, kicked, light, nav, gravity, reach = REACHES, sheet = false }) {
+    const { dust, frame } = this, near = planet && power > 0.02 ? Math.max(0, 1 - (over - 1.6) / reach) : 0;
     if (near > 0) {
-      _up.copy(at).normalize(); this.#lay(planet, _up, at.length() - over);
+      _up.copy(at).normalize(); this.#lay(planet, _up, at.length() - over, sheet);
       const p = _v.copy(at).addScaledVector(_up, -over).sub(frame.origin).applyQuaternion(_q.copy(frame.turn).invert());
-      if (kicked) this.#ring(p, 18, 5.2 * (0.5 + 0.5 * near), near);
-      this.due += dt * 44 * near * Math.min(1, power);
-      if (this.due >= 3) { const n = Math.floor(this.due); this.due -= n; this.#ring(p, n, 3.6 * near, 0.7 * near); }
+      if (kicked) this.#ring(p, 18, 5.2 * (0.5 + 0.5 * near), near, sheet);
+      this.due += dt * (sheet ? 260 : 44) * near * Math.min(1, power);
+      if (this.due >= 3) { const n = Math.floor(this.due); this.due -= n; this.#ring(p, n, 3.6 * near, 0.7 * near, sheet); }
     }
     if (!dust.mesh && !near) return;
     dust.update(dt, null, frame, light, gravity);

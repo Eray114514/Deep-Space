@@ -82,6 +82,7 @@ import { ShipLights } from './ship-lights.js';
 import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { Spacewalk } from './spacewalk.js';
 import { SkydiveController } from './skydive.js';
+import { bare, jumpWords } from './skydive/air.js';
 import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER, BODY_SHADE_LAYER } from './render-layers.js';
 import {
   FOLIAGE_DAY, FOLIAGE_SUN_DIR, FOLIAGE_SUN_RADIANCE, FOLIAGE_SKY_FILL,
@@ -1925,8 +1926,9 @@ const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
   onAadWarning: () => audio.cue('aad-warn'),
   onTrunk: (speed) => rumble(Math.min(1, .25 + speed / 14), 160, .6),
   strikes: vegetationDisturbance.trees,
-  onLand: ({ planet, posLocal, viewDir, carryHoriz, impact = 0.5, water }) => {
-    audio.cue(water ? 'water-splash' : 'chute-land');
+  onBurn: () => surfaceGameplay.onSuitKick(),
+  onLand: ({ planet, posLocal, viewDir, carryHoriz, impact = 0.5, water, bare: onJets }) => {
+    if (onJets) surfaceGameplay.onWalkLand(impact); else audio.cue(water ? 'water-splash' : 'chute-land');
     walkCtl.enter(planet, posLocal, viewDir);
     walkCtl.hSpeed.copy(carryHoriz);
     walkCtl.grounded = !water;
@@ -4479,7 +4481,7 @@ function setState(s) {
   const landed = !!ship.parkedPosUniv && ship.parkAmt > 0.98;
   const hover = ship.hoverMode, cockpit = shipView.isCockpit();
   const jumpHint = () => (hover === 'high'
-    ? t('hint.rampJump')
+    ? t(jumpWords('hint.rampJump', ship.parkedPlanet))
     : (landed ? t(hover ? 'hint.rampDrop' : 'hint.rampWalk') : ''));
   const boardingWords = () => t('hint.boarding');
   const warpWords = () => t('hint.warp');
@@ -4786,7 +4788,7 @@ function lowerRampAtRest(helm) {
     releaseHelm();
     nav.vel.setScalar(0);
     spaceCtl.clearTransientInput();
-    ui.setHint(() => t('pilot.hover') + t('hint.rampJump'), false);
+    ui.setHint(() => t('pilot.hover') + t(jumpWords('hint.rampJump', ship.parkedPlanet)), false);
   }
   shipView.toggleRamp();
 }
@@ -5105,7 +5107,7 @@ function tryLand({ hover = false } = {}) {
   const clearance = landingClearanceMeters(nearest, nav.pos, nearestAlt);
   const jump = hover || clearance >= LANDING_CLEARANCE_METERS;
   if (jump ? !canStartJumpHover() : nav.vel.length() >= 4000) {
-    if (jump && clearance < 45) ui.setHint(() => t('hover.tooLow'), false);
+    if (jump && clearance < 45) ui.setHint(() => t(jumpWords('hover.tooLow', nearest)), false);
     return;
   }
 
@@ -5125,7 +5127,7 @@ function tryLand({ hover = false } = {}) {
       trees: (centre, radius) => treesNear(planet, centre, radius), clearPad: (local, turn) => shipPadFree(planet, local, turn),
     });
     enterHover(planet, 92, site);
-    if (!site) ui.setHint(() => t('hover.noRoom'), false);
+    if (!site) ui.setHint(() => t(jumpWords('hover.noRoom', planet)), false);
     else if (site.drop > 3) ui.setHint(() => t('hover.highStep', { m: Math.round(site.drop) }), false);
     return;
   }
@@ -5444,10 +5446,12 @@ function handOffRampExitToSurface() {
 
   if (ship.hoverMode === 'high' || dropClearance > 8.5) {
     // HALO / hover jump! Leap clear of the aft ramp lip into freefall.
-    const aftPush = new THREE.Vector3(0, run ? 5.8 : 4.6, run ? 6.8 : 5.2).applyQuaternion(ship.parkedLocalQuat);
+    // (the same legs throw one no higher where less pulls one back)
+    const spring = bare(planet) ? Math.sqrt(Math.min(1, planet.gravity / 9.8)) : 1;
+    const aftPush = new THREE.Vector3(0, (run ? 5.8 : 4.6) * spring, run ? 6.8 : 5.2).applyQuaternion(ship.parkedLocalQuat);
     carryLocal.add(aftPush);
     skydiveCtl.enter(planet, posLocal, viewDir, carryLocal);
-    audio.cue('chute-exit');
+    if (skydiveCtl.bare) surfaceGameplay.onWalkJump(); else audio.cue('chute-exit');
     planet.localPositionToWorld(skydiveCtl.posLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(skydiveCtl.quat);
     setState('skydive');
@@ -5773,6 +5777,18 @@ function flySuit(dt, body) {
     body.heatJets?.(suitHeat, suitHeat * .82);
     // it is heard through the suit
     audio.sfx?.loop('suit_burn', paused ? 0 : .11 * spacewalk.power ** .7, .06);
+    return;
+  }
+  if (skydiveCtl.bare) {
+    // Nothing else holds whoever jumps where there is no air; heard through the suit, as out in space
+    const { planet, posLocal, descent } = skydiveCtl, power = paused ? 0 : skydiveCtl.jets, over = skydiveCtl.agl;
+    if (!paused) {
+      suitPlumes.update(dt, body.root.visible ? body.root : null, power, 0, 1 - envDay, over, _v.copy(posLocal).normalize().applyQuaternion(planet.frameOrientation));
+      suitWash.update(dt, { planet, at: posLocal, over, power: descent.thrust > 1 ? power : 0, kicked: false, light: outdoorLight(), nav, gravity: planet.gravity, reach: 11, sheet: true });
+      suitHeat += (Math.min(1, power) - suitHeat) * (1 - Math.exp(-dt * (power > suitHeat ? 4 : .7)));
+    }
+    body.heatJets?.(suitHeat, suitHeat * .82);
+    audio.sfx?.loop('suit_burn', .30 * Math.min(1, power) ** 1.2, power > 0 ? .04 : .12);
     return;
   }
   // (on the board only the pack's two, and the ride says how hard)
@@ -11183,7 +11199,7 @@ function updateFrame(rafTs) {
     : state === 'shipwalk' ? sleeping ? '' : shipView.interactPrompt(shipLanded)
     : state === 'landed' && shipView.seatT >= 1
       ? (ship.hoverMode === 'high'
-        ? t('prompt.seatHigh')
+        ? t(jumpWords('prompt.seatHigh', ship.parkedPlanet))
         : t(ship.hoverMode ? 'prompt.seatLow' : 'prompt.seatLanded'))
     : state === 'walk' ? outings.prompt(t) || (outings.aboard ? '' : exteriorRampPrompt())
     : '';
@@ -11299,7 +11315,7 @@ function updateFrame(rafTs) {
     atmosphere: envInAtmo,
     canopy: skydiveCtl.active ? skydiveCtl.deployT : 0,
     cloud: skydiveCtl.cloud,
-    brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0),
+    brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0), wind: skydiveCtl.wind,
     boosting: boostVisual > 0.12 && !spaceCtl.voyage,
     voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat, gust: ship.plasma?.gust,

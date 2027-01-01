@@ -66,7 +66,7 @@ export class SkydiveAudio {
     this.source = src;
   }
 
-  update(speed, canopy, cloud, brake, paused, sampled = false) {
+  update(speed, canopy, cloud, brake, paused, sampled = false, air = 1) {
     if (!this.source) this.start();
     const now = this.ctx.currentTime;
     const pressure = Math.min(1, Math.sqrt(Math.max(0, speed) / 195));
@@ -79,7 +79,7 @@ export class SkydiveAudio {
     const set = (param, value, time = .1) => param.setTargetAtTime(value, now, time);
     // Leave room for the lines snapping taut before the canopy fills.
     const wind = sampled ? .20 - .09 * open : 1;
-    set(this.bus.gain, paused ? 0 : wind * (.80 + .55 * pressure * pressure), .045);
+    set(this.bus.gain, paused ? 0 : air * wind * (.80 + .55 * pressure * pressure), .045);
     set(this.source.playbackRate, .75 + pressure * .55 + open * .18);
     set(this.body.filter.frequency, 145 + pressure * 390 + cloud * 150);
     set(this.body.gain.gain, pressure * gust * (1.55 - open * 1.19) * (1 + cloud * .23));

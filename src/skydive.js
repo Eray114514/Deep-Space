@@ -6,6 +6,10 @@ import { BEATS, OPENING, step, openingSeconds, automaticHeight } from './skydive
 import { Motion, leap } from './skydive/motion.js';
 import { LandingGround, LandingSea } from './skydive/ground.js';
 import { Boughs } from './skydive/boughs.js';
+import { thinness } from './skydive/air.js';
+import { Descent } from './skydive/descent.js';
+import { Floater } from './spacewalk/float.js';
+import { handTurn } from './surface/explorer/posture.js';
 import { t } from './i18n/index.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -25,6 +29,7 @@ const _p = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _qBank = new THREE.Quaternion();
+const _push = new THREE.Vector3(), _way = new THREE.Vector3(), _spin = new THREE.Vector3();
 
 const CHUTE_NECK = THREE.MathUtils.degToRad(26), FALL_NECK = THREE.MathUtils.degToRad(34);
 const LET_GO = .95;                       // seconds after the feet are down that the loops are let go of
@@ -49,6 +54,7 @@ export class SkydiveController {
     onBeat = null,
     onTrunk = null,
     strikes = null,
+    onBurn = null,
   } = {}) {
     this.dom = dom;
     this.scene = scene;
@@ -58,12 +64,19 @@ export class SkydiveController {
     this.onLand = onLand;
     this.onBeat = onBeat;
     this.onTrunk = onTrunk;
+    this.onBurn = onBurn;                // the jets light, where there is no air
+    this.sag = 0; this.turned = 0; this.borne = 0;
     this.strikes = strikes;             // the trees that are run into (TreeStrikes)
     this.boughs = new Boughs();
 
     this.active = false;
     this.planet = null;
-    this.phase = 'idle'; // 'idle' | 'freefall' | 'canopy'
+    this.phase = 'idle'; // 'idle' | 'freefall' | 'canopy' | 'drop', which is where there is no air
+    this.thin = 0;                        // how little air there is, or null: none (src/skydive/air.js)
+    this.descent = new Descent();
+    this.floater = new Floater();         // the body, when nothing but the jets holds it
+    this.frameQuat = new THREE.Quaternion();
+    this.underfoot = 0;
     this.posLocal = new THREE.Vector3();
     this.velLocal = new THREE.Vector3();
     this.yaw = 0;
@@ -155,6 +168,12 @@ export class SkydiveController {
   get shock() { return this.motion.shock; }
   /** The wing is on the ground, or on its way there. */
   get collapsing() { return !!this.lying; }
+  /** Falling where there is no air: no wing, no wind, only the jets of the suit. */
+  get bare() { return this.active && this.thin === null; }
+  /** What the jets of the suit give, 0 to 1.35. */
+  get jets() { return this.bare ? this.descent.power : 0; }
+  /** How much of the wind of home there is to hear. */
+  get wind() { return !this.active ? 1 : this.thin === null ? 0 : 1 - .62 * this.thin; }
   /** Drawn before all else, in the jumper's own view: not when it lies on the ground. */
   get inFront() { return !!this.rig?.root.visible && !this.lying; }
   /** How firmly the hands still have the loops, once the feet are down. */
@@ -163,7 +182,7 @@ export class SkydiveController {
   showRampPose(progress, planet, nav, altitude) {
     if (this.active || !this.rig || this.lying) return;
     const pose = this.ramp;
-    if (!progress || !planet) {
+    if (!progress || !planet || thinness(planet) === null) {
       this.rig.root.visible = false;
       pose.planet = null;
       return;
@@ -182,7 +201,8 @@ export class SkydiveController {
     this.endCollapse();
     this.active = true;
     this.planet = planet;
-    this.phase = 'freefall';
+    this.thin = thinness(planet);
+    this.phase = this.thin === null ? 'drop' : 'freefall';
     this.posLocal.copy(posLocal);
     if (initialVelLocal) this.velLocal.copy(initialVelLocal);
     else this.velLocal.set(0, 0, 0);
@@ -208,6 +228,13 @@ export class SkydiveController {
     this.airspeed = this.velLocal.length();
     this.prepareRig();
     this.measureClearance();
+    if (this.bare) {
+      this.rig.root.visible = false;
+      this.descent.reset(this.sinkRate); this.floater.reset(); this.turned = this.sag = this.borne = 0;
+      this.updateQuat();
+      this.poseDrop(0);
+      return;
+    }
     this.updateQuat();
     this.syncRig(0);
   }
@@ -227,7 +254,7 @@ export class SkydiveController {
     this.phase = 'canopy';
     this.pull = 0;
     this.deployT = 0.001;
-    this.openSeconds = openingSeconds(this.motion.down, this.agl, this.gravity);
+    this.openSeconds = openingSeconds(this.motion.down, this.agl, this.gravity, this.thin);
     this.pullRate = OPENING / this.openSeconds;
     this.minded = 1;
     this.yaw = this.glideYaw + clamp(around(this.yaw - this.glideYaw), -CHUTE_NECK, CHUTE_NECK);
@@ -238,7 +265,11 @@ export class SkydiveController {
     return true;
   }
 
-  get gravity() { return clamp(this.planet?.gravity || 9.8, 6.8, 14.2); }
+  /** A wing is flown by one pull nearly everywhere; the less there is to hold it, the more the world's own is felt. */
+  get gravity() {
+    const own = this.planet?.gravity || 9.8;
+    return this.thin === null ? own : lerp(clamp(own, 6.8, 14.2), clamp(own, 1.5, 14.2), this.thin);
+  }
 
   measureClearance() {
     if (!this.planet) return 0;
@@ -248,11 +279,13 @@ export class SkydiveController {
       ? Math.max(this.planet.surfaceRadius(_u), this.planet.seaRadius)
       : this.planet.surfaceRadius(_u);
     this.agl = Math.max(0, r - surfaceR);
+    this.underfoot = surfaceR;
     return surfaceR;
   }
 
   fovOffset() {
     if (!this.active) return 0;
+    if (this.bare) return 7 * step(this.sinkRate, 12, 260) - 2.5 * Math.min(1, this.descent.power) * (1 - step(this.descent.over, .4, 1.4));
     if (this.phase === 'freefall') {
       // Wind rush of the leap itself, before airspeed has built up.
       const rush = 5 * Math.sin(Math.PI * THREE.MathUtils.smoothstep(this.time, 0, 1.3));
@@ -267,7 +300,11 @@ export class SkydiveController {
     if (!this.active) return '';
     const meters = Math.max(0, Math.round(this.agl));
     const altitude = `${meters} m AGL`;
-    if (this.phase === 'freefall') return `${altitude}   ·   ${t('dive.keys')}`;
+    if (this.bare) {
+      const going = `${altitude}   ·   ${Math.max(0, Math.round(this.sinkRate))} m/s`;
+      return `${going}   ·   ${t(this.descent.landing ? 'drop.landing' : 'drop.keys')}`;
+    }
+    if (this.phase === 'freefall') return `${altitude}   ·   ${t(this.thin > .3 ? 'dive.keysThin' : 'dive.keys')}`;
     if (this.aadTriggered && this.deployT < 0.95) {
       return t('dive.aad', { m: meters });
     }
@@ -277,6 +314,7 @@ export class SkydiveController {
 
   updateQuat() {
     const m = this.motion;
+    if (this.bare) { this.lookDrop(); return; }
     if (this.phase === 'canopy') {
       this.yaw = this.glideYaw + clamp(this.yaw - this.glideYaw, -CHUTE_NECK, CHUTE_NECK);
     } else if (this.phase === 'freefall') {
@@ -307,6 +345,77 @@ export class SkydiveController {
     this.quat.setFromRotationMatrix(_m);
     const roll = m.bank + exitRoll + .72 * m.roll + rush * (Math.sin(s * 9.1) * .0045 + Math.sin(s * 23.9 + 2) * .0018) + m.shock * .05 * Math.sin(s * 33);
     if (Math.abs(roll) > 1e-5) this.quat.multiply(_qBank.setFromAxisAngle(Z_AXIS, -roll));
+  }
+
+  // No air: the picture is still, but for what the jets shake and the way they lean one.
+  lookDrop() {
+    _u.copy(this.posLocal).normalize();
+    this.frame(_u, _east, _north);
+    const d = this.descent, s = this.time, shake = Math.min(1, d.power) * (d.thrust > 1 ? 1 : .6);
+    const look = this.seen = clamp(this.pitch + shake * (Math.sin(s * 47) * .0011 + Math.sin(s * 29.3 + 1) * .0014) + this.sag, -1.49, 1.47);
+    _fwd.copy(_north).multiplyScalar(Math.cos(this.yaw)).addScaledVector(_east, Math.sin(this.yaw));
+    _right.crossVectors(_fwd, _u).normalize();
+    this.quat.setFromRotationMatrix(_m.makeBasis(_right, _u, _p.copy(_fwd).negate()))
+      .multiply(_q.setFromAxisAngle(X_AXIS, look))
+      .multiply(_qBank.setFromAxisAngle(Z_AXIS, -.07 * d.leanAside + shake * .0016 * Math.sin(s * 37)));
+  }
+
+  /** The body under the eye: upright on its jets, head down when it drives, limbs late behind it. */
+  poseDrop(dt) {
+    const d = this.descent, burns = Math.min(1, d.thrust / (this.gravity + 8)), external = !!this.rig?.root.userData.external;
+    _u.copy(this.posLocal).normalize();
+    this.frame(_u, _east, _north);
+    this.level(this.heading, this.glideYaw);
+    this.frameQuat.copy(this.planet.frameOrientation).multiply(this.heading)
+      .multiply(_q.setFromAxisAngle(Z_AXIS, -.24 * d.leanAside))
+      .multiply(_q.setFromAxisAngle(X_AXIS, -.26 * d.leanAhead - d.over));
+    const spin = this.turned; this.turned = 0;
+    this.floater.update(dt, {
+      push: _push.set(.5 * d.leanAside, 1.1 * burns, -.25 * d.leanAhead), way: _way.set(0, 0, 0),
+      spin: _spin.set(-d.overV, dt > 0 ? spin / dt : 0, 0), external,
+      // legs under one for the burn and for the ground, and off the ramp as one ran
+      stand: Math.max(.62 * burns, .8 * step(-this.agl, -9, -2), 1 - step(this.time, .1, 1.1)) * (1 - step(d.over, .2, 1.2)),
+    });
+    // Borne up by the jets, the arms go out to keep the balance, palms down.
+    this.borne = damp(this.borne, d.over < .6 && this.time > .6 ? Math.min(1, burns * 1.6) : 0, 4.5, dt);
+    if (this.borne > .001) for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1, g = this.floater.grips[i], sway = Math.sin(this.time * 2.3 + i * 2.2), shake = Math.sin(this.time * 31 + i * 1.7) * .004;
+      _p.set(side * (external ? .52 : .40) - .05 * d.leanAside, -.37 + .018 * sway + shake + .09 * side * d.leanAside, external ? -.12 : -.40);
+      g.p.lerp(_p, this.borne);
+      g.q.slerp(handTurn(_q, _way.set(side * .22, .10 + .04 * sway, -1), _spin.set(side * .22, 1, .12)), this.borne);
+      g.pole.lerp(_p.set(side, -.45, .5), this.borne); g.curl = lerp(g.curl, .16, this.borne); this.floater.pose.curl[i] = g.curl;
+    }
+  }
+
+  /** One frame of a fall with nothing to hold it but the jets. */
+  drop(dt) {
+    const d = this.descent, p = this.planet, { fore, side } = this.controls(), was = this.glideYaw;
+    const left = around(this.yaw - this.glideYaw) * Math.exp(-2.2 * dt);
+    this.glideYaw = this.yaw - clamp(left, -FALL_NECK, FALL_NECK); this.turned += around(this.glideYaw - was);
+    _u.copy(this.posLocal).normalize();
+    this.frame(_u, _east, _north);
+    _fwd.copy(_north).multiplyScalar(Math.cos(this.yaw)).addScaledVector(_east, Math.sin(this.yaw));
+    _right.crossVectors(_fwd, _u).normalize();
+    d.down = -this.velLocal.dot(_u); d.ahead = this.velLocal.dot(_fwd); d.aside = this.velLocal.dot(_right);
+    // (what stands in the way a second on counts as well)
+    const across = Math.hypot(d.ahead, d.aside);
+    let rise = 0;
+    if (across > 2 && this.agl < 1500) {
+      _p.copy(this.posLocal).addScaledVector(_fwd, d.ahead * 1.2).addScaledVector(_right, d.aside * 1.2).normalize();
+      rise = p.surfaceRadius(_p) - this.underfoot;
+    }
+    const lit = d.lit > 0;
+    d.update(dt, { fore, side, brake: !!keys.Space, drive: !!(keys.ShiftLeft || keys.ShiftRight || keys.MouseRight), g: this.gravity, agl: this.agl - this.eyeHeight, rise });
+    if (!lit && d.lit > 0 && d.thrust + d.over > 1) this.onBurn?.();
+    this.sag = damp(this.sag, -.05 * Math.min(1, d.thrust / 22), 5, dt);
+    this.velLocal.copy(_fwd).multiplyScalar(d.ahead).addScaledVector(_right, d.aside).addScaledVector(_u, -d.down);
+    _horizontal.copy(_fwd).multiplyScalar(d.ahead).addScaledVector(_right, d.aside);
+    this.sinkRate = d.down; this.airspeed = this.velLocal.length();
+    this.posLocal.addScaledVector(this.velLocal, dt);
+    const surfaceR = this.measureClearance(), touchR = surfaceR + this.eyeHeight;
+    if (this.posLocal.length() <= touchR) { this.touch(p, surfaceR, touchR); return; }
+    this.updateQuat();
+    this.poseDrop(dt);
   }
 
   // The leap off the ramp: a short hop, then the head and shoulders roll
@@ -354,6 +463,7 @@ export class SkydiveController {
   update(dt) {
     if (!this.active || !this.planet) return;
     this.time += dt;
+    if (this.bare) { this.drop(dt); return; }
     const p = this.planet, m = this.motion, g = this.gravity, { fore, side } = this.controls();
 
     let r = this.posLocal.length();
@@ -385,10 +495,10 @@ export class SkydiveController {
       // looking down through the arms is for the fall
       if (this.pitch < -0.62) this.pitch = damp(this.pitch, -0.62, 5.5, dt);
     }
-    m.update(dt, { pull: this.pull, rate: this.pull < OPENING ? this.pullRate : 1, fore, side, off: around(this.yaw - this.glideYaw), g, agl: this.agl, cloud: Math.max(this.cloud || 0, .9 * this.boughs.met.leaves) });
+    m.update(dt, { pull: this.pull, rate: this.pull < OPENING ? this.pullRate : 1, fore, side, off: around(this.yaw - this.glideYaw), g, agl: this.agl, thin: this.thin, cloud: Math.max(this.cloud || 0, .9 * this.boughs.met.leaves) });
 
     if (this.phase === 'freefall') {
-      if (this.agl <= automaticHeight(m.down, g) && m.down > 5) this.deployParachute({ automatic: true });
+      if (this.agl <= automaticHeight(m.down, g, this.thin) && m.down > 5) this.deployParachute({ automatic: true });
     } else {
       // Steering toggles yaw both the parafoil heading and the suspended jumper.
       this.glideYaw += m.turn * dt;
@@ -438,7 +548,7 @@ export class SkydiveController {
     const landedPos = this.posLocal.clone(), landedCarry = _horizontal.clone().multiplyScalar(0.55);
     const underWing = this.phase === 'canopy' && this.pull > BEATS.stretch;
     const impact = clamp((this.sinkRate - 1.5) / 9, .15, 1);
-    const water = (planet.liquid === 'water' || planet.liquid === 'toxic') && surfaceR === planet.seaRadius;
+    const bare = this.bare, water = (planet.liquid === 'water' || planet.liquid === 'toxic') && surfaceR === planet.seaRadius;
     _u.copy(this.posLocal).normalize();
     this.frame(_u, _east, _north);
     // (from where the eye was looking, swing and all, so that the horizon does not jump)
@@ -452,7 +562,7 @@ export class SkydiveController {
       this.beginCollapse(planet, water);
     }
     this.exit();
-    this.onLand?.({ planet, posLocal: landedPos, viewDir: landedViewDir, carryHoriz: landedCarry, impact, water });
+    this.onLand?.({ planet, posLocal: landedPos, viewDir: landedViewDir, carryHoriz: landedCarry, impact, water, bare });
   }
 
   // Touchdown follow-through: the wing stalls behind the jumper and comes down

@@ -1265,6 +1265,14 @@ export class SurfaceGameplay {
       this.fpBodyMode = state;
       return;
     }
+    if (state === 'skydive' && skydiveCtl?.bare) {
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.castShadow = true;
+      this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment || null, envMapIntensity: radiance?.environmentIntensity ?? 1, ...this._landAbout(skydiveCtl.planet, skydiveCtl.posLocal, 80) });
+      this.fpBody.update(paused ? 0 : dt, { state: 'walk', external, pitch: skydiveCtl.pitch, lookYaw: skydiveCtl.glideYaw - skydiveCtl.yaw, frameQuat: skydiveCtl.frameQuat, frameOrigin: _afloatAt, localPos: [0, 0, 0], dive: skydiveCtl.floater });
+      this.fpBodyMode = state;
+      return;
+    }
     if (state === 'skydive' && skydiveCtl?.rig) {
       const { rig, eyeHeight, pitch, glideYaw, yaw } = skydiveCtl;
       // Seen from without all of it is in one view, so that lines go before and behind the helmet.

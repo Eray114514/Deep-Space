@@ -647,7 +647,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    cockpit = false, canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
+    cockpit = false, canopy = 0, cloud = 0, brake = 0, wind = 1, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     this.wake();
@@ -666,10 +666,10 @@ export class FlightAudio {
     const riftK = clamp01(rift);
     const active = paused ? 0 : 1;
 
-    const jumping = state === 'skydive';
+    const jumping = state === 'skydive' && wind > 0;      // (where there is no air there is none to hear)
     if (jumping) {
       this.jumpWind ??= new SkydiveAudio(this.ctx, this.master);
-      this.jumpWind.update(speed, canopy, cloud, brake, paused, this.samples.buffers.has('chute'));
+      this.jumpWind.update(speed, canopy, cloud, brake, paused, this.samples.buffers.has('chute'), wind);
     } else this.jumpWind?.release();
     if (voyage) this.voyageVoice();
     this.voyageBed?.update(voyage, paused);

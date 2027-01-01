@@ -20,15 +20,16 @@ const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const step = (x, a, b) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /** Fast and high it takes its time; low down it is over sooner, and harder. */
-export function openingSeconds(speed, agl, g = 9.8) {
-  const calm = OPENING * (1 + .22 * step(speed, 90, 220));
+export function openingSeconds(speed, agl, g = 9.8, thin = 0) {
+  // (thin air takes longer to fill it)
+  const calm = OPENING * (1 + .22 * step(speed, 90, 220) + .35 * thin);
   // the height that an unhurried one eats, and some to fly in
-  const need = 1.62 * speed + 52 * g / 9.8;
+  const need = (1.62 * speed + 52 * g / 9.8) * (1 + .9 * thin);
   return calm * clamp(agl / need, .26, 1);
 }
 
 /** Below this the automatic opener pulls. */
-export const automaticHeight = (sink, g = 9.8) => Math.max(46, sink * 2.35 + 24 + 4 * Math.max(0, g - 9.8));
+export const automaticHeight = (sink, g = 9.8, thin = 0) => Math.max(46, sink * 2.35 + 24 + 4 * Math.max(0, g - 9.8)) * (1 + 1.1 * thin);
 
 /** Where the slider is on the lines: 1 against the cloth, 0 down on the risers. */
 export function sliderAt(t) {

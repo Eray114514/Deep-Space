@@ -21,6 +21,7 @@ import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 import { aroundParked, comeDown, liftOverGround, swingAround, turnTo } from './landing-camera.js';
 import { SEAT_FREE, seatClearAt, seatPace, seatReach, seatRiseAt, seatSlideAt, seatTurnAt, seatedEye, SEAT_PHASE, SEAT_SLIDE } from './seat-move.js';
 import { t } from './i18n/index.js';
+import { jumpWords } from './skydive/air.js';
 
 // Ship-local height the ramp of a floating hull lowers to (the gear plane).
 const FLOAT_RAMP_FLOOR_Y = -2.26;
@@ -1744,10 +1745,10 @@ export class ShipView {
       if (this.ship.hoverMode === 'high') {
         if (this.rampTarget > 0.5) {
           return this.rampWalkable(true)
-            ? t('cabin.jumpReady')
+            ? t(jumpWords('cabin.jumpReady', this.ship.parkedPlanet))
             : t('prompt.rampOpening');
         }
-        return t('cabin.openJump');
+        return t(jumpWords('cabin.openJump', this.ship.parkedPlanet));
       }
       if (landed) {
         if (this.rampTarget > 0.5) {
