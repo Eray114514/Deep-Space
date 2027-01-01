@@ -1,0 +1,81 @@
+// What is new, for whoever comes back: written by hand with every release that brings something to
+// do, somewhere to go or something to look at. What was only mended is left out, or is one of `also`.
+// Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
+// in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
+export const NEWS = [
+  { version: '0.122.1', date: '2027-01-01', items: [
+    { id: 'hills', pic: 'hills', title: ['七处值得专门飞一趟的雪坡', 'Seven slopes worth the flight'],
+      text: ['有一处每天都有一场日全食，有一处正对着一颗带环的巨行星，还有一处天是黑的。', 'One has a total eclipse every day. One faces a giant with rings. On one the sky is black.'],
+      how: ['手环 [TAB] → 远岸 → 论坛里那篇问雪坡的帖子，每一处都能设为目的地。', 'Wristband [TAB] → Farshore → the thread about slopes. Each can be set as your destination.'] },
+  ] },
+  { version: '0.122.0', date: '2027-01-01', items: [
+    { id: 'spacewalk', pic: 'spacewalk', title: ['在太空里走出飞船', 'Step out into space'],
+      text: ['停在太空时，从尾舱门走出去就飘起来了。', 'With the ship at rest in space, walk off the ramp and drift.'],
+      how: ['离座，打开尾舱门，往外走。', 'Leave the seat, open the aft ramp and walk out.'] },
+    { id: 'woods', pic: 'woods', title: ['雪坡上有了树林', 'Woods on the snow slopes'],
+      text: ['湿润的雪山上，针叶林一直长到雪线以上，枝上压着雪。滑雪可以从林间穿过去。', 'On moist mountains the conifers climb past the snow line, laden with snow. You can ride down between them.'] },
+  ], also: [
+    ['有些绿色星球上，能看见一座独自立着的大山。', 'Some green worlds have one great mountain standing by itself.'],
+    ['夜里低空飞行时，飞船会打开着陆灯，也可以按 [B] 自己开关。', 'Landing lamps light the ground when you fly low at night; [B] switches them by hand.'],
+  ] },
+  { version: '0.121.0', date: '2027-01-01', items: [
+    { id: 'home', pic: 'home', title: ['从自己的房间醒来', 'Wake up in a room of your own'],
+      text: ['开局换成了空间站里你自己的房间：起床、出门、坐电梯，下到停着飞船的机库。', 'The game now begins in your own cabin on the station. Get up, take the lift, and go down to your ship.'] },
+    { id: 'forum', pic: 'forum', title: ['远岸：论坛、私信和委托', 'Farshore: a forum, messages and jobs'],
+      text: ['有人在上面闲聊，也有人会私下找你帮忙。拍照、比赛、去某个地方，做完有资历，也能解锁飞船涂装。', 'People chat there, and some write to you for help. Take a picture, win a race, go somewhere: it earns you standing and new liveries.'],
+      how: ['手环 [TAB] → 远岸。', 'Wristband [TAB] → Farshore.'] },
+    { id: 'race', pic: 'race', title: ['滑雪竞赛', 'Snowboard races'],
+      text: ['长一点的雪坡都能开赛。对手是论坛上的人，用全息影像和你一起滑。', 'Any slope long enough can be raced. Your rivals are people from the forum, riding beside you as holograms.'],
+      how: ['踩上单板后按 [G]。', 'Step onto the board and press [G].'] },
+  ] },
+  { version: '0.120.0', date: '2026-12-31', items: [
+    { id: 'flight', pic: 'flight', title: ['飞得越高，飞得越快', 'The higher, the faster'],
+      text: ['去同一颗星球上的别处，现在可以一路自己开过去。嫌远就交给自动驾驶，离座走走，或者睡到目的地。', 'Fly yourself all the way to anywhere on the same world. Or hand it to the autopilot, leave the seat, and sleep until you are there.'],
+      how: ['飞行中按 [G] 进入高速，[T] 交给自动驾驶。', 'In flight, [G] for high speed and [T] for the autopilot.'] },
+  ] },
+  { version: '0.119.0', date: '2026-12-31', items: [
+    { id: 'photo', pic: 'photo', title: ['边走边拍，还有踏勘册', 'Take pictures as you walk'],
+      text: ['拍到瀑布、日食、动物，都会记进这颗星球的踏勘册，也会攒成资历。照片都在图库里。', 'Waterfalls, eclipses and animals go into the survey of that world and earn you standing. Every picture is kept in the album.'],
+      how: ['步行时按 [P]。', 'On foot, press [P].'] },
+  ] },
+  { version: '0.116.0', date: '2026-12-31', items: [
+    { id: 'ring', pic: 'ring', title: ['飞进星环里去', 'Fly into the rings'],
+      text: ['从几万公里外一直飞到冰石中间，小块的一撞就碎，大块的会把船顶开。', 'From tens of thousands of kilometres out, right in among the ice. Small rocks break on the hull; big ones turn you aside.'] },
+  ] },
+  { version: '0.112.0', date: '2026-12-30', items: [
+    { id: 'eclipse', pic: 'eclipse', title: ['等一场日食', 'Wait for an eclipse'],
+      text: ['手环能算出下一次日出、日落和日食还有多久。这里看不到日食时，会带你去看得到的地方。', 'The wristband tells how long until the next sunrise, sunset or eclipse, and shows the way to where it can be seen.'],
+      how: ['手环 [TAB] → 等待。', 'Wristband [TAB] → Wait.'] },
+  ] },
+  { version: '0.110.0', date: '2026-12-30', items: [
+    { id: 'board', pic: 'board', title: ['单板滑雪', 'Snowboarding'],
+      text: ['有雪的星球都能滑。滑到底，吊运艇会把你吊回坡顶。', 'Ride on any world with snow. At the bottom, the hoist takes you back up.'],
+      how: ['站在雪上，手环 [TAB] → 装备 → 单板。', 'Standing on snow: wristband [TAB] → Gear → Snowboard.'] },
+  ] },
+  { version: '0.100.0', date: '2026-12-28', items: [
+    { id: 'map', pic: 'map', title: ['手腕上的星球地图', 'A map of the world on your wrist'],
+      text: ['每颗能落脚的星球都有真实的地图，标着瀑布、高峰和雪坡。选一处就能过去。', 'Every world you can stand on has a true map, with its falls, peaks and slopes. Pick one and go.'],
+      how: ['步行时按 [TAB]。', 'On foot, press [TAB].'] },
+  ] },
+];
+
+// Releases with a new middle number that brought nothing a player would look for.
+export const QUIET = [];
+
+const KEY = 'deepspace.news.v1', UNKNOWN = '0.119.0';      // (who was here before this page was, and when is not known)
+const parts = (version) => version.split('.').map(Number);
+export const later = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+
+/** Up to which release this player has read. `before`: has played in this browser before. Whoever is new has nothing to catch up on. */
+export class NewsRead {
+  constructor({ store = globalThis.localStorage, before = false, latest = NEWS[0].version } = {}) {
+    this.store = store; let read = null; try { read = store?.getItem(KEY); } catch { /* private mode */ }
+    if (!/^\d+\.\d+\.\d+$/.test(read ?? '')) { read = before ? UNKNOWN : latest; this.#keep(read); }
+    this.read = read;
+  }
+  #keep(version) { try { this.store?.setItem(KEY, version); } catch { /* private mode */ } }
+  isNew(version) { return later(version, this.read); }
+  /** How many things there are that have not been read of. */
+  get fresh() { return NEWS.filter(({ version }) => this.isNew(version)).reduce((n, { items }) => n + items.length, 0); }
+  all() { const { version } = NEWS[0]; if (this.isNew(version)) { this.read = version; this.#keep(version); } }
+}

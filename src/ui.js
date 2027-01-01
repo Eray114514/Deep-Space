@@ -2,6 +2,7 @@
 // HUD, transitions and input affordances. Pure DOM, no dependencies.
 
 import { ShipHUD } from './ship-hud.js';
+import { NewsPage } from './news-page.js';
 import { bindMenuList } from './menu-nav.js';
 import { QUALITY_PROFILES, classifyGpuTier, gpuModel } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
@@ -172,7 +173,7 @@ export class UI {
         }
         return;
       }
-      if (e.key === 'ArrowRight' && !e.repeat
+      if (e.key === 'ArrowRight' && !e.repeat && !document.body.classList.contains('menu-page-open')
           && this.els.hero && !this.els.hero.classList.contains('hidden')
           && this.els.heroPerfHint && !this.els.heroPerfHint.classList.contains('hidden')
           && this.els.graphicsPanel?.classList.contains('hidden') !== false
@@ -208,6 +209,7 @@ export class UI {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.hideSplash(); }
       });
     }
+    this.news = new NewsPage($('hero-news-btn'));
     this.heroMenu = bindMenuList(document.querySelector('.hero-menu'));
     this.pauseMenu = bindMenuList(document.querySelector('.pause-actions'));
     // A clicked link would keep focus, and the next Enter would open it again.

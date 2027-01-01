@@ -220,6 +220,9 @@ function pauseFoot() {
   $('pause-wrist-note').hidden = false;
 }
 
+// Somebody who was last here some releases ago.
+function news() { hero(); ui.news.read.read = '0.119.0'; ui.news.tell(); }
+
 function settings(tab) {
   hero();
   ui.showGraphicsSettings(true);
@@ -328,6 +331,7 @@ const states = {
   splash: () => ui.showSplash(true),
   hero,
   'hero-slow-gpu': () => { hero(); ui.setHeroPerfHint(true, said('示例核显', 'Sample iGPU')); },
+  news: () => { news(); ui.news.open(); }, 'hero-news': news,
   'perf-tutorial': () => { hero(); ui.showPerfTutorial(true); },
   'network-slow': () => {
     fly(CRUISE);

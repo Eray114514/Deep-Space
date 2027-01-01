@@ -1033,6 +1033,8 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
 .hero-menu .menu-item:nth-child(2) { transition-delay: .62s; }
 .hero-menu .menu-item:nth-child(3) { transition-delay: .7s; }
 .hero-menu .menu-item:nth-child(4) { transition-delay: .78s; }
+.hero-menu .menu-item:nth-child(5) { transition-delay: .82s; }
+.hero-menu .menu-item:nth-child(6) { transition-delay: .86s; }
 .hero-card-foot { transition-delay: .86s; }
 .hero-dossier { transition-delay: .9s; }
 .hero-topline, .hero-bottomline { transition-delay: 1s; }

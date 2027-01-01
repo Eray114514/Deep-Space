@@ -116,6 +116,8 @@ export const gamePrefs = {
 const SESSIONS_KEY = 'deepspace.sessions';
 let sessions = 0;
 try { sessions = Number(localStorage.getItem(SESSIONS_KEY)) || 0; localStorage.setItem(SESSIONS_KEY, String(sessions + 1)); } catch { /* */ }
+/** This browser has had the game open before. */
+export const playedBefore = sessions > 0;
 export function tutorialHintsEnabled() {
   const mode = prefs.game.hints;
   return mode === 'always' || (mode === 'auto' && sessions < 3);
