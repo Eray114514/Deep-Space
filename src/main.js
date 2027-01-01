@@ -175,6 +175,7 @@ import { RaceShow } from './surface/race/show.js';
 import { RaceHud } from './surface/race/race-hud.js';
 import { RaceSound } from './surface/race/race-sound.js';
 import { regulars } from './surface/race/regulars.js';
+import { IbexRun } from './surface/ibex/run.js';
 import { Outings } from './surface/outings.js';
 import { treadGround } from './tread-ground.js';
 import { SuitPlumes, SuitWash } from './surface/suit-plumes.js';
@@ -1979,7 +1980,9 @@ function unlockAudio() {
   if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
 // ARGALI and its hoist (?rover=0 leaves them in orbit)
-let motorPool = null, boardRun = null, boardRace = null, raceHud = null;
+let motorPool = null, boardRun = null, bikeRun = null, boardRace = null, raceHud = null;
+/** Of what is ridden in the open, the one that somebody is on, or on the way to. */
+const astride = () => (bikeRun?.stage ? bikeRun : boardRun);
 // All that is sent down for whoever walks, and ridden: what is asked of any of them is asked here (surface/outings.js)
 const outings = new Outings();
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
@@ -2102,7 +2105,7 @@ let devHeadlampEnabled = true;
 let lampWanted = null, lampLit = 0, blackNight = false;
 const lampOn = () => lampWanted ?? blackNight;
 function switchLamp() {
-  if (outings.aboard && !boardRun?.aboard || walkCtl.swimming) return;
+  if (outings.aboard && !astride()?.aboard || walkCtl.swimming) return;
   lampWanted = !lampOn(); walkHud.calls.use('lamp'); audio.sfx?.play?.('rover_hook', { gain: .16, pitch: 2.3 });
 }
 const environmentState = createEnvironmentState();
@@ -2388,11 +2391,11 @@ shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !screenU
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
 shipView.canResetZoom = canUseViewZoom;
-shipView.onResetZoom = () => { if (motorPool) motorPool.ride.zoomTo = 1; boardRun?.usual(); };
+shipView.onResetZoom = () => { if (motorPool) motorPool.ride.zoomTo = 1; boardRun?.usual(); bikeRun?.usual(); };
 /** The rover is driven and seen from behind: the wheel sets how far. From its seat it is a lens, as everywhere. */
 function roverFromBehind() { return state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view === 'chase'; }
 /** Whoever is seen from behind, whatever it is they ride: what the wheel sets how far from. */
-function seenFromBehind() { return roverFromBehind() ? motorPool.ride : state === 'walk' && boardRun?.aboard && !boardRun.eye.first ? boardRun : null; }
+function seenFromBehind() { return roverFromBehind() ? motorPool.ride : state === 'walk' && astride()?.aboard && !astride().eye.first ? astride() : null; }
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 let cruiseFrame = null;
@@ -2817,6 +2820,13 @@ if (qs.get('rover') !== '0') {
   boardRace = new BoardRace({ run: boardRun, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER }),
     planner: new Planner({ rocks: rockField, flora: farFlora, keyOf, known: (planet) => worldPlaces.runs(keyOf(planet)), ridden: (planet) => records.on(keyOf(planet)) }) });
   boardRace.who = regulars; boardRace.sounds = new RaceSound(audio).tells; raceHud = new RaceHud(boardRace);
+  bikeRun = outings.add('bike', new IbexRun({
+    scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees, tracks: groundTracks, pool: motorPool, ship: motorPool.parkedShip,
+    cut: () => nodePipeline.invalidateTemporalHistory('bike-view-cut'), look: () => BASE_FOV,
+  }), { keys: 'bike', call: () => bikeRun.call(), about(t, full) {
+    const out = bikeRun.spot(walkCtl.planet), at = full || out ? bikeRun.about() : {};
+    return { name: t('bike.name'), label: t(out && at.can ? 'bike.putAway' : 'bike.name'), note: at.why === 'bike.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(bikeRun) : t('wrist.inOrbit'), can: !!at.can };
+  } });
 }
 window.addEventListener('keydown', (e) => {
   unlockAudio();
@@ -2894,8 +2904,8 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && state === 'landing' && !paused && (e.code === 'KeyL' || e.code === 'KeyV')) landingHurried = true;
   else if (!e.repeat && e.code === 'KeyL' && (state === 'walk' || state === 'spacewalk')) { if (!paused && !motorPool?.lights()) switchLamp(); }
   else if (!e.repeat && e.code === 'KeyL') tryLand({ hover: e.shiftKey });
-  if (!e.repeat && e.code === 'KeyY' && state === 'walk' && !paused && !boardRun?.stage) motorPool?.call(state);
-  if (!e.repeat && e.code === 'KeyR' && state === 'walk' && !paused && boardRun?.aboard) boardRun.haul();
+  if (!e.repeat && e.code === 'KeyY' && state === 'walk' && !paused && !astride()?.stage) motorPool?.call(state);
+  if (!e.repeat && e.code === 'KeyR' && state === 'walk' && !paused && astride()?.aboard) astride().haul();
   if (!e.repeat && e.code === 'KeyV' && state === 'walk' && !paused && outings.view()) shipView.fpZoomTarget = 1;
   if (!e.repeat && e.code === 'Space' && state === 'hangar' && !paused) {
     e.preventDefault();
@@ -3640,7 +3650,7 @@ function takePictures(event = null) {
   if (paused) { void resumeGame().then((ok) => { if (ok) fieldCamera.raise(); }); return true; }
   return fieldCamera.key(event) || enterPhotoMode();
 }
-const onFootWithHands = () => state === 'walk' && !!walkCtl.planet && !departure && !arrival && !scenicVisit && !photoMode.active && !outings.aboard && !outings.picking && !boardRun?.stage
+const onFootWithHands = () => state === 'walk' && !!walkCtl.planet && !departure && !arrival && !scenicVisit && !photoMode.active && !outings.aboard && !outings.picking && !astride()?.stage
   && !walkCtl.swimming && walkCtl.swimBlend < .05;
 
 function canEnterPhotoMode() {
@@ -3754,7 +3764,7 @@ const photoMode = new PhotoMode({
     hasPlayer: () => ['walk', 'skydive', 'spacewalk', 'shipwalk', 'landed'].includes(photoEntry?.state || state),
     hasShip: () => !ship.orbitalStandby,
     onExit: () => exitPhotoMode(),
-    inHand: () => photoEntry?.state === 'walk' && !!fieldCamera && !scenicVisit && !outings.aboard && !boardRun?.stage && !walkCtl.swimming,
+    inHand: () => photoEntry?.state === 'walk' && !!fieldCamera && !scenicVisit && !outings.aboard && !astride()?.stage && !walkCtl.swimming,
     takeInHand: () => exitPhotoMode(() => fieldCamera.raise()),
     seen: (tan) => surveyor.seen(tan),
     keep: (shot) => surveyor.keep(shot),
@@ -5739,14 +5749,16 @@ function updateMotorPool(dt) {
   outings.tell(state === 'walk' && fieldCamera?.wanted ? 'camera' : null);
 }
 // It is fetched once there is snow under one's boots, and is on the card before it is asked for.
-let boardWarm = false, raceWarm = false;
+let boardWarm = false, raceWarm = false, bikeWarm = false;
 function updateBoard(dt, c) {
   if (!boardRun.loading && state === 'walk' && !paused && walkCtl.sunk > .012) boardRun.load();
   if (boardRun.ready && !boardWarm) boardWarm = boardRun.roots.every(prepareExterior);
   else if (boardWarm && !raceWarm) { void boardRace.show.load(); if (boardRace.show.ready) raceWarm = boardRace.roots.every(prepareExterior); }
-  boardRun.update(dt, c);
-  c.mounted = state === 'walk' ? boardRun.mount(nav) : null;
-  boardVeil(Math.max(boardRun.black, boardRace.black));
+  // (the bicycle once it has been looked at on the wrist)
+  if (bikeRun.ready && !bikeWarm) bikeWarm = bikeRun.roots.every(prepareExterior);
+  boardRun.update(dt, c); bikeRun.update(dt, c);
+  c.mounted = state === 'walk' ? astride().mount(nav) : null;
+  boardVeil(Math.max(boardRun.black, boardRace.black, bikeRun.black));
 }
 // The blink of an eye on the way up the hill, for whoever would rather be there.
 let blink = null;
@@ -7321,7 +7333,7 @@ function updateWalkHud(dt) {
   document.body.classList.toggle('weapon-out', !!planet && surfaceWeapons.armed && !outings.aboard && !walkCtl.swimming);
   if (!planet) { shipLeft = false; walkGround.place = null; walkGround.wait = 0; return walkHud.update(dt, null); }
   if (paused) return;
-  const { aboard, picking } = outings, cab = aboard && roverScene.dash, riding = !!boardRun?.stage;
+  const { aboard, picking } = outings, cab = aboard && roverScene.dash, riding = !!astride()?.stage;
   const direction = _v.copy(walkCtl.posLocal).normalize();
   walkGround.up.copy(planet.localPositionToWorld(walkCtl.posLocal, _v2)).sub(planet.posUniv).normalize();
   if ((walkGround.wait -= dt) <= 0) {
@@ -7344,9 +7356,9 @@ function updateWalkHud(dt) {
       : shipFar > BOARD_DISTANCE ? callShip : shipLeft && !aboard && !riding ? { say: t('walk.boardRamp') } : null,
     rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
       : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
-    lift: boardRun?.lift(t) ?? null, race: boardRun?.aboard ? boardRace.call(t) : null,
+    lift: astride()?.lift(t) ?? null, race: boardRun?.aboard ? boardRace.call(t) : null,
     // (offered once it is dark, and there while it burns)
-    lamp: walkCtl.swimming || riding && !boardRun?.aboard || !lampOn() && envDay > .16 ? null : { key: 'L', say: t(lampOn() ? 'walk.lampOff' : 'walk.lampOn') },
+    lamp: walkCtl.swimming || riding && !astride()?.aboard || !lampOn() && envDay > .16 ? null : { key: 'L', say: t(lampOn() ? 'walk.lampOff' : 'walk.lampOn') },
     gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
       ? { key: 'G', say: t('walk.drawWeapon') } : null,
   };
@@ -7462,11 +7474,11 @@ const wristMap = new WristInGame({
     },
     ready() {
       const place = wristPlace(); if (!place || !wristFree() || fieldCamera?.active || !wristWorld()) return false;
-      return place === 'ground' ? !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded : place !== 'port' || departure.grounded;
+      return place === 'ground' ? !outings.aboard && !astride()?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded : place !== 'port' || departure.grounded;
     },
     holds() {
       const place = wristPlace(); if (!place || !wristFree()) return false;
-      return place !== 'ground' || !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && !walkCtl.running && walkCtl.vR > -7;
+      return place !== 'ground' || !outings.aboard && !astride()?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && !walkCtl.running && walkCtl.vR > -7;
     },
     shore: { first: () => !!farshore?.first(wristPlace()), card: () => farshore.card(), tile: () => farshore?.tile() ?? '', turn: () => !!farshore?.turn() },
     empty: emptyHands,
@@ -7595,7 +7607,7 @@ farshore = new Farshore({
   },
   live: () => loadingCleared && !paused && !arrival && !document.body.classList.contains('hero-active'), hours: () => celestialClock.hours,
   // a word would not be in the way: not with the hands full, nor in the last of a landing
-  calm: () => !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !boardRun?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
+  calm: () => !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !astride()?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
     && ['hangar', 'walk', 'shipwalk', 'landed', 'space'].includes(state) && !(state === 'space' && nearestAlt < 400),
   say: (words) => ui.setHint(words, false), wristUp: () => wristMap.map.awake,
   // (in the dark, against the shelf, it is louder than it means to be)
@@ -8949,7 +8961,7 @@ function ambience(dt = 1 / 60) {
   // boots/ground right at the player without washing out HALCYON VII or moonlight
   // It is worn on the head: it goes where that is while a board is ridden and seen from
   // behind, throws farther the faster that runs, and is let down gently in a cab.
-  const onBoard = boardRun?.aboard ? boardRun : null;
+  const onBoard = astride()?.aboard ? astride() : null;
   const lampDay = state === 'spacewalk' ? 0 : day;     // (there is no dusk out there: a lamp is a lamp)
   lampShare = state !== 'walk' && state !== 'spacewalk' ? 0 : THREE.MathUtils.damp(lampShare, outings.aboard && !onBoard ? 0 : 1, 3, dt);
   lampReach = THREE.MathUtils.damp(lampReach, onBoard ? smoothstep(3, 16, onBoard.ride.speed) : 0, 1.2, dt);
@@ -10607,7 +10619,7 @@ function updateFrame(rafTs) {
     });
   }
   // A walk starts with empty hands and its end puts any weapon away; pausing only freezes.
-  const walkFov = applyOpticalZoomFov(BASE_FOV + (motorPool?.ride.fov ?? 0) + (boardRun?.fov ?? 0), shipView.fpZoom) * wristMap.map.lens();
+  const walkFov = applyOpticalZoomFov(BASE_FOV + (motorPool?.ride.fov ?? 0) + (astride()?.fov ?? 0), shipView.fpZoom) * wristMap.map.lens();
   if (!paused) fieldCamera.update(dt, walkFov);
   surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25 && !outings.aboard, surfaceShotDistance, {
     paused,
@@ -12752,6 +12764,7 @@ window.NMS = {
   get rover() { return motorPool; },
   get snowboard() { return boardRun; },
   get race() { return boardRace; },
+  get bike() { return bikeRun; },
   get outings() { return outings; },
   /** Sets ARGALI down by the walker at once: metres ahead, metres to the right, turned by degrees from where they look. */
   parkRover({ ahead = 9, right = 0, turn = 90 } = {}) {

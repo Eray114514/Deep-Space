@@ -15,5 +15,5 @@ for (const [name, bindings] of Object.entries(layouts)) for (const context of [.
     assert.equal(layout[action], padLayout(bindings, ctx)[same], `${name}: ${context}.${action} is not where ${like} is`);
   }
 }
-assert.equal(padLayout({}, 'board').jump, 'Y'); assert.equal(padLayout(custom, 'board').jump, 'RB'); assert.equal(padLayout({}, 'rover').view, padLayout({}, 'flight').view);
+assert.equal(padLayout({}, 'board').jump, 'Y'); assert.equal(padLayout(custom, 'board').jump, 'RB'); assert.deepEqual({ ...padLayout(custom, 'bike'), race: 'UP' }, padLayout(custom, 'board')); assert.equal(padLayout({}, 'rover').view, padLayout({}, 'flight').view);
 console.log('pad layout ok');

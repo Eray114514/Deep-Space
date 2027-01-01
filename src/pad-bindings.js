@@ -112,6 +112,17 @@ export const PAD_RIDES = {
     ['jets', 'ShiftLeft', 'RT'],
     ['brake', 'KeyS', 'LT'],
   ],
+  // A bicycle with jets (src/surface/ibex/run.js): the same, wherever it is the same thing
+  bike: [
+    ['view', 'KeyV', 'B', 'flight.view'],
+    ['jump', 'Space', 'Y', 'foot.jump'],
+    ['off', 'KeyF', 'A', 'foot.interact'],
+    ['map', 'KeyM', 'VIEW', 'foot.map'],
+    ['wheel', WHEEL, 'LB', 'foot.wheel'],
+    ['top', 'KeyR', 'X'],
+    ['jets', 'ShiftLeft', 'RT'],
+    ['brake', 'KeyS', 'LT'],
+  ],
   // The camera (src/field-camera.js): the triggers do what they do with a gun, and the cross
   // turns its rings, or goes through the pictures while one is up.
   camera: [
@@ -218,6 +229,7 @@ const ALIASES = {
   flight: { [RMB]: 'KeyW', ShiftLeft: 'KeyW', ShiftRight: 'KeyW' },      // (the map button is the ship's chart: the wrist is on the wheel)
   foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
   board: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
+  bike: { ShiftRight: 'ShiftLeft', [RMB]: 'ShiftLeft', Tab: 'KeyM' },
   rover: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
 };
 export function buttonForCode(code, context, bindings) {

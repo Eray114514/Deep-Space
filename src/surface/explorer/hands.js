@@ -219,7 +219,7 @@ export class Hands {
       // (the pose brings the hand there; this shuts it, on the edge of a board or on a line overhead)
       for (let i = 0; i < 2; i++) {
         const g = this.grips[i], line = mount.line?.[i] ?? 0;
-        g.shape = line > mount.grip[i] ? POSES.line : POSES.edge; g.much = Math.max(line, mount.grip[i]);
+        g.shape = mount.shapes?.[i] ?? (line > mount.grip[i] ? POSES.line : POSES.edge); g.much = Math.max(line, mount.grip[i]);
       }
       return;
     }
