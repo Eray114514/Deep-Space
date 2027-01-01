@@ -220,21 +220,20 @@ fn iceGround(q: IceIn) -> IceOut {
     var spotted: SandSpot; spotted.at = q.at; spotted.tile = q.tile; spotted.dx = vec2f(dot(q.px, q.chartX), dot(q.px, q.chartY)) / SAND_TILE; spotted.dy = vec2f(dot(q.py, q.chartX), dot(q.py, q.chartY)) / SAND_TILE; spotted.sun = vec3f(dot(q.sun, q.chartX), dot(q.sun, q.chartY), sun.z); spotted.eye = vec3f(-dot(ray, q.chartX), -dot(ray, q.chartY), -eye.z); spotted.away = q.away;
     white = fell; let close_ = 1.0 - smoothstep(40.0, 110.0, q.away);
     // (under a low sun light that went in comes out on the dark side too: every dimple would else be a black hole)
-    // ridges the wind has cut in it, a stride long and a dozen, by the field and not everywhere
-    var high = 0.0; var made2 = vec2f(0.0);
-    let much = 0.8 * thick * smoothstep(0.38, 0.72, swell); let gnaws = iceShows(0.045 * texel, foot) * smoothstep(0.12, 0.22, much);   // (and none at all where the wind has left it smooth)
-    if (gnaws > 0.0) {   // (their flanks are eaten into, in threads)
-      let v = iceGrain(iceSpot(g, ICE_WIND, vec2i(2, -1), vec2f(0.0, 2.0 * strays2.x)), here + 8u); let gnawn = vec3f(v.x - 0.5, iceTurned(v.yz, ICE_WIND, vec2i(2, -1), texel)) * gnaws; strays += gnawn * 0.0896; strays2 += gnawn * 0.28;
-    }
+    // What the wind has left of its crust, a stride across and a dozen paces: on open plains, crests and passes. On a
+    // slope, and in the lee of anything, it lies as it fell.
+    var made2 = vec2f(0.0); var lip = 0.0; let blows = vec2f(0.857493, 0.514496);
+    let free = 1.0 - smoothstep(0.13, 0.34, q.steep - 0.45 * dot(q.tilt, g.du * blows.x + g.dv * blows.y)); let much = free * thick * smoothstep(0.42, 0.68, swell);
     for (var i = 0; i < 2; i++) {
-      let k = select(vec2i(4, 2), vec2i(6, 4), i == 0); let cells = exp2(f32(k.y)) / 5.83 * texel; let show = iceShows(cells * 0.7, foot); if (show <= 0.0 || much <= 0.08) { continue; }
-      let off = select(strays2, strays, i == 0); let s = iceSpot(g, ICE_WIND, k, vec2f(0.0, off.x)); let t = snowTongues(SandCell(s.cell, s.at, 0x7fffffff), 201u + u32(i), much); let tall = cells * 0.16; made2 += (iceTurned(vec2f(min(t.x, 0.9), t.y), ICE_WIND, k, texel) + t.y * off.yz) * (tall * show * smoothstep(0.0, 0.05, t.z) * smoothstep(0.08, 0.30, much));
-      // (its nose is blunt, or from the air each would be a black dot, and a row of them a track)
-      high = max(high, t.z * show);
+      let k = select(vec2i(4, 2), vec2i(6, 4), i == 0); let cells = exp2(f32(k.y)) / 5.83 * texel; let show = iceShows(cells * 0.7, foot); if (show <= 0.0 || much <= 0.03) { continue; }
+      let off = select(strays2, strays, i == 0); let s = iceSpot(g, ICE_WIND, k, vec2f(0.0, off.x)); var r = snowRoll(SandCell(s.cell, s.at, 0x7fffffff), 201u + 2u * u32(i)); var rise = iceTurned(r.xy, ICE_WIND, k, texel) + r.y * off.yz; var f = r.z;
+      let finer = iceShows(cells * 0.25, foot); if (finer > 0.0) { let m = vec2i(4, 5); let t = iceSpot(g, m, k - 2, vec2f(0.5 * off.x)); let e = snowRoll(SandCell(t.cell, t.at, 0x7fffffff), 202u + 2u * u32(i)) * (0.55 * finer); f += e.z; rise += iceTurned(e.xy, m, k - 2, texel); }
+      let c = snowCut(f, rise, blows, much * select(0.75, 0.9, i == 0), cells * 0.075, foot);
+      made2 += c.slope * show; lip = max(lip, c.low * show);
     }
     slope += made2 * (snowy / sqrt(1.0 + dot(made2, made2) * 4.9383));   // (no steeper than snow stands)
-    if (close_ > 0.0) { let s = snowLaid(spotted, SnowSpot(0.0, thick, fell)); made = s.slope * (close_ * mix(0.62, 1.0, smoothstep(0.12, 0.50, sun.z))); white = mix(white, s.colour, close_); snowRough = mix(0.7, s.rough, close_); out.spark = s.spark * snowy * (1.0 - smoothstep(25.0, 60.0, q.away)) * iceShows(0.05, foot); sky *= mix(1.0, s.sky, snowy * close_); lit *= mix(1.0, s.sun, snowy * close_); }
-    white *= mix(vec3f(0.93, 0.97, 1.0), vec3f(1.02, 1.01, 1.0), smoothstep(0.0, 0.5, high)); let under = mix(mix(body, milk, 0.34), clear, smoothstep(0.01, 0.2, bare)); white = mix(under * 0.4 + white * 0.6, white, smoothstep(0.0, 0.25, deep));
+    if (close_ > 0.0) { let s = snowLaid(spotted, SnowSpot(0.0, thick, fell)); made = s.slope * close_; white = mix(white, s.colour, close_); snowRough = mix(0.7, s.rough, close_); out.spark = s.spark * snowy * (1.0 - smoothstep(25.0, 60.0, q.away)) * iceShows(0.05, foot); sky *= mix(1.0, s.sky, snowy * close_); lit *= mix(1.0, s.sun, snowy * close_); }
+    white *= mix(vec3f(1.0), vec3f(0.90, 0.96, 1.0), lip); let under = mix(mix(body, milk, 0.34), clear, smoothstep(0.01, 0.2, bare)); white = mix(under * 0.4 + white * 0.6, white, smoothstep(0.0, 0.25, deep));
   }
   // ---- stone
   var stone = q.rock * 0.8; var onWall = vec3f(0.0);

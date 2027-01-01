@@ -3396,7 +3396,8 @@ override fromOrbit: bool = false;
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
-    let k = saturate(gSnowy) * (1.0 - gCanopyFar); var snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
+    let k = saturate(gSnowy) * (1.0 - gCanopyFar); let swept = ground.weight * smoothstep(0.8, 1.7, ground.crease) * (1.0 - smoothstep(0.0, 0.3, gSnowCalm));   // (the wind has free run along a crest, and nowhere else)
+    var snow = snowLaid(spot, SnowSpot(gSnowCalm - swept, smoothstep(0.55, 0.95, gSnowW), gHoar));
     // (down in a joint it has the shade of the joint, but where it lies all about that is full to the brim)
     if (gCragHeld > 0.0 && gSnowOver < 1.0) { let sunk = smoothstep(0.0, 0.3, gCragHeld) * smoothstep(0.62, 0.95, length(spot.down)) * (1.0 - gSnowOver); snow.sun *= mix(1.0, gCragFace.sun, sunk); snow.sky *= mix(1.0, gCragFace.sky, sunk); }
     var tone = snow.colour;
