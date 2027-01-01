@@ -3,6 +3,11 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.123.1', date: '2027-01-01', items: [
+    { id: 'cloud', pic: 'cloud', title: ['云存档', 'Cloud save'],
+      text: ['登录以后，换一台电脑也能接着玩。踏勘册、地图标记、论坛、委托和比赛成绩都会跟着你。两台电脑都玩过也不会互相覆盖。', 'Sign in and carry on from any computer. The survey, your marks, the forum, jobs and race times come along, and two computers never write over each other.'],
+      how: ['标题菜单 → 云存档，用邮箱验证码或 GitHub 登录。', 'Title menu → Cloud save. Sign in with a code by mail, or with GitHub.'] },
+  ] },
   { version: '0.123.0', date: '2027-01-01', items: [
     { id: 'bike', pic: 'bike', title: ['带喷口的山地车', 'A mountain bike with jets'],
       text: ['能站人的地方都能骑：森林、荒漠、冰原，还有没有空气的卫星。空中可以翻转和做动作，喷口能帮你冲坡，也能托住你越过断崖。', 'Ride wherever you can stand: woods, deserts, ice, moons without air. Flip and pull tricks in the air; the jets push you uphill and carry you over the cliffs.'],

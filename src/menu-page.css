@@ -22,7 +22,6 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
 
 /* ---- 更新日志 ---- */
 .hero-menu :is(#hero-news-btn, #hero-cloud-btn) small { font-size: 13px; letter-spacing: .04em; }
-.hero-menu-item[hidden] { display: none; }
 .hero-menu .has-news small { color: var(--menu-ink); }
 .hero-menu .has-news.is-current small { color: inherit; }
 .news-part { display: grid; grid-template-columns: clamp(110px, 12vw, 180px) minmax(0, 1fr); gap: clamp(16px, 2.4vw, 44px); padding: clamp(20px, 3.4vh, 38px) 0; }

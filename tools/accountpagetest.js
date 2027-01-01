@@ -24,7 +24,7 @@ async function computer(lang) {
   context.setDefaultTimeout(6000); const page = await context.newPage(); page.on('pageerror', (e) => faults.push(String(e))); page.on('request', (r) => { if (r.url().includes('/api/')) asked.push(r.url()); });
   await page.goto(`http://127.0.0.1:${port}/`); await page.waitForFunction(() => window.uiStage);
   await page.evaluate(async () => {
-    await window.uiStage.show('hero'); document.getElementById('hero-cloud-btn').hidden = false; const [{ AccountPage }, { Account }, { Survey }] = await Promise.all(['account/page', 'account/sync', 'survey/record'].map((m) => import(`/src/${m}.js`)));
+    await window.uiStage.show('hero'); const [{ AccountPage }, { Account }, { Survey }] = await Promise.all(['account/page', 'account/sync', 'survey/record'].map((m) => import(`/src/${m}.js`)));
     const survey = new Survey(), account = new Account({ taken: () => survey.reload() }); Object.assign(window, { survey, account, cloudPage: new AccountPage(document.getElementById('hero-cloud-btn'), account) });
   });
   return { page, asked, row: () => page.textContent('#hero-cloud-btn small'), shot: (name) => out && page.screenshot({ path: `${out}/${name}.png` }),
