@@ -90,10 +90,17 @@ const SHINES = new Set(['visor', 'lamp', 'orange', 'signal', 'screen', 'lens', '
 let forms = null;
 /** { near, far }: the suit with its hands and the board they stand on in one piece, over the rig's bones and `EXTRA` more. Fetched once. */
 export function ghostForms() {
-  forms ||= Promise.all([explorerModel(), loadKit('slope')]).then(([parts, kit]) => ({ near: ghostForm(parts, kit, '-far', 'far'), far: ghostForm(parts, kit, '-shade', 'shade') })); forms.catch(() => { forms = null; }); return forms;
+  forms ||= formsOf(boardPieces); forms.catch(() => { forms = null; }); return forms;
 }
 export const HANDS = 35, BOARD_BONE = HANDS + 2;
-function ghostForm(parts, kit, level, hands) {
+/** The same with something else under them: pieces(kit) gives [{ name, place (in the axes of the body), bone }] out of the kit of the slope; fingers: how their hands are shut. */
+export const formsOf = (pieces, fingers = POSES.loose) => Promise.all([explorerModel(), loadKit('slope')]).then(([parts, kit]) => ({ near: ghostForm(parts, kit, pieces(kit), '-far', 'far', fingers), far: ghostForm(parts, kit, pieces(kit), '-shade', 'shade', fingers) }));
+// the board: a rider's axes are its own turned by ACROSS
+function boardPieces(kit) {
+  const back = new THREE.Matrix4().makeRotationFromQuaternion(ACROSS.clone().invert()), lay = (name, place) => ({ name, place: back.clone().multiply(place), bone: BOARD_BONE });
+  return [lay('board', new THREE.Matrix4()), ...['binding', 'back', 'clasp', 'nozzle'].flatMap((name) => kit.places.filter((p) => p.part === name).map(({ matrix }) => lay(name, new THREE.Matrix4().fromArray(matrix))))];
+}
+function ghostForm(parts, kit, pieces, level, hands, fingers) {
   const at = [], out = [], part = [], bones = [], weights = [], index = [], _v = new V(), _n = new V();
   // only what is drawn of each, for the levels of the suit lie over the same points
   const add = (g, each) => { const to = new Map(), { array } = g.index; for (let i = 0; i < array.length; i++) { const k = array[i]; let j = to.get(k); if (j === undefined) { j = at.length / 3; to.set(k, j); each(k); } index.push(j); } };
@@ -107,17 +114,16 @@ function ghostForm(parts, kit, level, hands) {
   }
   // the gloves, half shut, once and for all
   [-1, 1].forEach((side, i) => {
-    const g = parts.gloves[hands][i], { position: p, normal: n, skinIndex: b, skinWeight: w } = g.attributes, joints = new GloveBones(side); joints.set(POSES.loose); const _p = new V(), _q = new V();
+    const g = parts.gloves[hands][i], { position: p, normal: n, skinIndex: b, skinWeight: w } = g.attributes, joints = new GloveBones(side); joints.set(fingers); const _p = new V(), _q = new V();
     add(g, (k) => {
       _p.set(0, 0, 0); _q.set(0, 0, 0); for (const c of ['getX', 'getY', 'getZ', 'getW']) { const m = joints.matrices[b[c](k)], much = w[c](k); if (!(much > 0) || !m) continue; _p.addScaledVector(_v.fromBufferAttribute(p, k).applyMatrix4(m), much); _q.addScaledVector(_n.fromBufferAttribute(n, k).transformDirection(m), much); }
       _p.z -= .022; put(_p, _q.normalize(), [.42, 0], [HANDS + i, 0, 0, 0], [1, 0, 0, 0]);
     });
   });
-  // the board: a rider's axes are its own turned by ACROSS
-  const back = new THREE.Matrix4().makeRotationFromQuaternion(ACROSS.clone().invert()), whole = '.far';
+  const whole = '.far';
   const shade = (y) => { const c = kit.rows[Math.round((y ?? 0) * 255) * 3] ?? [.5, .5, .5]; return clamp((.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) ** .5 * 1.25, .06, 1); };
-  const lay = (name, place) => { const g = kit.pieces.get(name + whole) ?? kit.pieces.get(name), m = back.clone().multiply(place), { position: p, normal: n, _paint } = g.attributes; add(g, (k) => put(_v.fromBufferAttribute(p, k).applyMatrix4(m), _n.fromBufferAttribute(n, k).transformDirection(m), [shade(_paint?.getY(k)), 2], [BOARD_BONE, 0, 0, 0], [1, 0, 0, 0])); };
-  lay('board', new THREE.Matrix4()); for (const name of ['binding', 'back', 'clasp', 'nozzle']) for (const { matrix } of kit.places.filter((p) => p.part === name)) lay(name, new THREE.Matrix4().fromArray(matrix));
+  const lay = (name, m, bone) => { const g = kit.pieces.get(name + whole) ?? kit.pieces.get(name), { position: p, normal: n, _paint } = g.attributes; add(g, (k) => put(_v.fromBufferAttribute(p, k).applyMatrix4(m), _n.fromBufferAttribute(n, k).transformDirection(m), [shade(_paint?.getY(k)), 2], [bone, 0, 0, 0], [1, 0, 0, 0])); };
+  for (const { name, place, bone } of pieces) lay(name, place, bone);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', attribute(at, 3)); g.setAttribute('normal', attribute(out, 3)); g.setAttribute('aPart', attribute(part, 2)); g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(bones), 4)); g.setAttribute('skinWeight', attribute(weights, 4)); g.setIndex(at.length / 3 > 65535 ? new THREE.BufferAttribute(new Uint32Array(index), 1) : new THREE.BufferAttribute(new Uint16Array(index), 1));
   g.boundingSphere = new THREE.Sphere(new V(0, .95, 0), 1.5); return g;
 }

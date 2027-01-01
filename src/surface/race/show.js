@@ -28,10 +28,12 @@ function ghostMaterial(solid) {
 }
 
 /** Somebody made of light: how they stand is told by what they do (Dummy), and that by the same body as the player's. */
-class Ghost {
-  constructor(show, forms) {
-    this.show = show; this.forms = forms; this.rig = new Rig(); this.pose = new Pose(); this.rider = new Rider(); this.root = new THREE.Group(); this.root.name = 'race-rival'; this.root.visible = false;
-    this.extra = Array.from({ length: EXTRA }, () => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; }); this.root.add(...this.rig.bones, ...this.extra);
+/** What is ridden there: who stands on it, the way they do, and how many bones it has of its own; lays(rider, bones): where those are. */
+const BOARDER = { Rider, across: ACROSS, extra: EXTRA, lays: null };
+export class Ghost {
+  constructor(show, forms, on = BOARDER) {
+    this.show = show; this.forms = forms; this.on = on; this.rig = new Rig(); this.pose = new Pose(); this.rider = new on.Rider(); this.root = new THREE.Group(); this.root.name = 'race-rival'; this.root.visible = false;
+    this.extra = Array.from({ length: on.extra }, () => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; }); this.root.add(...this.rig.bones, ...this.extra);
     const skeleton = this.skeleton = new THREE.Skeleton([...this.rig.bones, ...this.extra], [...this.rig.skeleton.boneInverses, ...this.extra.map(() => new THREE.Matrix4())]);
     this.look = { tint: new THREE.Vector4(), state: new THREE.Vector4() };
     this.meshes = [show.ghostDepth, show.ghostLight].map((material, k) => {
@@ -45,8 +47,8 @@ class Ghost {
     const { dummy, rig, pose, root, show } = this, { ride } = dummy, { chart } = show.course; this.rider.update(max(dt, 1e-4), ride, pose);
     // as high over the snow that is drawn as over their own
     const drawn = show.drawnAt(ride.at.x, ride.at.z), off = drawn === null ? 0 : clamp(drawn - chart.snow(ride.at.x, ride.at.z), -3, 3); this.lift = this.lift === undefined ? off : damp(this.lift, off, 5, dt);
-    _a.copy(ride.at); _a.y += this.lift; show.place(root, _a, ride.turn, ACROSS); rig.lay(pose, _zero, 0);
-    for (let i = 0; i < 2; i++) { this.extra[i].matrix.compose(rig.at.wrist[i], rig.turn.hand[i], _one); this.extra[i].matrixWorldNeedsUpdate = true; } root.updateMatrixWorld(true); this.skeleton.update();
+    _a.copy(ride.at); _a.y += this.lift; show.place(root, _a, ride.turn, this.on.across); rig.lay(pose, _zero, 0);
+    for (let i = 0; i < 2; i++) { this.extra[i].matrix.compose(rig.at.wrist[i], rig.turn.hand[i], _one); this.extra[i].matrixWorldNeedsUpdate = true; } this.on.lays?.(this.rider, this.extra); root.updateMatrixWorld(true); this.skeleton.update();
     const far = root.position.distanceTo(eye), form = far < NEAR ? this.forms.near : this.forms.far; if (this.meshes[0].geometry !== form) for (const m of this.meshes) m.geometry = form; this.far = far;
     this.look.tint.set(...this.light, day.gain * .85); this.look.state.set(this.shown, ride.burn, this.gone, show.time % 1000);
     root.visible = this.shown > 0 && this.gone < 1; for (const m of this.meshes) m.layers.set(show.layer);

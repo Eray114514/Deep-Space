@@ -46,8 +46,8 @@ export function likely(field, dir, reach = 1200, most = 4) {
  * before, then what begins near by, then the hills that are known, the nearest first, no farther than the hoist goes.
  * ridden, known: directions. exact: it was agreed on, and begins at `dir` itself wherever there is one from there.
  */
-export function findCourse(field, dir, { rocks = null, trees = [], ridden = [], known = [], exact = false, reach = 1200, farthest = 11000 } = {}) {
-  const away = (d) => Math.acos(clamp(d.x * dir.x + d.y * dir.y + d.z * dir.z, -1, 1)) * field.R, plan = (run) => { const course = planCourse(field, run, { rocks, trees }); return course && { course, far: away(course.dir) }; };
+export function findCourse(field, dir, { rocks = null, trees = [], ridden = [], known = [], exact = false, reach = 1200, farthest = 11000, make } = {}) {
+  const away = (d) => Math.acos(clamp(d.x * dir.x + d.y * dir.y + d.z * dir.z, -1, 1)) * field.R, plan = (run) => { const course = planCourse(field, run, { rocks, trees, make }); return course && { course, far: away(course.dir) }; };
   const nearest = (list, far) => list.map((d) => [away(d), d]).filter(([f]) => f < far).sort((a, b) => a[0] - b[0]).map(([, d]) => d);
   if (exact) { const made = plan(runFrom(field, dir, { most: LONGEST })); if (made) return made; }
   for (const d of nearest(ridden, reach * .7).slice(0, 2)) { const made = plan(runFrom(field, d, { most: LONGEST })); if (made) return made; }
@@ -125,7 +125,7 @@ function bends(field, chart, slide, blocks, hard, rng) {
 
 /** One of them down it, and what became of it: by the second where it was, and how fast. */
 function goes(course, about, most = 240) {
-  const one = new Dummy(course, about), way = []; for (let t = 0; t < most && one.finished === null && one.s < course.line.long - 8; t += .25) { one.run(.25); way.push({ t: one.t, s: one.s, v: one.ride.speed, air: !one.ride.grounded }); }
+  const one = course.make(course, about), way = []; for (let t = 0; t < most && one.finished === null && one.s < course.line.long - 8; t += .25) { one.run(.25); way.push({ t: one.t, s: one.s, v: one.ride.speed, air: !one.ride.grounded }); }
   return { one, way };
 }
 /** From where to where they flew for longer than that. */
@@ -177,13 +177,13 @@ function rampsOn(course, way, end, gates, stones) {
 
 /**
  * The race that begins with a run (slopes.js), or null where there is none in it. rocks: { roles, tiers } of the
- * RockField; trees: [{ root, radius }]. What it gives can be sent from thread to thread: planned(), revive().
+ * RockField; trees: [{ root, radius }]; make: who goes down it to see how long it takes, as a Dummy of whatever is ridden. What it gives can be sent from thread to thread: planned(), revive().
  */
-export function planCourse(field, run, { rocks = null, trees = [] } = {}) {
+export function planCourse(field, run, { rocks = null, trees = [], make = (course, about) => new Dummy(course, about) } = {}) {
   if (!run || !worth(run)) return null; const { dir } = run, id = courseId(dir), hard = hardness(run), rng = makeRng(`race:${field.intSeed ?? field.seed ?? 0}:${id}`), g = field.gravity || 9.81;
   const at = new Vector3(dir.x, dir.y, dir.z), k = min(run.path.length - 1, 2), fall = new Vector3(run.path[k].x, run.path[k].y, run.path[k].z).sub(at), chart = new Chart(field, at, fall), slide = new Line(slideOf(chart, run));
   let stones = [...stonesBy(field, rocks, chart, slide, 46), ...treesBy(trees, chart, slide, 46)]; let way = bends(field, chart, slide, stones, hard, rng), line = new Line(way); if (line.long < 420) return null;
-  const course = { id, chart, line, stones, gates: [], g, hard, start: { ...line.at(4), s: 4 } };
+  const course = { id, chart, line, stones, gates: [], g, hard, make, start: { ...line.at(4), s: 4 } };
   // Where the hill throws the bold ones up they cannot turn: it goes straight there
   for (let k = 0; k < 2; k++) { way = straightened(line, flights(goes(course, calm(.8, `${id}:scout`)).way, .75), BENDS[hard]); course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 }; }
   way = clearTop(around(way, stones, BENDS[hard]), stones); course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 };

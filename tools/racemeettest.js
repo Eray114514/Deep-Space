@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { raceStones } from './race-stones.js';
 globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 const { Planet } = await import('../src/planet.js'), { canonicalHomeBody } = await import('./canonical-planet-fixture.js'), { WalkControls, keys } = await import('../src/controls.js');
-const { BoardRun } = await import('../src/surface/board/run.js'), { IbexRun } = await import('../src/surface/ibex/run.js'), { bikeRace } = await import('../src/surface/ibex/race-item.js'), { gripAt } = await import('../src/surface/ibex/race-dummy.js');
+const { BoardRun } = await import('../src/surface/board/run.js'), { BoardWorn } = await import('../src/surface/board/gear.js'), { IbexRun } = await import('../src/surface/ibex/run.js'), { bikeRace } = await import('../src/surface/ibex/race-item.js'), { gripAt } = await import('../src/surface/ibex/race-dummy.js');
 const { BoardRace, boardKit } = await import('../src/surface/race/race.js'), { RaceMeet } = await import('../src/surface/race/meet.js'), { Planner } = await import('../src/surface/race/planner.js'), { Records } = await import('../src/surface/race/records.js'), { Outings } = await import('../src/surface/outings.js'), { racePilot } = await import('./race-pilot.js');
 const { Forum } = await import('../src/farshore/forum.js'), { Record } = await import('../src/farshore/record.js'), { LETTERS } = await import('../src/farshore/letters.js'), { GROUNDS, HILL_JOBS, ground } = await import('../src/farshore/grounds.js'), { Places, angleTo } = await import('../src/atlas/places.js');
 
@@ -48,8 +48,8 @@ class Hoist {
 const vec = () => ({ value: new THREE.Vector4() }), one = () => ({ value: new V() }), sfx = { play() {}, loop() {}, prewarm() {} }, audio = { sfx, cue() {} }, tracks = { setPlanet() {}, rut: (r) => r.mark ?? {} };
 function boardOf(walk, pool) {
   const board = new BoardRun({ scene: { add() {} }, walk, audio, pool, ship: () => null, slopes: () => [], cut() {}, tracks });
-  board.board = { root: new THREE.Object3D(), nozzles: [], setDetail() {}, setEnvironment() {}, seat() {}, aim() {}, uniforms: { uDust: vec(), uWet: { value: 0 }, uUp: one(), uLampHigh: vec(), uGlowA: one(), uGlowC: one() } };
-  board.spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update() {} }; board.fire = []; board.ready = true; board.loading = Promise.resolve(); return board;
+  const worn = { root: new THREE.Object3D(), nozzles: [], setDetail() {}, setEnvironment() {}, seat() {}, aim() {}, uniforms: { uDust: vec(), uWet: { value: 0 }, uUp: one(), uLampHigh: vec(), uGlowA: one(), uGlowC: one() } };
+  const spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update() {} }; board.worn = Object.assign(Object.create(BoardWorn.prototype), { board: worn, root: worn.root, spray, fire: [] }); board.ready = true; board.loading = Promise.resolve(); return board;
 }
 function bikeOf(walk, pool) {
   const bike = new IbexRun({ scene: { add() {} }, walk, audio, pool, ship: () => null, cut() {}, tracks });

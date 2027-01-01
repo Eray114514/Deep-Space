@@ -9,7 +9,7 @@ const { Planet } = await import('../src/planet.js');
 const { TerrainHeightField } = await import('../src/terrain-height-field.js');
 const { canonicalHomeBody } = await import('./canonical-planet-fixture.js');
 const { WalkControls, keys } = await import('../src/controls.js');
-const { BoardRun } = await import('../src/surface/board/run.js');
+const { BoardRun } = await import('../src/surface/board/run.js'), { BoardWorn } = await import('../src/surface/board/gear.js');
 const { ACROSS } = await import('../src/surface/board/stance.js');
 const { Outings } = await import('../src/surface/outings.js');
 const { LAND, findCourse, planned, revive } = await import('../src/surface/race/course.js');
@@ -84,8 +84,8 @@ class Hoist {
 }
 const heard = [], sfx = { play() {}, loop() {}, prewarm() {} }, audio = { sfx, cue: (name) => heard.push(name) }, pool = new Hoist(), nav = { pos: new V() }, cuts = { n: 0 };
 const board = new BoardRun({ scene: { add() {} }, walk, audio, pool, ship: () => null, slopes: () => [BEST], cut: () => cuts.n++, tracks: { setPlanet() {}, rut: (r) => r.mark ?? {} } });
-board.board = { root: new THREE.Object3D(), nozzles: [], setDetail() {}, setEnvironment() {}, seat() {}, aim() {}, uniforms: { uDust: { value: new THREE.Vector4() }, uWet: { value: 0 }, uUp: { value: new V() }, uLampHigh: { value: new THREE.Vector4() }, uGlowA: { value: new V() }, uGlowC: { value: new V() } } };
-board.spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update() {} }; board.fire = []; board.ready = true;
+const worn = { root: new THREE.Object3D(), nozzles: [], setDetail() {}, setEnvironment() {}, seat() {}, aim() {}, uniforms: { uDust: { value: new THREE.Vector4() }, uWet: { value: 0 }, uUp: { value: new V() }, uLampHigh: { value: new THREE.Vector4() }, uGlowA: { value: new V() }, uGlowC: { value: new V() } } };
+const spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update() {} }; board.worn = Object.assign(Object.create(BoardWorn.prototype), { board: worn, root: worn.root, spray, fire: [] }); board.ready = true;
 const store = { kept: {}, getItem(k) { return this.kept[k] ?? null; }, setItem(k, v) { this.kept[k] = v; } }, keyOf = () => 'MW-0/planet-0', planner = new Planner({ keyOf, known: () => [BEST] });
 const race = new BoardRace({ run: board, planner, records: new Records(store), keyOf, nameOf: () => 'home', audio }), told = []; race.onFinish((r) => told.push(r));
 const DT = 1 / 60, ctx = { state: 'walk', paused: false, nav, night: 0, air: 1, rain: 0, environment: null, intensity: 1, zoom: 1, light: null, front: false }, outings = new Outings(); outings.add('board', board, { keys: 'board' });

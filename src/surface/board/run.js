@@ -1,4 +1,4 @@
-// PTARMIGAN in the game: a board for the snow, thought of as a small craft. It comes down
+// PTARMIGAN in the game: a board for the snow, or a pair of skis (gear.js), thought of as a small craft. It comes down
 // on a line from the hoist that brings the rover, is stepped on, ridden, looked at from
 // behind or out of the helmet; at the foot of the hill the hoist takes up whoever stands on
 // it to where the run began, and when they have stepped off it fetches the board again.
@@ -9,25 +9,19 @@ import { pad } from '../../pad-state.js';
 import { groundUnder } from '../../tread-ground.js';
 import { compassAt, runFrom, snowy, step, worth } from '../../atlas/slopes.js';
 import { loadKit } from '../../rover/model.js';
-import { Plumes } from '../../rover/plume.js';
 import { GroundPatch } from '../../rover/patch.js';
-import { EdgeSpray, SnowBoard } from '../snow-gear.js';
-import { spine } from '../explorer/posture.js';
-import { Pose, REST } from '../explorer/rig.js';
+import { Pose } from '../explorer/rig.js';
 import { BoardEye } from './eye.js';
+import { boardGear } from './gear.js';
 import { SnowGround } from './ground.js';
 import { Haul, STRAPS, Swing, hangs, moments, workPose } from './lift.js';
-import { BOARD, Ride } from './ride.js';
 import { HOLDS, Sling, TAKES, ringOf } from './sling.js';
 import { BoardSound } from './sound.js';
-import { ACROSS, Rider, SEATS } from './stance.js';
-import { Trail } from './trail.js';
 
 const { clamp, lerp, smoothstep, smootherstep, damp } = THREE.MathUtils;
 const { abs, atan2, cos, hypot, max, min, sign, sin, PI } = Math;
-const V = THREE.Vector3, Q = THREE.Quaternion, UP = new V(0, 1, 0), ACROSS_BACK = ACROSS.clone().invert();
+const V = THREE.Vector3, Q = THREE.Quaternion, UP = new V(0, 1, 0);
 const REACH = 2.4;                              // metres from it at which it can be stepped on
-const ON = 2.6, OFF = 2.05, BESIDE = .40;       // seconds to step on and off; metres behind it where one stands
 const LET = 1.6;                                // so slow, or slower, one may step off
 const AFLOAT = .7;                              // how much of what drives it the water takes: less than its engine gives
 const WADES = .9;                               // metres of water one still steps down into
@@ -37,7 +31,6 @@ const STEEP = 1.15;                             // metres to a metre: steeper th
 const HIGHER = 40, FARTHEST = 12000, NEAR_TOP = 60;
 const AGAIN = 160;                              // metres from where one stepped off it, within which it is the same run still
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'MouseRight', 'Space'];
-const FLAME = new Q().setFromUnitVectors(new V(0, -1, 0), new V(0, 0, -1));
 
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _f = new V(), _q = new Q(), _r = new Q(), _s = new Q(), _m = new THREE.Matrix4();
 const wrap = (a) => atan2(sin(a), cos(a));
@@ -46,19 +39,19 @@ export class BoardRun {
   /**
    * scene; front: the layer drawn over the clouds; walk: WalkControls; audio; rocks, flora, struck, ship: as for the
    * MotorPool; tracks: GroundTracks; pool: the MotorPool, whose hoist it is; slopes(planet): directions of the runs that
-   * are known there; cut(): the picture has jumped.
+   * are known there; cut(): the picture has jumped; gear: what it is that is ridden (gear.js).
    */
-  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, tracks, ship, pool, slopes, cut }) {
-    Object.assign(this, { scene, front, walk, audio, pool, parkedShip: ship, slopes, cut });
+  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, tracks, ship, pool, slopes, cut, gear = boardGear }) {
+    Object.assign(this, { scene, front, walk, audio, pool, parkedShip: ship, slopes, cut, gear }); this.across = gear.across; this.back = gear.across.clone().invert();
     const about = { rocks, trees: flora, struck };
     this.where = 'orbit';                       // orbit | slung | snow
     this.stage = null;                          // of who rides: null | 'walk' | 'on' | 'ride' | 'haul' | 'off'
     this.ground = new SnowGround(about); this.scout = new GroundPatch(about);
     this.race = null;                           // a BoardRace (../race/race.js), if there is one: what it sets up stands on the snow
-    this.ride = new Ride({ height: (x, z) => this.#floor(x, z), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) + this.#ramp(x, z) : 0) });
+    this.ride = new gear.Ride({ height: (x, z) => this.#floor(x, z), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) + this.#ramp(x, z) : 0) });
     this.ride.parked = true;
-    this.rider = new Rider(); this.pose = new Pose(); this.eye = new BoardEye(); this.swing = new Swing(); this.sling = new Sling(); this.belt = new V();
-    this.trail = new Trail(tracks); this.sound = new BoardSound(audio);
+    this.rider = new gear.Rider(); this.pose = new Pose(); this.eye = new BoardEye(gear.across); this.swing = new Swing(); this.sling = new Sling(gear.seats, gear.sole); this.belt = new V();
+    this.trail = new gear.Trail(tracks); this.edge = { from: new V(), to: new V(), out: new V(), press: 0, skid: 0 }; this.sound = new BoardSound(audio);
     this.input = {}; this.stale = {}; this.time = 0; this.t = 0; this.open = [1, 1]; this.fold = 0;
     this.chase = true;                          // as it was looked at last
     this.top = null;                            // where the run began: { planet, dir }
@@ -74,12 +67,12 @@ export class BoardRun {
 
   load() {
     return this.loading ??= loadKit('slope', { show: (view) => this.wanted && view.onFoot }).then((kit) => {
-      this.board = new SnowBoard(kit); this.board.root.visible = false; this.scene.add(this.board.root);
-      this.fire = this.board.nozzles.map((_, i) => new Plumes(this.scene, [[0, 0, 0]], { scale: .0165 / .35, seed: 3 + i, name: 'board-plume', quick: 30 }));
-      this.spray = new EdgeSpray(this.scene); this.ready = true;
-    }).catch((error) => { this.loading = null; console.warn('snowboard:', error); });
+      this.worn = this.gear.wear(kit, this.scene); this.ready = true;
+    }).catch((error) => { this.loading = null; console.warn(`${this.gear.id}:`, error); });
   }
-  get roots() { return this.ready ? [this.board.root] : []; }
+  get roots() { return this.ready ? this.worn.roots : []; }
+  /** The words for it: its own, where the board's would not do. */
+  word(key) { return this.gear.words[key] ?? key; }
 
   get aboard() { return this.stage !== null && this.stage !== 'walk'; }
   /** Seen from behind and not out of the helmet. */
@@ -235,7 +228,7 @@ export class BoardRun {
       ride.at.lerp(_a, hung); ride.turn.slerp(yaw, hung);
     }
     ride.up.set(0, 1, 0).applyQuaternion(ride.turn);
-    work.ends.forEach((end, i) => work.pad.toPatch(this.ground.toLocal(_a.set(0, .07, SEATS[i].x).applyQuaternion(ride.turn).add(ride.at), _b), end));
+    work.ends.forEach((end, i) => work.pad.toPatch(this.ground.toLocal(_a.copy(this.gear.ends[i]).applyQuaternion(ride.turn).add(ride.at), _b), end));
     this.fold = kind === 'bring' ? 1 - smoothstep(t, when.free, when.free + .6) : smoothstep(t, when.hooked, when.taut);
   }
 
@@ -330,32 +323,33 @@ export class BoardRun {
   near() { return this.where === 'snow' && !this.stage && !this.held && !this.walk.swimming && this.distance() < REACH; }
 
   /** Where one stands behind it, in the axes of the ground; and the way one looks from there. */
-  #beside(out, back = BESIDE) { return out.set(0, 0, back).applyQuaternion(_q.copy(this.ride.turn).multiply(ACROSS)).add(this.ride.at); }
+  #beside(out) { return out.set(0, 0, this.gear.beside).applyQuaternion(this.#body(_q)).add(this.ride.at); }
+  /** The way who rides it stands, in the axes of the ground. */
+  #body(out) { return out.copy(this.ride.turn).multiply(this.across); }
 
   // On one's own feet to the side the heels go to: round an end of it, if one stands at the other
   #walk(dt) {
-    const { walk, ground, ride } = this, me = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _f), body = _q.copy(ride.turn).multiply(ACROSS).invert(), at = _b.copy(me).sub(ride.at).applyQuaternion(body);
+    const { walk, ground, ride } = this, me = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _f), body = this.#body(_q).invert(), at = _b.copy(me).sub(ride.at).applyQuaternion(body);
     this.t += dt;
-    const goal = _c.set(0, 0, BESIDE); if (at.z < .24) { const s = sign(at.x || 1); goal.set(s * 1.25, 0, at.z < -.2 && abs(at.x) < .95 ? at.z : .5); }
-    const off = _d.subVectors(goal, at).setY(0), far = off.length(), there = at.z >= .24 && far < .14; this.arrived = there || this.arrived && far < .3;
+    const goal = _c, last = this.gear.route(at, goal), off = _d.subVectors(goal, at).setY(0), far = off.length(), there = last && far < .14; this.arrived = there || this.arrived && far < .3;
     const way = this.arrived ? _e.set(0, 0, -1) : _e.copy(off).normalize(); way.applyQuaternion(body.invert()).applyQuaternion(ground.turn);
     const up = _a.copy(walk.posLocal).normalize(), east = _east, north = _north; walk.frame(up, east, north);
     const want = atan2(way.dot(east), way.dot(north)), turn = wrap(want - walk.yaw); walk.yaw += clamp(turn, -3.2 * dt, 3.2 * dt) * min(1, .25 + abs(turn)); walk.pitch = damp(walk.pitch, -.80, 3, dt);
     const was = KEYS.map((k) => keys[k]); for (const k of KEYS) keys[k] = false; keys.KeyW = !this.arrived && abs(turn) < clamp(far * .9, .16, 1.1);   // (close by they turn first: a walk that turns as it goes runs round it)
     walk.update(dt); KEYS.forEach((k, i) => { keys[k] = was[i]; });
     // (and shown stepping on from the same frame: how one stands on it already is not seen yet)
-    if (this.arrived && abs(turn) < .12 || this.t > 4.5 && far < .8) { this.#board(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
-    else if (this.t > 6 || this.distance() > this.reach + 1.5) { this.stage = null; this.arrived = false; }
+    if (this.arrived && abs(turn) < .12 || this.t > this.gear.round && far < .8) { this.#board(); return this.carry(min(dt, 1 / 60), keys, this.minded); }
+    else if (this.t > this.gear.round + 1.5 || this.distance() > this.reach + 1.5) { this.stage = null; this.arrived = false; }
     return true;
   }
 
   #board() {
     const { walk, ride, eye, rider, ground } = this;
-    this.stage = 'on'; this.t = 0; this.arrived = false; this.touched = true; ride.parked = true; ride.fuel = 1; rider.reset();
+    this.stage = 'on'; this.t = 0; this.arrived = false; this.touched = true; ride.parked = true; ride.fuel = 1; rider.reset(true);
     ride.update(1e-3, NOTHING); rider.update(1 / 60, ride, this.pose);
     // where they really stand, so that no foot jumps
-    const foot = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _b).sub(ride.at).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS).invert());
-    this.stood = new V(clamp(foot.x, -.35, .35), 0, clamp(foot.z, .28, .62));
+    const foot = ground.toPatch(_a.copy(walk.posLocal).setLength(walk.posLocal.length() - walk.eyeHeight), _b).sub(ride.at).applyQuaternion(this.#body(_q).invert()), [aside, near, off] = this.gear.stand;
+    this.stood = new V(clamp(foot.x, -aside, aside), 0, clamp(foot.z, near, off));
     this.fromEye = { at: ground.toPatch(walk.posLocal, new V()), quat: ground.back.clone().multiply(walk.quat) };
     eye.fresh = true; eye.ease = 3.0; eye.first = true; eye.yaw = eye.pitch = 0; walk.hSpeed.set(0, 0, 0); this.#tell();
     this.beganAt = this.time;
@@ -366,37 +360,14 @@ export class BoardRun {
   }
 
   #leave() {
-    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.goes = null; this.rested = this.ground.toLocal(ride.pos, new V()).normalize(); this.halting = false; this.stood = new V(0, 0, BESIDE); this.chase = !eye.first; eye.first = true; eye.ease = 3.6; eye.yaw = eye.pitch = 0; ride.vel.set(0, 0, 0); this.trail.end();
+    const { ride, eye } = this; this.stage = 'off'; this.t = 0; this.due = null; this.goes = null; this.rested = this.ground.toLocal(ride.pos, new V()).normalize(); this.halting = false; this.stood = new V(0, 0, this.gear.beside); this.chase = !eye.first; eye.first = true; eye.ease = 3.6; eye.yaw = eye.pitch = 0; ride.vel.set(0, 0, 0); this.trail.end();
     this.fromEye = null;
-  }
-
-  /** One foot after the other between the snow behind it and the seats; `k`: how far each has got; next: which of them is looked at, 0 the front one. */
-  #step(pose, k, lean, next) {
-    const { stood, ride } = this, grav = _a.copy(UP).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS).invert());
-    for (let i = 0; i < 2; i++) {
-      const s = i ? 1 : -1, seat = pose.ankle[i], from = _b.set(stood.x + s * .11, REST.ankle.y + .004, stood.z + .035), u = smootherstep(k[i], 0, 1), up = sin(PI * u);
-      seat.lerpVectors(from, _c.copy(seat), u); seat.y += .17 * up; seat.z += .03 * up;
-      pose.foot[i].slerpQuaternions(_q.setFromAxisAngle(UP, -s * .12), _r.copy(pose.foot[i]), u); pose.toe[i] = 0;
-      if (up > .01) pose.foot[i].multiply(_q.setFromAxisAngle(_c.set(1, 0, 0), -.30 * sin(2 * PI * u)));
-      pose.knee[i].lerp(_c.set(s * .08, .1, -1), 1 - u);
-    }
-    // the weight goes over whichever foot stays
-    const on = smoothstep((k[0] + k[1]) / 2, .1, .95), hip = lerp(.96, pose.pelvis.length(), on) - .035 * (sin(PI * k[0]) + sin(PI * k[1]));
-    _b.set(lerp(stood.x, pose.pelvis.x, on), 0, lerp(stood.z + .02, pose.pelvis.z * .5, on)); _b.x += .07 * sin(PI * min(1, k[0] * 1.1)) - .11 * sin(PI * k[1]);
-    pose.pelvis.lerpVectors(_c.copy(grav).multiplyScalar(hip).add(_b), _d.copy(pose.pelvis), smoothstep(k[1], .4, 1));
-    // (upright on the snow: how one rides comes with the board)
-    pose.pelvisQ.slerp(_q.setFromUnitVectors(UP, grav), 1 - on); pose.waistQ.slerp(LEVEL, 1 - on); pose.chestQ.slerp(LEVEL, 1 - on);
-    // looked at while it is done: bent to it a little
-    const bend = lean * (1 - .5 * on); pose.pelvisQ.multiply(_q.setFromAxisAngle(_c.set(1, 0, 0), -.10 * bend)); pose.chestQ.multiply(_q.setFromAxisAngle(_c, -.14 * bend));
-    // the eyes are on the seat that is next
-    spine(pose, _d).add(pose.pelvis); _b.set(lerp(SEATS[0].x, SEATS[1].x, next), .08, 0).sub(_d);
-    pose.headQ.slerp(_q.setFromAxisAngle(_c, max(-1.25, atan2(_b.y, hypot(_b.x, _b.z)))).premultiply(_r.setFromAxisAngle(UP, clamp(atan2(-_b.x, max(.42, -_b.z)), -.6, .6))), lean);
   }
 
   /** The whole of who stands there moved so that the eyes are at `at` (in the axes of the ground): for as much of it as `much`. */
   #lines(pose, at, much) {
     const { ride, eye } = this; if (much <= 0) return; eye.helmet(ride.at, ride.turn, pose);
-    pose.pelvis.addScaledVector(_a.subVectors(at, eye.head).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS).invert()).clampLength(0, .6), much);
+    pose.pelvis.addScaledVector(_a.subVectors(at, eye.head).applyQuaternion(this.#body(_q).invert()).clampLength(0, .6), much);
   }
 
   // ---- a frame ---------------------------------------------------------------------------
@@ -411,28 +382,28 @@ export class BoardRun {
     this.t += dt;
     if (this.stage === 'haul') this.#hangs(dt); else ground.gather(ride.pos.x, ride.pos.y, ride.pos.z, ship?.planet === ground.planet ? ship : null, dt);
     if (this.stage === 'ride') this.#rides(dt);
-    else if (this.stage === 'on' || this.stage === 'off') { ride.parked = this.stage === 'on' ? this.t < 1.1 : this.t > .90; ride.update(dt, STILL); }
+    else if (this.stage === 'on' || this.stage === 'off') { ride.parked = this.stage === 'on' ? this.t < this.gear.rides : this.t > this.gear.leaves; ride.update(dt, STILL); }
     if (!this.stage) return true;
     rider.update(dt, ride, pose);
     // (set down off a line they bend to the board again, and look on where they looked and only then about them)
-    if (this.rises > 0 && this.stage === 'ride') { this.rises = max(0, this.rises - dt / 1.1); this.sling.upright(pose, _r.copy(ride.turn).multiply(ACROSS), smootherstep(this.rises, 0, 1), this.yawed); }
-    if (this.looks) { const k = smootherstep(this.time - this.looks.since, 0, 1.4); if (k < 1 && this.stage === 'ride') pose.headQ.slerpQuaternions(_q.copy(ride.turn).multiply(ACROSS).invert().multiply(this.looks.quat), _r.copy(pose.headQ), k); else this.looks = null; }
+    if (this.rises > 0 && this.stage === 'ride') { this.rises = max(0, this.rises - dt / 1.1); this.sling.upright(pose, this.#body(_r), smootherstep(this.rises, 0, 1), this.yawed); }
+    if (this.looks) { const k = smootherstep(this.time - this.looks.since, 0, 1.4); if (k < 1 && this.stage === 'ride') pose.headQ.slerpQuaternions(this.#body(_q).invert().multiply(this.looks.quat), _r.copy(pose.headQ), k); else this.looks = null; }
     if (this.stage === 'on') {
-      const { t } = this, k = [smoothstep(t, .12, .80), smoothstep(t, .95, 1.62)];
-      this.#step(pose, k, 1 - smoothstep(t, 1.56, 2.30), smoothstep(t, .70, 1.05)); this.#lines(pose, this.fromEye.at, 1 - smootherstep(t, .1, .85)); this.#clasps(1 - smoothstep(t, .74, .92), 1 - smoothstep(t, 1.56, 1.74));
-      if (t > 2.10) { eye.first = !this.chase; eye.rest = 9; }      // (they look up first: out of the helmet with the eyes on the board one would go through the suit)
-      if (t >= ON) { this.stage = 'ride'; this.t = 0; this.stale = { ...this.stale, space: true }; }
+      const { t } = this; this.#lines(pose, this.fromEye.at, this.gear.stepsOn(t, pose, this.#who()));
+      if (t > this.gear.looks) { eye.first = !this.chase; eye.rest = 9; }      // (they look up first: out of the helmet with the eyes on the board one would go through the suit)
+      if (t >= this.gear.on) { this.stage = 'ride'; this.t = 0; this.stale = { ...this.stale, space: true }; }
     } else if (this.stage === 'off') {
-      const { t } = this, k = [1 - smoothstep(t, 1.20, 1.77), 1 - smoothstep(t, .57, 1.13)];
-      this.#step(pose, k, smoothstep(t, .34, 1.0) * (1 - smoothstep(t, 1.5, OFF)), 1 - smoothstep(t, .97, 1.27)); this.#clasps(smoothstep(t, 1.01, 1.19), smoothstep(t, .37, .55));
+      const much = this.gear.stepsOff(this.t, pose, this.#who());
       // (by the time they have stepped off, the eyes are where a walker's are)
-      const dir = ground.toLocal(this.#beside(_a), _b).normalize(); this.#lines(pose, ground.toPatch(_c.copy(dir).multiplyScalar(this.walk.eyeRadiusAt(ground.planet, dir) - this.walk.sunk), _f), smootherstep(t, 1.0, OFF));
+      const dir = ground.toLocal(this.#beside(_a), _b).normalize(); this.#lines(pose, ground.toPatch(_c.copy(dir).multiplyScalar(this.walk.eyeRadiusAt(ground.planet, dir) - this.walk.sunk), _f), much);
     } else if (this.stage === 'haul') this.#held(dt);
+    rider.places?.(dt, ride, pose, this);
     this.#see(dt);
-    if (this.stage === 'off' && this.t >= OFF) this.#stands();
+    if (this.stage === 'off' && this.t >= this.gear.off) this.#stands();
     return true;
   }
 
+  #who() { const { stood, ride, rider } = this; return { stood, ride, rider, body: this.#body(new Q()), clasps: (front, rear) => this.#clasps(front, rear), sound: this.sound }; }
   #clasps(front, rear) { [front, rear].forEach((to, i) => { const was = this.open[i]; if (was > .5 !== to > .5) this.sound.clasp(to < .5); this.open[i] = to; }); }
 
   /** What is held down, as a board takes it: in the air a key does what it did on the snow only when it is pressed again. */
@@ -466,7 +437,7 @@ export class BoardRun {
     this.stuck = (bare || wet > .02) && ride.speed < .8 && ride.grounded ? (this.stuck || 0) + dt : 0;
     if (hypot(ride.pos.x, ride.pos.z) > ground.relay) this.#lay(ride.pos);
     // (what is made of light keeps no trace)
-    if (this.#ramp(ride.pos.x, ride.pos.z) > .02) this.trail.end(); else this.trail.update(ride, ground);
+    if (this.#ramp(ride.pos.x, ride.pos.z) > .02) this.trail.end(); else this.trail.update(ride, ground, this.rider);
   }
 
   /** What stands in the way: stems, stones, the ship, the rover. */
@@ -514,13 +485,13 @@ export class BoardRun {
     else { const far = eye.yaw + ASIDE, d = (far - clamp(far, -.85, .85)) * aloft * (1 - Math.exp(-dt * 2.2)); this.yawed += d; eye.yaw -= d; }
   }
 
-  #facing() { _a.set(0, 0, -1).applyQuaternion(_q.copy(this.ride.turn).multiply(ACROSS)); return atan2(-_a.x, -_a.z); }
+  #facing() { _a.set(0, 0, -1).applyQuaternion(this.#body(_q)); return atan2(-_a.x, -_a.z); }
   /** Which way the hill falls at the top, as a yaw in the axes of the ground. */
   #fallsAt({ to }) { if (this.falls === undefined) { const e = 6, h = (x, z) => this.#hillAt(to.x + x, to.z + z), x = h(-e, 0) - h(e, 0), z = h(0, -e) - h(0, e); this.falls = hypot(x, z) > .2 ? atan2(-x, -z) : this.yawed; } return this.falls; }
 
   /** The snow at the top is under them: that is the ground from here on, and they stand up on it. */
   #lands() {
-    const { ride, sling } = this; ride.at.copy(sling.at); ride.nose.set(0, 0, -1).applyQuaternion(_q.copy(sling.turn).multiply(ACROSS_BACK)); this.#lay(ride.at);
+    const { ride, sling } = this; ride.at.copy(sling.at); ride.nose.set(0, 0, -1).applyQuaternion(_q.copy(sling.turn).multiply(this.back)); this.#lay(ride.at);
     ride.parked = false; ride.reset(0, 0, atan2(-ride.nose.x, -ride.nose.z)); ride.update(1e-3, STILL); this.stand.at.copy(ride.at); this.stand.turn.copy(ride.turn); this.pool.stirs(this.pool.pad(this.ground));
   }
 
@@ -529,7 +500,7 @@ export class BoardRun {
     const { ride, ground, haulTo, eye } = this, { planet } = ground, there = this.landed; ride.hung = 0;
     if (!there) { ground.lay(planet, haulTo.top); ground.gather(0, 0, 0, null, 0); ride.nose.set(0, 0, -1); eye.fresh = true; this.black = 0; ride.parked = false; ride.reset(0, 0, 0); ride.update(1e-3, STILL); }
     else { ride.at.copy(this.stand.at); ride.turn.copy(this.stand.turn); ride.speed = 0; ride.vel.set(0, 0, 0); ride.grounded = true; }
-    ride.fuel = 1; this.looks = there ? { quat: ride.turn.clone().multiply(ACROSS).multiply(this.pose.headQ), since: this.time } : null; eye.first = !this.chase; eye.ease = 3.2; eye.rest = 9; eye.held = false;
+    ride.fuel = 1; this.looks = there ? { quat: this.#body(new Q()).multiply(this.pose.headQ), since: this.time } : null; eye.first = !this.chase; eye.ease = 3.2; eye.rest = 9; eye.held = false;
     this.stage = 'ride'; this.t = 0; this.stand = null; this.landed = false; this.falls = undefined; this.haulTo = null; this.mayJump = false; this.jump = this.jumped = 0; this.holds = null; this.stale = { space: true };
     this.trail.end(); const at = ground.toLocal(ride.pos, new V()); this.top = { planet, high: at.length(), dir: at.normalize() }; this.beganAt = this.time - 6;
   }
@@ -537,7 +508,7 @@ export class BoardRun {
   /** The body on the line, and the hands: over how it stands on the snow, before that and after. */
   #held(dt) {
     const { work, rider, pose, ride, sling, ground, stand } = this; if (!work) return; const { t, when } = work, { pad } = work;
-    const hung = smootherstep(t, when.taut - TIPS, when.taut + 1.1) * (1 - smootherstep(t, when.down, when.down + 1.0)), body = _r.copy(stand.turn).multiply(ACROSS), hook = ground.toPatch(pad.toLocal(work.hook, _a), _e);
+    const hung = smootherstep(t, when.taut - TIPS, when.taut + 1.1) * (1 - smootherstep(t, when.down, when.down + 1.0)), body = _r.copy(stand.turn).multiply(this.across), hook = ground.toPatch(pad.toLocal(work.hook, _a), _e);
     const head = _s.copy(body).multiply(pose.headQ), waits = smootherstep(this.t, 0, 1.2); this.rises = smootherstep(this.t, .2, 1.5);
     const sits = smootherstep(t, when.hooked - .75, when.hooked + .45) * (1 - smootherstep(t, when.free - .25, when.free + .5)); this.sling.upright(pose, body, this.rises, this.yawed, sits);
     // the hook comes down an arm's length before them and is drawn in to the belt; where they stand again the line is slack
@@ -565,7 +536,7 @@ export class BoardRun {
     ground.toLocal(hook, _a); pad.toPatch(_a, work.hook); work.held = (work.held ?? new V()).copy(work.hook); this.pool.pose.belt = t >= when.hooked - .25 && t < when.free ? pad.toPatch(ground.toLocal(_b.set(0, 0, .034).applyQuaternion(pose.pelvisQ).applyQuaternion(body).add(hook), _a), this.belt) : null;
     this.eye.held = this.t > 1.5 && t < when.down; if (t < when.taut - TIPS) return;
     ride.vel.subVectors(at, this.last ?? at).divideScalar(max(dt, 1e-3)); if (!this.last || at.distanceToSquared(this.last) > 25) ride.vel.set(0, 0, 0); (this.last ??= new V()).copy(at);
-    ride.at.copy(at); ride.pos.copy(at); ride.turn.copy(body).multiply(ACROSS_BACK); ride.speed = min(80, ride.vel.length()); ride.nose.set(0, 0, -1).applyQuaternion(ride.turn); ride.up.set(0, 1, 0).applyQuaternion(ride.turn); ride.normal.copy(UP);
+    ride.at.copy(at); ride.pos.copy(at); ride.turn.copy(body).multiply(this.back); ride.speed = min(80, ride.vel.length()); ride.nose.set(0, 0, -1).applyQuaternion(ride.turn); ride.up.set(0, 1, 0).applyQuaternion(ride.turn); ride.normal.copy(UP);
     ride.hung = hung > .02 ? 1 : 0; ride.grounded = !ride.hung; ride.left = 9; ride.lean.set(0); 
   }
 
@@ -577,14 +548,14 @@ export class BoardRun {
     const turned = this.told ? wrap(walk.yaw - this.told.yaw) : 0, tipped = this.told ? walk.pitch - this.told.pitch : 0; if (abs(turned) + abs(tipped) > 1e-5) eye.look(turned, tipped);
     eye.helmet(ride.at, ride.turn, pose);
     const slow = ride.speed < 3 || this.stage !== 'ride'; if (slow) ride.level(ride.pos.x, ride.pos.z, _a, 5);
-    const down = slow && this.stage !== 'haul' ? hypot(_a.x, _a.z) > .06 ? _b.set(_a.x, -hypot(_a.x, _a.z), _a.z) : _b.set(0, 0, -1).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS)) : null;
+    const down = slow && this.stage !== 'haul' ? hypot(_a.x, _a.z) > .06 ? _b.set(_a.x, -hypot(_a.x, _a.z), _a.z) : _b.set(0, 0, -1).applyQuaternion(this.#body(_q)) : null;
     if (this.stage === 'haul') { ride.travel.set(-sin(this.yawed), 0, -cos(this.yawed)); }
     const flying = this.stage === 'haul' && hypot(ride.pos.x, ride.pos.z) > 40;
     eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => this.#floor(x, z), down: down?.clone(), still: this.stage === 'haul' });
     if (this.stage === 'on' && this.fromEye) { const k = smootherstep(this.t, 0, .7); if (k < 1) eye.quaternion.slerpQuaternions(this.fromEye.quat, _q.copy(eye.quaternion), k); }
     // (and by the time they have stepped off it is held level, as a walker's is)
-    if (this.stage === 'off' && this.t > 1.1) {
-      const way = _a.set(0, 0, -1).applyQuaternion(eye.quaternion), up = ground.toLocal(eye.position, _b).normalize().applyQuaternion(ground.back); eye.quaternion.slerp(_q.setFromRotationMatrix(_m.lookAt(_still, way, up)), smootherstep(this.t, 1.1, OFF));
+    if (this.stage === 'off' && this.t > this.gear.off - .95) {
+      const way = _a.set(0, 0, -1).applyQuaternion(eye.quaternion), up = ground.toLocal(eye.position, _b).normalize().applyQuaternion(ground.back); eye.quaternion.slerp(_q.setFromRotationMatrix(_m.lookAt(_still, way, up)), smootherstep(this.t, this.gear.off - .95, this.gear.off));
     }
     ground.toLocal(eye.position, walk.posLocal); walk.quat.copy(ground.turn).multiply(eye.quaternion);
     this.#tell();
@@ -610,7 +581,7 @@ export class BoardRun {
 
   /** The ground is laid anew under a place in it. */
   #lay(at) {
-    const { ground, ride, eye, spray } = this, { planet } = ground, turn = ground.turn.clone(), origin = ground.origin.clone(), local = ground.toLocal(at, new V());
+    const { ground, ride, eye } = this, spray = this.worn?.spray, { planet } = ground, turn = ground.turn.clone(), origin = ground.origin.clone(), local = ground.toLocal(at, new V());
     ground.lay(planet, local); ground.gather(0, 0, 0, null, 0);
     const back = ground.back, place = (p) => ground.toPatch(p.applyQuaternion(turn).add(origin), p), way = (v) => v.applyQuaternion(turn).applyQuaternion(back), over = back.clone().multiply(turn);
     ride.carry(place, way, over); this.rider.carry(over); eye.carry(place, way); way(this.offset); this.twist.premultiply(over).multiply(_q.copy(over).invert());
@@ -656,30 +627,20 @@ export class BoardRun {
   }
 
   #dress(dt, ctx) {
-    const { board, ride, ground, fire } = this, { nav, night } = ctx, here = this.where !== 'orbit'; board.root.visible = here;
-    if (!here) { for (const f of fire) f.update(dt, null, 0, 0, 0, 9); this.#sprays(dt, null, ctx); return; }
-    this.#place(board.root, ride.at, ride.turn, nav);
-    board.setDetail(board.root.position.length() / max(.25, ctx.zoom ?? 1)); board.setEnvironment(ctx.environment, ctx.intensity);
-    for (let i = 0; i < 2; i++) board.seat(i, { open: this.open[i], fold: this.fold });
-    const burn = this.aboard ? ride.burn : 0, dim = lerp(1, .17, night), u = board.uniforms; this.heat = damp(this.heat, burn, burn > this.heat ? 8 : 1.2, dt);
-    board.aim(ride.grounded ? .06 : .42, .12 * ride.steer); board.root.updateMatrixWorld(true);
-    u.uDust.value.set(.90, .93, .97, .22); u.uWet.value = max(ctx.rain, .1); u.uUp.value.copy(board.root.position).add(nav.pos).sub(ground.planet.posUniv).normalize();
-    const lit = this.lit = damp(this.lit ?? .35, this.aboard ? 1 : .35, 2.5, dt); u.uLampHigh.value.set(dim * lit, dim * lit, .7 * dim, this.heat * lerp(12, 5, night)); u.uGlowA.value.set(.75, .88, 1).multiplyScalar(this.heat * dim); u.uGlowC.value.set(1, .1, .05).multiplyScalar(.6 * dim * lit);
-    board.nozzles.forEach((n, i) => { const { jet } = n.userData; jet.getWorldPosition(_a); jet.getWorldQuaternion(_q).multiply(FLAME); fire[i].update(dt, burn > .02 ? { position: _a, quaternion: _q } : null, burn * 1.25, ctx.air, night, 30, ctx.front ? this.front : 0); });
+    const { worn, ride, rider, ground } = this, { nav, night } = ctx, here = this.where !== 'orbit'; worn.root.visible = here;
+    if (!here) { worn.dark(dt); this.#sprays(dt, null, ctx); return; }
+    this.#place(worn.root, ride.at, ride.turn, nav); if (!this.aboard) rider.lies?.(dt, ride, this.where === 'slung');
+    const burn = this.aboard ? ride.burn : 0; this.heat = damp(this.heat, burn, burn > this.heat ? 8 : 1.2, dt); this.lit = damp(this.lit ?? .35, this.aboard ? 1 : .35, 2.5, dt);
+    const glow = { heat: this.heat, lit: this.lit, dim: lerp(1, .17, night), night, wet: max(ctx.rain, .1), up: _b.copy(worn.root.position).add(nav.pos).sub(ground.planet.posUniv).normalize() };
+    worn.dress(dt, { ride, rider, open: this.open, fold: this.fold, burn, glow }, ctx, this.front);
     this.#sprays(dt, ride, ctx);
   }
 
   #sprays(dt, ride, ctx) {
-    const { spray, ground } = this; if (!ground.planet) return; const on = ride && this.aboard && this.stage === 'ride' && ride.grounded && ground.kind === 'snow' && !(this.#ramp(ride.pos.x, ride.pos.z) > .02);
-    // Snow leaves the edge that is in it, away from the turn; across the way it goes, and in a skid ahead of it
-    this.puff = max(0, this.puff - dt * 5); const s = ride ? sign(ride.edge || 1) : 1, skid = ride ? abs(sin(ride.slip)) : 0;
-    const press = on ? clamp(max(smoothstep(abs(ride.edge), .14, .80) * smoothstep(ride.speed, 4, 13) * .55 * clamp(ride.squeeze, .4, 1.8), skid * 1.05) + this.puff, 0, 1) : 0;
-    if (ride) {
-      _a.set(s * BOARD.wide, .01, -.30).applyQuaternion(ride.turn).add(ride.at); _b.set(s * BOARD.wide, .01, .62).applyQuaternion(ride.turn).add(ride.at); if (ride.way < 0) { _c.copy(_a); _a.copy(_b); _b.copy(_c); }
-      _c.set(-s, 0, 0).applyQuaternion(ride.turn); _c.addScaledVector(ride.normal, -_c.dot(ride.normal)).normalize().lerp(ride.travel, .75 * skid).normalize();
-    }
+    const { worn, ground, edge } = this, { spray } = worn; if (!ground.planet) return; const on = ride && this.aboard && this.stage === 'ride' && ride.grounded && ground.kind === 'snow' && !(this.#ramp(ride.pos.x, ride.pos.z) > .02);
+    this.puff = max(0, this.puff - dt * 5); if (ride) worn.edge(ride, edge, this.rider);
     if (ride && ctx.light) this.#sunny(dt, ctx.light); for (const d of [spray.sheet, spray.powder, spray.grain]) d.open = this.sunlit ?? 1;
-    spray.update(dt, { from: _a, to: _b, velocity: ride ? ride.vel : _still, out: _c, up: ride ? ride.normal : UP, press, skid }, ground, ctx.light, this.g);
+    spray.update(dt, { from: edge.from, to: edge.to, velocity: ride ? ride.vel : _still, out: edge.out, up: ride ? ride.normal : UP, press: on ? clamp(edge.press + this.puff, 0, 1) : 0, skid: edge.skid }, ground, ctx.light, this.g);
     for (const d of [spray.sheet, spray.powder, spray.grain]) if (d.mesh) { d.mesh.layers.set(ctx.front ? this.front : 0); this.#place(d.mesh, _still, _q.identity(), ctx.nav); }
   }
 
@@ -701,9 +662,9 @@ export class BoardRun {
   mount(nav) {
     if (!this.aboard) return null;
     const { ride, ground, pose, rider } = this, { planet } = ground;
-    planet.localPositionToWorld(ground.toLocal(ride.at, _d), _at).sub(nav.pos); _turn.copy(planet.frameOrientation).multiply(ground.turn).multiply(ride.turn).multiply(ACROSS);
+    planet.localPositionToWorld(ground.toLocal(ride.at, _d), _at).sub(nav.pos); _turn.copy(planet.frameOrientation).multiply(ground.turn).multiply(ride.turn).multiply(this.across);
     const { position } = this.eye, over = max(.3, position.y - ground.height(position.x, position.z));
-    return { pose, grip: rider.grip, line: this.stage === 'haul' ? this.holds : null, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
+    return { pose, grip: rider.grip, shapes: rider.shapes, line: this.stage === 'haul' ? this.holds : null, frameOrigin: _at, frameQuat: _turn, outside: !this.eye.within, over, pack: this.stage === 'ride' ? ride.pack : 0 };
   }
 
   /** Where the lamp on the brow is, in the picture; and, seen from behind, the way it is thrown: down the way they ride. */
@@ -726,15 +687,15 @@ export class BoardRun {
   stow() {
     if (this.stage) { this.stage = null; this.told = null; }
     this.where = 'orbit'; this.due = null; this.kept = false; this.black = 0; this.trail.end(); this.sound.end(); if (this.work) { this.work = null; this.flown = false; if (this.pool.flight?.kind === 'job') this.pool.drops(); }
-    if (this.ready) { this.board.root.visible = false; for (const f of this.fire) f.update(0, null, 0, 0, 0, 9); }
+    if (this.ready) this.worn.dark(0);
   }
 
   prompt(t) {
     if (this.race?.on && this.stage === 'ride') return this.race.prompt(t);
-    if (this.stage === 'haul') return this.mayJump ? t('board.promptJump') : '';
-    if (this.stage === 'ride') return this.stuck > .7 ? t('board.promptOff') : this.ride.speed < LET && (this.time - this.beganAt > 14 || this.below > 25) && this.ride.grounded && !this.due ? t('board.promptStill') : '';
+    if (this.stage === 'haul') return this.mayJump ? t(this.word('board.promptJump')) : '';
+    if (this.stage === 'ride') return this.stuck > .7 ? t(this.word('board.promptOff')) : this.ride.speed < LET && (this.time - this.beganAt > 14 || this.below > 25) && this.ride.grounded && !this.due ? t(this.word('board.promptStill')) : '';
     if (this.stage) return '';
-    return this.near() ? t('board.promptOn') : '';
+    return this.near() ? t(this.word('board.promptOn')) : '';
   }
   /** The key that calls the hoist, for the corner of the picture; it is there for as long as they ride. */
   lift(t) {
@@ -745,21 +706,21 @@ export class BoardRun {
   /** null: nothing to say. */
   hint(t) {
     const said = this.race?.says(t); if (said || this.race?.on && this.stage === 'ride') return said;
-    if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
+    if (this.words && this.time < this.words.until) return t(this.word(this.words.key), this.words.vars);
     if (this.stage === 'ride') {
-      const { trick } = this; if (trick && this.time < trick.until) return trickWords(t, trick);
-      const since = this.time - this.beganAt; if (since < 22) return t(since < 8 ? 'board.hintGo' : since < 15 ? 'board.hintAir' : 'board.hintLift');
+      const { trick } = this; if (trick && this.time < trick.until) return trickWords((key, vars) => t(this.word(key), vars), trick, this.gear.shows);
+      const since = this.time - this.beganAt; if (since < 22) return t(this.word(since < 8 ? 'board.hintGo' : since < 15 ? 'board.hintAir' : 'board.hintLift'));
       return '';
     }
     return this.aboard ? '' : null;
   }
 }
-const RAYS = 16, LEVEL = new Q(), NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), REACHED = .40, TIPS = .3, ASIDE = .30, _g = new V(), _h = new V(), _from = [0, 0], _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
+const RAYS = 16, NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), REACHED = .40, TIPS = .3, ASIDE = .30, _g = new V(), _h = new V(), _from = [0, 0], _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
 
 
 /** What was done in the air, in a line. */
-export function trickWords(t, e) {
+export function trickWords(t, e, shows = null) {
   if (e.fell) return t('board.fell'); const what = [];
-  if (e.over) what.push(t(e.over > 0 ? 'board.backflip' : 'board.frontflip', { n: abs(e.over) })); if (abs(e.turns) >= 180) what.push(`${abs(e.turns)}`); if (e.grab) what.push(t('board.grab'));
+  if (e.over) what.push(t(e.over > 0 ? 'board.backflip' : 'board.frontflip', { n: abs(e.over) })); if (abs(e.turns) >= 180) what.push(`${abs(e.turns)}`); if (e.grab) what.push(t(shows?.[e.grab] ?? 'board.grab'));
   return t('board.trick', { what: what.join(' · ') || t('board.air'), seconds: e.air.toFixed(1) }) + (e.saved ? ` · ${t('board.saved')}` : '');
 }

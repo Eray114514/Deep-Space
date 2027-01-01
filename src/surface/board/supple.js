@@ -21,7 +21,7 @@ class Turning {
   round(q) { this.q.premultiply(q); this.v.applyQuaternion(q); }
 }
 /** And a place. */
-class Going {
+export class Going {
   constructor(rate, damping = 1) { this.rate = rate * 2 * PI; this.damping = damping; this.x = new V(); this.v = new V(); }
   set(x) { this.x.copy(x); this.v.set(0, 0, 0); }
   to(goal, h) { const { rate: w, damping, v } = this; v.addScaledVector(_w.subVectors(goal, this.x), w * w * h).multiplyScalar(1 / (1 + 2 * damping * w * h)); this.x.addScaledVector(v, h); }

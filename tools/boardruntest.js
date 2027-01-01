@@ -8,6 +8,7 @@ const { canonicalHomeBody } = await import('./canonical-planet-fixture.js');
 const { WalkControls, keys } = await import('../src/controls.js');
 const { BoardRun, trickWords } = await import('../src/surface/board/run.js');
 const { ACROSS } = await import('../src/surface/board/stance.js');
+const { BoardWorn } = await import('../src/surface/board/gear.js');
 const { HANG, Haul, LINE } = await import('../src/surface/board/lift.js');
 const { Outings } = await import('../src/surface/outings.js');
 const { runFrom } = await import('../src/atlas/slopes.js');
@@ -36,8 +37,8 @@ const BEST = new V(.157467, -.896439, -.414248).normalize();
 const board = new BoardRun({ scene: { add() {} }, walk, audio, pool, ship: () => null, slopes: () => [BEST], cut: () => heard.push('cut'), tracks });
 const part = () => ({ position: new V(), quaternion: new THREE.Quaternion() });
 const seats = [[], []];
-board.board = { root: Object.assign(new THREE.Object3D(), {}), nozzles: [], setDetail() {}, setEnvironment() {}, seat: (k, s) => seats[k].push(s.open), aim() {}, uniforms: { uDust: { value: new THREE.Vector4() }, uWet: { value: 0 }, uUp: { value: new V() }, uLampHigh: { value: new THREE.Vector4() }, uGlowA: { value: new V() }, uGlowC: { value: new V() } } };
-const spraying = []; board.spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update: (dt, s) => spraying.push(s.press) }; board.fire = []; board.ready = true; void part;
+const worn = { root: Object.assign(new THREE.Object3D(), {}), nozzles: [], setDetail() {}, setEnvironment() {}, seat: (k, s) => seats[k].push(s.open), aim() {}, uniforms: { uDust: { value: new THREE.Vector4() }, uWet: { value: 0 }, uUp: { value: new V() }, uLampHigh: { value: new THREE.Vector4() }, uGlowA: { value: new V() }, uGlowC: { value: new V() } } };
+const spraying = []; worn.spray = { sheet: { relay() {} }, powder: { relay() {} }, grain: { relay() {} }, update: (dt, s) => spraying.push(s.press) }; board.worn = Object.assign(Object.create(BoardWorn.prototype), { board: worn, root: worn.root, spray: worn.spray, fire: [] }); board.ready = true; void part;
 
 const DT = 1 / 60, ctx = { state: 'walk', paused: false, nav, night: 0, air: 1, rain: 0, environment: null, intensity: 1, zoom: 1, light: null, front: false };
 const outings = new Outings(); outings.add('board', board, { keys: 'board', about: () => ({}), call: () => board.call() });

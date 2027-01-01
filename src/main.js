@@ -188,6 +188,8 @@ import { RaceHud } from './surface/race/race-hud.js';
 import { RaceSound } from './surface/race/race-sound.js';
 import { regulars } from './surface/race/regulars.js';
 import { bikeRace as bikeKit } from './surface/ibex/race-item.js';
+import { skiGear } from './surface/ski/gear.js';
+import { skiRace as skiKit } from './surface/ski/race-item.js';
 import { RaceMeet } from './surface/race/meet.js';
 import { IbexRun } from './surface/ibex/run.js';
 import { Outings } from './surface/outings.js';
@@ -2000,11 +2002,11 @@ function unlockAudio() {
   if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
 // ARGALI and its hoist (?rover=0 leaves them in orbit)
-let motorPool = null, boardRun = null, bikeRun = null, boardRace = null, bikeRace = null, raceHud = null, raceMeet = null;
+let motorPool = null, boardRun = null, skiRun = null, bikeRun = null, boardRace = null, skiRace = null, bikeRace = null, raceHud = null, raceMeet = null;
 /** Of what is ridden in the open, the one that somebody is on, or on the way to. */
-const astride = () => (bikeRun?.stage ? bikeRun : boardRun);
+const astride = () => (bikeRun?.stage ? bikeRun : skiRun?.stage ? skiRun : boardRun);
 /** And the races that are had on it. */
-const racing = () => (bikeRun?.stage ? bikeRace : boardRace);
+const racing = () => (bikeRun?.stage ? bikeRace : skiRun?.stage ? skiRace : boardRace);
 // All that is sent down for whoever walks, and ridden: what is asked of any of them is asked here (surface/outings.js)
 const outings = new Outings();
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
@@ -2425,7 +2427,7 @@ shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !screenU
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
 shipView.canResetZoom = canUseViewZoom;
-shipView.onResetZoom = () => { if (motorPool) motorPool.ride.zoomTo = 1; boardRun?.usual(); bikeRun?.usual(); };
+shipView.onResetZoom = () => { if (motorPool) motorPool.ride.zoomTo = 1; boardRun?.usual(); skiRun?.usual(); bikeRun?.usual(); };
 /** The rover is driven and seen from behind: the wheel sets how far. From its seat it is a lens, as everywhere. */
 function roverFromBehind() { return state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view === 'chase'; }
 /** Whoever is seen from behind, whatever it is they ride: what the wheel sets how far from. */
@@ -2842,16 +2844,22 @@ if (qs.get('rover') !== '0') {
     const at = motorPool.spot(walkCtl.planet), { calling } = motorPool;
     return { name: t('wrist.rover'), label: t('wrist.rover'), note: calling === 'coming' ? t('wrist.coming') : at ? far(motorPool) : t('wrist.inOrbit'), can: calling === 'call' || calling === 'bring' };
   }, keys: 'rover' });
-  boardRun = outings.add('board', new BoardRun({
-    scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees, tracks: groundTracks, pool: motorPool, ship: motorPool.parkedShip,
-    slopes: (planet) => worldPlaces.runs(Places.key(universe.system?.star?.id, planet.bodyId)), cut: () => nodePipeline.invalidateTemporalHistory('board-view-cut'),
-  }), { keys: 'board', call: () => boardRun.call(), about(t, full) {
-    const out = boardRun.spot(walkCtl.planet), at = full || out ? boardRun.about() : {};
-    return { name: t('board.name'), label: t(out && at.can ? 'board.putAway' : 'board.name'), note: at.why === 'board.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(boardRun) : t('wrist.inOrbit'), can: !!at.can };
-  } });
+  // (what is ridden on the snow: one board, or a pair of skis)
+  const onSnow = (id, gear) => {
+    const run = outings.add(id, new BoardRun({
+      scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees, tracks: groundTracks, pool: motorPool, ship: motorPool.parkedShip, gear,
+      slopes: (planet) => worldPlaces.runs(Places.key(universe.system?.star?.id, planet.bodyId)), cut: () => nodePipeline.invalidateTemporalHistory('board-view-cut'),
+    }), { keys: 'board', call: () => run.call(), about(t, full) {
+      const out = run.spot(walkCtl.planet), at = full || out ? run.about() : {};
+      return { name: t(`${id}.name`), label: t(out && at.can ? `${id}.putAway` : `${id}.name`), note: at.why === 'board.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(run) : t('wrist.inOrbit'), can: !!at.can };
+    } }); return run;
+  };
+  boardRun = onSnow('board'); skiRun = onSnow('ski', skiGear);
   const records = new Records(), keyOf = (planet) => Places.key(universe.system?.star?.id, planet.bodyId);
   boardRace = new BoardRace({ run: boardRun, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER }),
     planner: new Planner({ rocks: rockField, flora: farFlora, keyOf, known: (planet) => worldPlaces.runs(keyOf(planet)), ridden: (planet) => records.on(keyOf(planet)) }) });
+  skiRace = new BoardRace({ run: skiRun, kit: skiKit, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER, kit: skiKit }),
+    planner: new Planner({ kit: skiKit, rocks: rockField, flora: farFlora, keyOf, known: (planet) => worldPlaces.runs(keyOf(planet)), ridden: (planet) => records.on(keyOf(planet), 'ski') }) });
   boardRace.who = regulars; boardRace.sounds = new RaceSound(audio).tells; raceHud = new RaceHud(boardRace);
   bikeRun = outings.add('bike', new IbexRun({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees, tracks: groundTracks, pool: motorPool, ship: motorPool.parkedShip,
@@ -2862,10 +2870,10 @@ if (qs.get('rover') !== '0') {
   } });
   bikeRace = new BoardRace({ run: bikeRun, kit: bikeKit, free: racewayFree, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER, kit: bikeKit }),
     planner: new Planner({ kit: bikeKit, rocks: rockField, flora: farFlora, keyOf, ridden: (planet) => records.on(keyOf(planet), 'bike') }) });
-  bikeRace.who = regulars; bikeRace.sounds = boardRace.sounds; boardRace.warm = bikeRace.warm = false;
+  bikeRace.who = skiRace.who = regulars; bikeRace.sounds = skiRace.sounds = boardRace.sounds; boardRace.warm = skiRace.warm = bikeRace.warm = false;
   const meetAt = new THREE.Vector3(), whereIAm = { planet: null, at: meetAt, foot: false };
   raceMeet = new RaceMeet({
-    asked: () => farshore?.forum.races() ?? [], key: keyOf, races: { board: boardRace, bike: bikeRace }, free: racewayFree,
+    asked: () => farshore?.forum.races() ?? [], key: keyOf, races: { board: boardRace, ski: skiRace, bike: bikeRace }, free: racewayFree,
     here() {
       const foot = state === 'walk' && !!walkCtl.planet, planet = foot ? walkCtl.planet : ['space', 'landed', 'landing', 'takeoff', 'skydive', 'shipwalk', 'boarding'].includes(state) ? nearest : null;
       if (!loadingCleared || arrival || timeWarp || !planet?.height || planet.isGasGiant || spaceCtl.voyage) return null;
@@ -5960,18 +5968,20 @@ function updateMotorPool(dt) {
   outings.tell(state === 'walk' && fieldCamera?.wanted ? 'camera' : null);
 }
 // It is fetched once there is snow under one's boots, and is on the card before it is asked for.
-let boardWarm = false, raceWarm = false, bikeWarm = false, bikeRaceWarm = false;
+let boardWarm = false, raceWarm = false, skiWarm = false, skiRaceWarm = false, bikeWarm = false, bikeRaceWarm = false;
 function updateBoard(dt, c) {
   if (!boardRun.loading && state === 'walk' && !paused && walkCtl.sunk > .012) boardRun.load();
   if (boardRun.ready && !boardWarm) boardWarm = boardRun.roots.every(prepareExterior);
   else if (boardWarm && !raceWarm) { void boardRace.show.load(); if (boardRace.show.ready) boardRace.warm = raceWarm = boardRace.roots.every(prepareExterior); }
-  // (the bicycle once it has been looked at on the wrist)
+  // (the skis and the bicycle once they have been asked for)
+  if (skiRun.ready && !skiWarm) skiWarm = skiRun.roots.every(prepareExterior);
+  else if (skiWarm && !skiRaceWarm && (skiRun.aboard || skiRace.agreed)) { void skiRace.show.load(); if (skiRace.show.ready) skiRace.warm = skiRaceWarm = skiRace.roots.every(prepareExterior); }
   if (bikeRun.ready && !bikeWarm) bikeWarm = bikeRun.roots.every(prepareExterior);
   else if (bikeWarm && !bikeRaceWarm && (bikeRun.aboard || bikeRace.agreed)) { void bikeRace.show.load(); if (bikeRace.show.ready) bikeRace.warm = bikeRaceWarm = bikeRace.roots.every(prepareExterior); }
   if (!paused) raceMeet.update(dt);
-  boardRun.update(dt, c); bikeRun.update(dt, c);
+  boardRun.update(dt, c); skiRun.update(dt, c); bikeRun.update(dt, c);
   c.mounted = state === 'walk' ? astride().mount(nav) : null;
-  boardVeil(Math.max(boardRun.black, boardRace.black, bikeRun.black, bikeRace.black));
+  boardVeil(Math.max(...[boardRun, boardRace, skiRun, skiRace, bikeRun, bikeRace].map((one) => one.black)));
 }
 // The blink of an eye on the way up the hill, for whoever would rather be there.
 let blink = null;
@@ -7947,8 +7957,8 @@ farshore = new Farshore({
   // the place one stands at, to be called something
   spot() { const stood = state === 'walk' && wristMap.standing(); return stood ? { key: stood.key, dir: { x: stood.self.x, y: stood.self.y, z: stood.self.z }, world: walkCtl.planet.name } : null; },
 }, { surveyor, places: worldPlaces });
-for (const race of [boardRace, bikeRace]) race?.onPlaced((told) => farshore.placed(told));
-for (const race of [boardRace, bikeRace]) race?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? race.planet?.name ?? '', long: race.course?.long ?? 0 }));
+for (const race of [boardRace, skiRace, bikeRace]) race?.onPlaced((told) => farshore.placed(told));
+for (const race of [boardRace, skiRace, bikeRace]) race?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? race.planet?.name ?? '', long: race.course?.long ?? 0 }));
 
 // The cloud save. What another computer has added is read again by everybody who keeps some of it.
 function gameChanged(another = false) {
@@ -13105,6 +13115,7 @@ window.NMS = {
   },
   get rover() { return motorPool; },
   get snowboard() { return boardRun; },
+  get skis() { return skiRun; },
   get race() { return racing(); },
   get bike() { return bikeRun; },
   get outings() { return outings; },

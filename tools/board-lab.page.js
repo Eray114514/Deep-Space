@@ -1,6 +1,7 @@
 // A mountain and a board: how riding looks and feels, before any of it goes
 // into the game. The explorer, the board, its engines and the snow it throws
 // are the game's own; the mountain (board/course.js) is only for this page.
+// With ?ski it is a pair of skis.
 import * as THREE from 'three';
 import { WebGPURenderer, PMREMGenerator, RenderTarget, DepthTexture, FloatType, HalfFloatType, QuadMesh, MeshBasicNodeMaterial } from 'three/webgpu';
 import { wgslFn, texture, uniform, uv, vec4 } from 'three/tsl';
@@ -21,11 +22,13 @@ import { GloveBones, curled, POSES, blend } from '/src/surface/explorer/glove.js
 import { Ride, BOARD, Follow } from '/src/surface/board/ride.js';
 import { Rider, ACROSS } from '/src/surface/board/stance.js';
 import { Sling, ringOf } from '/src/surface/board/sling.js';
+import { SKI } from '/src/surface/ski/ride.js';
+import { skiGear } from '/src/surface/ski/gear.js';
 import { height, middle, KICKERS, COURSE, hash, bumps } from './board/course.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, { clamp, lerp, smoothstep, damp } = THREE.MathUtils;
 const { sin, cos, abs, max, min, hypot, floor, round, sign, atan2, PI } = Math;
-const $ = (id) => document.getElementById(id), UP = new V(0, 1, 0);
+const $ = (id) => document.getElementById(id), UP = new V(0, 1, 0), SKIS = new URLSearchParams(location.search).has('ski'), BODY = SKIS ? skiGear.across : ACROSS;
 const say = (text) => { $('say').textContent = text; $('say').classList.toggle('off', !text); };
 if (!navigator.gpu) { say('这个浏览器不支持 WebGPU，请用新版 Chrome 或 Edge 打开。'); throw new Error('no WebGPU'); }
 registerWebGPUPort('rover-surface', portRoverSurface);
@@ -184,8 +187,8 @@ function beside() {
 
 /** The groove a board leaves: a floor pressed blue and a lip thrown up along it. It ends where the tail is, never under the board. */
 class Track {
-  constructor(many = 2600) {
-    this.many = many; this.across = [-1.55, -1.12, -.92, .92, 1.12, 1.55]; const w = this.w = this.across.length;
+  constructor(size = { ...BOARD, flat: .150, thin: .055 }, many = 2600) {
+    this.size = size; this.many = many; this.across = [-1.55, -1.12, -.92, .92, 1.12, 1.55]; const w = this.w = this.across.length;
     const g = this.g = new THREE.BufferGeometry();
     for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['uv', 2]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(many * w * size), size).setUsage(THREE.DynamicDrawUsage));
     const idx = [];
@@ -200,7 +203,7 @@ class Track {
     if (!last) { this.gone = this.laid = 0; line.push(this.#mark(ride, 0)); return; }
     const step = hypot(ride.pos.x - last.x, ride.pos.z - last.z); if (step < .05) return;
     this.gone += step; line.push(this.#mark(ride, this.gone));
-    const first = line[0].s === 0 && this.laid === 0, to = this.gone - lerp(BOARD.half * abs(cos(ride.slip)) + BOARD.wide * abs(sin(ride.slip)) + .02, .12, smoothstep(abs(ride.edge), .2, .6) * (1 - abs(sin(ride.slip))));
+    const first = line[0].s === 0 && this.laid === 0, to = this.gone - lerp(this.size.half * abs(cos(ride.slip)) + this.size.wide * abs(sin(ride.slip)) + .02, .12, smoothstep(abs(ride.edge), .2, .6) * (1 - abs(sin(ride.slip))));
     if (to <= this.laid) return;
     if (first) { if (this.k + 10 >= this.many) this.#shift(this.k); this.#row(line[0], this.k++, true); this.#row({ ...line[0], deep: 0, lip: 0 }, this.k++); this.laid = 1e-4; }
     while (this.laid + .16 < to - .6) { this.laid += .16; this.#row(this.#at(this.laid), this.k++); }
@@ -209,8 +212,8 @@ class Track {
   }
   // what the snow sees go by there: the whole board across, or one edge of it
   #mark(ride, s) {
-    const skid = abs(sin(ride.slip)), edge = abs(ride.edge), half = lerp(lerp(.150, .055, smoothstep(edge, .12, .55)), BOARD.half * .92, smoothstep(skid, .22, .95)), deep = lerp(.016, .042, smoothstep(edge, .1, .7)) * (1 - .45 * skid);
-    const side = _a.crossVectors(ride.travel, ride.normal).normalize(), into = sign(ride.edge * ride.way || 1) * BOARD.wide * smoothstep(edge, .12, .5) * (1 - skid), n = ride.normal;
+    const skid = abs(sin(ride.slip)), edge = abs(ride.edge), half = lerp(lerp(this.size.flat, this.size.thin, smoothstep(edge, .12, .55)), this.size.half * .92, smoothstep(skid, .22, .95)), deep = lerp(.016, .042, smoothstep(edge, .1, .7)) * (1 - .45 * skid);
+    const side = _a.crossVectors(ride.travel, ride.normal).normalize(), into = sign(ride.edge * ride.way || 1) * this.size.wide * smoothstep(edge, .12, .5) * (1 - skid), n = ride.normal;
     return { s, x: ride.pos.x, z: ride.pos.z, sx: side.x, sy: side.y, sz: side.z, nx: n.x, ny: n.y, nz: n.z, half, deep, into };
   }
   #at(s) {
@@ -243,7 +246,7 @@ class Track {
 // Who rides -----------------------------------------------------------------------
 class Figure {
   constructor() {
-    this.root = new THREE.Group(); this.rig = new Rig(); this.root.add(...this.rig.bones); this.pose = new Pose(); this.rider = new Rider(); this.material = explorerSuitMaterial(); this.material.envMap = env; this.material.envMapIntensity = 1.4; { const { light: l } = this.material.userData; l.room.value = 1; l.sun.value = 1; for (const k of ['fill', 'rim', 'sky', 'gnd']) l[k].value.set(0, 0, 0); l.land.value.set(.80, .84, .90); } this.meshes = {}; this.gloves = [];
+    this.root = new THREE.Group(); this.rig = new Rig(); this.root.add(...this.rig.bones); this.pose = new Pose(); this.rider = SKIS ? new skiGear.Rider() : new Rider(); this.material = explorerSuitMaterial(); this.material.envMap = env; this.material.envMapIntensity = 1.4; { const { light: l } = this.material.userData; l.room.value = 1; l.sun.value = 1; for (const k of ['fill', 'rim', 'sky', 'gnd']) l[k].value.set(0, 0, 0); l.land.value.set(.80, .84, .90); } this.meshes = {}; this.gloves = [];
     scene.add(this.root);
     this.ready = explorerModel().then((parts) => {
       for (const name of ['lower', 'arms', 'upper', 'pack']) {
@@ -258,12 +261,12 @@ class Figure {
     });
   }
   update(dt, ride) {
-    this.rider.update(dt, ride, this.pose); this.lay(ride);
+    this.rider.update(dt, ride, this.pose); this.after?.(dt, ride); this.lay(ride);
   }
   lay(ride) {
-    this.root.position.copy(ride.at); this.root.quaternion.copy(ride.turn).multiply(ACROSS);
+    this.root.position.copy(ride.at); this.root.quaternion.copy(ride.turn).multiply(BODY);
     this.rig.lay(this.pose, _zero, 0);
-    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); if (this.rider.grip[i] > .01) blend(b.pose, b.pose, this.line ? POSES.line : POSES.edge, this.rider.grip[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
+    this.gloves.forEach((mesh, i) => { mesh.quaternion.copy(this.rig.turn.hand[i]); mesh.position.set(0, 0, -.022).applyQuaternion(mesh.quaternion).add(this.rig.at.wrist[i]); const b = this.bones[i]; curled(b.pose, this.pose.curl[i]); if (this.rider.grip[i] > .01) blend(b.pose, b.pose, this.rider.shapes?.[i] ?? (this.line ? POSES.line : POSES.edge), this.rider.grip[i]); b.set(b.pose); b.sleeve(_a.subVectors(this.rig.at.elbow[i], this.rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert())); });
     this.root.updateMatrixWorld(true);
   }
   /** The flames of the pack. */
@@ -279,11 +282,24 @@ class Figure {
 }
 
 const _a = new V(), _b = new V(), _c = new V(), _q = new Q(), _r = new Q(), _zero = new V();
-const ride = new Ride({ height }), figure = new Figure(), track = new Track();
-let board = null, fire = null, spray = null;
+const ride = SKIS ? new skiGear.Ride({ height }) : new Ride({ height }), figure = new Figure();
+const track = SKIS ? { two: [0, 1].map(() => new Track({ ...SKI, flat: .050, thin: .036 })), as: [0, 1].map(() => ({ pos: new V() })), clear() { for (const t of this.two) t.clear(); },
+  add(ride) { this.two.forEach((t, i) => { const ski = figure.rider.skis[i], as = Object.assign(this.as[i], { travel: ride.travel, normal: ride.normal, way: 1, slip: ride.slip + ski.yaw, edge: ski.roll, grounded: ride.grounded && ski.on }); as.pos.set(ski.at.x, 0, ski.at.z).applyQuaternion(ride.turn).add(ride.pos); t.add(as); }); } } : new Track();
+let board = null, fire = null, spray = null, worn = null;
 const patch = { planet: null, kind: 'snow', turn: new Q(), origin: new V() }, flame = new Q().setFromUnitVectors(new V(0, -1, 0), new V(0, 0, -1));
 
+// The skis and the poles, as the game shows them
+const shown = { environment: null, intensity: 1, zoom: 1, air: 1, night: 0 }, edge = { from: new V(), to: new V(), out: new V() };
+function pair(dt) {
+  worn.root.visible = true; worn.root.position.copy(ride.at); worn.root.quaternion.copy(ride.turn); worn.root.updateMatrixWorld(true);
+  worn.dress(dt, { rider: figure.rider, burn: ride.burn, glow: { heat: ride.burn, lit: 1, dim: 1, night: 0, wet: .1, up: UP } }, { ...shown, environment: env, intensity: 1 }, 0);
+  worn.fire.forEach((f, i) => { if (f.uniforms) f.uniforms.uLook.value.x = max(1, worn.skis.jets[i].getWorldPosition(_a).distanceTo(camera.position) * .0013 / (.35 * f.scale)); });
+  worn.edge(ride, edge, figure.rider); if (ride.hit && !gear.hit) gear.puff = clamp(ride.hit / 7, .3, 1.4); gear.hit = ride.hit; gear.puff = max(0, (gear.puff || 0) - dt * 5);
+  spray.update(dt, { from: edge.from, to: edge.to, velocity: ride.vel, out: edge.out, up: ride.normal, press: ride.grounded ? clamp(edge.press + gear.puff, 0, 1) : 0, skid: edge.skid }, patch, light, ride.gravity);
+}
+
 function gear(dt) {
+  if (worn) return pair(dt);
   board.root.position.copy(ride.at); board.root.quaternion.copy(ride.turn);
   board.aim(ride.grounded ? .06 : .42, .12 * ride.steer); board.root.updateMatrixWorld(true);
   const { uniforms: u } = board, burn = ride.burn;
@@ -515,11 +531,11 @@ addEventListener('resize', resize);
 for (let z = 128; z > -COURSE.long - 480; z -= ROWS) { stretch(z); if (z % 512 === 0) await new Promise((r) => setTimeout(r)); }
 country(); beside();
 const [kit] = await Promise.all([loadKit('slope'), figure.ready]);
-board = new SnowBoard(kit); scene.add(board.root); board.setDetail(0); board.setEnvironment(env, 1, false); berthUniforms?.uBerth?.value?.set?.(0, 0, 0, 0);
+if (SKIS) worn = skiGear.wear(kit, scene); board = new SnowBoard(kit); board.root.visible = !SKIS; scene.add(board.root); board.setDetail(0); board.setEnvironment(env, 1, false); berthUniforms?.uBerth?.value?.set?.(0, 0, 0, 0);
 // Feet turned out, the left one ahead, the toes over the right-hand edge
 board.seats.forEach(({ node }, i) => { node.quaternion.setFromAxisAngle(UP, (i ? -97 : -73) * PI / 180); });
 board.seat(0); board.seat(1); board.root.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
-fire = board.nozzles.map((n, i) => new Plumes(scene, [[0, 0, 0]], { scale: .0165 / .35, seed: 11 + i, name: 'gear-plume', quick: 30 })); spray = new EdgeSpray(scene); for (const d of [spray.sheet, spray.powder, spray.grain]) d.colour.multiplyScalar(SPRAY);
+fire = board.nozzles.map((n, i) => new Plumes(scene, [[0, 0, 0]], { scale: .0165 / .35, seed: 11 + i, name: 'gear-plume', quick: 30 })); spray = worn?.spray ?? new EdgeSpray(scene); worn?.root.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }); for (const d of [spray.sheet, spray.powder, spray.grain]) d.colour.multiplyScalar(SPRAY);
 
 // on their feet with the hook in the belt, their look nodded so far
 function stood(sling, hook, nod) {
@@ -537,16 +553,22 @@ window.lab = {
       tick(dt); follow(dt);
     }
   },
+  /** Stepping into the skis, or (`off`) out of them, so many seconds into it. */
+  step(until, off = false, dt = 1 / 60) {
+    const { rider } = figure, who = { stood: new V(0, 0, skiGear.beside), ride, rider, body: new Q(), clasps() {} }; ride.reset(middle(-60), -60); ride.vel.set(0, 0, 0); ride.speed = 0; rider.reset(!off); track.clear(); let t = 0;
+    const go = () => { ride.update(dt, { brake: 1 }); who.body.copy(ride.turn); rider.update(dt, ride, figure.pose); }; for (let i = 0; i < 90; i++) go(); rider.lying = +!off;
+    while (t < until) { t += dt; go(); skiGear[off ? 'stepsOff' : 'stepsOn'](t, figure.pose, who); rider.places(dt, ride, figure.pose); } figure.lay(ride); pair(dt); return true;
+  },
   /** On the hoist's line for `until` seconds: carried ahead at `speed`, the line leaning by { x, z }, looking round by { yaw, pitch }. */
   async hang({ until = 1, speed = 0, lean = [0, 0], yaw = 0, pitch = 0, first = true, much = [1, 1], high = 16, stand = 0, from }, dt = 1 / 60) {
-    if (!this.stork) { this.stork = new Stork(await loadKit('stork')); scene.add(this.stork.root); this.stork.setEnvironment(env, 1, false); this.sling = new Sling(); this.hung = 0; }
+    if (!this.stork) { this.stork = new Stork(await loadKit('stork')); scene.add(this.stork.root); this.stork.setEnvironment(env, 1, false); this.sling = SKIS ? new Sling(skiGear.seats, skiGear.sole) : new Sling(); this.hung = 0; }
     const { sling, stork } = this, hook = new V(0, height(0, -300) + high, -300), up = new V(), at = new V();
     while (this.hung < until - 1e-6) {
       this.hung += dt; up.set(lean[0], 1, lean[1]).normalize();
       sling.update(dt, { hook, up, yaw: 0, gaze: 0, speed, air: 1 }); if (stand) stood(sling, hook, stand); sling.hands(sling.pose, sling.at, sling.turn, { hook, up, much, ...(from ? { from } : {}) });
-      figure.rider.grip[0] = much[0]; figure.rider.grip[1] = much[1]; figure.line = true;
-      ride.at.copy(sling.at); ride.pos.copy(ride.at); ride.turn.copy(sling.turn).multiply(_q.copy(ACROSS).invert()); ride.vel.set(0, 0, -speed);
-      figure.pose.copy(sling.pose); figure.lay(ride); gear(dt);
+      if (!SKIS) { figure.rider.grip[0] = much[0]; figure.rider.grip[1] = much[1]; } figure.line = true;
+      ride.at.copy(sling.at); ride.pos.copy(ride.at); ride.turn.copy(sling.turn).multiply(_q.copy(BODY).invert()); ride.vel.set(0, 0, -speed);
+      figure.pose.copy(sling.pose); figure.rider.places?.(dt, ride, figure.pose, { stage: 'haul', holds: much }); figure.lay(ride); gear(dt);
     }
     stork.root.position.copy(hook).addScaledVector(up, 11); stork.root.updateMatrixWorld(true); stork.setDetail(11); stork.sling(stork.root.worldToLocal(at.copy(hook)), null, stork.root.worldToLocal(new V().copy(hook))); stork.root.updateMatrixWorld(true);
     eye.first = first; eye.inside = first ? 1 : 0; eye.yaw = yaw; eye.pitch = pitch; follow(0); return true;

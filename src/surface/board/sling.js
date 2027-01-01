@@ -11,7 +11,7 @@ const V = THREE.Vector3, Q = THREE.Quaternion, { clamp } = THREE.MathUtils, { co
 const UP = new V(0, 1, 0), SIDE = new V(1, 0, 0), AHEAD = new V(0, 0, 1);
 /** Where the hook goes in: before the buckle, in the pose the suit is bound in. */
 export const RING = new V(0, 1.02, -.158);
-const LEAN = .50, LEGS = .955, SOLE = .021 + REST.ankle.y, SET_BACK = .035;      // how far back one lies in it; from the hips to the board; the ankles over that
+const LEAN = .50, LEGS = .955, SET_BACK = .035;      // how far back one lies in it; from the hips to the board; the ankles over that
 /** How far up the line from the hook each hand is, the left one over the right. */
 export const HOLDS = [.505, .380], TAKES = [.480, .340];                         // there; and while they stand with it in the belt
 const STANDS = { lean: .14, high: .90, fore: .02 };                              // back from upright; the hips over the soles, and before them
@@ -25,7 +25,9 @@ const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _p =
 export const ringOf = (pose, out) => out.subVectors(RING, REST.pelvis).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
 
 export class Sling {
-  constructor() {
+  /** seats: where each foot is on what hangs under them, and how it is turned; sole: how high over that. */
+  constructor(seats = SEATS, sole = .021) {
+    this.seats = seats; this.sole = sole + REST.ankle.y;
     this.at = new V(); this.turn = new Q(); this.pose = new Pose();              // of the body: its soles, the way it stands
     this.fore = new Follow(.44, .20); this.side = new Follow(.50, .20); this.tips = new Follow(.8, .30); this.rolls = new Follow(.62, .22); this.leans = new Follow(.55, .5); this.round = new Follow(.35, .35);
     this.time = 0; this.reset(0);
@@ -67,8 +69,8 @@ export class Sling {
     turned(pose.waistQ, .13 + .012 * sin(t * 1.4), -late * .2, 0); turned(pose.chestQ, .16 + .016 * sin(t * 1.4 + .6), -late * .15, 0);
     pose.headQ.copy(into).multiply(_r.identity().slerp(_sway, .45)).multiply(_q.setFromAxisAngle(UP, gaze)).multiply(_q.setFromAxisAngle(SIDE, -.04 + .010 * sin(t * 1.4)));
     for (let i = 0; i < 2; i++) {
-      const { x, turn } = SEATS[i], s = i ? 1 : -1;
-      pose.ankle[i].set(x, SOLE, SET_BACK); pose.foot[i].setFromAxisAngle(UP, turn); pose.toe[i] = 0; pose.knee[i].set(-sin(turn) + s * .30, .10, -cos(turn));
+      const { x, turn } = this.seats[i], s = i ? 1 : -1;
+      pose.ankle[i].set(x, this.sole, SET_BACK); pose.foot[i].setFromAxisAngle(UP, turn); pose.toe[i] = 0; pose.knee[i].set(-sin(turn) + s * .30, .10, -cos(turn));
       pose.shrug[i].identity();
     }
     return this;

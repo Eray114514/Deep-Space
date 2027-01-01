@@ -18,7 +18,9 @@ const OPEN = [[0, 1.424, -.115], [-.13, 1.465, -.100], [.13, 1.465, -.100], [-.2
 const _a = new V(), _b = new V(), _c = new V(), _spot = new V(), _q = new Q(), _r = new Q(), _look = new Q(), _un = new Q(), _m = new THREE.Matrix4();
 
 export class BoardEye {
-  constructor() {
+  /** across: the way the body stands on what it rides. */
+  constructor(across = ACROSS) {
+    this.across = across;
     this.position = new V(); this.quaternion = new Q(); this.fov = 0;
     this.back = new V(0, 0, 1); this.base = new V(); this.flow = new V(); this.head = new V(); this.headQ = new Q();
     this.yaw = this.pitch = 0; this.rest = 9; this.drop = this.roll = this.near = this.grade = this.lift = this.over = 0; this.share = 1; this.side = 1; this.chest = 0; this.held = false;      // held: it stays where it was turned
@@ -40,7 +42,7 @@ export class BoardEye {
 
   /** Where the eyes of who rides are, and which way the head is held. */
   helmet(at, turn, pose) {
-    _r.copy(turn).multiply(ACROSS);
+    _r.copy(turn).multiply(this.across);
     spine(pose, this.head).add(pose.pelvis).add(_a.copy(HELMET).applyQuaternion(pose.headQ)).applyQuaternion(_r).add(at);
     this.headQ.copy(_r).multiply(pose.headQ);
     // which way the chest is from there: nobody looks further round than over a shoulder

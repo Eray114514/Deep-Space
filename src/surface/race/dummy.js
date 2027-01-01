@@ -17,12 +17,12 @@ const _n = new Vector3(), _w = new Vector3(), _o = {}, HELD = { steer: 0, brake:
 export class Dummy {
   /**
    * course: as course.js makes it; risk 0..1: how much they dare; flair 0..1: how much they like to show;
-   * lane: metres to the side of the line where they feel at home; seed: of their luck.
+   * lane: metres to the side of the line where they feel at home; seed: of their luck; on: what they ride, by the same rules.
    */
-  constructor(course, { risk = .5, flair = .5, lane = 0, steady = .5, sure = false, seed = 'dummy', slot = null, name = '', id = '' } = {}) {
+  constructor(course, { risk = .5, flair = .5, lane = 0, steady = .5, sure = false, seed = 'dummy', slot = null, name = '', id = '', on = Ride } = {}) {
     Object.assign(this, { course, risk, flair, lane, steady, sure, slot, name, id }); this.luck = makeRng(seed); this.seed = seed;
     const { chart } = course; this.on = null;
-    this.ride = new Ride({ height: (x, z) => chart.height(x, z, this.on), gravity: course.g }); Object.assign(this.ride, { fills: PACE.fills, power: PACE.power });
+    this.ride = new on({ height: (x, z) => chart.height(x, z, this.on), gravity: course.g }); Object.assign(this.ride, { fills: PACE.fills, power: PACE.power });
     this.input = { steer: 0, brake: 0, tuck: 0, crouch: false, jet: false, flip: 0, grab: false };
     this.reset();
   }
