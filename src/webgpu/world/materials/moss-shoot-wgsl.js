@@ -122,7 +122,7 @@ fn shootVertex(strip: vec3f, how: vec3f, id: vec2f, m: mat4x4f) -> VOut {
   let zenith = lights.hemisphereLights[0].direction; let sun = lights.directionalLights[0]; let risen = sunAbove(dot(zenith, sun.direction));
   var direct: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
-    direct = getPointLightInfo(lights.pointLights[i], geometryPosition); direct.color *= sunsAbove(lights.pointLights[i], dot(zenith, direct.direction)) * (0.4 + 0.6 * open);
+    direct = getPointLightInfo(lights.pointLights[i], geometryPosition); direct.color *= sunsAbove(lights.pointLights[i], dot(zenith, direct.direction)) * (0.4 + 0.6 * open) * nearLamp(lights.pointLights[i], geometryPosition);
     RE_Direct_Lambert(direct, geometryPosition, normal, view, clear, material, &reflectedLight);
   }
   if (lights.numDirectionalLights > 0u) {

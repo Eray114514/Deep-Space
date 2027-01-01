@@ -408,7 +408,7 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
   for (var i = 0u; i < lights.numPointLights; i++) {
     let lamp = getPointLightInfo(lights.pointLights[i], -in.place);
     let c = dot(face, lamp.direction);
-    shown += lamp.color * RECIPROCAL_PI * (body * max(c, 0.0) + bladeSent(glow, b) * max(-c, 0.0));
+    shown += lamp.color * nearLamp(lights.pointLights[i], -in.place) * RECIPROCAL_PI * (body * max(c, 0.0) + bladeSent(glow, b) * max(-c, 0.0));
   }
   shown = leafAir(in, shown);
   if (U.fog > 0.5) { shown = applyFog(shown, in.place.z); }

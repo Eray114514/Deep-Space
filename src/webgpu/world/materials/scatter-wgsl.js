@@ -701,7 +701,7 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
-    directLight.color *= sunsAbove(pointLight, dot(zenith, directLight.direction));
+    directLight.color *= sunsAbove(pointLight, dot(zenith, directLight.direction)) * nearLamp(pointLight, geometryPosition);
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {

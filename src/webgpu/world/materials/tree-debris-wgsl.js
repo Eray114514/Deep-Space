@@ -145,7 +145,7 @@ fn leafShape(p: vec2f) -> f32 { return (1.0 - p.y * p.y) * (0.86 - 0.3 * p.y) - 
   }
   for (var i = 0u; i < lights.numPointLights; i++) {
     let lamp = getPointLightInfo(lights.pointLights[i], place);
-    light += lamp.color * RECIPROCAL_PI * colour * abs(dot(normal, lamp.direction));
+    light += lamp.color * nearLamp(lights.pointLights[i], place) * RECIPROCAL_PI * colour * abs(dot(normal, lamp.direction));
   }
   return vec4f(applyFog(light, in.vViewPosition.z), 1.0);
 }
