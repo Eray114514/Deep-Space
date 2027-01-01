@@ -288,6 +288,7 @@ export class Ship {
     this.group.traverse((object) => {
       object.layers.set(SHIP_FOREGROUND_LAYER);
     });
+    for (const { pool } of this.ext.approachLamps || []) pool.layers.enable(0);
     this.int.group.traverse((object) => object.layers.set(
       this.separateInterior ? SHIP_INTERIOR_LAYER : SHIP_FOREGROUND_LAYER));
 
@@ -715,6 +716,8 @@ export class Ship {
     const layer = enabled ? SHIP_FOREGROUND_LAYER : 0;
     this.group.layers.set(layer);
     this.ext?.group.traverse((object) => object.layers.set(layer));
+    // (drawn apart from the world in flight, she still lights the ground with them)
+    for (const { pool } of this.ext?.approachLamps || []) pool.layers.enable(0);
     for (const hardpoint of this.hardpoints || []) hardpoint.layers.set(layer);
     this.int?.group.traverse((object) => object.layers.set(
       this.separateInterior ? SHIP_INTERIOR_LAYER : layer));
@@ -913,10 +916,11 @@ export class Ship {
     }
     const approach = mode === 'hover' ? 1 : mode === 'parked' ? 0.24 : 0;
     this.approachLight = slew(this.approachLight ?? approach, approach, 1.4);
-    for (const { pool, sprite } of this.ext.approachLamps) {
+    // (out of doors whoever keeps the lamps has them: ship-lights.js)
+    if (!this.lampsKept) for (const { pool, sprite } of this.ext.approachLamps) {
       pool.visible = sprite.visible = this.approachLight > 0;
-      pool.intensity = this.approachLight * 54;
-      sprite.material.opacity = this.approachLight * 0.65;
+      pool.intensity = this.approachLight * 54; pool.distance = 15; pool.userData.cone = null;
+      sprite.material.opacity = this.approachLight * 0.65; sprite.scale.setScalar(1.1);
     }
     const liftTarget = Number(mode === 'hover' || (this.liftDemand || 0) > 0.02);
     this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);

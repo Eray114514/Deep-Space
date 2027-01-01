@@ -82,6 +82,10 @@ export default {
     'walk.drawWeapon': '取出武器',
     'walk.lampOn': '打开头灯',
     'walk.lampOff': '关闭头灯',
+    'walk.lampHint': '天黑了，按 <b>L</b> 打开头灯',
+    'ship.lampsLit': '着陆灯已自动打开 · <b>B</b> 开关',
+    'ship.lampsOn': '着陆灯已打开',
+    'ship.lampsOff': '着陆灯已关闭',
 
     'place.spot': '此处',
     'place.falls': '瀑布',
@@ -918,6 +922,7 @@ export default {
     'keys.BracketRight': '下一首',
     'keys.KeyP': '拍照模式',
     'keys.KeyH': '隐藏界面',
+    'keys.KeyB': '飞船着陆灯',
 
     'wheel.noWeapons': '此处不能使用武器',
     'wheel.releaseDraw': '松开拔枪',
@@ -930,6 +935,7 @@ export default {
     'wheel.rover': '呼叫全地形车',
     'wheel.hatch': '开关舱门',
     'wheel.lamp': '头灯',
+    'wheel.shipLamps': '着陆灯',
     'wheel.radioNext': '电台下一首',
     'wheel.hideHud': '隐藏界面',
     'wheel.resetView': '重置镜头',

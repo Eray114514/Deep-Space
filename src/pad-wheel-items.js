@@ -79,6 +79,7 @@ export function wheelPages(ctx) {
         key(t('wheel.sight'), 'KeyY'),
         key(t('wheel.brake'), 'KeyX'),
         key(t('wheel.hoverDrop'), 'KeyL', { options: { shift: true } }),
+        key(t('wheel.shipLamps'), 'KeyB'),
         key(t('wheel.view'), 'KeyV'),
         key(t('menu.starMap'), 'KeyM'),
         key(t('menu.photo'), 'KeyP'),

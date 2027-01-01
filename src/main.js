@@ -75,6 +75,7 @@ import {
 import { viewOfParked } from './landing-camera.js';
 import { crownBase } from './vegetation/tree-strikes.js';
 import { LandingWash } from './landing-wash.js';
+import { ShipLights } from './ship-lights.js';
 import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { SkydiveController } from './skydive.js';
 import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER, BODY_SHADE_LAYER } from './render-layers.js';
@@ -1292,7 +1293,8 @@ function prewarmLiftJets() {
     const layers = [...foregroundPass.layers];
     foregroundPass.setLayers([...new Set([...layers, SHIP_FOREGROUND_LAYER])]);
     try {
-      return landingWash.warm(mesh => nodePipeline.prewarm(mesh, camera, { programsOnly: true }));
+      const ask = mesh => nodePipeline.prewarm(mesh, camera, { programsOnly: true });
+      return Promise.all([landingWash.warm(ask), shipLights.warm(ask)]);
     } finally { foregroundPass.setLayers(layers); }
   }, { label: 'lift-jets' }).catch(error => console.warn('lift jet prewarm failed', error));
 }
@@ -2969,7 +2971,10 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyH' && !paused) {
     document.body.classList.toggle('hide-hud');
   }
-  if (e.code === 'KeyB') usePost = !usePost;                           // bloom toggle
+  if (e.code === 'KeyB' && !e.repeat && !paused && ship.lampsKept && (state !== 'walk' || eyeAboard() || parkedShipDistance() < 80)) {
+    const lit = shipLights.toggle(); ship.emit?.('switch', [0, .6, -9]);
+    ui.setHint(() => t(lit ? 'ship.lampsOn' : 'ship.lampsOff'), false);
+  }
   if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
     if (pendingRoute && state === 'space') {
       clearPendingRoute();
@@ -4805,6 +4810,47 @@ function holdingUp() {
 let landingAfter = null;
 let landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
 let previousWash = null;
+const shipLights = new ShipLights(scene);
+const _lampLocal = new THREE.Vector3(), _lampDir = new THREE.Vector3(), _lampAt = new THREE.Vector3(), _lampAway = new THREE.Vector3(), _lampPlace = new THREE.Vector3();
+let lampsTold = false, darkTold = false, darkFor = 0;
+// How far the light of the ship goes before it strikes the ground.
+function lampStrikes(way) {
+  if (!nearest) return 2500;   // (they die away after the world is left)
+  _lampDir.copy(way).applyQuaternion(nearest._invFrame);
+  let from = 0, was = 1;
+  for (let d = 7; d < 2400; d *= 1.7) {
+    _lampAt.copy(_lampLocal).addScaledVector(_lampDir, d); const r = _lampAt.length();
+    const over = r - Math.max(nearest.surfaceRadius(_lampAt.divideScalar(r), nearest.R / (0.12 * d)), nearest.hasLiquid ? nearest.seaRadius : 0);
+    if (over < 0) return from + (d - from) * was / (was - over);
+    from = d; was = over;
+  }
+  return 2500;
+}
+function updateShipLights(dt) {
+  const flying = inFlight() || shipView.helm, parked = !flying && ship.parkAmt > .6 && ship.exteriorMode === 'parked';
+  const active = !!nearest && !nearest.isGasGiant && nearest.type !== 'artificialHabitat' && !departure && !arrival && state !== 'hangar' && !envUnderwater
+    && ship.group.visible && !spaceCtl.voyage && (!parked || ship.parkedPlanet === nearest);
+  ship.lampsKept = active || shipLights.level > 0;
+  if (!ship.lampsKept) return;
+  let high = Infinity;
+  if (nearest) {
+    _lampPlace.copy(nav.pos).sub(nearest.posUniv);
+    nearest.worldPositionToLocal(_lampAt.copy(nav.pos).add(ship.group.position), _lampLocal);
+    const r = _lampLocal.length(); _lampDir.copy(_lampLocal).divideScalar(r);
+    high = r - Math.max(nearest.surfaceRadius(_lampDir), nearest.hasLiquid ? nearest.seaRadius : 0);
+    nearest.localOffsetToWorld(_lampDir, _lampAway);
+  }
+  shipLights.update(dt, { ship, active, parked, hover: ship.exteriorMode === 'hover', high, speed: flying ? spaceCtl.speed : 0, up: _lampAway, far: lampStrikes,
+    night: 1 - envDay, air: ship.airDensity ?? 0, mist: weatherFilm.uMist.value.w, rain: weatherFilm.uFilm.value.y, fog: scene.fog.density, exposure: renderer.toneMappingExposure, place: _lampPlace, eye: camera.position });
+  if (!lampsTold && flying && state === 'space' && shipLights.auto && shipLights.dark && shipLights.level > .9) { lampsTold = true; ui.setHint(() => t('ship.lampsLit'), false); }
+}
+// Once a night, to somebody out in the dark without a light.
+function tellOfTheLamp(dt) {
+  if (envDay > .5) darkTold = false;
+  const wants = state === 'walk' && !darkTold && !lampOn() && envDay < .1 && !outings.aboard && !walkCtl.swimming && !walkHud.calls.used.has('lamp') && !eyeAboard();
+  darkFor = wants ? darkFor + dt : 0;
+  if (darkFor > 2) { darkTold = true; ui.setHint(() => t('walk.lampHint'), false); }
+}
 function beginLandingWash(planet, pad, fwd, options) {
   // A second call can already be on its way while dust still hangs over
   // the first pad. Leave that cloud where it is and reuse its slot next time.
@@ -11352,6 +11398,8 @@ function updateFrame(rafTs) {
   foregroundPass.clearDepth = !keepSceneDepth;
   ringEncounter.front(keepSceneDepth && foregroundPass.enabled ? SHIP_FOREGROUND_LAYER : 0);
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
+  updateShipLights(paused ? 0 : dt);
+  if (!paused) tellOfTheLamp(dt);
   roverScene.front = keepSceneDepth && foregroundPass.enabled;
   // Keep the seat and glazing together when a scripted camera takes over.
   // A settled view from astern still skips the entire interior pass.
@@ -13804,7 +13852,7 @@ window.NMS = {
   // The live port object for a site id or alias, or the current one.
   port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
   get _internals() {
-    return {
+    return { shipLights,
       worldPlaces,
       worldSights,
       farshore,

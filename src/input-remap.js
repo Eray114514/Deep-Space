@@ -35,7 +35,7 @@ export const BINDABLE = new Set([
 export const ACTIONS = [
   ['move', ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'KeyC', 'ShiftLeft', 'Space']],
   ['flight', ['KeyQ', 'KeyE', 'KeyX', 'KeyG', 'KeyL', 'KeyZ', 'KeyV']],
-  ['use', ['KeyF', 'KeyT', 'KeyY', 'KeyM', 'KeyN', 'KeyK', 'BracketLeft', 'BracketRight', 'KeyP', 'KeyH']],
+  ['use', ['KeyF', 'KeyT', 'KeyY', 'KeyM', 'KeyN', 'KeyK', 'BracketLeft', 'BracketRight', 'KeyP', 'KeyH', 'KeyB']],
 ];
 
 export const actionText = (code) => t('keys.' + code);

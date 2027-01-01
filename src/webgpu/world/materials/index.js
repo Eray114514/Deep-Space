@@ -58,6 +58,8 @@ import { portShipExhaust } from './ship-exhaust-wgsl.js';
 registerWebGPUPort('ship-exhaust', portShipExhaust);
 import { portLandingWash, portLandingBits } from './landing-wash-wgsl.js';
 import { portLiftJets } from './lift-flame-wgsl.js';
+import { portLampBeam } from './lamp-beam-wgsl.js';
+registerWebGPUPort('lamp-beam', portLampBeam);
 registerWebGPUPort('landing-wash', portLandingWash);
 import { portWaterfall, portFallMist } from './waterfall-wgsl.js';
 import { portFumes } from './fumes-wgsl.js';

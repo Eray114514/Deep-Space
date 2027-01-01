@@ -470,10 +470,6 @@ export function assembleShip(gltf, def, probes = null) {
       pool.position.z -= 0.7;
       extGroup.add(pool);
       approachLamps.push({ pool, sprite });
-      for (let i = 0; i < 10; i++) {
-        const d = 0.7 * Math.pow(1.43, i);
-        scatter(sprite.position, color, 0.7 + d * 1.03, sprite, 0.58 / (1 + d * 0.16), -d, -0.46 * d);
-      }
     }
   }
   /* Drive exhaust: plume volumes and hull lights on both nacelle exits (exhaust.js).

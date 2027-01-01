@@ -82,6 +82,10 @@ export default {
     'walk.drawWeapon': 'Draw weapon',
     'walk.lampOn': 'Headlamp on',
     'walk.lampOff': 'Headlamp off',
+    'walk.lampHint': 'It is dark. Press <b>L</b> for your headlamp',
+    'ship.lampsLit': 'Landing lights came on · <b>B</b> on / off',
+    'ship.lampsOn': 'Landing lights on',
+    'ship.lampsOff': 'Landing lights off',
 
     'place.spot': 'This spot',
     'place.falls': 'Waterfall',
@@ -918,6 +922,7 @@ export default {
     'keys.BracketRight': 'Next track',
     'keys.KeyP': 'Photo mode',
     'keys.KeyH': 'Hide interface',
+    'keys.KeyB': 'Ship landing lights',
 
     'wheel.noWeapons': 'Weapons can’t be used here',
     'wheel.releaseDraw': 'Release to draw',
@@ -930,6 +935,7 @@ export default {
     'wheel.rover': 'Call the rover',
     'wheel.hatch': 'Hatch',
     'wheel.lamp': 'Headlamp',
+    'wheel.shipLamps': 'Landing lights',
     'wheel.radioNext': 'Next track',
     'wheel.hideHud': 'Hide HUD',
     'wheel.resetView': 'Reset view',
