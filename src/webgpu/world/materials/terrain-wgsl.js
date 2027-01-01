@@ -1590,6 +1590,8 @@ override fromOrbit: bool = false;
       cragK = craggy * cover.rock * mix(0.35, 1.0, smoothstep(1.0, 7.0, viewDist));
       base = cover.colour * mix(1.0, mix(0.74 + 0.30 * crag.open, 0.42 + 0.68 * crag.open, smoothstep(10.0, 60.0, viewDist)), cragK);
       gCrag = crag.tilt * craggy * max(cover.rock, 0.45 * cover.scree); gCraggy *= cover.rock;
+      // (earth that lies over the blocks is not seen past their edges: its picture would be drawn out down their sides)
+      gSink *= smoothstep(0.15, 0.75, cover.rock);
       let patchField = mix(terrainField(vLocalPos * 0.0031 + 3.7), 0.5, smoothstep(110.0, 420.0, pixelMetres));
       let standField = mix(terrainField(vLocalPos.zxy * 0.00052), 0.5, smoothstep(700.0, 2600.0, pixelMetres)) * 0.6 + patchField * 0.4;
       let t = cover.high * 0.71;   // woods turn grey toward their own upper edge
