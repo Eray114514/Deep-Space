@@ -28,7 +28,7 @@ import { height, middle, KICKERS, COURSE, hash, bumps } from './board/course.js'
 
 const V = THREE.Vector3, Q = THREE.Quaternion, { clamp, lerp, smoothstep, damp } = THREE.MathUtils;
 const { sin, cos, abs, max, min, hypot, floor, round, sign, atan2, PI } = Math;
-const $ = (id) => document.getElementById(id), UP = new V(0, 1, 0), SKIS = new URLSearchParams(location.search).has('ski'), BODY = SKIS ? skiGear.across : ACROSS;
+const $ = (id) => document.getElementById(id), UP = new V(0, 1, 0), SKIS = new URLSearchParams(location.search).has('ski'), NIGHT = new URLSearchParams(location.search).has('night'), DARK = NIGHT ? .014 : 1, BODY = SKIS ? skiGear.across : ACROSS;
 const say = (text) => { $('say').textContent = text; $('say').classList.toggle('off', !text); };
 if (!navigator.gpu) { say('这个浏览器不支持 WebGPU，请用新版 Chrome 或 Edge 打开。'); throw new Error('no WebGPU'); }
 registerWebGPUPort('rover-surface', portRoverSurface);
@@ -73,13 +73,13 @@ const env = (() => {
   const w = 512, h = 256, data = new Float32Array(w * h * 4), d = new V();
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const phi = ((x + .5) / w - .5) * 2 * PI, th = ((y + .5) / h - .5) * PI;
-    d.set(cos(th) * cos(phi), sin(th), cos(th) * sin(phi)); data.set([...skyAt(d), 1], (y * w + x) * 4);
+    d.set(cos(th) * cos(phi), sin(th), cos(th) * sin(phi)); data.set([...skyAt(d).map((v) => v * DARK), 1], (y * w + x) * 4);
   }
   const map = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, FloatType);
   map.mapping = THREE.EquirectangularReflectionMapping; map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
   return new PMREMGenerator(renderer).fromEquirectangular(map).texture;
 })();
-const KEY = [3.15, 2.85, 2.45], sun = new THREE.DirectionalLight(0xffffff, 1);
+const KEY = NIGHT ? [.045, .052, .066] : [3.15, 2.85, 2.45], sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.color.setRGB(...KEY); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
 const WIDE = 13;
 Object.assign(sun.shadow.camera, { left: -WIDE, right: WIDE, top: WIDE, bottom: -WIDE, near: 1, far: 90 });
@@ -91,7 +91,11 @@ function placeSun(at) {
   p.x = round(p.x / step) * step; p.y = round(p.y / step) * step;
   sun.target.position.copy(p.applyQuaternion(sunFrame)); sun.position.copy(sun.target.position).addScaledVector(SUN, 45);
 }
-const SPRAY = 1.55, light = { sun: SUN, key: { r: KEY[0], g: KEY[1], b: KEY[2] }, sky: { r: .42, g: .58, b: .92 } };
+const SPRAY = 1.55, light = { sun: SUN, key: { r: KEY[0], g: KEY[1], b: KEY[2] }, sky: { r: .42 * DARK, g: .58 * DARK, b: .92 * DARK } };
+// At night (?night), by the lamp on the brow: what spills about it, and its beam, as main.js has them
+const spill = new THREE.PointLight(0xffe6c4, 0, 76, 1.8), beam = new THREE.PointLight(0xfff1dd, 0, 160, 1.3);
+if (NIGHT) { spill.intensity = 4.2; beam.intensity = 90; beam.userData.cone = new V(0, 0, -1); beam.userData.half = 1.05; scene.add(spill, beam); }
+function wearLamp() { const { cone } = beam.userData; if (!cone) return; cone.copy(ride.travel); cone.y -= .08; cone.normalize(); spill.position.copy(ride.pos).addScaledVector(UP, 1.62); beam.position.copy(spill.position).addScaledVector(cone, .6); }
 
 // Snow ------------------------------------------------------------------------
 /** Ruffled by wind, with the grain of it on top: a square that meets itself. */
@@ -353,17 +357,17 @@ function follow(dt, now = false) {
 const spot = new V(), _m = new THREE.Matrix4();
 
 // The picture: the sky behind, and the light as a film would have it -----------------
-let target, quad; const inverse = uniform(new THREE.Matrix4()), from = uniform(new V()), sunWay = uniform(SUN), size = uniform(new THREE.Vector2()), many = uniform(2), near = uniform(.06);
-const compose = wgslFn(/* wgsl */`fn compose(tex: texture_2d<f32>, deep: texture_depth_2d, near: f32, uvIn: vec2f, inverse: mat4x4f, eye: vec3f, sun: vec3f, size: vec2f, many: f32) -> vec4f {
+let target, quad; const inverse = uniform(new THREE.Matrix4()), from = uniform(new V()), sunWay = uniform(SUN), size = uniform(new THREE.Vector2()), many = uniform(2), near = uniform(.06), dark = uniform(DARK);
+const compose = wgslFn(/* wgsl */`fn compose(tex: texture_2d<f32>, deep: texture_depth_2d, near: f32, uvIn: vec2f, inverse: mat4x4f, eye: vec3f, sun: vec3f, size: vec2f, many: f32, dark: f32) -> vec4f {
   let n = i32(many); let cell = floor(vec2f(uvIn.x, uvIn.y) * size / many) * many;
   var sum = vec3f(0.0);
   let mid = (cell + .5 * many) / size; let ray = inverse * vec4f(mid.x * 2.0 - 1.0, 1.0 - mid.y * 2.0, .5, 1.0); var sky = vec3f(-1.0);
   for (var j = 0; j < n; j++) { for (var i = 0; i < n; i++) {
     let c = textureLoad(tex, vec2i(cell + vec2f(f32(i), f32(j))), 0); let a = clamp(c.a, 0.0, 1.0);
-    if (a < 1.0 && sky.x < 0.0) { sky = skyOf(normalize(ray.xyz / ray.w - eye), sun); }
+    if (a < 1.0 && sky.x < 0.0) { sky = dark * skyOf(normalize(ray.xyz / ray.w - eye), sun); }
     let off = near / max(textureLoad(deep, vec2i(cell + vec2f(f32(i), f32(j))), 0), 1e-7); let way = normalize(ray.xyz / ray.w - eye);
     let hazy = (1.0 - exp(-max(off - 60.0, 0.0) / 9500.0)) * select(0.0, 1.0, off < 50000.0);
-    let body = mix(c.rgb, vec3f(.50, .66, .92) + vec3f(.50, .40, .24) * pow(max(dot(way, sun), 0.0), 6.0), hazy);
+    let body = mix(c.rgb, dark * (vec3f(.50, .66, .92) + vec3f(.50, .40, .24) * pow(max(dot(way, sun), 0.0), 6.0)), hazy);
     let v = mix(max(sky, vec3f(0.0)), body, a) * .74;
     let m = clamp(v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14), vec3f(0.0), vec3f(1.0));
     sum += pow(m, vec3f(1.0 / 2.2));
@@ -377,11 +381,11 @@ function fit(w, h, ss) {
   target?.dispose(); target = new RenderTarget(W, H, { type: HalfFloatType, depthTexture: new DepthTexture(W, H, FloatType) });
   target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
   const m = new MeshBasicNodeMaterial(); m.depthTest = m.depthWrite = false;
-  m.fragmentNode = vec4(compose({ tex: texture(target.texture), deep: texture(target.depthTexture), near, uvIn: uv(), inverse, eye: from, sun: sunWay, size, many }));
+  m.fragmentNode = vec4(compose({ tex: texture(target.texture), deep: texture(target.depthTexture), near, uvIn: uv(), inverse, eye: from, sun: sunWay, size, many, dark }));
   quad = new QuadMesh(m); size.value.set(W, H); many.value = ss;
 }
 function render() {
-  placeSun(_a.copy(ride.pos).addScaledVector(UP, .8));
+  placeSun(_a.copy(ride.pos).addScaledVector(UP, .8)); wearLamp();
   camera.aspect = target.width / target.height; camera.updateProjectionMatrix(); scene.updateMatrixWorld(true);
   renderer.setRenderTarget(target); renderer.setClearColor(0, 0); renderer.clear();
   world.beginFrame(scene, camera); world.draw(scene, camera, target, 'opaque'); world.draw(scene, camera, target, 'transparent');

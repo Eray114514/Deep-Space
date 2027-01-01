@@ -8,7 +8,25 @@ struct DustUniforms { uSun: vec4f, uKey: vec4f, uSky: vec4f }   // (w: air to ha
 @group(2) @binding(0) var<uniform> U: DustUniforms;
 @group(2) @binding(1) var uNoise: texture_3d<f32>;
 @group(2) @binding(2) var uWrap: sampler;
-struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) look: vec4f, @location(2) above: vec2f, @location(3) near: f32, @location(4) @interpolate(flat) tint: vec3f }
+struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) look: vec4f, @location(2) above: vec2f, @location(3) near: f32, @location(4) @interpolate(flat) tint: vec3f, @location(5) lamp: vec3f, @location(6) lampWay: vec3f }
+struct Lamplight { light: vec3f, way: vec3f }
+/** What every lamp about gives it, and which way most of that comes from; in view axes. Lamps fall off as they do
+ * on the ground it came from (getPointLightInfo), so at night it is no darker than what it is seen against. */
+fn lampsOn(p: vec3f, up: vec3f) -> Lamplight {
+  var all = Lamplight(vec3f(0.0), vec3f(0.0));
+  for (var i = 0u; i < lights.numPointLights; i++) {
+    let L = lights.pointLights[i]; let to = L.position - p; let d = max(length(to), 0.001); let way = to / d;
+    // (close before a lamp it is no brighter than a couple of metres off: that is air with snow in it, and not a wall)
+    var k = 1.0 / max(pow(max(d, 2.3), L.decay), 0.01);
+    if (L.distance > 0.0) { let q = d / L.distance; let end = saturate(1.0 - q * q * q * q); k *= end * end; }
+    let cone = vec3f(L.coneX, L.coneY, L.coneZ); let wide = length(cone);
+    if (wide > 0.5) { let off = -dot(way, cone) / wide; let rim = wide - 1.0; let c = saturate((off - rim) / (1.0 - rim)); k *= c * c * (0.42 + 0.58 * c * c * c * c) + 0.012 * min(1.0, 240.0 / max(L.color.r, 1.0)) * smoothstep(-0.2, 0.6, off); }
+    // (a second sun is one of these too, and the land hides it when it is down)
+    if (d > 5000.0) { k *= smoothstep(-0.04, 0.08, dot(way, up)); }
+    let e = L.color * (1.0 - L.withSun) * k; all.light += e; all.way += way * dot(e, vec3f(0.3333));
+  }
+  return all;
+}
 @vertex fn vs(@location(0) position: vec3f, @location(1) aAt: vec4f, @location(2) aLook: vec4f, @location(3) aTint: vec4f) -> DOut {
   var out: DOut;
   let right = vec3f(frame.viewMatrix[0].x, frame.viewMatrix[1].x, frame.viewMatrix[2].x); let above = vec3f(frame.viewMatrix[0].y, frame.viewMatrix[1].y, frame.viewMatrix[2].y);
@@ -18,7 +36,8 @@ struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @locat
   out.uv = position.xy; out.look = aLook; out.tint = aTint.rgb;
   // metres over the ground it was raised from
   out.above = vec2f(aLook.w + dot(right * position.x + above * position.y, up) * aAt.w, aAt.w);
-  out.near = -(frame.viewMatrix * vec4f(world, 1.0)).z;
+  let seen = (frame.viewMatrix * vec4f(world, 1.0)).xyz; out.near = -seen.z;
+  if (aLook.x > 0.003) { let lamps = lampsOn(seen, (frame.viewMatrix * vec4f(up, 0.0)).xyz); out.lamp = lamps.light; out.lampWay = lamps.way; }
   return out;
 }
 @fragment fn fs(in: DOut) -> @location(0) vec4f {
@@ -33,12 +52,14 @@ struct DOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @locat
   if (a < 0.003) { discard; }
   // a lobe is a ball with a day side; light gets through it, and more when it stands before the sun
   let right = vec3f(frame.viewMatrix[0].x, frame.viewMatrix[1].x, frame.viewMatrix[2].x); let up = vec3f(frame.viewMatrix[0].y, frame.viewMatrix[1].y, frame.viewMatrix[2].y); let back = vec3f(frame.viewMatrix[0].z, frame.viewMatrix[1].z, frame.viewMatrix[2].z);
-  let ball = normalize(right * (in.uv.x + lump * 0.35) + up * (in.uv.y - lump * 0.35) + back * sqrt(max(0.05, 1.0 - r * r)));
+  let lobe = normalize(vec3f(in.uv.x + lump * 0.35, in.uv.y - lump * 0.35, sqrt(max(0.05, 1.0 - r * r)))); let ball = right * lobe.x + up * lobe.y + back * lobe.z;
   let facing = 0.5 + 0.5 * dot(ball, U.uSun.xyz); let through = pow(saturate(-dot(back, U.uSun.xyz)), 6.0) * U.uSun.w;
   // Snow has more snow under it, which throws all of the sky and the sun back up into it: a low sun does not make sand of it.
   let white = smoothstep(0.45, 0.75, min(in.tint.r, min(in.tint.g, in.tint.b)));
   let key = mix(U.uKey.rgb, vec3f(dot(U.uKey.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.45 * white);
-  let lit = U.uSky.rgb * (0.72 + 0.28 * ball.y + 0.5 * white) + key * (U.uKey.w * (0.16 + 0.74 * facing * facing) + 1.3 * through * (1.0 - a));
+  let toLamp = in.lampWay / max(length(in.lampWay), 1e-5); let side = 0.5 + 0.5 * dot(lobe, toLamp);
+  let lamps = in.lamp * (0.14 + 0.62 * side * side + 0.28 * white + 0.6 * pow(saturate(-toLamp.z), 6.0) * (1.0 - a));
+  let lit = lamps + U.uSky.rgb * (0.72 + 0.28 * ball.y + 0.5 * white) + key * (U.uKey.w * (0.16 + 0.74 * facing * facing) + 1.3 * through * (1.0 - a));
   return vec4f(in.tint * lit / 3.14159265 * a, a);
 }
 `;
