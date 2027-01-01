@@ -5,6 +5,7 @@
 // them. Found by way of a table like the pages of river worlds (ground-pages.js).
 import { ClampToEdgeWrapping, LinearFilter, LinearMipmapLinearFilter, Vector3, Vector4 } from 'three';
 import { FACES, LAYERS, PAGE, SLOT } from '../../landform/bare-page.js';
+import { learn } from '../../landform/giants.js';
 import { locate, position } from '../../landform/lattice.js';
 import { RING } from './bare-lookup-wgsl.js';
 import { groundView, lendGroundSpace } from './ground-pages.js';
@@ -59,7 +60,7 @@ const bakers = {
     let thread = this.threads.find((t) => !t.busy);
     if (!thread && this.threads.length < this.most) {
       const worker = new Worker(new URL('../../landform/bare-worker.js', import.meta.url), { type: 'module' }); thread = { worker, busy: 0 }; this.threads.push(thread);
-      worker.onmessage = ({ data }) => { const job = this.jobs.get(data.id); this.jobs.delete(data.id); job.thread.busy--; job.done(data); };
+      worker.onmessage = ({ data }) => { const job = this.jobs.get(data.id); this.jobs.delete(data.id); job.thread.busy--; learn(data.mounts); job.done(data); };
       worker.onerror = (event) => {
         event.preventDefault?.(); console.error('bare ground:', event.message); this.threads.splice(this.threads.indexOf(thread), 1); worker.terminate();
         for (const [id, job] of this.jobs) if (job.thread === thread) { this.jobs.delete(id); job.done(null); }

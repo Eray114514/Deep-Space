@@ -11,6 +11,7 @@ import { TerrainSimplex } from '../terrain-noise.js';
 import { makeRng } from '../rng.js';
 import { Pans } from './pans.js';
 import { Buttes } from './buttes.js';
+import { Giants, UNDER } from './giants.js';
 
 const ALONG = 3, ACROSS = 6, WIDE = 9, HIGH = 10, KEY = 11, FAR = 12, STRIDE = 13;
 const BAY = [150, 56];
@@ -45,6 +46,8 @@ export class Strata {
       canyons: 1,          // how deep the great canyons go, times 3.4 km
       dark: 0.42,          // share of the world under dark lava sand
       buttes: 0.26,        // share of it where a plateau has left some blocks standing
+      giants: 1.6,         // great mountains on a world of 1300 km,
+      summit: 4400,        // the highest of them, metres
       ...options,
     };
     this.R = R;
@@ -65,9 +68,13 @@ export class Strata {
     const tears = makeRng(seed + ':strata:tears'); this.tears = Array.from({ length: 3 }, () => this.tear(tears));
     this.pans = o.pans > 0 ? new Pans({ seed, R, share: o.pans, wet: o.brine ?? 0.5, heightAt: (x, y, z, see) => this.dry(x, y, z, see, null) }) : null;
     this.buttes = o.buttes > 0 ? new Buttes({ seed, R, share: o.buttes, gorge: (x, y, z) => this.canyon(x, y, z, 400) > 0 }) : null;
+    this.giants = null; if (o.giants > 0) { // no ice comes down from them, but what falls off them lies about their feet
+      const own = makeRng(seed + ':giants:0'), pick = own(), kinds = pick < 0.5 ? { strips: 3, tilted: 2, massif: 1.4, teeth: 1 } : pick < 0.78 ? { massif: 2.2, teeth: 2, horn: 1, tilted: 1, worn: 0.6 } : { worn: 2.4, cone: 2, massif: 1, tilted: 0.8, teeth: 0.6 };
+      this.giants = new Giants({ seed, R, count: clamp(Math.round(o.giants * (0.7 + 0.6 * own()) * (R / 1.3e6) ** 1.2), 1, 9), high: o.summit * (0.75 + 0.35 * own()), kinds, fans: 0.055 + 0.03 * own(), holds: 0.48, firm: 0.64, rough: 0.35, broad: 1.4, free: (p) => this.canyon(p.x, p.y, p.z, 400) === 0, nA: this.nA, nB: this.nB, salt: salt + 401, lead: { x: 0.31, y: 0.52, z: 0.8 } });
+    }
     this.d = { x: 0, y: 0, z: 0 }; this.gx = 0; this.gy = 0; this.gz = 0; this.flute = 0; this.gully = 0; this.bay = 0; this.cone = 0; this.bared = 0; this.loose = 0;
     this.fell = 0; this.low = 0; this.heap = 0; this.spoil = 0; this.near = false;
-    this.at = {}; this.mark = {}; this.nx = 1; this.ny = this.nz = 0; this.aside = new Float64Array(6); this.asked = false; this.over = this.grade = this.land = this.pit = this.gorge = 0; this.back = 1e9; this.up = 0; this.dip = 0; this.stone = 0; this.floor = 0; this.rise = 0;
+    this.at = {}; this.mark = {}; this.nx = 1; this.ny = this.nz = 0; this.aside = new Float64Array(6); this.asked = false; this.over = this.grade = this.land = this.pit = this.gorge = 0; this.back = 1e9; this.up = 0; this.dip = 0; this.stone = 0; this.floor = 0; this.rise = 0; this.sharp = this.mount = 0; this.calm = 0.02;
   }
 
   put(a, w, p, turn, wide, high, key, far) {
@@ -167,10 +174,13 @@ export class Strata {
 
   // Beds `thick` metres apart, `s` counting them: a scarp where each hard one is cut off, from
   // which the ground falls away gently to the foot of the next. `tall` is the most one stands up.
-  cuesta(s, thick, slope, tall, x, y, z, see) {
-    const i = Math.floor(s), u = s - i, own = (n) => { this.bedded = ((n % GROUPS) + GROUPS) % GROUPS; return tall * this.beds[this.bedded].hard; };
-    const h = own(i), rim = Math.min(0.72, STEP * h * slope / thick);
-    return this.scarp(u * thick / slope, h, x, y, z, see, thick / slope) * (1 - smooth(rim + 0.06, Math.max(0.94, rim + 0.24), u)) + this.scarp((u - 1) * thick / slope, own(i + 1), x, y, z, see, thick / slope);
+  // `even` is the same count where no bays are cut into the edges: the back of a bed goes by that,
+  // or every bay would run on down it as a crease (`calm` is how steep the ground is without them).
+  // (At the edge itself it goes by the edge, or all that is left of the bed there is a thin wall.)
+  cuesta(s, thick, slope, tall, x, y, z, see, even = s) {
+    const i = Math.floor(s), u = s - i, back = u + clamp(even - s, -0.4, 0.4) * smooth(0, 0.3, u) * (1 - smooth(0.7, 1, u)), own = (n) => { this.bedded = ((n % GROUPS) + GROUPS) % GROUPS; return tall * this.beds[this.bedded].hard; };
+    const h = own(i), rim = Math.min(0.72, STEP * h * this.calm / thick);
+    return this.scarp(u * thick / slope, h, x, y, z, see, thick / slope) * (1 - smooth(rim + 0.06, Math.max(0.94, rim + 0.24), back)) + this.scarp((u - 1) * thick / slope, own(i + 1), x, y, z, see, thick / slope);
   }
 
   // One bed after another along `s`, counted in groups: how high it stands out
@@ -289,10 +299,9 @@ export class Strata {
     const land = this.rough(nB, 520, 1.7, x, y, z, 4, 0) + this.rough(nA, 210, 5, x, y, z, 2, 0); this.uplift(x, y, z, see);
     // gullies bite into the edges of the beds
     const f = R / 5200, h_ = R / 2700, g = R / 980;
-    let bite = this.rough(nB, 190, 13, x, y, z, 0, 6) + this.rough(nA, 130 * admit(30, see), 30, x, y, z, 0, 6);
-    bite += this.rough(nA, 95 * admit(f, see), f, x, y, z, 0, 0) + this.bays(nB, BAY[0] * admit(h_, see), h_, x, y, z) + this.bays(nA, BAY[1] * admit(g, see), g, x, y, z);
+    const wide = this.rough(nB, 190, 13, x, y, z, 0, 6) + this.rough(nA, 130 * admit(30, see), 30, x, y, z, 0, 6) + this.rough(nA, 95 * admit(f, see), f, x, y, z, 0, 0), calm = Math.sqrt(Math.max(0, this.gx * this.gx + this.gy * this.gy + this.gz * this.gz - (this.gx * x + this.gy * y + this.gz * z) ** 2)) / R, sharp = this.bays(nB, BAY[0] * admit(h_, see), h_, x, y, z) + this.bays(nA, BAY[1] * admit(g, see), g, x, y, z);
     const away = this.gx * x + this.gy * y + this.gz * z; const nx = this.gx - away * x, ny = this.gy - away * y, nz = this.gz - away * z, steep = Math.hypot(nx, ny, nz) + 1e-9; this.nx = nx / steep; this.ny = ny / steep; this.nz = nz / steep; this.grade = Math.max(0.02, steep / R);
-    this.land = land; return this.over = land - 3400 * this.options.canyons * gorge + 0.4 * pit - this.up + bite;
+    this.land = land; this.sharp = sharp; this.calm = Math.max(0.02, calm); return this.over = land - 3400 * this.options.canyons * gorge + 0.4 * pit - this.up + wide + sharp;
   }
 
   // An octave with a crest along the lines where the noise is nothing: cut level, it leaves round
@@ -331,23 +340,30 @@ export class Strata {
     // canyons go down through the beds: a stair of cliffs and slopes
     let deep = 3400 * o.canyons * gorge; const stair = admit(R / 170, see) * smooth(20, 260, deep) * smooth(3390 * o.canyons, 3100 * o.canyons, deep);
     if (stair > 0) { this.carve(x, y, z, 40, see); const each = 118, run = each / Math.max(0.2, this.wallAt(x, y, z, see, gorge) * 3400 * o.canyons), t = (3400 * o.canyons - deep) / each - this.flute * 0.012; deep = mix(deep, 3400 * o.canyons - each * (this.steps(t, x, y, z, see, each, run) + this.flute * 0.012), stair); if (stair > 0.5) { if (this.face) this.bared = 1; else { this.loose = 0.8; this.fall(0.8, 0.6, 14); } } }
-    const plain = land - deep, cut = plain + pit, dip = this.dip, wide = o.thick / dip, s = over / o.thick;
+    const plain = land - deep, cut = plain + pit, dip = this.dip, wide = o.thick / dip, s = over / o.thick, even = s - this.sharp / o.thick;
+    // (deep under a mountain nobody asks what the plain would be like)
+    const G = this.giants, tall = G ? G.sample(x, y, z, this.at, see) : -1e3, bury = tall > 180;
     // groups, and in each of them ledges, as far as this view tells them apart
-    const old = this.buttes ? this.buttes.country(x, y, z) : 0; let rise = 0; const seen = admit(R / (0.7 * wide), see);
-    if (seen > 0) { rise += seen * (1 - 0.8 * old) * this.cuesta(s, o.thick, slope, Math.min(330, 0.18 * wide) * o.ridges, x, y, z, see); }
-    const ledges = admit(R * 7 / wide, see); if (ledges > 0) rise += ledges * this.cuesta(s * 7 + 0.4, o.thick / 7, slope, Math.min(70, 0.034 * wide) * o.ridges * (0.40 + 0.60 * smooth(-0.45, 0.35, nA.noise(x * R / 780 + 5, y * R / 780, z * R / 780))) * (0.62 + 0.5 * nB.noise(x * f * 2.3, y * f * 2.3 + 9, z * f * 2.3)), x, y, z, see);
+    const old = this.buttes && !bury ? this.buttes.country(x, y, z) : 0; let rise = 0; const seen = admit(R / (0.7 * wide), see);
+    if (seen > 0 && !bury) { rise += seen * (1 - 0.8 * old) * this.cuesta(s, o.thick, slope, Math.min(330, 0.18 * wide) * o.ridges, x, y, z, see, even); }
+    const ledges = admit(R * 7 / wide, see); if (ledges > 0 && !bury) rise += ledges * this.cuesta(s * 7 + 0.4, o.thick / 7, slope, Math.min(70, 0.034 * wide) * o.ridges * (0.40 + 0.60 * smooth(-0.45, 0.35, nA.noise(x * R / 780 + 5, y * R / 780, z * R / 780))) * (0.62 + 0.5 * nB.noise(x * f * 2.3, y * f * 2.3 + 9, z * f * 2.3)), x, y, z, see, even * 7 + 0.4);
     // (no ledge stands as high all along: it sinks under the dust and comes out again farther on.
     // A step narrower than the cells that show it would run across them as the teeth of a saw)
-    const crop = admit(R / 14, see) * smooth(-0.30, 0.42, nB.noise(x * R / 230, y * R / 230 + 11, z * R / 230)) * smooth(0.06, 0.34, nA.noise(x * f * 3.1 + 3, y * f * 3.1, z * f * 3.1) + 0.5 * nB.noise(x * g * 1.7, y * g * 1.7 + 5, z * g * 1.7)) * (1 - Math.min(1, 1.3 * this.loose)) * (1 - stair) * smooth(2, 34, this.back);
+    const crop = bury ? 0 : admit(R / 14, see) * smooth(-0.30, 0.42, nB.noise(x * R / 230, y * R / 230 + 11, z * R / 230)) * smooth(0.06, 0.34, nA.noise(x * f * 3.1 + 3, y * f * 3.1, z * f * 3.1) + 0.5 * nB.noise(x * g * 1.7, y * g * 1.7 + 5, z * g * 1.7)) * (1 - Math.min(1, 1.3 * this.loose)) * (1 - stair) * smooth(2, 34, this.back);
     if (crop > 0 && !this.bared) {
       // (their joints show at the edge of each, and not on its back, where dust has filled them)
       const t = s * 45 + 0.2, u = t - Math.floor(t), edge = Math.max(1 - smooth(0.08, 0.26, u), smooth(0.88, 0.97, u)), jog = edge > 0 ? edge * 7 * (unit(this.block(x, y, z, 9, 331)) - 0.5) * slope / (o.thick / 45) : 0, loose = this.loose;
-      rise += this.cuesta(t + jog, o.thick / 45, slope, 9 * crop, x, y, z, see); if (crop < 0.3) { this.loose = loose; this.bared = 0; }
+      rise += this.cuesta(t + jog, o.thick / 45, slope, 9 * crop, x, y, z, see, even * 45 + 0.2 + jog); if (crop < 0.3) { this.loose = loose; this.bared = 0; }
     }
     const block = old > 0 ? this.buttes.raise(this, x, y, z, see) : -1e3, stands = block > 0 ? this.buttes.stands : 0;
     if (block > 0) { const { skirt, low, heap, cone } = this.buttes; this.near = true; if (block > rise) { if (stands) this.bared = 1; else { this.bared = 0; this.loose = Math.max(this.loose, 0.9 * skirt); this.fall(skirt * (0.35 + 0.5 * cone), low, heap); } } rise = upper(rise, block, 2); }
-    this.floor = cut; this.rise = rise;                                // for what lies on it
-    let h = cut + rise; const lava = this.lavas(x, y, z, see), stone = lava > 0 ? this.stone : 0, spoil = lava > -2 ? this.spoil * (1 - stone) : 0; if (stair > 0 || lava > -60) this.near = true; if (lava > -60) h = upper(h, h + lava, 12);
+    let mount = 0, over_ = 0; if (tall > -(G ? UNDER : 1)) {
+      // (what it has shed has buried the beds about its foot; no crater or canyon goes on under it)
+      over_ = smooth(20, 700 + 2.5 * Math.abs(deep - pit), tall); rise *= 1 - smooth(0, 180, tall);
+      const up = smooth(-20, 40, tall - rise); if (up > 0) { mount = up * (1 - G.fan); this.near = true; this.bared = mix(this.bared, 0, up); this.loose = mix(this.loose, 0, up); const shed = mount * (1 - G.bare) * smooth(0, 60, tall); this.fall(0.55 * shed, 0.4, 14); } rise = upper(rise, tall, 40);
+    }
+    this.floor = cut + over_ * (deep - pit); this.rise = rise; this.mount = over_;                                // for what lies on it
+    let h = this.floor + rise; const lava = this.lavas(x, y, z, see), stone = lava > 0 ? this.stone : 0, spoil = lava > -2 ? this.spoil * (1 - stone) : 0; if (stair > 0 || lava > -60) this.near = true; if (lava > -60) h = upper(h, h + lava, 12);
     const rough = R / 120, fine = admit(rough, see); if (fine > 0) h += fine * (1.5 * nB.noise(x * rough * 0.7, y * rough * 1.6, z * rough * 0.7) + 0.3 * admit(4 * rough, see) * nA.noise(x * rough * 3.4, y * rough * 5, z * rough * 3.4)) * (1 - this.bared);
     if (out) {
       this.colour(s + Math.max(0, block) / o.thick, out);
@@ -357,10 +373,10 @@ export class Strata {
       // where they lie steep and in the walls of canyons, and only faintly elsewhere.
       const u = s - Math.floor(s), edge = Math.max(1 - smooth(0.10, 0.55, u), smooth(0.86, 1, u)), wall = smooth(0.03, 0.22, gorge) * (1 - smooth(0.80, 0.98, gorge));
       const cover = this.mantle(x, y, z, see), bald = 0.5 + 0.5 * nB.noise(x * 9 + 5, y * 9, z * 9) + 0.3 * admit(34, see) * nA.noise(x * 34 + 5, y * 34, z * 34);
-      const shown = clamp(Math.max(0.10 + 0.46 * edge * smooth(24000, 5000, wide), 0.75 * smooth(9000, 2500, wide) * smooth(0.25, 0.85, bald), wall) * (1 - 0.6 * this.sand * (1 - wall)), 0.85 * stands);
-      const veil = 1 - shown; out.pale = mix(out.pale, this.cream * (1 - this.sand), veil); out.green = mix(out.green, 0.86 * this.sand, veil); out.light = mix(out.light * mix(1, cover, 0.45), cover, veil); const beds = admit(R * 9 / wide, see); if (beds > 0) { const n = Math.floor(s * 23), own = (i) => (hash3(i, 5, 77) & 255) / 255; out.light *= 1 + beds * 0.30 * (mix(own(n), own(n + 1), smooth(0.45, 1, s * 23 - n)) - 0.5); }
+      const shown = clamp(Math.max(0.10 + 0.46 * edge * smooth(24000, 5000, wide), 0.75 * smooth(9000, 2500, wide) * smooth(0.25, 0.85, bald), wall) * (1 - 0.6 * this.sand * (1 - wall)), 0.85 * stands, mount * (0.42 + 0.36 * smooth(0.1, 0.9, bald)));    // (what lies on a mountain's flank fell from the beds over it, and has their colours)
+      const veil = 1 - shown; out.pale = mix(out.pale, this.cream * (1 - this.sand) * (1 - 0.6 * mount), veil); out.green = mix(out.green, 0.86 * this.sand, veil); out.light = mix(out.light * mix(1, cover, 0.45), cover * (1 - 0.18 * mount), veil); const beds = admit(R * 9 / wide, see); if (beds > 0) { const n = Math.floor(s * 23), own = (i) => (hash3(i, 5, 77) & 255) / 255; out.light *= 1 + beds * 0.30 * (mix(own(n), own(n + 1), smooth(0.45, 1, s * 23 - n)) - 0.5); }
       out.light = mix(out.light * mix(1, mark.albedo, 0.7), 1, 0.8 * stone); out.pale *= 1 - Math.max(stone, 0.9 * spoil); out.green = mix(out.green * (1 - stone), 1, 0.9 * spoil); out.light = mix(out.light, 0.72, 0.8 * spoil);
-      out.rock = Math.max(stone, (1 - spoil) * this.bared * BARED, this.loose * LOOSE, spoil * LOOSE, 0.5 * mark.rock); out.near = this.near; out.fell = this.fell; out.low = this.low; out.heap = this.heap;
+      out.rock = Math.max(stone, (1 - spoil) * this.bared * BARED, this.loose * LOOSE, spoil * LOOSE, 0.5 * mark.rock * (1 - mount), mount * mix(LOOSE, BARED, G ? G.bare : 0)); out.near = this.near; out.fell = this.fell; out.low = this.low; out.heap = this.heap;
     }
     return h;
   }

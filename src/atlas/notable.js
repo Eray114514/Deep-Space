@@ -99,6 +99,8 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
     }
     yield;
   }
+  // (the great mountains of a frozen world are few, and hardly one look in thousands falls on them: their flanks are tried for themselves)
+  let tried = 0; if (field.bare?.spec?.form === 'ice') for (const p of field.bare.form?.giants?.flanks(96) ?? []) { const run = runFrom(field, p), score = worth(run); if (score > 0) offer('slope', score, run.long, p); if (++tried % 12 === 0) yield; }
   // a summit is walked up to, from wherever on the mountain the lattice met it
   for (const kind of ['peak', 'basin']) for (const p of best.get(kind) ?? []) {
     const way = kind === 'peak' ? 1 : -1; let h = field.height(p.dir, field.R / 200) * way;

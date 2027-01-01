@@ -40,7 +40,7 @@ const TYPES = {
   ],
   ranges: [
     { share: 1.0 },
-    { share: 0.8, caps: [0.62, 0.85], rifts: [1, 2], chains: [3, 6], tongues: [0.7, 0.95] },                  // caps halfway to the equator
+    { share: 0.8, caps: [0.62, 0.85], rifts: [1, 2], chains: [3, 6] },                  // caps halfway to the equator
     { share: 0.8, plains: [0.18, 0.34], caps: [0.2, 0.4], swell: [1.4, 2.0], chains: [6, 10], peaks: [2200, 2800] },             // low country under level ice
     { share: 0.7, rifts: [4, 6], riftDeep: [2600, 4200], caps: [0.1, 0.35], chains: [3, 5], stain: [0.3, 0.6] },                 // pulled apart
     { share: 0.7, craters: [0.2, 0.4], age: [0.4, 0.55], stain: [0.05, 0.2], chains: [9, 12], peaks: [1700, 2300], caps: [0.2, 0.45] },   // old and struck

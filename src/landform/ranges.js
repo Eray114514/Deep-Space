@@ -9,7 +9,8 @@ import { ACROSS, AGE, ALONG, BEND, EDGE, HALF, KEY, LONG, OWN, passes } from './
 import { TerrainSimplex } from '../terrain-noise.js';
 import { makeRng } from '../rng.js';
 
-const HIGH = OWN, SIDE = OWN + 1, TWIN = OWN + 2, STRIDE = OWN + 3;
+export const HIGH = OWN, STRIDE = OWN + 3;
+const SIDE = OWN + 1, TWIN = OWN + 2;
 const STEEP = 0.62, LONGER = 1.30;                // how wide the two sides are, in half widths
 const ROUND = 1700;                               // how far on either side of a crest the ground is not yet on its way down, metres
 const JOIN = 260;                                 // metres of height over which two of them run together

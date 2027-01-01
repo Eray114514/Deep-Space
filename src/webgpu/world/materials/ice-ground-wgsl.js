@@ -99,6 +99,20 @@ fn iceYears(at: vec2f, tile: vec2f, h: f32, span: f32, side: vec2f, salt: u32) -
   let plain = smoothstep(0.30, -0.22, rime); let dusty = smoothstep(-0.06, 0.24, laid.x + 0.30 * laid.y); let seam = smoothstep(0.05, 0.24, laid.z + 0.30 * laid.y); return vec3f(saturate(0.5 + air * mix(0.35, 1.25, plain)), dusty * seam * mix(0.25, 1.0, plain), rime);
 }
 
+// How stone is broken, on the ground or on the chart of a wall: xy how that rises, z how pale it is
+fn iceStone(g: BareGround, bent: vec2f, foot: f32, texel: f32, key: i32) -> vec3f {
+  var v = 0.0; var bump = vec2f(0.0); let rag = vec2f(grain(spot(g, vec2i(2), vec2f(0.6, 0.1)), key + 78).x, grain(spot(g, vec2i(1), vec2f(0.2, 0.9)), key + 79).x) - 0.5;
+  for (var i = 0; i < 6; i++) { let k = 6 - 2 * i; let size = texel * exp2(f32(k)); let show = iceShows(size * 0.8, foot); if (show <= 0.0) { continue; } let p = lumps(spot(g, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3) + min(3.0 * exp2(-f32(k)), 1.5) * rag), key + 70 + i); let r = 1.0 - 2.2 * abs(p.x); v += r * show * 0.20; bump += p.yz * sign(-p.x) * (0.24 * show * (0.4 + 0.6 * f32(i) / 5.0)); }
+  // blocks upon blocks, split along the beds and across them
+  var joint = 0.0; let mm = array<vec2i, 5>(vec2i(3, 2), vec2i(2, -5), vec2i(1, 3), vec2i(4, -1), vec2i(5, 1)); let kb = array<vec2i, 5>(vec2i(7, 7), vec2i(6, 7), vec2i(3, 2), vec2i(2, 2), vec2i(5, 5));
+  for (var i = 0; i < 5; i++) {
+    let size = exp2(f32(kb[i].x)) / length(vec2f(mm[i])) * texel; let show = iceShows(size * 0.7, foot); if (show <= 0.0) { continue; }
+    let c = iceBlock(iceSpot(g, mm[i], kb[i], vec2f(3.0 * bent.x + 0.34 * rag.x, 2.0 * bent.y + 0.34 * rag.y)), key + 80 + i); bump += c.xy * (0.95 * show); v += (c.z - 0.5) * 0.24 * show; joint = max(joint, (1.0 - smoothstep(0.02, 0.05 + 0.8 * foot / size, c.w)) * show * smoothstep(0.55, 0.95, c.z) * smoothstep(-0.1, 0.3, rag.x + rag.y));
+  }
+  v -= 0.5 * joint;
+  return vec3f(bump, v);
+}
+
 const ICE_WIND = vec2i(5, 3);   // the way the wind blows, and the ways the ice has parted
 fn iceGround(q: IceIn) -> IceOut {
   var out: IceOut; let g = q.ground; let tone = g.tone; let texel = q.texel; let key = g.face * 64; let here = 1000u + 64u * u32(g.face); let a = length(q.px); let b = length(q.py); let long = max(max(a, b), 1e-4); let foot = pow(max(min(a, b), 1e-4), 0.35) * pow(long, 0.65);
@@ -194,8 +208,9 @@ fn iceGround(q: IceIn) -> IceOut {
       let look = vec2f(dot(ray, q.chartX), dot(ray, q.chartY)) / 1.31; let gas = iceGas(q.at, q.tile, look / sqrt(max(1.0 - dot(look, look), 0.05)), vec2f(wisp, shred), rich, foot, 860u);
       clear = mix(clear, milk, 0.30 * gas.haze); clear = mix(clear, mix(vec3f(0.97, 1.0, 1.0), thickBlue * vec3f(1.15, 1.45, 1.55), 1.0 - exp(-gas.low / 0.07)), gas.seen);
     }
-    clear = mix(clear, vec3f(0.74, 0.84, 0.88) * mix(vec3f(1.0), vec3f(0.42, 0.82, 0.95), saturate(0.75 * sheets.low)), sheets.veil); clear = mix(clear, vec3f(0.84, 0.90, 0.93), sheets.line * 0.85); clear = mix(clear, q.first, stain * 0.75); clear = mix(clear, mix(q.first, vec3f(0.15, 0.145, 0.14), 0.55), 0.62 * wall * beds.y);
+    clear = mix(clear, vec3f(0.74, 0.84, 0.88) * mix(vec3f(1.0), vec3f(0.42, 0.82, 0.95), saturate(0.75 * sheets.low)), sheets.veil); clear = mix(clear, vec3f(0.84, 0.90, 0.93), sheets.line * 0.85 * (1.0 - 0.8 * smoothstep(0.18, 0.45, q.steep))); clear = mix(clear, q.first, stain * 0.75); clear = mix(clear, mix(q.first, vec3f(0.15, 0.145, 0.14), 0.55), 0.62 * wall * beds.y);
     clear = mix(clear, walls, gape); sky = mix(1.0, 0.75, gape * bare); rough = mix(mix(0.10, 0.32, 1.0 - pure), 0.9, gape); glow = clear * (0.30 * (1.0 - gape) * bare);
+    rough = max(rough, mix(0.10, 0.72, max(smoothstep(0.03, 0.5, foot), smoothstep(0.20, 0.60, q.steep))));    // (cups and rime too small to be seen spread its glint, and on a slope it is all rime)
     slope = mix(slope, slope - hard, bare); lit = mix(1.0, 0.35, gape * bare);
   }
   // ---- the snow on it
@@ -222,24 +237,26 @@ fn iceGround(q: IceIn) -> IceOut {
     white *= mix(vec3f(0.93, 0.97, 1.0), vec3f(1.02, 1.01, 1.0), smoothstep(0.0, 0.5, high)); let under = mix(mix(body, milk, 0.34), clear, smoothstep(0.01, 0.2, bare)); white = mix(under * 0.4 + white * 0.6, white, smoothstep(0.0, 0.25, deep));
   }
   // ---- stone
-  var stone = q.rock * 0.8;
+  var stone = q.rock * 0.8; var onWall = vec3f(0.0);
   if (rock > 0.01) {
-    var v = 0.0; var bump = vec2f(0.0); let rag = vec2f(grain(spot(g, vec2i(2), vec2f(0.6, 0.1)), key + 78).x, grain(spot(g, vec2i(1), vec2f(0.2, 0.9)), key + 79).x) - 0.5;
-    for (var i = 0; i < 6; i++) { let k = 6 - 2 * i; let size = texel * exp2(f32(k)); let show = iceShows(size * 0.8, foot); if (show <= 0.0) { continue; } let p = lumps(spot(g, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3) + 1.5 * rag), key + 70 + i); let r = 1.0 - 2.2 * abs(p.x); v += r * show * 0.20; bump += p.yz * sign(-p.x) * (0.24 * show * (0.4 + 0.6 * f32(i) / 5.0)); }
-    // blocks upon blocks, split along the beds and across them
-    var joint = 0.0; let mm = array<vec2i, 4>(vec2i(3, 2), vec2i(2, -5), vec2i(1, 3), vec2i(4, -1)); let kb = array<vec2i, 4>(vec2i(7, 7), vec2i(6, 7), vec2i(3, 2), vec2i(2, 2));
-    for (var i = 0; i < 4; i++) {
-      let size = exp2(f32(kb[i].x)) / length(vec2f(mm[i])) * texel; let show = iceShows(size * 0.7, foot); if (show <= 0.0) { continue; }
-      let c = iceBlock(iceSpot(g, mm[i], kb[i], vec2f(3.0 * sway + 0.34 * rag.x, 2.0 * last + 0.34 * rag.y)), key + 80 + i); bump += c.xy * (0.95 * show); v += (c.z - 0.5) * 0.24 * show; joint = max(joint, (1.0 - smoothstep(0.02, 0.05 + 0.8 * foot / size, c.w)) * show * smoothstep(0.55, 0.95, c.z) * smoothstep(-0.1, 0.3, rag.x + rag.y));
+    // (laid out over the ground a face would be drawn out into threads: up a wall the chart goes on by the height, along
+    // whichever way it runs most, and where it changes over from one to the next both are laid)
+    let side = vec2f(dot(q.tilt, g.du), dot(q.tilt, g.dv)); let by = side * side * side * side; let stands = smoothstep(0.15, 0.85, (by.x + by.y) / (1.0 + by.x + by.y)); let turned = smoothstep(0.15, 0.85, by.y / max(by.x + by.y, 1e-6));
+    var v = 0.0; var bump = vec2f(0.0); let bent = vec2f(sway, last);
+    if (stands < 0.99) { let s = iceStone(g, bent, foot, texel, key); bump = s.xy * (1.0 - stands); v = s.z * (1.0 - stands); }
+    if (stands > 0.01) {
+      let out_ = normalize(q.up - q.tilt); let rise = normalize(q.up - out_ * dot(q.up, out_)); let long_ = 0.6 * stands * sqrt(1.0 + q.steep * q.steep); var wall = g; let level_ = q.high / texel; wall.whole.y = i32(floor(level_)); wall.rest.y = fract(level_);
+      if (turned > 0.01) { wall.whole.x = g.whole.x; wall.rest.x = g.rest.x; let s = iceStone(wall, bent, foot, texel, key); v += s.z * stands * turned; onWall += (normalize(g.du - out_ * dot(g.du, out_)) * s.x + rise * s.y) * (long_ * turned); }
+      if (turned < 0.99) { wall.whole.x = g.whole.y; wall.rest.x = g.rest.y; let s = iceStone(wall, bent, foot, texel, key + 7); v += s.z * stands * (1.0 - turned); onWall += (normalize(g.dv - out_ * dot(g.dv, out_)) * s.x + rise * s.y) * (long_ * (1.0 - turned)); }
+      onWall *= rock;
     }
-    v -= 0.5 * joint;
     // in beds, some dark and some pale
     let bedding = (iceBand(q.high + 6.0 * sway, 31.0, 95) - 0.5) * (1.0 - smoothstep(5.0, 20.0, foot * q.steep)) + 0.8 * (iceBand(q.high + 3.0 * last, 7.0, 96) - 0.5) * (1.0 - smoothstep(1.2, 4.5, foot * q.steep));
-    stone *= clamp(1.0 + v + 0.7 * bedding, 0.40, 1.7) * mix(vec3f(0.95, 1.0, 1.06), vec3f(1.07, 1.0, 0.91), saturate(0.5 + bedding)); slope += bump * rock * vec2f(1.0); rough = mix(rough, 0.85, rock);
+    stone *= clamp(1.0 + v + 0.45 * bedding, 0.40, 1.7) * mix(vec3f(0.95, 1.0, 1.06), vec3f(1.07, 1.0, 0.91), saturate(0.5 + bedding)); slope += bump * rock * vec2f(1.0); rough = mix(rough, 0.85, rock);
   }
   colour = mix(mix(clear, white, snowy), stone, rock);
   out.colour = colour * light; out.rough = mix(mix(rough, snowRough, snowy), 0.88, rock); out.sky = sky; out.sun = lit; out.wrap = 0.35 * bare + 0.12 * snowy; out.glow = glow * light; out.hard = bare; out.rock = rock;
-  let laid = made * snowy; let onto = q.chartX * laid.x + q.chartY * laid.y; out.slope = g.du * (slope.x) + g.dv * (slope.y) + onto; return out;
+  let laid = made * snowy; let onto = q.chartX * laid.x + q.chartY * laid.y; out.slope = g.du * (slope.x) + g.dv * (slope.y) + onto + onWall; return out;
 }
 `;
 export const ICE_LAB = ICE_WGSL;

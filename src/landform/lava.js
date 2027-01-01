@@ -6,7 +6,7 @@ import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
 import { F as WALL, bitten, flank as worn } from './flank.js';
 import { grain } from './grain.js';
-import { Massif } from './massif.js';
+import { Giants } from './giants.js';
 import { Pile } from './pile.js';
 import { Ranges } from './ranges.js';
 import { Sheets } from './sheets.js';
@@ -129,7 +129,7 @@ export class Lava {
     this.vents = o.fields + o.pits > 0 ? new Vents({ seed: seed + ':lava', R, great: o.fields, small: o.pits, fire: 0.45 * activity, ashen: 0.45, sea: this.level, heightAt: (x, y, z) => this.countryHeight(x, y, z) }) : null;
     if (o.massifs > 0) {
       const own = makeRng(seed + ':lava:massifs'), wide = Math.min(1.1, Math.sqrt(480000 / R)), lead = { x: own() - 0.5, y: own() - 0.5, z: own() - 0.5 };
-      this.massif = new Massif({ ranges: new Ranges({ seed: seed + ':lava', R, chains: o.massifs, small: 3 * o.massifs, high: o.high, most: 0.9, wide, bent: 1.6 }), nA: this.nA, nB: this.nB, R, salt, lead, first: clamp(0.021 * R, 9000, 46000), sizes: 8, strength: 0.07 * Math.min(1, 24000 / (0.021 * R)) });
+      this.giants = new Giants({ seed: seed + ':lava', R, count: Math.round(1 + 2 * own()), high: 1.25 * o.high, kinds: { worn: 2, massif: 2, horn: 1, teeth: 1 }, holds: 0.8, firm: 0.9, nA: this.nA, nB: this.nB, salt: salt + 401, lead, ranges: new Ranges({ seed: seed + ':lava', R, chains: o.massifs, small: 2 * o.massifs, high: o.high, most: 0.9, wide, bent: 1.6 }) });
     }
     this.scars = o.craters > 0 ?
       createCraters({ seed: seed + ':lava', R, gravity, keen: o.keen ?? 1, density: o.craters, finest: o.finest, basins: 0, mare: 0, swell: 0, hills: 0, heroes: 0, rayed: 0.1 }) : null;
@@ -541,7 +541,7 @@ export class Lava {
     if (this.scars) {
       h += this.scars.sample(x, y, z, see, this.mark, 0.9 + 0.09 * this.regionAt(x, y, z)); fresh = this.mark.fresh;
     } else for (let k = 0; k < top.length; k++) h += top[k];
-    let crag = 0; if (this.massif && sunk < 0.5) { const r = this.massif.sample(x, y, z, at, see) + base - 9000 * sunk; if (r > h - 30) { crag = smooth(-4, 25, r - h); h = upper(h, r, 30); } }
+    let crag = 0; if (this.giants && sunk < 0.5) { const r = this.giants.sample(x, y, z, at, see) + base - 9000 * sunk; if (r > h - 30) { crag = smooth(-4, 25, r - h); h = upper(h, r, 30); } }
     let sea = 0, bright = 0, lit = 0, aged = 0;
     if (stream > -60) {
       const bank = base - 4; sea = smooth(-14, 12, stream); lit = smooth(2, 14, stream);
@@ -554,7 +554,7 @@ export class Lava {
     if (out) {
       if (floor > 0) { if (lake > 0 && floor > 0.02) glow = mix(glow, lake * seams(pu / R, pv / R, 5, R / 700, R / 5, see), floor); else glow *= 1 - floor; rough = mix(rough, 0, floor); }
       const wall = Math.max(sunk, bared); glow *= 1 - wall; stain *= 1 - wall; age = mix(mix(age, 0.36 + 0.2 * this.nB.noise(x * R / 5000, y * R / 5000, z * R / 5000), bared), 0.05, sunk); rough = mix(rough, mix(1, 0.3, sunk), wall);
-      if (crag > 0) { glow *= 1 - crag; stain *= 1 - crag; age = mix(age, 0.80, crag); rough = mix(rough, 0.55, crag); cliff = Math.max(cliff, crag * this.massif.bare); fume *= 1 - 0.7 * crag * this.massif.bare; }
+      if (crag > 0) { glow *= 1 - crag; stain *= 1 - crag; age = mix(age, 0.80, crag); rough = mix(rough, 0.55, crag); cliff = Math.max(cliff, crag * this.giants.bare); fume *= 1 - 0.7 * crag * this.giants.bare; }
       // what the vents breathed out settles on cold ground, and old plains rust in places
       if (fume > 0) fume *= 0.35 + 0.65 * this.countryAt(x * 3, y * 3, z * 3, see, 6, -0.25, 0.45); if (age > 0.4) fume = Math.max(fume, 0.22 * smooth(0.4, 0.8, age) * this.sheets.rust);
       if (cleft && cleft.into > -2.4 * cleft.wide) { const reek = this.nB.noise(x * R / 3100, y * R / 3100, z * R / 3100 + 6) + 0.5 * this.nA.noise(x * R / 640, y * R / 640, z * R / 640) * admit(R / 640, see); fume = Math.max(fume, cleft.fire * smooth(-1.6 * cleft.wide, 0, cleft.into) * (1 - sunk) * clamp(0.22 + 0.55 * reek, 0, 0.85), bared * clamp(0.16 + 0.4 * reek, 0, 0.42)); }

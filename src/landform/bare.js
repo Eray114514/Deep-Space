@@ -19,11 +19,12 @@ const shed = (m, o) => { o.salt = m.salt ?? 0; o.wet = m.wet ?? 0; o.shore = m.s
 const READ = {
   // `first` is old lava, `second` ground broken lately and not yet darkened
   craters(m, o, k) { o.light = m.albedo; o.rock = m.rock; o.first = m.mare; o.second = clamp((m.albedo - 1) / (k.bright - 1)) * (1 - m.mare); },
-  // `first` is what wells up along cracks, or the dust of ages, `second` clear ice
+  // `first` is what wells up along cracks, or the dust of ages, `second` clear ice, or on a world
+  // whose level ground is brown the snow of its mountains
   ice(m, o, k) {
     const bare = clamp(m.fresh), dust = k.dust * m.old * (1 - bare);
     o.light = clamp(mix(1, k.fallow, m.old * (1 - bare)) * m.shade, 0, 2); o.rock = m.rock;
-    o.first = clamp(Math.max(m.stain * (1 - bare), dust)); o.second = clamp(m.blue * (1 - 0.7 * o.first) + k.slab * m.level);
+    o.first = clamp(Math.max(m.stain * (1 - bare), dust)); o.second = clamp(m.blue * (1 - 0.7 * o.first) + k.slab * m.level + (k.snow ?? 0) * m.snow);
   },
   // `first` is sand, `second` the palest beds and dust; the rest as in `strata`
   desert(m, o) { o.light = m.light; o.rock = m.rock; o.first = m.sand; o.second = m.pale; shed(m, o); },
@@ -39,25 +40,25 @@ const READ = {
 // Ice comes in few kinds, and one glance should tell them apart.
 const ICES = {
   // a sheet of ice over a rocky world: ranges cross it in long chains, with glaciers coming down from them
-  ranges: { form: { activity: 0.35, cover: 0.4, age: 0.12, plains: 0, craters: 0, chains: 7, tongues: 0.55, rifts: 2, caps: 0.42, drifts: 2.2, stain: 0.12, peaks: 2900 }, dust: 0.5, fallow: 0.95, slab: 0.5,
+  ranges: { form: { activity: 0.35, cover: 0.4, age: 0.12, plains: 0, craters: 0, chains: 7, rifts: 2, caps: 0.42, drifts: 2.2, stain: 0.12, peaks: 2900 }, dust: 0.5, fallow: 0.95, slab: 0.5,
     look: { ground: '#b4bcc2', rock: '#494642', first: '#7d6748', second: '#4f86a6' } },
   // a shell worked by tides: cream, crossed by rust-coloured lines
   lines: { form: { activity: 1, cover: 1, age: 0.08, arcs: 380, dusk: 0.75, craters: 0, drifts: 0.9 }, dust: 0.3, fallow: 0.9, slab: 0.4,
-    look: { ground: '#b0bac1', rock: '#8fa0a8', first: '#743614', second: '#6f97ab' } },
+    look: { ground: '#b0bac1', rock: '#5f6366', first: '#743614', second: '#6f97ab' } },
   // old dark country cut into blocks by lanes of bright grooves, and frost at the poles
-  grooves: { form: { activity: 0.7, cover: 1, age: 0.6, order: 0.85, chaos: 0, plains: 0, lanes: true, renewed: 0.6, frost: 1, rifts: 1, riftDeep: 2200, drifts: 0.7 }, dust: 0.85, fallow: 0.8, slab: 0.3,
-    look: { ground: '#a3a09a', rock: '#7d7a75', first: '#46392d', second: '#c0cbd1' } },
+  grooves: { form: { activity: 0.7, cover: 1, age: 0.6, order: 0.85, chaos: 0, plains: 0, lanes: true, renewed: 0.6, frost: 1, rifts: 1, riftDeep: 2200, drifts: 0.7 }, dust: 0.85, fallow: 0.8, slab: 0.3, snow: 0.7,
+    look: { ground: '#a3a09a', rock: '#57534f', first: '#46392d', second: '#c0cbd1' } },
   // shell broken into rafts that froze in again
   chaos: { form: { activity: 0.6, cover: 1, age: 0.25, chaos: 0.45, stain: 1.2, plains: 0, arcs: 150, dusk: 0.4, craters: 0.08, drifts: 0.8 }, dust: 0.5, fallow: 0.85, slab: 0.5,
-    look: { ground: '#a2a49f', rock: '#8b989d', first: '#4d2a20', second: '#83a5ae' } },
+    look: { ground: '#a2a49f', rock: '#5c5f61', first: '#4d2a20', second: '#83a5ae' } },
   // white as new snow, for it is: cracks at one pole breathe it out, and the other is old and full of craters
   stripes: { form: { activity: 0.5, cover: 1, age: 0.45, order: 0.5, chaos: 0, plains: 0, stain: 0.05, dirt: 0.35, stripes: 5, renewed: 0.55, arcs: 40, drifts: 1.2, cracks: 0.5 }, dust: 0.55, fallow: 0.86, slab: 0.4,
-    look: { ground: '#bfc8cc', rock: '#98afba', first: '#7c8890', second: '#3f8a9c' } },
+    look: { ground: '#bfc8cc', rock: '#62686d', first: '#7c8890', second: '#3f8a9c' } },
   // nothing has happened here since the bombardment but dust, and that on one side; each new crater shows white
-  dusty: { form: { activity: 0.3, cover: 1, age: 0.9, order: 0.8, plains: 0, renewed: 0, rayed: 5, laid: 0.26, sided: 0.85 }, dust: 0.94, fallow: 0.85, slab: 0.4,
+  dusty: { form: { activity: 0.3, cover: 1, age: 0.9, order: 0.8, plains: 0, renewed: 0, rayed: 5, laid: 0.26, sided: 0.85 }, dust: 0.94, fallow: 0.85, slab: 0.4, snow: 0.7,
     look: { ground: '#b9bab7', rock: '#40372f', first: '#4a3428', second: '#d6dcde' } },
   // one great plain of soft pale ice under mountains, a girdle of dark red ground, and yellowish frost over the rest
-  plains: { form: { activity: 0.15, cover: 0.7, age: 0.55, plains: 0.075, basin: 0.44, belt: 1, renewed: 0.72, peaks: 3200, rifts: 1, caps: 0.3, drifts: 0.5 }, dust: 0.92, fallow: 0.8, slab: 0.45,
+  plains: { form: { activity: 0.15, cover: 0.7, age: 0.55, plains: 0.075, basin: 0.44, belt: 1, renewed: 0.72, peaks: 3200, rifts: 1, caps: 0.3, drifts: 0.5 }, dust: 0.92, fallow: 0.8, slab: 0.45, snow: 0.85,
     look: { ground: '#ab9474', rock: '#56524e', first: '#4b1d12', second: '#c3cbcc' } },
 };
 // No two of a kind are quite of one colour: salts and tars tint one, another is clean.

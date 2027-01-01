@@ -87,7 +87,7 @@ export class Dunes {
     for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
       const n = hash3(i, j, key + 21), grown = smooth(0, 0.3, 0.5 + 0.8 * sand - unit(n, 20)); if (grown <= 0) continue;
       const u = (x - i - 0.2 - 0.6 * unit(n)) * spacing / 0.55, v = (y - j - 0.2 - 0.6 * unit(n, 10)) * spacing / 0.55, m = hash3(n, i, j),
-        high = grown * tall * (1.0 + 1.3 * unit(m)), long = high * (5.5 + 2 * unit(m, 10)), r = Math.sqrt(u * u + v * v);
+        high = grown * tall * (1.0 + 1.3 * unit(m)), long = high * (4.0 + 1.4 * unit(m, 10)), r = Math.sqrt(u * u + v * v);
       if (r >= long) continue;
       // the arms wander
       const arms = 3 + (m >>> 20 & 1) + (m >>> 21 & 1),
@@ -130,13 +130,14 @@ export class Dunes {
       const rim = 1 - smooth(0.62, 1, r + 0.34 * grain(u / wide * 2.1, v / wide * 2.1, key + 31) + 0.12 * grain(u / wide * 7, v / wide * 7, key + 32)); if (rim <= 0) continue;
       const spacing = a[w + SPACING], tall = a[w + TALL], p = u / spacing, q = v / spacing,
         windward = ground.gx * a[w + ALONG] + ground.gy * a[w + ALONG + 1] + ground.gz * a[w + ALONG + 2];
-      const sand = left *
-        (rim * (a[w + SAND] + 0.38 * grain(p * 0.045, q * 0.075, key + 33) + 0.16 * grain(p * 0.17, q * 0.23, key + 34)) +
+      const spot = 0.16 * grain(p * 0.17, q * 0.23, key + 34), sand = left *
+        (rim * (a[w + SAND] + 0.38 * grain(p * 0.045, q * 0.075, key + 33)  + spot) +
           0.25 * smooth(0.02, 0.2, windward) - 0.55 * smooth(0.6 * tall, 4 * tall, ground.broad)) *
         hold;
-      const own = smooth(0, 1, rim * 1.6); full = Math.max(full, own); left *= 1 - own; if (sand <= 0.03) continue; // the next sea only gets what this one leaves free
-      const steady = clamp(a[w + STEADY] + 0.14 * grain(p * 0.031, q * 0.031, key + 35)), star = 1 - smooth(0.2, 0.36, steady),
-        side = smooth(0.2, 0.36, steady) * (1 - smooth(0.5, 0.64, steady)), cross = smooth(0.5, 0.64, steady);
+      const own = smooth(0, 1, rim * 1.6); full = Math.max(full, own); const left_ = left; left *= 1 - smooth(0, 0.5, own); if (sand <= 0.03) continue; // the next sea only gets what this one leaves free
+      // (one kind gives out before the next begins: two sets of ridges are never drawn through each other)
+      const steady = clamp(a[w + STEADY] + 0.14 * grain(p * 0.031, q * 0.031, key + 35)), star = 1 - smooth(0.20, 0.28, steady),
+        side = smooth(0.28, 0.35, steady) * (1 - smooth(0.50, 0.57, steady)), cross = smooth(0.57, 0.64, steady);
       const lod = admit(R / spacing * 1.2, see), bend = 0.6 * smooth(0.4 * tall, 2.6 * tall, Math.abs(ground.broad)); let h = 0;
       if (lod > 0) {
         if (cross > 0) h = cross * this.across(p, q, key, tall, spacing, sand, bend, a[w + LONE]);
@@ -144,7 +145,8 @@ export class Dunes {
         if (star > 0) h = Math.max(h, star * this.stars(p, q, key, tall, spacing, sand));
       }
       // the wind sorts it over many leagues: dark grains stay where it blows hardest, pale dust settles in its lee
-      if (out) { const seen = admit(5 * R / (26 * spacing), see), wide_ = grain(p * 0.0027, q * 0.0066, key + 51), fine_ = seen > 0 ? seen * grain(p * 0.0062, q * 0.19, key + 52) : 0, thin_ = seen > 0 ? seen * grain(p * 0.021, q * 0.52, key + 53) : 0; shade += own * (0.26 * wide_ + 0.22 * fine_ + 0.13 * thin_); held += own * smooth(0.02, 0.66, rim * a[w + SAND] * 1.05 - 0.08 + 0.20 * wide_ + 0.36 * fine_ + 0.20 * thin_); told = Math.min(told, lod);
+      if (out) { const seen = admit(5 * R / (26 * spacing), see), wide_ = grain(p * 0.0027, q * 0.0066, key + 51), fine_ = seen > 0 ? seen * grain(p * 0.0062, q * 0.19, key + 52) : 0, thin_ = seen > 0 ? seen * grain(p * 0.021, q * 0.52, key + 53) : 0; shade += own * (0.26 * wide_ + 0.22 * fine_ + 0.13 * thin_);
+        held += own * smooth(0.02, 0.66, rim * a[w + SAND] * 1.05 - 0.08 + 0.20 * wide_ + 0.36 * fine_ + 0.20 * thin_); told = Math.min(told, lod);
         // at the foot of its windward side it runs out in streaks
         const near_ = admit(R / 45, see); if (near_ > 0) fray += near_ * own * (0.62 * grain(u / 190, v / 26, key + 54) + 0.38 * grain(u / 52, v / 7.5, key + 55)); }
       h *= smooth(0.03, 0.14, sand); if (lod < 1) h = mix(0.32 * tall * smooth(0.1, 0.9, sand), h, lod);

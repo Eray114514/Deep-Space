@@ -16,10 +16,10 @@ export class Buttes {
     const rng = makeRng(seed + ':buttes'); this.R = R; this.noise = new TerrainSimplex(rng); this.line = 0.62 - 1.05 * share; this.turn = rng(); this.stands = this.skirt = 0;
     const n = Math.max(3, Math.round(Math.PI / 2 * R / APART)), cell = Math.PI / 2 / n;
     this.bed = new Bed({ n, per: 1, stride: STRIDE, most: 9, salt: Math.floor(rng() * 0x7fffffff), make: (a, w, p, h, h2, h3) => {
-      const much = this.country(p.x, p.y, p.z); if (unit(h, 18) >= 0.62 * much || gorge(p.x, p.y, p.z)) return 0;
+      const f = R / 11000, much = this.country(p.x, p.y, p.z) * (0.18 + 1.25 * smooth(-0.15, 0.45, this.noise.noise(p.x * f + 31, p.y * f, p.z * f))); if (unit(h, 18) >= 0.70 * much || gorge(p.x, p.y, p.z)) return 0;
       const pick = unit(h2), size = unit(h2, 10), own = unit(h3), old = 255 + 70 * this.noise.noise(p.x * R / 60000 + 5, p.y * R / 60000, p.z * R / 60000), fin = pick > 0.60;
       const wide = fin ? 17 + 24 * size : pick < 0.24 ? 230 + 300 * size : 85 + 110 * size, high = old * (fin ? 0.62 + 0.40 * own : 0.88 + 0.16 * own), count = fin ? 2 + (h3 >>> 12 & 3) : 1, long = fin ? 0.45 + 0.35 * own : pick < 0.24 ? 0.50 + 0.4 * own : 0.42 + 0.5 * own;
-      a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; turned(a, w + ALONG, p, this.turn + 0.16 * (unit(h3, 20) - 0.5)); a[w + WIDE] = wide; a[w + HIGH] = high; a[w + KEY] = h3 >>> 1; a[w + LONG] = long; a[w + COUNT] = count;
+      a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; turned(a, w + ALONG, p, this.turn + (fin ? 0.16 : 1) * (unit(h3, 20) - 0.5)); a[w + WIDE] = wide; a[w + HIGH] = high; a[w + KEY] = h3 >>> 1; a[w + LONG] = long; a[w + COUNT] = count;
       return a[w + FAR] = Math.min(REACH * cell, ((fin ? 1.6 * wide * count / long : 1.35 * wide / long) + FOOT * high / TALUS + 0.45 * high) / R);
     } });
   }
@@ -46,8 +46,9 @@ export class Buttes {
       const row = count > 1, broad = a[w + WIDE];
       for (let k = 0; k < count; k++) {
         const n = key * 7 + k * 353 >>> 0, luck = unit(n, 14), own = row ? unit(n, k + 3) : 0.5, wide = row ? broad * (0.62 + 1.0 * unit(n, k + 11) ** 1.6) : broad, off = row ? (k - 0.5 * (count - 1) + 0.95 * (unit(n, 1) - 0.5)) * 2.5 * broad : 0;
-        const q = v - off, p = u * long + (row ? (own - 0.5) * 1.6 * broad : 0), d = Math.cbrt(Math.abs(p) ** 3 + Math.abs(q) ** 3) + 1e-6, turn = around(p / d, q / d), high = tall * (!row ? 1 : luck < 0.36 ? 0.16 + 0.75 * luck : 0.52 + 0.80 * (luck - 0.36));
-        const bent = 1 + (row ? 0.10 : 0.20) * grain(turn * 4, 0.5, key + 3 * k, 3) + 0.10 * grain(turn * 16, 0.5, key + 5 + k, 15) * admit(R / (0.5 * wide), see), fast = Math.hypot(p * long, q) / Math.hypot(p, q);
+        const q = v - off, p = u * long + (row ? (own - 0.5) * 1.6 * broad : 0), d = (row ? Math.cbrt(Math.abs(p) ** 3 + Math.abs(q) ** 3) : Math.sqrt(p * p + q * q)) + 1e-6, turn = around(p / d, q / d), high = tall * (!row ? 1 : luck < 0.36 ? 0.16 + 0.75 * luck : 0.52 + 0.80 * (luck - 0.36));
+        // (what weather has left of a table has bays and points in it, and no corners)
+        const bent = 1 + (row ? 0.10 : 0.34) * grain(turn * 4, 0.5, key + 3 * k, 3) + (row ? 0 : 0.17 * grain(turn * 8, 0.5, key + 11 + k, 7)) + 0.10 * grain(turn * 16, 0.5, key + 5 + k, 15) * admit(R / (0.5 * wide), see), fast = Math.hypot(p * long, q) / Math.hypot(p, q);
         const c = (wide * bent - d) / Math.max(0.35, fast), foot = FOOT * tall; if (c < -foot / TALUS - 0.5 * high) continue;
         // (its joints run straight up: each place goes by the one at its foot)
         const out = c / R * fast / d, ou = out * p * long, ov = out * q, fx = x + ou * a[w + ALONG] + ov * a[w + ACROSS], fy = y + ou * a[w + ALONG + 1] + ov * a[w + ACROSS + 1], fz = z + ou * a[w + ALONG + 2] + ov * a[w + ACROSS + 2];
