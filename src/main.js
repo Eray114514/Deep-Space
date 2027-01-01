@@ -133,7 +133,7 @@ import { wear } from './halcyon/ship/livery.js';
 import { Album } from './album.js';
 import { AccountPage } from './account/page.js';
 import { outline } from './account/keys.js';
-import { SavesPage } from './saves-page.js';
+import { OpeningHint, SavesPage } from './saves-page.js';
 import { saves } from './saves.js';
 import { Account } from './account/sync.js';
 import { sightOf } from './survey/sight.js';
@@ -7727,6 +7727,8 @@ const keptGames = {
   drop(slot) { account.drop(slot); void surveyor.film.clear(slot); if (slot === saves.active) gameChanged(true); },
 };
 var savesPage = new SavesPage(document.getElementById('hero-saves-btn'), keptGames);
+// (whoever was here before the opening was made again is told of it once, and may go and see it in a game of its own)
+const openingHint = new OpeningHint(document.getElementById('hero-opening-hint'), keptGames);
 
 let shipDressed = false;
 function updateWrist(dt) {
@@ -8560,7 +8562,7 @@ const opening = new Opening({
   lines: () => { const { name } = departure.port.planet; return { name: localName(name).replace(/(?<=..)星$/, ''), latin: latinName(name).toUpperCase(), place: t('home.where') }; },
 });
 /** In bed, at the start of a game. The first morning is that of somebody who has no name yet. */
-function wakeUp(stay, first = farshore.forum.name === '2291' && farshore.forum.hours < .5) { stay.first = first; homeCame = false; opening.start(stay, departure, first); }
+function wakeUp(stay, first = farshore.forum.name === '2291' && farshore.forum.hours < .5) { stay.first = first; if (first) openingHint.seen(); homeCame = false; opening.start(stay, departure, first); }
 function openHome(port) {
   // (&home=0: straight to the stores, for whoever tests the deck)
   return port.homeReady ??= (port.rooms && port.bay.id === 'A01' && qs.get('home') !== '0' ? homeStay(port, {
