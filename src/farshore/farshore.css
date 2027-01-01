@@ -202,7 +202,9 @@ body:is(.wrist-up, .hide-hud, .farshore-open, .starmap-open) #errand-line { opac
 @media (prefers-reduced-motion: reduce) { .is-typing i, .fs-licence, .fs-licence * { animation: none !important; } }
 
 /* 收到的私信：同一种气泡，是浮在景上的玻璃，在手环那一侧，看过就散。 */
-#shore-notes { position: fixed; z-index: 41; left: clamp(28px, 3.4vw, 72px); bottom: clamp(150px, 21vh, 250px); display: grid; justify-items: start; gap: 3px; max-width: min(30em, 40vw); color: #f8fbfc; font: 500 clamp(15px, 1.06vw, 19px)/1.5 var(--font-latin); pointer-events: none; }
+#shore-notes { position: fixed; z-index: 41; left: clamp(28px, 3.4vw, 72px); bottom: clamp(150px, 21vh, 250px); display: grid; justify-items: start; gap: 3px; max-width: min(30em, 40vw); color: #f8fbfc; font: 500 clamp(15px, 1.06vw, 19px)/1.5 var(--font-latin); pointer-events: none; transition: bottom .7s cubic-bezier(.3, .7, .2, 1); }
+/* （刚到一处时，地名写在同一个角上：气泡让到它上面） */
+body:has(#location-card.is-shown:not(.hidden)):not(.hide-hud) #shore-notes { bottom: calc(21vh + clamp(40px, 4.6vw, 68px) + 86px); }
 #shore-notes.is-hushed, body:is(.hide-hud, .starmap-open) #shore-notes { visibility: hidden; }
 .sn-note { display: flex; align-items: flex-end; gap: 10px; animation: sn-in .34s cubic-bezier(.2, 1, .35, 1) backwards; transform-origin: 0 100%; transition: opacity .3s, transform .3s; }
 .sn-note:not(.is-more):not(:first-child) { margin-top: 9px; }
