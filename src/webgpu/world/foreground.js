@@ -79,6 +79,7 @@ export class WorldForegroundPass {
   }
 
   draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null, inputs = null, surface = null, lighting = null) {
+    this.ownDepth = null;      // where what was drawn here stands, when that is not in the scene's depth
     if (!this.enabled) return target;
     // Sample only the weather behind the canopy. Never refract instruments
     // or feed the glass back into itself on the next frame.
@@ -140,6 +141,7 @@ export class WorldForegroundPass {
         into = sceneTarget;
         renderer.copyTextureToTexture(target.texture, into.texture);
       }
+      if (this.clearDepth && into.depthTexture && into !== sceneTarget && !(into.samples > 1)) this.ownDepth = into.depthTexture;
       renderer.setRenderTarget(into);
       if (this.clearDepth && !depthCleared) renderer.clearDepth();
       let firstLayer = true;

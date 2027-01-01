@@ -179,6 +179,10 @@ export const A01 = Object.freeze({
       // Stores, the short passage to the dispatch desk and the cargo airlock.
       { min: [-6.35,-217], max: [6.35,-188], surface: 'deck' },
       { min: [-10.45,-188.36], max: [6.35,-188], surface: 'deck' },
+      // and to the lifts: up to the door of L1, and through it when it is open
+      { min: [6.35,-189.75], max: [10.4,-187.75], surface: 'deck' },
+      { min: [9.13,-187.75], max: [9.97,-184.9], surface: 'deck' },
+      { min: [9.13,-184.9], max: [9.97,-184.4], surface: 'deck', lift: true },
       { min: [-4.47,-188], max: [4.47,-184], surface: 'deck' },
       { min: [-4.47,-184], max: [4.47,-175.6], surface: 'hangar' },
       // up to the workshops along both walls

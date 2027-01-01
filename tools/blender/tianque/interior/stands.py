@@ -1,5 +1,6 @@
 """Rails between the freight stands: a low kerb with a light in its toe, two
-posts and one hand rail. They tell a walker where the lanes end."""
+posts and one hand rail. They tell a walker where the lanes end. The first on the
+left is left out: there one walks to the lifts."""
 from forge import *
 
 HEEL, TOE = 13.55, 7.05          # distance from the axis
@@ -9,7 +10,7 @@ def build(k):
     with k.into('Stores'):
         for s in (None, 'x'):
             with k.at(0, -22, 0, mirror=s):
-                for i in range(5):
+                for i in range(1 if s is None else 0, 5):
                     rail(k, -188.86 - 6.28 * i)
 
 

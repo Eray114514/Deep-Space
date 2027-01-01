@@ -48,8 +48,13 @@ try {
   await wait(() => NMS._internals.shipView.fpZoom < 1.01);
   await walk(-5.84,-189.81,-.83,.07);
   await shot('dispatch');
-  await wait(() => document.querySelector('#interact-prompt').textContent.includes('飞船档案'));
+  // the desk has the board first; the ship's file is at the foot of it
+  await wait(() => document.querySelector('#interact-prompt').textContent.includes('委托'));
   await page.keyboard.press('f');
+  const file = async () => { await wait(() => document.querySelectorAll('.fs-foot button').length > 1); await page.locator('.fs-foot button').last().click(); };
+  await wait(() => document.querySelectorAll('.fs-foot button').length > 1 && !document.pointerLockElement);
+  await shot('board');
+  await file();
   await wait(() => document.querySelector('dialog.fleet')?.open && !document.pointerLockElement);
   await shot('viewer');
   await page.mouse.move(960,540);
@@ -64,6 +69,7 @@ try {
   await wait(() => !document.querySelector('dialog.fleet').open && document.pointerLockElement);
   assert.ok(!await page.evaluate(()=>NMS.stats().paused));
   await page.keyboard.press('f');
+  await file();
   await wait(() => document.querySelector('dialog.fleet').open && !document.pointerLockElement);
   await page.locator('.fleet [data-close]').click();
   await wait(() => document.pointerLockElement);

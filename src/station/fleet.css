@@ -103,6 +103,16 @@
 .fleet-index span span { color: #82888e; margin: 0 .4em; }
 .fleet-index button, .fleet-zoom button { padding: 8px 11px; }
 .fleet-zoom, .fleet dl { bottom: var(--pad); }
+.fleet-paint { position: absolute; right: calc(var(--pad) + 14px); top: 50%; translate: 0 -50%; display: grid; justify-items: stretch; gap: 10px; }
+.fleet-paint > div { display: grid; gap: 3px; }
+.fleet-paint p { display: flex; align-items: center; justify-content: space-between; margin: 0; text-shadow: 0 1px 5px #090b0e8a; }
+.fleet .fleet-paint button { justify-content: flex-start; min-width: 196px; }
+.fleet .fleet-paint button:not([aria-pressed=true], :hover) { background: var(--menu-plate); }
+.fleet .fleet-paint button.is-worn::after { content: ''; width: 6px; height: 6px; margin-left: auto; background: currentColor; rotate: 45deg; }
+.fleet-paint i { width: 26px; height: 16px; background: linear-gradient(90deg, var(--a) 68%, var(--b) 68%); box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
+.fleet-paint em { margin-left: auto; font: 500 12px/1 var(--font-hud); font-style: normal; opacity: .74; letter-spacing: .04em; }
+.fleet-paint .is-locked span { opacity: .62; }
+.fleet .fleet-paint button.is-locked[aria-pressed=true] { background: rgba(255, 255, 255, .16); color: var(--menu-ink); }
 .fleet-zoom { font-size: 16px; }
 .fleet-zoom output { min-width: 3.5em; text-align: center; }
 .fleet dl { gap: min(3vw,50px); }

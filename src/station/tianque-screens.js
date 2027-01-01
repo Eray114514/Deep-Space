@@ -128,7 +128,7 @@ function ship(g, cx, cy, s, color = WHITE) {
 function berth(g, w, h, state) {
   header(g, w, 72, 'A01', 'FLIGHT DECK   /   TIANQUE, RHEA ORBIT', time(state));
   deckPlan(g, 36, 100, 1096, 560);
-  movements(g, 36, 690, 1096, 236);
+  movements(g, 36, 690, 1096, 236, state);
 
   // state of the berth
   const x = 1184, r = w - 40;
@@ -160,8 +160,8 @@ function berth(g, w, h, state) {
   // the one thing to do here
   fill(g, x, y + 126, r - x, 96, amber(.13));
   fill(g, x, y + 126, 7, 96, AMBER);
-  write(g, 'SHIP FILE', x + 34, y + 188, 42, WHITE, 'left', 600);
-  write(g, 'HX-2291', r - 28, y + 188, 30, AMBER, 'right');
+  write(g, 'FARSHORE', x + 34, y + 188, 42, WHITE, 'left', 600);
+  write(g, state.news ? `${state.news} NEW` : 'BOARD', r - 28, y + 188, 30, AMBER, 'right');
 }
 
 /** the hall to scale: 184 m from the stores to the outer gate */
@@ -222,19 +222,21 @@ function deckPlan(g, x, y, w, h) {
   fill(g, dx - 5, dy - 5, 10, 10, AMBER);
 }
 
-function movements(g, x, y, w, h) {
+function movements(g, x, y, w, h, state) {
   const columns = [[0, 'TIME'], [104, ''], [184, 'FLIGHT'], [340, 'VESSEL'], [610, 'FROM / TO'], [846, 'BERTH'], [w, 'STATE']];
   const rows = [
     ['14:45', 'ARR', 'TQ-207', 'SHUTTLE', 'RHEA SURFACE', 'C02', 'ON FINAL'],
     ['14:50', 'DEP', 'CG-118', 'FREIGHT TUG', 'ZHENHAI', 'B01', 'LOADING'],
     ['15:10', 'ARR', 'CG-121', 'FREIGHT TUG', 'ZHENHAI', 'B02', 'HOLD 2'],
-    ['--:--', 'DEP', 'HX-2291', 'HALCYON VII', 'OPEN', 'A01', 'READY'],
+    ['--:--', 'DEP', 'HX-2291', 'HALCYON VII', state.to || 'OPEN', 'A01', 'READY'],
+    // a ship that will be some time yet
+    ...(state.late ? [['69 YR', 'ARR', 'SP-03', 'SANDPIPER', 'FARADAY, VESTA', '', 'ON TIME']] : []),
   ];
   columns.forEach(([dx, label], i) => write(g, label, x + dx, y + 20, 22, DIM, i === 6 ? 'right' : 'left'));
   fill(g, x, y + 32, w, 2, FAINT);
   const step = (h - 36) / rows.length;
   rows.forEach((row, i) => {
-    const base = y + 36 + step * i + step * .68, own = row[2] === 'HX-2291';
+    const base = y + 36 + step * i + step * .5 + 10, own = row[2] === 'HX-2291';
     if (own) fill(g, x, y + 36 + step * i + 2, w, step - 2, amber(.12));
     row.forEach((s, j) => write(g, s, x + columns[j][0] + (own && !j ? 10 : own && j === 6 ? -10 : 0), base, 29,
       own ? AMBER : j === 1 || j === 4 ? ICE : WHITE, j === 6 ? 'right' : 'left', j === 2 || j === 6 ? 600 : 500));
@@ -304,10 +306,10 @@ function clock(g, w, h, state) {
 }
 
 /** turnaround sheet on the slate */
-function sheet(g, w, h) {
+function sheet(g, w, h, state) {
   header(g, w, 46, 'TURNAROUND', '', 'A01');
   write(g, 'HALCYON VII', 18, 84, 26, WHITE, 'left', 600);
-  const rows = [['HULL WALK', 1], ['PADS LOCKED', 1], ['SHORE SUPPLY', 1], ['WATER 1 400 L', 1], ['CABIN AIR', 1], ['STORES ABOARD', 1], ['PILOT SIGNS', 0]];
+  const rows = [['HULL WALK', 1], ['PADS LOCKED', 1], ['SHORE SUPPLY', 1], ['WATER 1 400 L', 1], ['CABIN AIR', 1], ['STORES ABOARD', 1], ['CREW LISTED', 1]];
   rows.forEach(([s, done], i) => {
     const y = 102 + i * 44;
     g.strokeStyle = done ? ICE : AMBER;
@@ -318,6 +320,7 @@ function sheet(g, w, h) {
     fill(g, 18, y + 40, w - 36, 1, GRID);
   });
   write(g, 'SHEET 1 / 1', 18, h - 16, 20, DIM);
+  if (state.name) write(g, state.name, w - 20, h - 18, 34, WHITE, 'right', 500);
 }
 
 /** freight lifts behind the stores */

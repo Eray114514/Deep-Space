@@ -3,6 +3,7 @@ import { inputDevice, onInputDevice, padGlyph } from '../key-glyphs.js';
 import { BUTTON_INDEX as I } from '../pad-bindings.js';
 import { registerPadSurface } from '../pad-state.js';
 import { applyDom, onLanguageChange, say, t } from '../i18n/index.js';
+import { LIVERIES, coatOf, wear } from '../halcyon/ship/livery.js';
 
 const { clamp, degToRad } = THREE.MathUtils;
 const presets = [
@@ -112,6 +113,8 @@ function inspectionModel(ext) {
   root.position.sub(bounds.getCenter(new THREE.Vector3()));
   return {
     root, size: bounds.getSize(new THREE.Vector3()),
+    // (she can be seen in a coat that is not to be had yet; the ship itself does not wear it)
+    paint(id) { for (const [from, copy] of paints) { const hex = coatOf(from.name, id); if (hex) copy.color.set('#' + hex); else copy.color.copy(from.userData.works ?? from.color); } },
     dispose() {
       root.removeFromParent();
       for (const g of geometries.values()) g.dispose();
@@ -161,6 +164,7 @@ function inspectionStage(canvas) {
       renderer.shadowMap.needsUpdate = true;
       return model.size;
     },
+    paint(id) { model?.paint(id); },
     resize(w, h) {
       if (!w || !h) return;
       const ratio = Math.min(Math.max(window.devicePixelRatio || 1, 1.6), 2, Math.sqrt(4200000 / (w * h)));
@@ -216,6 +220,7 @@ const markup = `
     <span class="fleet-pad" data-glyph="RB"></span>
   </div>
   <dl>${['length','span','height'].map(id => `<div><dt data-i18n="fleet.${id}"></dt><dd></dd></div>`).join('')}</dl>
+  <div class="fleet-paint"><p><small data-i18n="fleet.paint">涂装</small><kbd class="fleet-kbm">C</kbd><span class="fleet-pad" data-glyph="X"></span></p><div role="group" data-i18n-aria="fleet.paint">${LIVERIES.map(({ id, coats }) => `<button data-livery="${id}"><i style="--a:#${coats?.['basalt-lacquer'] ?? '494d4f'};--b:#${coats?.['thermal-bronze'] ?? '936847'}"></i><span data-i18n="livery.${id}"></span><em></em></button>`).join('')}</div></div>
   <div class="fleet-zoom">
     <span class="fleet-pad" data-glyph="LT"></span>
     <button data-minus aria-label="缩小" data-i18n-aria="fleet.zoomOut">${icon('M5 12H19')}</button>
@@ -235,7 +240,9 @@ const markup = `
 </footer>`;
 
 export class FleetViewer {
-  constructor({ ship, ships = [ship], onClose }) {
+  /** paints: { worn(), can(livery), why(livery): what it takes, wear(id) } */
+  constructor({ ship, ships = [ship], onClose, paints = null }) {
+    this.paints = paints;
     this.zoom = 1;
     this.yaw = this.pitch = this.panX = this.panY = 0;
     this.ships = ships;
@@ -258,6 +265,8 @@ export class FleetViewer {
     on('[data-plus]', () => this.magnify(1.18));
     on('[data-prev]', () => this.select(-1));
     on('[data-next]', () => this.select(1));
+    this.coats = [...dialog.querySelectorAll('[data-livery]')];
+    this.coats.forEach((button, i) => button.addEventListener('click', () => this.dress(i)));
     this.views = [...dialog.querySelectorAll('[data-view]')];
     this.views.forEach((button, i) => button.addEventListener('click', () => this.preset(i)));
     dialog.querySelectorAll('button').forEach(button => {
@@ -352,6 +361,7 @@ export class FleetViewer {
     if (s.edge(I.LB) && this.ships.length > 1) press('[data-prev]', () => this.select(-1));
     if (s.edge(I.RB) && this.ships.length > 1) press('[data-next]', () => this.select(1));
     if (s.edge(I.Y) || s.edge(I.RS)) press('[data-reset]', () => this.preset(0));
+    if (s.edge(I.X)) press(`[data-livery="${LIVERIES[(this.dressed + 1) % LIVERIES.length].id}"]`, () => this.dress((this.dressed + 1) % LIVERIES.length));
     if (s.edge(I.UP)) press('[data-plus]', () => this.magnify(1.18));
     if (s.edge(I.DOWN)) press('[data-minus]', () => this.magnify(1 / 1.18));
 
@@ -382,6 +392,16 @@ export class FleetViewer {
   }
 
   get isOpen() { return this.dialog.open; }
+
+  // She is seen in it at once, and wears it from then on where it has been come by.
+  dress(i) {
+    const livery = LIVERIES[i], { paints } = this; this.dressed = i; if (paints?.can(livery)) { paints.wear(livery.id); wear(this.ships[this.index], livery.id); }
+    this.stage?.paint(livery.id); this.#coats(); this.scheduleDraw();
+  }
+  #coats() {
+    const worn = this.paints?.worn() ?? 'works';
+    this.coats.forEach((button, i) => { const livery = LIVERIES[i], can = this.paints?.can(livery) ?? !livery.needs; button.setAttribute('aria-pressed', String(i === this.dressed)); button.classList.toggle('is-locked', !can); button.classList.toggle('is-worn', livery.id === worn); button.lastChild.textContent = can ? '' : this.paints?.why(livery) ?? ''; });
+  }
 
   // `port` is the station whose desk was opened. It signs the dossier.
   open(port = null) {
@@ -432,6 +452,7 @@ export class FleetViewer {
       this.dialog.querySelectorAll('dd').forEach((el, i) => {
         el.innerHTML = `${[z, x, y][i].toFixed(2)} <small>m</small>`;
       });
+      this.dressed = Math.max(0, LIVERIES.findIndex(({ id }) => id === (this.paints?.worn() ?? 'works'))); this.stage.paint(LIVERIES[this.dressed].id); this.#coats();
       this.preset(0, true);
       this.canvas.style.visibility = '';
       this.find('dl').hidden = false;
@@ -497,6 +518,7 @@ export class FleetViewer {
       ArrowDown: () => this.rotate(0,-6), ArrowUp: () => this.rotate(0,6),
       Equal: () => this.magnify(1.12), Minus: () => this.magnify(1 / 1.12),
       KeyQ: () => this.preset(0),
+      KeyC: () => this.dress((this.dressed + 1) % LIVERIES.length),
       PageUp: () => { if (this.ships.length > 1) this.select(-1); },
       PageDown: () => { if (this.ships.length > 1) this.select(1); },
     }[e.code];

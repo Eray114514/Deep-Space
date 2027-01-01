@@ -144,3 +144,8 @@ import { portShoreMaterial } from './shore-wgsl.js';
 registerWebGPUPort('shore', portShoreMaterial);
 import { portShipSurface } from './ship-surface-wgsl.js';
 registerWebGPUPort('ship-surface', portShipSurface);
+import { portRaceGhost, portRaceGhostDepth, portRaceLight, portRaceTrail } from './race-wgsl.js';
+registerWebGPUPort('race-light', portRaceLight);
+registerWebGPUPort('race-ghost', portRaceGhost);
+registerWebGPUPort('race-ghost-depth', portRaceGhostDepth);
+registerWebGPUPort('race-trail', portRaceTrail);

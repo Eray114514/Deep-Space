@@ -316,6 +316,9 @@ export class Departure {
     this.ship.gearOffsets[1]=this.ship.gearOffsets[2]=p.main;
   }
 
+  /** The living ring and the lift to it, while the walker is in there and not on this deck (home.js). */
+  get stay() { const {stay}=this.port; return stay?.inside ? stay : null; }
+
   look(dx,dy) {
     const sensitivity=.0024*this.view.fpLookScale();
     this.yaw-=dx*sensitivity;
@@ -324,7 +327,7 @@ export class Departure {
 
   atDispatch() {
     const desk=this.bay.dispatch;
-    if (!desk) return false;
+    if (!desk || this.stay) return false;
     const dx=desk.x-this.eye.x, dz=desk.z-this.eye.z;
     const distance=Math.hypot(dx,dz);
     return distance<desk.reach && this.pitch>-.72 && this.pitch<.88
@@ -335,25 +338,27 @@ export class Departure {
   // universe axes. Null when there is nothing to point at.
   dispatchBearing(out) {
     const desk=this.bay.dispatch;
-    if (!desk || !within(desk.marker,this.eye.x,this.eye.z) || this.atDispatch()) return null;
+    if (!desk || this.stay || !within(desk.marker,this.eye.x,this.eye.z) || this.atDispatch()) return null;
     out.copy(desk).sub(this.eye);
     out.y+=.55;
     return out.applyQuaternion(berthQuaternion(this.port,frame));
   }
 
+  /** What F does here besides the desk and the ramp: { id, do(crew) }, or null. */
+  offer() { const {stay}=this.port; return this.stay ? stay.offer() : stay?.offerBelow(this.eye) ?? null; }
+
   prompt() {
-    if (this.atDispatch()) return t('dock.file');
+    const offer=this.offer();
+    if (offer) return t('home.'+offer.id);
+    if (this.stay) return this.stay.first && !this.stay.lying && this.stay.walked<1.4 ? t('home.walk') : '';
+    if (this.atDispatch()) return t('dock.board');
     if (this.nearRamp()) {
       if (this.view.rampOccupied(this.bodyPos)) return '';
       const key='[F]';
       if (this.view.rampTarget<=.5) return t('dock.openRamp', { key });
       return Math.cos(this.yaw)>.2 ? t('dock.boardRamp', { key }) : t('cabin.closeRamp');
     }
-    // Let the player inspect their suit, cargo or the ship without a
-    // permanent instruction strip across the bottom of the view.
-    const {bay}=this;
-    if (Math.abs(this.pitch)>.65 || Math.cos(this.yaw)<.2 || this.eye.z>bay.walk.guide) return '';
-    return bay.id+'  ·  '+t('dock.follow');
+    return '';
   }
 
   // Keep the walker's planted feet in HALCYON's frame across the ramp.
@@ -368,7 +373,10 @@ export class Departure {
   // one rectangle, so a walker passes only where two of them meet and
   // slides along every other face. Returns the rectangle now underfoot.
   confine(target) {
-    const {zones,blocks}=this.bay.walk;
+    const {blocks}=this.bay.walk;
+    const {stay}=this.port;
+    // (the last of the way to the lift is there while its doors are open)
+    const zones=stay?.car==='a01' && stay.doors.landing>.8 ? this.bay.walk.zones : this.bay.walk.zones.filter(({lift})=>!lift);
     const {eye}=this;
     let x=eye.x, z=eye.z, placed=zones.some(area=>within(area,x,z));
     for (let leg=0;leg<4;leg++) {
@@ -403,7 +411,7 @@ export class Departure {
   }
 
   jump() {
-    if (!this.grounded) return false;
+    if (!this.grounded || this.stay) return false;
     this.grounded=false;
     this.verticalSpeed=jumpSpeed;
     return true;
@@ -411,6 +419,11 @@ export class Departure {
 
   walk(dt,keys) {
     const {view,eye,velocity,ship,nav,port,stand,cabin}=this;
+    const {stay}=port;
+    if (stay) {
+      if (stay.inside || stay.board(this)) return stay.walk(dt,keys,this);
+      stay.idle(dt,this);
+    }
     // The berth faces aft. Only the floor plan needs berth coordinates.
     view.walkVelocity.copy(velocity).negate();
     if (dt>0) view.beginDeckStep(dt,keys,this.yaw,false);
@@ -478,7 +491,7 @@ export class Departure {
   }
 
   nearRamp() {
-    return Math.hypot(this.eye.x,this.eye.z-this.stand+18)<7;
+    return !this.stay && Math.hypot(this.eye.x,this.eye.z-this.stand+18)<7;
   }
 
   illuminate() {

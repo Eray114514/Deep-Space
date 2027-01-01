@@ -247,6 +247,15 @@ export class HomePort extends OrbitalPort {
     // interior can enter view. The title sequence calls prepare() directly.
     if (this.exterior && !this.ready && range<160000) this.prepare();
     if (!this.structure) return;
+    // In the living ring (home.js) nothing of the port is in sight but its own rooms.
+    if (this.away) {
+      hideWorks(this);
+      for (const part of [this.structure,this.services,this.farLamps]) if (part) part.root.visible=false;
+      if (this.hall) this.hall.visible=false;
+      this.pictureRange=Infinity;
+      lightExterior(this,stars);
+      return;
+    }
     if (!this.contactsReady && range<200000) this.contactsReady=readyContacts(this,1.5);
     this.structure.root.visible = true;
     this.material.uniforms.shadowWeight.value=0;

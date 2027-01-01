@@ -25,7 +25,7 @@ const zones = [
 const gear = A01.walk.blocks.map(({min,max}) => box([min[0],-22.1,min[1]],[max[0],-17,max[1]]));
 const files = {
   hangar: { within: box([-67,-26,-185],[67,36,-.5]), meshes: ['Glass','Hall','LeafL','LeafR'] },
-  interior: { within: box([-22,-24,-222],[22,-9,-178]), meshes: ['Gate','Glass','Stores'] },
+  interior: { within: box([-22,-24,-222],[22,-9,-178]), meshes: ['Gate','Glass','LiftL','LiftR','Stores'] },
 };
 const SCREEN = 8;                                 // interior/finish.py
 // The leaves are drawn shut. The ship passes them drawn apart, as tianque.js places them.

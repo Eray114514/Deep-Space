@@ -16,6 +16,8 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { worldMaterialPort } from '../webgpu/registry.js';
 import { stationAsset, parseStation } from './read-mesh.js';
 import { SCREENS, drawScreens } from './tianque-screens.js';
+import { tianqueWall } from './tianque-wall.js';
+import { office } from './dispatch-office.js';
 
 const ASSETS = '/assets/station/';
 const SURFACING = '/assets/halcyon/surfacing/';
@@ -506,6 +508,12 @@ export async function loadTianqueRooms(options, light) {
       meshes.push(mesh);
     }
   }
+  // What hangs on the walls of the recess wears the same finish, with a canvas of its own behind the glass.
+  const wall = tianqueWall(), hung = port(new THREE.ShaderMaterial({ name: 'Tianque / A01 wall', uniforms: { ...uniforms, screenMap: { value: wall.texture } }, side: THREE.DoubleSide }), false, false);
+  const frames = Object.entries(wall.geometries).map(([slot, geometry]) => { const mesh = new THREE.Mesh(geometry, hung); mesh.name = 'Tianque / A01 wall ' + slot; mesh.userData.hall = true; mesh.userData.slot = slot; meshes.push(mesh); return mesh; });
+  wall.changed = () => { for (const mesh of frames) mesh.visible = wall.shows(mesh.userData.slot); }; finishes.push(hung);
+  hung.addEventListener('dispose', () => wall.texture.dispose());
+  const detach = office.attach({ screens, wall });
   return {
     meshes, leaves, screens,
     /** `slide`: how far the leaves of the door stand open, 0..1. */
@@ -514,6 +522,7 @@ export async function loadTianqueRooms(options, light) {
       gateLight.copy(sun).applyQuaternion(inverse.copy(berth.group.quaternion).invert());
     },
     dispose() {
+      detach();
       for (const mesh of meshes) mesh.geometry.dispose();
       for (const finish of finishes) finish.dispose();
     },

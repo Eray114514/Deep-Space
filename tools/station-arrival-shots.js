@@ -15,7 +15,7 @@ try {
   const errors=[];
   page.on('pageerror',e=>errors.push(String(e)));
   page.on('console',m=>{ if (m.type()==='error') errors.push(m.text().slice(0,800)); });
-  await openTestGame(page,'http://127.0.0.1:'+port+'/?quality=performance&buildms=22'+clusterQuery);
+  await openTestGame(page,'http://127.0.0.1:'+port+'/?quality=performance&buildms=22&home=0'+clusterQuery);
   await page.locator('#hero-splash').click();
   await page.waitForFunction(()=>!document.querySelector('#hero-overlay').classList.contains('hero-settling')
     && NMS._internals.arrival?.ready);

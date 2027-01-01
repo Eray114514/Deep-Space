@@ -9,8 +9,10 @@ Everything in this folder is authored in the GATE FRAME, in metres:
 so a wall seen from the stores is a drawing in (u, y) that rises along +w.
 In berth space x = -u, y = y - 22, z = -184 - w. The player's eye is 1.66 m
 above the floor. He starts at u = 0, w = 21, may walk to |u| = 6.35 where
-w >= 4.0, to u = 10.45 along the desk (w >= 4.0), and through the gate where
-|u| <= 4.47. Nothing solid may stand in those strips below y = 2.3.
+w >= 4.0, to u = 10.45 along the desk (w >= 4.0), to the door of lift L1 (u from
+-10.4 to -6.35 where 3.75 <= w <= 5.75, then w >= .5 where u is within .42 of -9.55),
+and through the gate where |u| <= 4.47. Nothing solid may stand in those strips below
+y = 2.3.
 """
 
 # Clear opening, with the two upper corners cut at 45 degrees.

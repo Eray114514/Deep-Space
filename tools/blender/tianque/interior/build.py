@@ -84,4 +84,4 @@ workshop.main(Gate('interior', HERE, ['racks', 'ceiling', 'freight', 'rear', 'st
                    coarse=COARSE, adapt=ADAPT, coarse_in={'Stores': STORES}, adapt_in={'Stores': STORES_ADAPT},
                    # Keep the eye points, and the boxes they are projected on, in step with tianque-hall.js.
                    probes=[('stores', (0, -19.6, -203.0)), ('gate', (0, -19.9, -183.6))], white=420.0,
-                   chunk=lambda group, fin: 'Glass' if fin == 'glass' else 'Stores' if group == 'Stores' else 'Gate'))
+                   chunk=lambda group, fin: 'Glass' if fin == 'glass' else group if group.startswith('Lift') else 'Stores' if group == 'Stores' else 'Gate'))

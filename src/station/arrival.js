@@ -6,7 +6,7 @@ const forward = new THREE.Vector3(0, 0, 1);
 const pitch = new THREE.Vector3(1, 0, 0);
 
 // The game opens on the station from afar. On the start of play the picture closes to black and
-// opens again in the stores, where the player stands.
+// opens again where the player is: in bed in the living ring.
 // The title is one end of a track that leads round the east rim to the gate. The other end is
 // drawn once under the boot screen; the tools fly along the whole of it.
 const approachTime = 5.65;

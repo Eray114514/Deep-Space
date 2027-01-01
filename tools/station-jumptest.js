@@ -14,7 +14,7 @@ try {
   const errors = [];
   page.on('pageerror', e => { errors.push(String(e)); console.error(e); });
   const quality = process.env.QUALITY || 'performance';
-  await openTestGame(page, `http://127.0.0.1:${port}/?quality=${quality}`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?quality=${quality}&home=0`);
   const wait = predicate => page.waitForFunction(predicate, null, { timeout: 90000 });
   const photo = name => page.screenshot({ path: `${out}/${name}.png` });
   await page.locator('#hero-splash').click();

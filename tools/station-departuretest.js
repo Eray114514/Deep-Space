@@ -83,7 +83,7 @@ async function run() {
     }
   };
   const mode=hero?'':'&scene=hangar&nohero=1&nolock=1&time=1.5';
-  await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22${mode}${portQuery}`);
+  await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22&home=0${mode}${portQuery}`);
   if (hero) {
     await page.locator('#hero-splash').click();
     await wait(()=>!document.querySelector('#hero-overlay').classList.contains('hero-settling')
