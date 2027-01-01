@@ -18,7 +18,7 @@ export class RaceMeet {
    *      here(): { planet, at (planet-local), foot } or null where one is on no world just now, races: { board, bike }, known(planet): its stones and trees are there,
    *      idle(): one on foot may be led, free(course, planet): as a BoardRace has it, barren(id): there is no race to be had there }
    */
-  constructor(g) { this.g = g; this.order = null; this.wait = 0; this.views = new Map(); this.none = new Set(); }
+  constructor(g) { this.g = g; this.order = null; this.wait = 0; this.views = new Map(); this.none = new Set(); this.early = new Map(); }
 
   get race() { return this.order && this.g.races[this.order.sport]; }
 
@@ -35,15 +35,23 @@ export class RaceMeet {
     const { g, order } = this, asked = g.asked(); if (!here) { if (order && !asked.some(({ id }) => id === order.id)) this.#leaves(); return; }
     const key = g.key(here.planet), list = asked.filter((one) => one.key === key && g.races[one.sport] && !this.none.has(one.id));
     const spotOf = ({ dir }) => { const d = unit(dir); return d.multiplyScalar(here.planet.surfaceRadius(d)); };
+    this.#foresees(here.planet, list);
     if (order && here.planet === order.planet && order.spot.distanceTo(here.at) < GONE && list.some(({ id }) => id === order.id)) return;
     if (order) this.#leaves(); let best = null, least = SHOWN; for (const one of list) { const spot = spotOf(one), far = spot.distanceTo(here.at); if (far < least) { least = far; best = { ...one, spot }; } }
     if (!best) return; this.order = { ...best, planet: here.planet, far: least, idle: false, asked: false, course: null, since: 0 };
   }
 
+  // Where no trees grow there is nothing to be waited for near the hill: its way down is worked out on the flight there
+  #foresees(planet, list) {
+    const { g, early } = this; if (planet.type !== 'barren' || !g.known(planet)) return;
+    for (const { id, sport, dir } of list) if (early.get(id)?.planet !== planet) early.set(id, { planet, found: this.#found(g.races[sport], planet, dir) });
+  }
+  #found(race, planet, dir) { return race.planner.find(planet, unit(dir), { exact: true }); }
+
   /** The hill is looked over, once its stones and trees are known. */
   #reads(order, dt) {
     const { g, race } = this; void race.run.load(); if (order.asked || order.far > NEAR || (order.since += dt) < PATIENCE && !g.known(order.planet)) return; order.asked = true;
-    race.planner.find(order.planet, unit(order.dir), { exact: true }).then(({ course }) => {
+    const early = this.early.get(order.id); (early?.planet === order.planet ? early.found : this.#found(race, order.planet, order.dir)).then(({ course }) => {
       if (this.order !== order) return; if (!course) { this.none.add(order.id); this.#leaves(); g.barren?.(order.id); return; }
       const { chart } = course, slot = slotOf(course, 0), p = course.line.at(course.start.s); order.course = course;
       order.spot = chart.toLocal({ x: slot.x, y: chart.snow(slot.x, slot.z), z: slot.z }, new Vector3()); order.nose = new Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw)).applyQuaternion(chart.turnAt(slot.x, slot.z)); race.expects(order);
