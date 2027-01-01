@@ -393,7 +393,13 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 #sight-marker i { left: 3px; width: 11px; height: 11px; border-radius: 50%; border-color: #cfe6ea; }
 #destination-marker span, #sight-marker span { display: block; }
 #destination-marker small, #sight-marker small { display: block; font: 500 13px/1.25 var(--font-hud); font-variant-numeric: tabular-nums; letter-spacing: .05em; color: #ece8d4; }
-#destination-marker.is-behind, #sight-marker.is-behind { opacity: .52; }
+/* (out of the picture: two sides of the diamond, which point to where one has to turn) */
+:is(#destination-marker, #sight-marker).is-out { opacity: .8; }
+:is(#destination-marker, #sight-marker).is-out i {
+  left: 2px; width: 13px; height: 13px; border-radius: 0; border-width: 2px 2px 0 0; transform: translateY(-50%) rotate(calc(var(--turn) + 45deg));
+}
+:is(#destination-marker, #sight-marker).is-right { padding: 0 26px 0 0; text-align: right; transform: translate(calc(-100% + 9px), -50%); }
+:is(#destination-marker, #sight-marker).is-right i { left: auto; right: 2px; }
 
 /* Route protocol dialog: MENU visual language (solid charcoal plate, top rule,
    white inverse active card, geometric trajectory schematics). */

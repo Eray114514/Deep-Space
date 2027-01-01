@@ -683,23 +683,27 @@ export class UI {
     this._revealChrome('travel-cinematic');
   }
 
-  setDestinationMarker({ show = false, name = '', distance = '', x = 0, y = 0, behind = false } = {}) {
+  setDestinationMarker({ show = false, name = '', distance = '', x = 0, y = 0, out = false, turn = 0 } = {}) {
     const marker = this.els.destinationMarker, mark = this.shipHud?.mark;
     marker.classList.toggle('hidden', !show);
     if (mark) { mark.x = x - innerWidth / 2; mark.y = show ? y - innerHeight / 2 : -1e4; }
     if (!show) return;
-    marker.style.left = `${x}px`;
-    marker.style.top = `${y}px`;
-    marker.classList.toggle('is-behind', behind);
+    this._placeMark(marker, x, y, out, turn);
     this._setText(this.els.destinationMarkerName, name);
     this._setText(this.els.destinationMarkerDistance, distance);
   }
 
+  // Out of the picture a mark is an arrow at the edge (screen-mark.js); on the right its words go inwards
+  _placeMark(marker, x, y, out, turn) {
+    marker.style.left = `${x}px`; marker.style.top = `${y}px`; marker.style.setProperty('--turn', `${turn}rad`);
+    marker.classList.toggle('is-out', out); marker.classList.toggle('is-right', out && x > innerWidth / 2);
+  }
+
   /** Something come upon ahead, which is not where one is bound. */
-  setSightMarker({ show = false, name = '', distance = '', x = 0, y = 0, behind = false } = {}) {
+  setSightMarker({ show = false, name = '', distance = '', x = 0, y = 0, out = false, turn = 0 } = {}) {
     const { sightMarker: marker } = this.els;
     marker.classList.toggle('hidden', !show); if (!show) return;
-    marker.style.left = `${x}px`; marker.style.top = `${y}px`; marker.classList.toggle('is-behind', behind);
+    this._placeMark(marker, x, y, out, turn);
     this._setText(marker.children[1], name); this._setText(marker.children[2], distance);
   }
 

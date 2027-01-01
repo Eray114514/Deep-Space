@@ -130,6 +130,7 @@ import { Surveyor, subjectName } from './survey/surveyor.js';
 import { falling } from './survey/sight.js';
 import { HOME_SYSTEM_ID } from './galaxy-layout.js';
 import { Farshore } from './farshore/in-game.js';
+import { screenMark } from './screen-mark.js';
 import { firstMorning } from './farshore/record.js';
 import { office } from './station/dispatch-office.js';
 import { wear } from './halcyon/ship/livery.js';
@@ -7278,21 +7279,11 @@ function showDestination(at, { name, metres, tail }) {
   ui.setDestinationMarker({ show: true, name, distance: distanceText(metres) + tail, ...onScreen(at) });
 }
 
-// Where a place in the world is on the screen, or on the edge of it that is nearest.
+// Where a place in the world is on the screen, or at the edge of it one has to turn to.
 function onScreen(at) {
-  const direction = at.clone().sub(nav.pos).normalize().multiplyScalar(1000).applyQuaternion((state === 'space' ? camera.quaternion : nav.quat).clone().invert());
-  const behind = direction.z > -0.01;
-  const z = behind ? Math.max(0.01, direction.z) : -direction.z;
-  let nx = direction.x / (z * Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
-  let ny = direction.y / (z * Math.tan(camera.fov * Math.PI / 360));
-  if (behind) { nx = -nx; ny = -ny; }
-  nx = clamp(nx, -0.82, 0.82);
-  ny = clamp(ny, Math.abs(nx) > .55 ? -0.56 : -0.72, 0.72);      // (the lower corners have their own words)
-  return {
-    x: (nx * 0.5 + 0.5) * window.innerWidth,
-    y: (-ny * 0.5 + 0.5) * window.innerHeight,
-    behind,
-  };
+  const way = at.clone().sub(nav.pos).normalize().applyQuaternion((state === 'space' ? camera.quaternion : nav.quat).clone().invert());
+  const { x, y, out, turn } = screenMark(way, Math.tan(camera.fov * Math.PI / 360), camera.aspect);
+  return { x: (x * .5 + .5) * window.innerWidth, y: (.5 - y * .5) * window.innerHeight, out, turn };
 }
 
 // ---- the words in the two lower corners: here, and where to -------------------

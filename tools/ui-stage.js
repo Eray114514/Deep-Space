@@ -87,6 +87,8 @@ const CORNERS = {
   giant: { place: () => worldPlace(world('巴塔哥尼亚星', 'gasGiant', { isGasGiant: true, gravity: 21.5, atmosphere: { composition: ['H₂', 'He'], pressureBar: null }, equilibriumK: 124 }), here(8.1)), altitude: 9.2e7, speed: 900 },
   deep: { place: () => systemPlace(SYSTEM, new Vector3(1.8e9, 0, 0)), altitude: null, speed: 8200 },
   lock: { place: () => worldPlace(HOME, here(14.6)), after: 20, course: () => coursePlace(GOAL, { distance: 3.11e8, seconds: 19.4 }), altitude: 293813, speed: 540, marker: { distance: said('31.1 万 km', '311,000 km') } },
+  'lock-left': { place: () => worldPlace(HOME, here(14.6)), course: () => coursePlace(GOAL, { distance: 3.11e8, seconds: 19.4 }), after: 20, settled: true, altitude: 293813, speed: 540, marker: { at: () => ({ x: innerWidth * .09, y: innerHeight * .45, out: true, turn: Math.PI - .1 }), distance: said('31.1 万 km', '311,000 km') } },
+  'lock-right': { place: () => worldPlace(HOME, here(14.6)), course: () => coursePlace(GOAL, { distance: 3.11e8, seconds: 19.4 }), after: 20, settled: true, altitude: 293813, speed: 540, marker: { at: () => ({ x: innerWidth * .91, y: innerHeight * .45, out: true, turn: .1 }), distance: said('31.1 万 km', '311,000 km') } },
   'lock-rest': { place: () => worldPlace(HOME, here(14.6)), course: () => coursePlace(GOAL, { distance: 3.11e8, seconds: 19.4 }), after: 20, settled: true, altitude: 293813, speed: 540, marker: { distance: said('31.1 万 km', '311,000 km') } },
   voyage: { voyage: () => voyagePlace(voyage(.52)), altitude: 1e6, speed: 540, marker: { distance: said('29.3 万 km', '293,000 km') } },
   spool: { place: () => worldPlace(HOME, here(14.6)), after: 20, voyage: () => voyagePlace(voyage(0, { flying: false, phase: 'align', charge: .43, off: 0, shown: 540 })), altitude: 293813, speed: 540 },
@@ -117,7 +119,7 @@ function fly(readings, corner = CORNERS.cruise, deck = false, name = '') {
   ui.setHeading(72);
   ui.setHint(said('<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · <b>M</b> 星图',
     '<b>W/S</b> Thrust/Reverse · <b>A/D</b> Strafe · <b>R/C</b> Up/Down · <b>Q/E</b> Roll · <b>M</b> Map'), true);
-  if (corner.marker) ui.setDestinationMarker({ show: true, name: localName('居里星'), distance: corner.marker.distance, x: innerWidth * .6, y: innerHeight * .4 });
+  if (corner.marker) ui.setDestinationMarker({ show: true, name: localName('居里星'), distance: corner.marker.distance, x: innerWidth * .6, y: innerHeight * .4, ...corner.marker.at?.() });
   const { captions } = ui.shipHud;
   const words = () => Object.fromEntries(['place', 'course', 'voyage', 'ground'].map(k => [k, corner[k]?.() ?? null]));
   // Let the clock of the corners run ahead to the moment the state is about.
