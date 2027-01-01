@@ -23,8 +23,11 @@
 // A controller cannot take a real pointer lock (it is not a user activation),
 // so while it is the active device the lock is virtual: the game sees its
 // canvas as locked, and the first real click takes a native lock.
+// Fullscreen, a native lock is not let go for a menu either: soft-pointer.js.
 
 import { gamePrefs } from './game-prefs.js';
+import { escIsOurs } from './game-shell.js';
+import { giveMouse, installSoftPointer, keepMouse, mouseIsKept, mouseReadAs } from './soft-pointer.js';
 import { currentLookContext, injectButton, injectKey, injectLook } from './input-remap.js';
 import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
 import { ANALOG_ACTIONS, BUTTON_INDEX as I, SWAP, WHEEL, familyOf, padLayout, padTable } from './pad-bindings.js';
@@ -172,17 +175,24 @@ function installVirtualLock() {
   if (!nativeGet || !nativeRequest) return;
   // Raw movement comes straight from the mouse. Otherwise the browser works it
   // out from a cursor that it keeps putting back, and now and then takes that for a move.
+  const wantsRaw = () => gamePrefs.get().controls.rawMouse;
   const lock = (element, options) => {
-    if (options || !gamePrefs.get().controls.rawMouse) return nativeRequest.call(element, options);
+    mouseReadAs(!!(options ? options.unadjustedMovement : wantsRaw()));
+    if (options || !wantsRaw()) return nativeRequest.call(element, options);
     return nativeRequest.call(element, { unadjustedMovement: true })?.catch((error) => {
       if (error.name !== 'NotSupportedError') throw error;
+      mouseReadAs(false);
       return nativeRequest.call(element);
     });
   };
+  installSoftPointer({
+    held: () => nativeGet.call(document), exit: () => nativeExit.call(document), request: (element, options) => nativeRequest.call(element, options),
+    keysHeld: escIsOurs, wantsRaw, hand: realMouse,
+  });
   const announce = () => queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
   Object.defineProperty(document, 'pointerLockElement', {
     configurable: true,
-    get() { return virtualLock || nativeGet.call(document); },
+    get() { return virtualLock || (mouseIsKept() ? null : nativeGet.call(document)); },
   });
   document.exitPointerLock = function exitPointerLock() {
     if (virtualLock) {
@@ -191,9 +201,14 @@ function installVirtualLock() {
       announce();
       return;
     }
+    const kept = keepMouse();
+    if (kept === 'now') announce();
+    if (kept) return;
     return nativeExit.call(document);
   };
   Element.prototype.requestPointerLock = function requestPointerLock(options) {
+    const given = giveMouse(this);
+    if (given) return given;
     if (inputDevice() === 'pad' && !navigator.userActivation?.isActive) {
       virtualLock = this;
       document.body.classList.add('pad-locked');
@@ -840,17 +855,20 @@ function frame(now) {
 // ---- device switching -------------------------------------------------------
 let mouseTravel = 0;
 let mouseTravelAt = 0;
+function realMouse(e) {
+  if (!e.isTrusted || inputDevice() !== 'pad') return;
+  if (e.type === 'wheel' || e.type === 'pointerdown') { setInputDevice('kbm'); return; }
+  if (e.type !== 'mousemove') return;
+  const now = performance.now();
+  if (now - mouseTravelAt > 300) mouseTravel = 0;
+  mouseTravelAt = now;
+  mouseTravel += Math.abs(e.movementX) + Math.abs(e.movementY);
+  if (mouseTravel > 18) setInputDevice('kbm');
+}
 function installDeviceSwitching() {
   window.addEventListener('keydown', (e) => { if (e.isTrusted) setInputDevice('kbm'); }, true);
-  window.addEventListener('mousemove', (e) => {
-    if (!e.isTrusted || inputDevice() !== 'pad') return;
-    const now = performance.now();
-    if (now - mouseTravelAt > 300) mouseTravel = 0;
-    mouseTravelAt = now;
-    mouseTravel += Math.abs(e.movementX) + Math.abs(e.movementY);
-    if (mouseTravel > 18) setInputDevice('kbm');
-  }, true);
-  window.addEventListener('wheel', (e) => { if (e.isTrusted) setInputDevice('kbm'); }, true);
+  window.addEventListener('mousemove', realMouse, true);
+  window.addEventListener('wheel', realMouse, true);
   // With the cursor hidden, the element it rests on must not light up when
   // the layout moves under it.
   for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter']) {

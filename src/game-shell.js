@@ -6,12 +6,17 @@
 
 import { gamePrefs } from './game-prefs.js';
 
-const doc = document;
+const doc = globalThis.document;      // (none where the rules alone are tested)
 
 function isFullscreen() { return !!doc.fullscreenElement; }
 
+let escHeld = false;
+/** Whether a tap of Esc is the game's own; if so, Chrome speaks up whenever the mouse is locked or let go (soft-pointer.js). */
+export function escIsOurs() { return escHeld && isFullscreen(); }
+
 async function lockKeys() {
-  try { await navigator.keyboard?.lock?.(['Escape', 'Tab', 'F1', 'KeyW']); } catch { /* unsupported */ }
+  if (!navigator.keyboard?.lock) return;
+  try { await navigator.keyboard.lock(['Escape', 'Tab', 'F1', 'KeyW']); escHeld = true; } catch { escHeld = false; }
 }
 
 export async function enterFullscreen({ force = false } = {}) {
@@ -27,6 +32,7 @@ export async function enterFullscreen({ force = false } = {}) {
 }
 
 export async function exitFullscreen() {
+  escHeld = false;
   try { navigator.keyboard?.unlock?.(); } catch { /* */ }
   if (isFullscreen()) { try { await doc.exitFullscreen(); } catch { /* */ } }
 }

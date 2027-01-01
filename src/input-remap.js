@@ -7,6 +7,7 @@
 // Rewritten events are re-dispatched at the original target and marked so the
 // layer never processes its own output.
 
+import './soft-pointer.js';   // (its listeners are to hear of the mouse before the ones below)
 import { gamePrefs } from './game-prefs.js';
 import { LookEase, setMovement } from './look-ease.js';
 import { pad } from './pad-state.js';

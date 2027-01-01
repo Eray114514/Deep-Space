@@ -302,7 +302,7 @@ export class UI {
     const now = performance.now();
     if (!this._landHintUntil) this._landHintUntil = now + 5500;
     if (now > this._landHintUntil
-        && !this.els.land.matches(':hover, :focus-visible')) {
+        && !this.els.land.matches(':hover, [data-over], :focus-visible')) {
       this.els.land.classList.add('hidden');
       return;
     }
