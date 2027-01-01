@@ -7718,15 +7718,15 @@ function gameChanged(another = false) {
 }
 let begun = false; window.addEventListener('game-user-start', () => { begun = true; }, { once: true });
 const account = new Account({ playing: (slot) => begun && slot === saves.active, taken(slot) { if (slot === saves.active) gameChanged(); savesPage?.tell(); } });
-new AccountPage(document.getElementById('hero-cloud-btn'), account); account.start();
+const cloudPage = new AccountPage(account, () => savesPage?.tell()); account.start();
 
 // Several games side by side (src/saves.js). Another one can only be taken up on the title.
 const keptGames = {
-  saves, about: (slot) => outline(saves.of(slot)), picture: (slot) => surveyor.film.last(slot), synced: () => account.on, full: () => savesPage.open(),
+  saves, about: (slot) => outline(saves.of(slot)), picture: (slot) => surveyor.film.last(slot), synced: () => account.on, cloud: cloudPage, full: () => savesPage.open(),
   begin(slot, once = false) { if (slot !== saves.active || once) { saves.use(slot, { once }); gameChanged(true); } document.getElementById('hero-start-btn').click(); },
   drop(slot) { account.drop(slot); void surveyor.film.clear(slot); if (slot === saves.active) gameChanged(true); },
 };
-var savesPage = new SavesPage(document.getElementById('hero-saves-btn'), keptGames);
+var savesPage = new SavesPage(document.getElementById('hero-saves-btn'), keptGames, document.getElementById('hero-start-btn'));
 // (whoever was here before the opening was made again is told of it once, and may go and see it in a game of its own)
 const openingHint = new OpeningHint(document.getElementById('hero-opening-hint'), keptGames);
 
@@ -11884,9 +11884,6 @@ if (SHOW_HERO) {
   spaceCtl.enabled = false;
   const port = universe.system?.homePort;
   if (port && stationOpening) {
-    const dossier = document.getElementById('hero-dossier');
-    dossier.classList.add('orbital');
-    dossier.querySelector('.hero-port').hidden = false;
     arrival = new StationArrival(port, document.getElementById('arrival-cut'),
       window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     // Keep HALCYON behind the camera, within the full-detail LOD. Hiding
@@ -11903,20 +11900,11 @@ if (SHOW_HERO) {
         void openHome(port);
       } else {
         arrival = null;
-        dossier.classList.remove('orbital');
-        dossier.querySelector('.hero-port').hidden = true;
         universe.system.updateCelestial(celestialClock.hours);
         spawn(true);
         spaceCtl.enabled = false;
       }
     });
-  }
-  // The hero backdrop is the home world; its dossier balances the menu card.
-  try {
-    ui.setHeroDossier(() => starMap?.bodyDossier(universe.system.star, universe.system.planets[0]?.name) || null);
-  } catch (error) {
-    console.warn('[hero] dossier unavailable', error);
-    ui.setHeroDossier(null);
   }
 }
 const bootstrapSurfacePlanet = universe.system.planets[0];

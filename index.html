@@ -217,7 +217,7 @@
        underneath reads "点击进入". Nothing moves. -->
   <div id="loading">
     <div class="title-card">
-      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
+      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span lang="zh">深空</span></div>
       <div class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></div>
       <div class="title-card-bar loading-ring"><i></i></div>
       <div class="title-card-status"><span data-i18n="loading.label" id="loading-text">加载中</span><b id="loading-percent">0%</b></div>
@@ -512,28 +512,25 @@
 
   <section data-i18n-aria="title.enterLabel" id="hero-splash" class="hidden" role="button" tabindex="0" aria-label="点击进入深空">
     <div class="title-card">
-      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
+      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span lang="zh">深空</span></div>
       <h1 class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></h1>
       <div class="title-card-bar is-full"><i></i></div>
-      <div class="title-card-status"><span data-i18n="title.clickToEnter" class="title-card-cta">点击进入</span><b data-i18n="app.tagline">深空 · 连续宇宙</b></div>
+      <div class="title-card-status"><span data-i18n="title.clickToEnter" class="title-card-cta">点击进入</span><b data-i18n="title.headphones">建议佩戴耳机</b></div>
     </div>
   </section>
 
   <canvas id="arrival-cut" width="1" height="1" aria-hidden="true"></canvas>
   <section data-i18n-aria="title.menuScreenLabel" id="hero-overlay" class="hidden" aria-label="启动深空">
-    <div class="hero-topline" aria-hidden="true">
-      <span data-i18n="title.flightComputer">HALCYON VII · 飞行计算机</span><span data-i18n="title.expedition">远征序列 <b>01</b></span>
-    </div>
     <!-- The splash title card travels here and the menu unfolds under its bar:
          one object from boot to main menu. -->
     <div class="hero-content">
       <div class="hero-card title-card">
-        <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
+        <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span lang="zh">深空</span></div>
         <h1 class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></h1>
         <div class="title-card-bar is-full"><i></i></div>
         <nav data-i18n-aria="menu.main" class="hero-menu menu-list" aria-label="主菜单">
           <button id="hero-start-btn" class="hero-menu-item menu-item">
-            <span data-i18n="menu.newGame" class="menu-item-label">开始游戏</span><kbd>ENTER</kbd>
+            <span data-i18n="menu.newGame" class="menu-item-label">开始游戏</span><small></small>
           </button>
           <button id="hero-continue-btn" class="hero-menu-item menu-item hidden" type="button" disabled aria-disabled="true">
             <span data-i18n="menu.continue" class="menu-item-label">继续航行</span><small data-i18n="menu.noSave">暂无存档</small>
@@ -541,17 +538,10 @@
           <button id="hero-saves-btn" class="hero-menu-item menu-item" type="button" aria-haspopup="dialog">
             <span data-i18n="saves.title" class="menu-item-label">存档</span><small></small>
           </button>
-          <button id="hero-news-btn" class="hero-menu-item menu-item" type="button" aria-haspopup="dialog">
-            <span data-i18n="news.title" class="menu-item-label">更新日志</span><small></small>
-          </button>
-          <button id="hero-cloud-btn" class="hero-menu-item menu-item" type="button" aria-haspopup="dialog">
-            <span data-i18n="cloud.title" class="menu-item-label">云存档</span><small></small>
-          </button>
           <button id="hero-settings-btn" class="hero-menu-item menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false">
             <span data-i18n="menu.settings" class="menu-item-label">设置</span>
           </button>
         </nav>
-        <div class="hero-card-foot"><span data-i18n="app.tagline">深空 · 连续宇宙</span><span data-i18n-nodes="menu.select menu.confirm"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></div>
         <div id="hero-opening-hint" class="hero-opening-hint" hidden>
           <p><b data-i18n="saves.newOpening">开场重做过了</b><span data-i18n="saves.newOpeningHow">会另开一份存档，你原来的进度不动</span></p>
           <button type="button" data-i18n="saves.newOpeningGo">去看看</button><button type="button" data-i18n="saves.newOpeningNo">不用了</button>
@@ -562,40 +552,15 @@
             <span data-i18n="perf.detected" class="hero-perf-hint-title">检测到核显 / 低性能设备</span>
             <span data-i18n="perf.hintSlow" class="hero-perf-hint-sub">画面可能偏卡 · 点击查看启用独显教程</span>
           </span>
-          <kbd>→</kbd>
         </button>
       </div>
     </div>
-    <!-- Dossier of the world the backdrop is showing (filled from the star map). -->
-    <aside data-i18n-aria="dossier.title" id="hero-dossier" class="hero-dossier" aria-label="母星档案">
-      <div class="hero-port" hidden>
-        <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
-          <g transform="rotate(-32 32 32)">
-            <path d="M32 1v62M28 6v13l4 4 4-4V6M30 22v31m4-31v31"/>
-            <ellipse cx="32" cy="21" rx="18" ry="5"/>
-            <ellipse cx="32" cy="34" rx="28" ry="8" stroke-width="2.6"/>
-            <ellipse cx="32" cy="47" rx="15" ry="4"/>
-            <path d="M4 34h56M32 34l14 7m-28 0 14-7"/>
-          </g>
-        </svg>
-        <div><small>TIANQUE　 /　 ORBITAL</small><strong data-i18n="names.tianque">天阙港</strong></div>
-        <span>A01</span>
-      </div>
-      <header><span data-i18n="dossier.title">母星档案</span><b id="hero-dossier-catalog">—</b></header>
-      <strong id="hero-dossier-name">—</strong>
-      <small id="hero-dossier-system">—</small>
-      <dl>
-        <div><dt data-i18n="dossier.type">类型</dt><dd id="hero-dossier-type">—</dd></div>
-        <div><dt data-i18n="dossier.gravity">重力</dt><dd id="hero-dossier-gravity">—</dd></div>
-        <div><dt data-i18n="dossier.temperature">温度</dt><dd id="hero-dossier-temperature">—</dd></div>
-        <div><dt data-i18n="dossier.atmosphere">大气</dt><dd id="hero-dossier-atmosphere">—</dd></div>
-        <div><dt data-i18n="dossier.moons">卫星</dt><dd id="hero-dossier-moons">—</dd></div>
-      </dl>
-    </aside>
-    <div class="hero-bottomline">
-      <span data-i18n="title.universe" aria-hidden="true">宇宙 <b id="hero-seed">DEEP SPACE</b></span>
-      <span data-i18n="title.version" aria-hidden="true">版本 <b id="hero-build">—</b></span>
-      <span data-i18n="title.headphones" aria-hidden="true">建议佩戴耳机</span>
+    <!-- What is newest in the game, with its picture (src/news-page.js). -->
+    <button id="hero-news-btn" class="hero-news" type="button" aria-haspopup="dialog">
+      <img alt="" width="720" height="405" decoding="async">
+      <span class="hero-news-words"><small></small><b></b></span>
+    </button>
+    <div class="hero-foot"><span id="hero-build" aria-hidden="true"></span>
       <a class="repo-link hero-repo" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer" data-pad-skip><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="common.openSource">开源于 GitHub ☆</span></a>
     </div>
   </section>

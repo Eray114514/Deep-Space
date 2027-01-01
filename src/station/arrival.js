@@ -48,7 +48,7 @@ export class StationArrival {
   }
 
   // Match the projected centre of the station to the space between the
-  // menu and the dossier. Portrait puts the station above the menu.
+  // menu and what is new. Portrait puts the station above the menu.
   pose(nav, aspect, t = this.shot === 'gate' ? approachTime : 0) {
     const { port, position, target, turn, gate } = this;
     let roll = 0, yaw = 0, tilt = 0;

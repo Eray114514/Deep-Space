@@ -1,4 +1,4 @@
-// The page of what is new, and the row of the title menu that leads there (src/news.js).
+// The page of what is new, and the picture in the corner of the title menu that leads there (src/news.js).
 import { NEWS, NewsRead } from './news.js';
 import { MenuPage, el } from './menu-page.js';
 import { formatPrompt } from './key-glyphs.js';
@@ -13,10 +13,11 @@ export class NewsPage extends MenuPage {
     super({ id: 'news', title: 'news.title', label: 'UPDATES' });
     this.row = row; this.read = read; row?.addEventListener('click', () => this.open()); onLanguageChange(() => this.tell()); this.tell();
   }
-  /** What the row of the menu says: how much there is that has not been read of. */
+  /** The newest thing there is, and how much has not been read of. */
   tell() {
-    if (!this.row) return; const n = this.read.fresh, note = this.row.querySelector('small');
-    note.textContent = n ? t('news.fresh', { n }) : ''; this.row.classList.toggle('has-news', n > 0);
+    if (!this.row) return; const n = this.read.fresh, [{ items: [{ pic, title }] }] = NEWS, img = this.row.querySelector('img'), src = `/assets/news/${pic}.webp`;
+    if (img.getAttribute('src') !== src) img.src = src; this.row.querySelector('b').textContent = say(title);
+    this.row.querySelector('small').textContent = n ? `${t('news.title')} · ${t('news.fresh', { n })}` : t('news.title');
   }
   fill() {
     this.was ??= new Set(NEWS.filter(({ version }) => this.read.isNew(version)).map(({ version }) => version));

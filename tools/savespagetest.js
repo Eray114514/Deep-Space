@@ -21,17 +21,17 @@ async function visit() {
     await window.uiStage.show('hero'); const [{ SavesPage, OpeningHint }, { saves }, { outline }, { Account }, { Survey }, { Record }, { film }] = await Promise.all(['saves-page', 'saves', 'account/keys', 'account/sync', 'survey/record', 'farshore/record', 'survey/film'].map((m) => import(`/src/${m}.js`)));
     const survey = new Survey(), record = new Record(), account = new Account(), began = [], again = () => { survey.reload(); record.reload(); };
     const g = { saves, about: (n) => outline(saves.of(n)), picture: (n) => film.last(n), synced: () => false, full: () => window.sp.open(), begin(n, once = false) { saves.use(n, { once }); again(); began.push(n); }, drop(n) { account.drop(n); window.cleared = film.clear(n); again(); } };
-    Object.assign(window, { survey, record, film, saves, began, sp: new SavesPage(document.getElementById('hero-saves-btn'), g), hint: new OpeningHint(document.getElementById('hero-opening-hint'), g) });
+    Object.assign(window, { survey, record, film, saves, began, sp: new SavesPage(document.getElementById('hero-saves-btn'), g, document.getElementById('hero-start-btn')), hint: new OpeningHint(document.getElementById('hero-opening-hint'), g) });
   });
 }
 const play = (name, hours, kind) => page.evaluate(async ([who, h, k]) => { Object.assign(window.record, { name: who, hours: h }); window.record.save(); window.survey.enter('0,0,0/planet-0', [{ kind: k, dir: { x: 1, y: 0, z: 0 }, figure: 9 }], [], '瑞亚'); await window.film.add({ blob: new Blob([k]), thumb: new Blob([k]), width: 1, height: 1 }); }, [name, hours, kind]);
 const now = () => page.evaluate(async () => ({ slot: window.saves.active, name: window.record.name, got: [...window.survey.got('0,0,0/planet-0')], roll: (await window.film.list()).length }));
-const row = () => page.textContent('#hero-saves-btn small'), held = () => page.evaluate(() => `${document.activeElement?.closest('.save')?.querySelector('b').textContent ?? ''}${document.activeElement?.textContent}`), hint = () => page.isVisible('#hero-opening-hint');
+const row = () => page.textContent('#hero-start-btn small'), start = () => page.textContent('#hero-start-btn .menu-item-label'), held = () => page.evaluate(() => `${document.activeElement?.closest('.save')?.querySelector('b').textContent ?? ''}${document.activeElement?.textContent}`), hint = () => page.isVisible('#hero-opening-hint');
 const pad = async (i) => { await page.evaluate((b) => window.padSet(b, true), i); await page.waitForTimeout(90); await page.evaluate((b) => window.padSet(b, false), i); await page.waitForTimeout(140); };
 
 try {
   // somebody new is told nothing of an older opening, now or later
-  await visit(); assert.equal(await hint(), false); assert.equal(await row(), ''); await play('小满', 58, 'falls'); await visit(); assert.equal(await hint(), false); assert.equal(await row(), '小满');
+  await visit(); assert.equal(await hint(), false); assert.equal(await row(), ''); assert.equal(await start(), '开始游戏'); await play('小满', 58, 'falls'); await visit(); assert.equal(await hint(), false); assert.equal(await row(), '小满'); assert.equal(await start(), '继续');
   // who was here before is, and a look at it leaves the next visit with the old one
   await page.evaluate(() => localStorage.removeItem('deepspace.opening.v1')); await visit(); assert.equal(await hint(), true); await page.click('#hero-opening-hint button'); assert.deepEqual(await now(), { slot: 2, name: '', got: [], roll: 0 }); assert.equal(await hint(), false); await play('路人', 2, 'peak');
   await visit(); assert.equal(await hint(), false); assert.deepEqual(await now(), { slot: 1, name: '小满', got: ['falls'], roll: 1 });

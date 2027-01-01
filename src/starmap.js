@@ -93,7 +93,7 @@ const angleBetween = (a, b) => Math.acos(THREE.MathUtils.clamp(a.x * b.x + a.y *
 const clockAt = (hour) => `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor(hour % 1 * 60)).padStart(2, '0')}`;
 const playMapSound = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
 
-function bodyProfile(body) {
+export function bodyProfile(body) {
   if (body.type === 'blackHole') {
     const [unit, suffix] = t('format.largeUnit');
     const large = value => (value ? formatNumber(Math.round(value / unit), { useGrouping: unit === 1 }) + suffix : '—');
@@ -1259,29 +1259,6 @@ export class StarMap {
   /** How many of a system's worlds have been set foot on. */
   beenTo(preview) {
     return preview.bodies.filter((body) => this.places?.been(Places.key(preview.systemId, body.bodyId))).length;
-  }
-
-  // Short fact sheet for one body, used by the hero screen's home-world dossier.
-  bodyDossier(star, bodyName) {
-    const preview = this.systemPreview(star);
-    const body = preview.bodies.find((entry) => entry.name === bodyName)
-      || preview.bodies.find((entry) => !entry.isMoon);
-    if (!body) return null;
-    const profile = bodyProfile(body);
-    const atmosphere = body.atmosphere?.composition
-      ? `${body.atmosphere.composition.slice(0, 3).join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(2)} bar`}`
-      : t('map.vacuum');
-    const moons = preview.bodies.filter((entry) => entry.isMoon && entry.parentSpec === body.index).length;
-    return {
-      name: localName(body.name),
-      system: localName(preview.properName || preview.name),
-      catalog: preview.catalogId || '',
-      type: profile.type,
-      gravity: profile.gravity,
-      temperature: profile.temperature,
-      atmosphere,
-      moons: moons ? t('map.moonCount', { n: moons }) : t('map.life.none'),
-    };
   }
 
   systemPreview(star) {

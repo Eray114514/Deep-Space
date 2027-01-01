@@ -4,6 +4,9 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 5vh 6vw; color: var(--menu-ink); font-family: var(--font-latin); }
 .menu-page::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, rgba(7, 9, 10, .95), rgba(11, 13, 16, .84)); backdrop-filter: blur(14px); }
 .menu-page.hidden { display: none; }
+/* （从一页里再开一页：下面那页只留底色） */
+.menu-page.is-under { z-index: 999; }
+.menu-page.is-under .menu-page-shell { visibility: hidden; }
 .menu-page-shell { width: min(100%, 1280px); height: min(100%, 1000px); min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; padding-top: 3px; box-sizing: border-box; }
 .menu-page button { font: inherit; background: none; border: 0; cursor: inherit; color: inherit; }
 .menu-page :is(button, input):focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
@@ -20,9 +23,6 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
 .menu-page-note { color: #a4aaad; font-size: clamp(13px, 1vw, 17px); }
 
 /* ---- 更新日志 ---- */
-.hero-menu :is(#hero-saves-btn, #hero-news-btn, #hero-cloud-btn) small { font-size: 13px; letter-spacing: .04em; }
-.hero-menu .has-news small { color: var(--menu-ink); }
-.hero-menu .has-news.is-current small { color: inherit; }
 .news-part { display: grid; grid-template-columns: clamp(110px, 12vw, 180px) minmax(0, 1fr); gap: clamp(16px, 2.4vw, 44px); padding: clamp(20px, 3.4vh, 38px) 0; }
 .news-part + .news-part { border-top: 1px solid var(--menu-line); }
 .news-part > header { position: sticky; top: clamp(20px, 3.4vh, 38px); align-self: start; display: grid; gap: 8px; justify-items: start; }
@@ -90,4 +90,13 @@ body.menu-page-open #hero-overlay { visibility: hidden; }
 .save-acts { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: 6px 22px; }
 .menu-page .save-acts .cloud-act.is-quiet { margin: 0; }
 .save-acts .save-sure { flex-basis: 100%; color: var(--menu-warn); }
+.menu-page .save-cloud { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: clamp(14px, 2.3vh, 24px) 16px; text-align: left; background: var(--menu-row); }
+.save-cloud > span { display: grid; gap: 7px; }
+.save-cloud strong { font: 500 clamp(17px, 1.3vw, 23px)/1.2 var(--font-latin); letter-spacing: .03em; }
+.save-cloud small { color: #a4aaad; font: 400 clamp(14px, 1.06vw, 18px)/1.4 var(--font-latin); }
+.save-cloud b { flex: none; font: 500 clamp(15px, 1.1vw, 19px)/1 var(--font-latin); letter-spacing: .03em; }
+.menu-page .save-cloud:is(:hover, :focus-visible) { color: var(--menu-select-ink); background: var(--menu-select); outline: 0; }
+.save-cloud:is(:hover, :focus-visible) small { color: rgba(15, 17, 19, .62); }
+/* （矮屏上云存档那一行也要完整看得到） */
+@media (max-height: 860px) and (min-width: 761px) { .save-view { width: 100%; max-height: 18vh; } .save-grid { padding: 2.6vh 0; } .menu-page .save-cloud { padding-block: 12px; } }
 @media (max-width: 760px) { .save-grid { grid-template-columns: minmax(0, 1fr); } }

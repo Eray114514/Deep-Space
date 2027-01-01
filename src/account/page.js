@@ -3,20 +3,21 @@
 import { MenuPage, cue, el } from '../menu-page.js';
 import { focusEl } from '../gamepad.js';
 import { turnPage } from '../panel-motion.js';
-import { lang, onLanguageChange, t } from '../i18n/index.js';
+import { lang, t } from '../i18n/index.js';
 
 const WORDS = { address: 'cloud.badAddress', code: 'cloud.badCode', stale: 'cloud.staleCode', often: 'cloud.often', full: 'cloud.full', unsent: 'cloud.unsent', offline: 'cloud.offline', closed: 'cloud.closed', newer: 'cloud.newer' };
 const GITHUB = 'M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.550-.170.550-.380 0-.190-.010-.820-.010-1.490-2.010.370-2.530-.490-2.690-.940-.090-.230-.480-.940-.820-1.130-.280-.150-.680-.520-.010-.530.630-.010 1.080.580 1.230.820.720 1.210 1.870.870 2.330.660.070-.520.280-.870.510-1.070-1.780-.200-3.640-.890-3.640-3.950 0-.870.310-1.590.820-2.150-.080-.200-.360-1.020.080-2.120 0 0 .670-.210 2.200.820.640-.180 1.320-.270 2-.270s1.360.090 2 .270c1.530-1.040 2.200-.820 2.200-.820.440 1.100.160 1.920.080 2.120.510.560.820 1.270.820 2.150 0 3.070-1.870 3.750-3.650 3.950.290.250.540.730.540 1.480 0 1.070-.010 1.930-.010 2.200 0 .210.150.460.550.380A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8Z';
 
 export class AccountPage extends MenuPage {
-  constructor(row, account) {
-    super({ id: 'cloud', title: 'cloud.title', label: 'CLOUD SAVE' }); this.aside = el('p', 'cloud-aside'); this.aside.setAttribute('role', 'status'); this.aside.hidden = true; Object.assign(this, { row, account, me: null, sentTo: null, mail: '', again: 0, sure: false });
-    account.changed = () => { this.tell(); if (this.isOpen && this.me?.in) this.#stand(); }; row?.addEventListener('click', () => this.open()); onLanguageChange(() => this.tell()); this.tell();
+  /** told: called when what there is to say of it in a word or two has changed. */
+  constructor(account, told = null) {
+    super({ id: 'cloud', title: 'cloud.title', label: 'CLOUD SAVE' }); this.aside = el('p', 'cloud-aside'); this.aside.setAttribute('role', 'status'); this.aside.hidden = true; Object.assign(this, { account, told, me: null, sentTo: null, mail: '', again: 0, sure: false });
+    account.changed = () => { this.tell(); if (this.isOpen && this.me?.in) this.#stand(); }; this.tell();
     try { this.channel = new BroadcastChannel('deepspace-account'); this.channel.onmessage = ({ data }) => { if (!this.isOpen) return; if (data === 'in') void this.#entered(() => this.account.me()); else { this.busy = false; this.draw(); this.say(t('cloud.githubNo')); } }; } catch { /* only GitHub needs it */ }
   }
   /** In a word or two: whether it is on, and since when all is there. */
   standing() { const { account } = this; return !account.on ? t('cloud.out') : account.state === 'busy' ? t('cloud.busy') : account.state === 'trouble' ? t('cloud.trouble') : account.kept.at ? t('cloud.done') : ''; }
-  tell() { if (this.row) this.row.querySelector('small').textContent = this.standing(); }
+  tell() { this.told?.(); }
   /** What went wrong, or is to be done: under whatever was asked for last. */
   say(words = '', wrong = true) { const { aside } = this; aside.textContent = words; aside.hidden = !words; aside.classList.toggle('is-wrong', wrong); }
 

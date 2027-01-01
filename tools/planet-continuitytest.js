@@ -5,7 +5,7 @@ import { Group, Vector3 } from 'three';
 import { StarSystem, Universe } from '../src/galaxy.js';
 import { GalaxyCatalog } from '../src/galaxy-layout.js';
 import { Planet } from '../src/planet.js';
-import { StarMap } from '../src/starmap.js';
+import { StarMap, bodyProfile } from '../src/starmap.js';
 import { surfaceTemperatureK } from '../src/surface-climate.js';
 import { getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 
@@ -75,8 +75,8 @@ for (const [systemId, bodyId, bodyIndex, radiusMeters, oldSeed] of stops) {
   assert.equal(planet.type, target.type, key);
   assert.equal(planet.R, target.radius, key);
   assert.deepEqual(planet.formation, target.formation, key);
-  const dossier = map.bodyDossier(star, spec.name);
-  assert.equal(parseInt(dossier.temperature, 10), Math.round(surfaceTemperatureK(planet)), key);
+  const told = bodyProfile(preview.bodies.find((body) => body.bodyId === bodyId));
+  assert.equal(parseInt(told.temperature, 10), Math.round(surfaceTemperatureK(planet)), key);
 
   const axis = new Vector3().fromArray(dir).normalize();
   const rock = planet.R + planet.height(axis, planet.fullMaxFreq);

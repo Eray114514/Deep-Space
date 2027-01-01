@@ -36,10 +36,20 @@ try {
   await page.hover('#hero-settings-btn');
   await check('hero-settings-btn', 'hover');
   await page.keyboard.press('ArrowUp');
-  await check('hero-cloud-btn', 'keyboard');
+  await check('hero-saves-btn', 'keyboard');
+  // across to what is new and back, and round the list past its end
+  const held = () => page.evaluate(() => document.activeElement.id), bar = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.hero-menu .menu-cursor')).opacity));
+  await page.mouse.move(0, 0); await page.keyboard.press('ArrowRight'); assert.equal(await held(), 'hero-news-btn'); await page.waitForTimeout(240); assert.equal(await bar(), 0, 'one thing at a time is picked out');
+  await page.keyboard.press('ArrowLeft'); assert.equal(await held(), 'hero-saves-btn', 'back on the row it was left from'); await page.waitForTimeout(240); assert.equal(await bar(), 1);
+  await page.focus('#hero-settings-btn'); await page.keyboard.press('ArrowDown'); assert.equal(await held(), 'hero-start-btn');
+  // (the settings over it keep their arrows)
+  await page.evaluate(() => document.getElementById('graphics-settings-panel').classList.remove('hidden')); await page.keyboard.press('ArrowRight'); assert.notEqual(await held(), 'hero-news-btn'); await page.evaluate(() => document.getElementById('graphics-settings-panel').classList.add('hidden')); await page.focus('#hero-start-btn');
+  // what stands under the list is the next thing down
+  await page.evaluate(() => document.getElementById('hero-perf-hint').classList.remove('hidden')); await page.keyboard.press('ArrowUp'); assert.equal(await held(), 'hero-settings-btn'); await page.keyboard.press('ArrowDown'); assert.equal(await held(), 'hero-perf-hint');
+  await page.keyboard.press('ArrowUp'); await page.evaluate(() => document.getElementById('hero-perf-hint').classList.add('hidden')); await page.focus('#hero-saves-btn');
   await page.mouse.move(0, 0);
   await page.setViewportSize({ width: 1024, height: 740 });
-  await check('hero-cloud-btn', 'resized');
+  await check('hero-saves-btn', 'resized');
   await page.evaluate(async () => {
     for (const link of document.querySelectorAll('link[rel$="icon"]')) {
       const img = new Image();

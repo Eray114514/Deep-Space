@@ -1,5 +1,5 @@
-// The games kept side by side (src/saves.js): the page of the title menu they are chosen on, and the line under
-// the menu that tells somebody who has been here before that the game begins otherwise now.
+// The games kept side by side (src/saves.js): what the title menu says of them, the page they are chosen on, with
+// the way to the cloud save, and the line under the menu that tells somebody who has been here before that the game begins otherwise now.
 import { MenuPage, cue, el } from './menu-page.js';
 import { SLOTS } from './saves.js';
 import { focusEl, spatialTarget } from './gamepad.js';
@@ -10,15 +10,24 @@ const SEEN = 'deepspace.opening.v1';
 export const sat = (hours) => { const m = Math.max(1, Math.round(hours * 3)); return m < 60 ? t('saves.minutes', { n: m }) : t(m % 60 ? 'saves.hours' : 'saves.wholeHours', { h: Math.floor(m / 60), m: m % 60 }); };
 
 export class SavesPage extends MenuPage {
-  /** g: { saves, about(slot): outline of keys.js, picture(slot): a small one of the last photograph, or null, begin(slot, once): plays it, drop(slot), synced() } */
-  constructor(row, g) {
-    super({ id: 'saves', title: 'saves.title', label: 'SAVES' }); Object.assign(this, { row, g, sure: 0, urls: [] });
+  /** g: { saves, about(slot): outline of keys.js, picture(slot): a small one of the last photograph, or null, begin(slot, once): plays it, drop(slot), synced(), cloud: its page }
+   *  start: the row that goes on with the one played last, which says whose it is */
+  constructor(row, g, start = null) {
+    super({ id: 'saves', title: 'saves.title', label: 'SAVES' }); Object.assign(this, { row, g, start, sure: 0, urls: [] });
     row?.addEventListener('click', () => this.open()); onLanguageChange(() => this.tell()); this.tell();
   }
-  tell() { if (!this.row) return; const { g } = this, about = g.about(g.saves.active); this.row.querySelector('small').textContent = about?.name || (SLOTS.some((n) => n !== g.saves.active && g.about(n)) ? t('saves.nth', { n: g.saves.active }) : ''); }
+  tell() {
+    const { g, row, start } = this, about = g.about(g.saves.active), cloud = g.cloud?.standing() ?? '';
+    if (start) {
+      const words = start.querySelector('.menu-item-label'); words.textContent = t(words.dataset.i18n = about ? 'saves.go' : 'menu.newGame');
+      start.querySelector('small').textContent = about?.name || (SLOTS.some((n) => n !== g.saves.active && g.about(n)) ? t('saves.nth', { n: g.saves.active }) : '');
+    }
+    if (row) row.querySelector('small').textContent = g.synced() ? cloud : '';
+    if (this.cloud) this.cloud.textContent = g.synced() ? cloud : t('saves.cloudWhy');
+  }
   open() { this.sure = 0; super.open(); }
   first() { return this.body.querySelector('.is-active .cloud-act') ?? this.body.querySelector('.cloud-act'); }
-  closed() { for (const url of this.urls.splice(0)) URL.revokeObjectURL(url); this.tell(); }
+  closed() { for (const url of this.urls.splice(0)) URL.revokeObjectURL(url); this.cloud = null; this.tell(); }
   key(e) { const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key], from = document.activeElement; if (!dir) return false; const to = this.root.contains(from) ? spatialTarget(from, dir, this.root) : this.first(); if (to) { cue('ui_hover'); focusEl(to); } return true; }
 
   #act(words, run, quiet = false) { const b = el('button', `cloud-act${quiet ? ' is-quiet' : ''}`, words); b.addEventListener('click', run); return b; }
@@ -34,7 +43,11 @@ export class SavesPage extends MenuPage {
     } else { words.append(el('h3', '', t('saves.empty'))); acts.append(this.#act(t('saves.begin'), () => this.#begin(slot))); }
     card.append(view, words, acts); return card;
   }
-  fill() { this.side.textContent = t('saves.shared'); const grid = el('div', 'save-grid'); grid.append(...SLOTS.map((slot) => this.#card(slot))); this.body.replaceChildren(grid); }
+  fill() { this.side.textContent = t('saves.shared'); const grid = el('div', 'save-grid'); grid.append(...SLOTS.map((slot) => this.#card(slot))); this.body.replaceChildren(grid, ...this.#cloud()); this.tell(); }
+  #cloud() {
+    const { cloud } = this.g; if (!cloud) return []; const line = el('button', 'save-cloud'), words = el('span'); this.cloud = el('small');
+    words.append(el('strong', '', t('cloud.title')), this.cloud); line.append(words, el('b', '', t(this.g.synced() ? 'saves.cloudSee' : 'cloud.enter'))); line.addEventListener('click', () => { cue('ui_click'); cloud.open(); }); return [line];
+  }
   #begin(slot) { cue('ui_click'); this.close(); this.g.begin(slot); }
   /** Asked twice, as there is no way back. */
   #drop(slot) {

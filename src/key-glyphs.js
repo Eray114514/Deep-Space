@@ -196,7 +196,7 @@ const STATIC_PAD = {
 const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX' };
 // Legends whose controller button is fixed by the screen they sit on.
 const STATIC_BUTTON = { '#sm-routeAction kbd': 'X' };
-const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, .menu-page footer kbd, #album kbd, #farshore kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
+const STATIC_SCOPE = '.menu-item kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, .menu-page footer kbd, #album kbd, #farshore kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
 
 function relabelStaticKeys(root = document) {
   for (const kbd of root.querySelectorAll?.('kbd.kc-static[data-pad]') || []) {

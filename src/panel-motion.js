@@ -69,8 +69,8 @@ const KINDS = {
   // The title menu is never opened by this: it only makes way for a page and comes back.
   title: {
     content: 60,
-    in: [['.hero-content', 60, 200, from(-14)], ['.hero-dossier', 90, 200, from(14)], [':is(.hero-topline, .hero-bottomline)', 90, 170, GONE], ['&::before', 0, 160, GONE, { ease: EVEN, veil: true }]],
-    out: [['.hero-content', 0, 110, from(-10)], ['.hero-dossier', 0, 110, from(10)], [':is(.hero-topline, .hero-bottomline)', 0, 90, GONE], ['&::before', 0, 110, GONE, { ease: EVEN, veil: true }]],
+    in: [['.hero-content', 60, 200, from(-14)], ['.hero-news', 90, 200, from(14)], ['.hero-foot', 90, 170, GONE], ['&::before', 0, 160, GONE, { ease: EVEN, veil: true }]],
+    out: [['.hero-content', 0, 110, from(-10)], ['.hero-news', 0, 110, from(10)], ['.hero-foot', 0, 90, GONE], ['&::before', 0, 110, GONE, { ease: EVEN, veil: true }]],
   },
   // A question or a word of advice, over whatever is open.
   notice: {

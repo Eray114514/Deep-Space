@@ -45,8 +45,6 @@ const ui = new UI({ galaxyName: localName('银河系') });
 ui.setGraphicsSettings(resolveGraphicsSettings({}), QUALITY_PROFILES.ultra,
   { gpu: said('示例显卡', 'Sample GPU'), recommendedQuality: 'ultra' });
 
-const DOSSIER = { catalog: 'MW-0038', name: said('示例行星', 'Sample Planet'), system: said('示例星系', 'Sample System'), type: said('繁茂类地', 'Lush world'),
-  gravity: '0.98 g', temperature: '17 °C', atmosphere: said('氮氧 · 可呼吸', 'N₂ / O₂ · Breathable'), moons: '2' };
 
 // A world, a star system and a voyage with just enough about them to be read.
 const SUN = new Vector3(.86, -.28, .42).normalize();
@@ -204,10 +202,6 @@ function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun =
 
 function hero() {
   ui.showHero(true);
-  ui.setHeroDossier(DOSSIER);
-  // As main.js does when the title backdrop is the home port: the small card.
-  $('hero-dossier').classList.add('orbital');
-  $('hero-dossier').querySelector('.hero-port').hidden = false;
 }
 
 function pause() {
@@ -231,15 +225,15 @@ const BY = { mail: 'no***@example.com', github: 'nova-reed' };
 async function cloud({ on = false, sent = false, trouble = null, shut = false } = {}) {
   hero(); const ways = { mail: true, github: true }, answer = (path) => (path === '/api/me' ? { in: on, id: 'x', ways, by: BY } : path === '/api/code' ? { wait: 50 } : { error: trouble ?? 'broken' });
   const account = new Account({ store: null, fetch: async (path) => { if (shut) throw new TypeError(); const a = answer(path); return new Response(JSON.stringify(a), { status: a.error ? 400 : 200 }); } });
-  const page = made.cloud = new AccountPage($('hero-cloud-btn'), account); page.open(); await new Promise((r) => setTimeout(r, 120));
+  const page = made.cloud = new AccountPage(account); page.open(); await new Promise((r) => setTimeout(r, 120));
   if (on) { account.kept.at = Date.UTC(2027, 0, 1, 5, 20); account.kept.by = BY; account.state = trouble ? 'trouble' : 'idle'; account.trouble = trouble; account.changed(); }
   if (sent) { page.body.querySelector('input').value = 'nova.reed@example.com'; page.body.querySelector('.cloud-act.is-main').click(); await new Promise((r) => setTimeout(r, 120)); page.body.querySelector('input').value = '4071'; if (trouble) { const input = page.body.querySelector('input'); input.value = '407136'; input.dispatchEvent(new Event('input')); } }
 }
 // Two games that have been played and room for a third.
-function kept({ full = false, sure = false } = {}) {
+function kept({ full = false, sure = false, synced = false } = {}) {
   hero(); const about = { 1: { name: isChinese() ? '小满' : 'Rowan', hours: 58, standing: 340, worlds: 9, medals: 4 }, 2: { name: '', hours: 2.4, standing: 20, worlds: 1, medals: 0 }, ...(full && { 3: { name: 'A name of sixteen', hours: 400, standing: 2210, worlds: 61, medals: 22 } }) };
-  const g = { saves: { active: 1 }, about: (n) => about[n] ?? null, picture: async (n) => (n === 2 ? null : (await fetch(`/assets/news/${n === 1 ? 'wake' : 'bike'}.webp`)).blob()), begin() {}, drop(n) { delete about[n]; }, synced: () => false, full() {} };
-  const page = made.saves = new SavesPage($('hero-saves-btn'), g); new OpeningHint($('hero-opening-hint'), g, { getItem: () => null, setItem() {} }); if (sure) { page.open(); page.body.querySelectorAll('.is-quiet')[1].click(); } return page;
+  const g = { saves: { active: 1 }, about: (n) => about[n] ?? null, picture: async (n) => (n === 2 ? null : (await fetch(`/assets/news/${n === 1 ? 'wake' : 'bike'}.webp`)).blob()), begin() {}, drop(n) { delete about[n]; }, synced: () => synced, cloud: { standing: () => said('已同步', 'Up to date'), open() {} }, full() {} };
+  const page = made.saves = new SavesPage($('hero-saves-btn'), g, $('hero-start-btn')); new OpeningHint($('hero-opening-hint'), g, { getItem: () => null, setItem() {} }); if (sure) { page.open(); page.body.querySelectorAll('.is-quiet')[1].click(); } return page;
 }
 function news() { hero(); ui.news.read.read = '0.119.0'; ui.news.tell(); }
 
@@ -355,7 +349,7 @@ const states = {
   hero,
   'hero-slow-gpu': () => { hero(); ui.setHeroPerfHint(true, said('示例核显', 'Sample iGPU')); },
   news: () => { news(); ui.news.open(); }, 'hero-news': news,
-  'hero-saves': () => kept(), saves: () => kept().open(), 'saves-full': () => kept({ full: true }).open(), 'saves-sure': () => kept({ sure: true }),
+  'hero-saves': () => kept(), 'hero-synced': () => { kept({ synced: true }); $('hero-opening-hint').hidden = true; }, saves: () => kept().open(), 'saves-full': () => kept({ full: true }).open(), 'saves-sure': () => kept({ sure: true }),
   'hero-cloud': async () => { await cloud({ on: true }); document.querySelector('#cloud footer button').click(); },
   cloud: () => cloud(), 'cloud-code': () => cloud({ sent: true }), 'cloud-wrong': () => cloud({ sent: true, trouble: 'code' }), 'cloud-on': () => cloud({ on: true }), 'cloud-trouble': () => cloud({ on: true, trouble: 'offline' }), 'cloud-shut': () => cloud({ shut: true }),
   'perf-tutorial': () => { hero(); ui.showPerfTutorial(true); },

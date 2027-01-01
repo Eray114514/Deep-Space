@@ -1,6 +1,7 @@
 // HUD: system info, target card, contextual hints, land prompt,
 // HUD, transitions and input affordances. Pure DOM, no dependencies.
 
+import { focusEl, spatialTarget } from './gamepad.js';
 import { ShipHUD } from './ship-hud.js';
 import { NewsPage } from './news-page.js';
 import { bindMenuList } from './menu-nav.js';
@@ -45,7 +46,7 @@ export class UI {
       heroPerfHint: $('hero-perf-hint'), perfTutorial: $('perf-tutorial'), perfTutorialClose: $('perf-tutorial-close'),
       arrivalTitle: $('arrival-title'), arrivalKicker: $('arrival-kicker'),
       arrivalName: $('arrival-name'), arrivalSystem: $('arrival-system'),
-      heroSeed: $('hero-seed'), heroBuild: $('hero-build'),
+      heroBuild: $('hero-build'),
       driveMode: $('drive-mode'), driveSpeed: $('drive-speed'), driveBoost: $('drive-boost'), driveAtmo: $('drive-atmo'),
       driveSpeedFill: $('drive-speed-fill'), driveBoostFill: $('drive-boost-fill'), driveAtmoFill: $('drive-atmo-fill'),
       pulseFuel: $('pulse-fuel'),
@@ -121,7 +122,6 @@ export class UI {
       redrawPrompts();
       if (this._zoomIndicator) { const html = this._zoomIndicator; this._zoomIndicator = null; this.setZoomIndicator(html); }
       if (this._graphicsArgs) this.setGraphicsSettings(...this._graphicsArgs);
-      if (this._dossier) this.setHeroDossier(this._dossier);
       if (this._perfHintArgs) this.setHeroPerfHint(...this._perfHintArgs);
     });
     decorateStaticKeys();
@@ -174,17 +174,7 @@ export class UI {
         }
         return;
       }
-      if (e.key === 'ArrowRight' && !e.repeat && !document.body.classList.contains('menu-page-open')
-          && this.els.hero && !this.els.hero.classList.contains('hidden')
-          && this.els.heroPerfHint && !this.els.heroPerfHint.classList.contains('hidden')
-          && this.els.graphicsPanel?.classList.contains('hidden') !== false
-          && this.els.perfTutorial?.classList.contains('hidden') !== false) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        playUiSound('ui_click');
-        this.showPerfTutorial(true, { opener: this.els.heroPerfHint });
-        return;
-      }
+      if (this._heroKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.els.routeChoice && !this.els.routeChoice.classList.contains('hidden')) {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
           e.preventDefault();
@@ -348,11 +338,6 @@ export class UI {
     hero.classList.remove('hero-leaving');
     // Hides every piece of flight chrome while the start page owns the screen.
     document.body.classList.toggle('hero-active', show);
-    if (this.els.heroSeed) {
-      this.els.heroSeed.textContent = this.cb.worldLab
-        ? new URLSearchParams(location.search).get('seed') || 'MILKY-038'
-        : 'DEEP SPACE';
-    }
     if (this.els.heroBuild) this.els.heroBuild.textContent = document.getElementById('version')?.textContent || '—';
     if (show && fromSplash) {
       // The splash hand-off animates the card itself; no overlay fade.
@@ -420,24 +405,6 @@ export class UI {
     }, 620);
   }
 
-  setHeroDossier(source) {
-    this._dossier = source;
-    const dossier = words(source);
-    const panel = document.getElementById('hero-dossier');
-    if (!panel) return;
-    panel.classList.toggle('is-empty', !dossier);
-    if (!dossier) return;
-    const set = (id, value) => this._setText(document.getElementById(id), value || '—');
-    set('hero-dossier-catalog', dossier.catalog);
-    set('hero-dossier-name', dossier.name);
-    set('hero-dossier-system', dossier.system);
-    set('hero-dossier-type', dossier.type);
-    set('hero-dossier-gravity', dossier.gravity);
-    set('hero-dossier-temperature', dossier.temperature);
-    set('hero-dossier-atmosphere', dossier.atmosphere);
-    set('hero-dossier-moons', dossier.moons);
-  }
-
   // Lifts a chrome-hiding state (hero-active / travel-cinematic) with a fade
   // instead of a snap. Adds a one-frame opacity cloak so the display:none ->
   // display:block switch happens while opacity is 0, then removes the cloak on
@@ -449,6 +416,19 @@ export class UI {
     body.classList.add('hud-cloaked');
     body.classList.remove(hidingClass);
     requestAnimationFrame(() => requestAnimationFrame(() => body.classList.remove('hud-cloaked')));
+  }
+
+  // The arrow keys on the title: across to what is new and back, and down to whatever stands under
+  // the list. Within the list they belong to src/menu-nav.js.
+  _heroKey(e) {
+    const { hero } = this.els, at = document.activeElement, dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+    if (!dir || !hero || hero.matches('.hidden, .hero-leaving') || document.body.classList.contains('menu-page-open') || at && at !== document.body && !hero.contains(at)) return false;
+    if ([this.els.graphicsPanel, this.els.perfTutorial].some((over) => over && !over.classList.contains('hidden'))) return false;
+    const held = hero.contains(at) ? at : this._heroDefault(), row = held.matches('.menu-item'), across = dir === 'left' || dir === 'right';
+    if (held.matches('.hero-news') && !across) return false;
+    const to = held.matches('.hero-news') && dir === 'left' ? hero.querySelector('.hero-menu .is-current') : spatialTarget(held, dir, across ? hero : hero.querySelector('.hero-card'));
+    if (!to || row && to.matches('.menu-item')) return false;
+    this._playUiSound('ui_hover'); focusEl(to); return true;
   }
 
   // Keep the HUD off until the opening camera has yielded to player input.

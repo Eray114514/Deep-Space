@@ -4,7 +4,6 @@ export default {
   name: '简体中文',
   messages: {
     'app.documentTitle': '深空 · 连续宇宙',
-    'app.tagline': '深空 · 连续宇宙',
     'app.name': '深空',
 
     'mobileGate.title': '请用电脑游玩',
@@ -64,6 +63,8 @@ export default {
     'saves.dropSure': '确认删除',
     'saves.dropNote': '进度和照片都会删掉，找不回来。',
     'saves.dropCloud': '进度和照片都会删掉，云端的也一起删，找不回来。',
+    'saves.cloudWhy': '登录以后，换一台电脑也能接着玩',
+    'saves.cloudSee': '查看',
     'saves.newOpening': '开场重做过了',
     'saves.newOpeningHow': '会另开一份存档，你原来的进度不动',
     'saves.newOpeningGo': '去看看',
@@ -301,10 +302,6 @@ export default {
     'title.enterLabel': '点击进入深空',
     'title.clickToEnter': '点击进入',
     'title.menuScreenLabel': '启动深空',
-    'title.flightComputer': 'HALCYON VII · 飞行计算机',
-    'title.expedition': '远征序列',
-    'title.universe': '宇宙',
-    'title.version': '版本',
     'title.headphones': '建议佩戴耳机',
 
     'perf.detected': '检测到核显 / 低性能设备',
@@ -327,12 +324,7 @@ export default {
     'perf.alertIntegrated': '浏览器当前运行在核显或低性能渲染器上，按教程设为高性能可启用独显。',
     'perf.recommended': '推荐画质 · {tier}',
 
-    'dossier.title': '母星档案',
-    'dossier.type': '类型',
     'dossier.gravity': '重力',
-    'dossier.temperature': '温度',
-    'dossier.atmosphere': '大气',
-    'dossier.moons': '卫星',
 
     'names.tianque': '天阙港',
     'names.milkyWay': '银河系',

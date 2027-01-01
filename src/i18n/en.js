@@ -4,7 +4,6 @@ export default {
   name: 'English',
   messages: {
     'app.documentTitle': 'DEEP SPACE · A continuous universe',
-    'app.tagline': 'One continuous universe',
     'app.name': 'DEEP SPACE',
 
     'mobileGate.title': 'Play on a computer',
@@ -64,8 +63,10 @@ export default {
     'saves.dropSure': 'Confirm delete',
     'saves.dropNote': 'The progress and the photographs will be gone for good.',
     'saves.dropCloud': 'The progress and the photographs will be gone for good, in the cloud as well.',
+    'saves.cloudWhy': 'Sign in and carry on from any computer',
+    'saves.cloudSee': 'Details',
     'saves.newOpening': 'The game has a new opening',
-    'saves.newOpeningHow': 'It starts in a separate save. Your progress stays as it is',
+    'saves.newOpeningHow': 'It starts in a separate save. Yours is kept',
     'saves.newOpeningGo': 'See it',
     'saves.newOpeningNo': 'No thanks',
     'cloud.title': 'Cloud save',
@@ -301,10 +302,6 @@ export default {
     'title.enterLabel': 'Click to enter DEEP SPACE',
     'title.clickToEnter': 'Click to enter',
     'title.menuScreenLabel': 'Start DEEP SPACE',
-    'title.flightComputer': 'HALCYON VII · Flight computer',
-    'title.expedition': 'Expedition',
-    'title.universe': 'Universe',
-    'title.version': 'Version',
     'title.headphones': 'Headphones recommended',
 
     'perf.detected': 'Integrated or low-power GPU detected',
@@ -327,12 +324,7 @@ export default {
     'perf.alertIntegrated': 'Your browser is on integrated or low-power graphics. The guide shows how to switch to your dedicated GPU.',
     'perf.recommended': 'Recommended · {tier}',
 
-    'dossier.title': 'Homeworld',
-    'dossier.type': 'Type',
     'dossier.gravity': 'Gravity',
-    'dossier.temperature': 'Temp',
-    'dossier.atmosphere': 'Air',
-    'dossier.moons': 'Moons',
 
     'names.tianque': 'Tianque Station',
     'names.milkyWay': 'Milky Way',
