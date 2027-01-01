@@ -101,7 +101,7 @@ export class ForumView {
   }
 
   /** Something that bears on the page has changed elsewhere. */
-  redraw() { if (!this.isOpen || this.sheet) return; const own = this.page.contains(document.activeElement); this.#list(); this.#read(); if (own) focusEl(this.act ?? this.list.querySelector('.is-selected')); }
+  redraw() { if (!this.isOpen || this.sheet) return; const on = document.activeElement, own = this.page.contains(on), n = this.goes.indexOf(on); this.#list(); this.#read(); if (own) focusEl(this.goes[n] ?? this.act ?? this.list.querySelector('.is-selected')); }
 
   /** ask: { was, where, named(name) }: a place is given a name. */
   openName(ask) { this.#show(); this.sheet = true; this.ask = ask; this.#naming(); this.#up(); this.#late(); }
@@ -174,7 +174,7 @@ export class ForumView {
 
   // ---- what is chosen --------------------------------------------------------------------------------
   #read() {
-    const id = this.at[this.leaf], { page, forum } = this; this.act = null; this.says = this.field = null; page.classList.remove('is-chat'); this.roller = page; page.style.setProperty('--tint', PEOPLE[this.rows.find((row) => row.id === id)?.by]?.tint ?? ''); if (!id) { page.replaceChildren(); return; } this.g.read?.(id);
+    const id = this.at[this.leaf], { page, forum } = this; this.act = null; this.goes = []; this.says = this.field = null; page.classList.remove('is-chat'); this.roller = page; page.style.setProperty('--tint', PEOPLE[this.rows.find((row) => row.id === id)?.by]?.tint ?? ''); if (!id) { page.replaceChildren(); return; } this.g.read?.(id);
     const alone = this.leaf === 'dm' ? id : this.leaf === 'mine' && forum.about(id)?.letter?.dm ? forum.about(id).by : null;
     if (alone) { const was = page.querySelector('.is-typing'), size = was && this.shownOf === alone ? { width: was.offsetWidth, height: was.offsetHeight } : null; page.classList.add('is-chat'); page.replaceChildren(...this.#chat(alone)); decorateStaticKeys(page); this.#float(); this.roller = page.querySelector('.fs-chat'); this.#toLast(); this.#rises(size); this.#dots(); this.list.querySelector('.is-selected')?.classList.remove('is-new'); return; }
     const top = page.scrollTop; page.replaceChildren(...(this.leaf === 'talk' || forum.about(id)?.letter && (this.leaf === 'mine' || forum.state(id) === 'seen') ? this.#thread(forum.open(id)) : this.#job(id))); page.scrollTop = top; decorateStaticKeys(page);
@@ -260,7 +260,12 @@ export class ForumView {
     const { text, away } = this.g.place(at), box = el('div', 'fs-where'), words = el('span'); words.append(el('strong', '', text), el('small', '', away)); box.append(words);
     if (this.g.canGo(at)) box.append(this.#go(at)); return box;
   }
-  #go(at, main = false) { const b = el('button', 'fs-act device-act' + (main ? ' is-main' : '')); b.append(el('span', '', t('farshore.go'))); b.addEventListener('click', () => { cue('ui_click'); this.g.go(at); }); return b; }
+  // (what the ship says of it is behind this page: the button itself tells that it is done)
+  #go(at, main = false) {
+    const set = !main && !!this.g.isBound?.(at, true), b = el('button', 'fs-act device-act' + (main ? ' is-main' : '') + (set ? ' is-set' : '')); this.goes.push(b);
+    if (set) { const tick = el('i'); tick.innerHTML = TICK; b.append(tick); b.setAttribute('aria-pressed', 'true'); if (this.aimed === at && performance.now() - this.aimedAt < 400) b.classList.add('is-fresh'); }
+    b.append(el('span', '', t(set ? 'farshore.bound' : 'farshore.go'))); b.addEventListener('click', () => { if (set) return; cue('ui_click'); this.aimed = at; this.aimedAt = performance.now(); this.g.go(at); }); return b;
+  }
 
   #job(id) {
     const { forum } = this, about = forum.about(id), { title, text } = forum.words(id), out = [el('small', 'fs-tag', t('farshore.work')), el('h2', '', title)], lead = el('section', 'fs-lead'), state = forum.state(id);

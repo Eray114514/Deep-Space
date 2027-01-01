@@ -7722,9 +7722,11 @@ farshore = new Farshore({
     if (dir) wristMap.goal({ key, kind, dir, name }, !here || state === 'space');
     if (here && state !== 'space') return; if (state === 'space') headFor(star, at.body, destination || null); else setPlan({ star, bodyId: at.body, destination: destination || null });
   },
-  // at: a job, or null for anywhere at all
-  bound(at) {
-    if (!at) return !!(worldPlaces.goal || voyageNav.goal || flightPlan); const { goal } = voyageNav, key = Places.key(at.star, at.body);
+  // at: a job, or null for anywhere at all. exact: this very place, and not another on the same world
+  bound(at, exact = false) {
+    if (!at) return !!(worldPlaces.goal || voyageNav.goal || flightPlan); const { goal } = voyageNav, key = Places.key(at.star, at.body), dir = exact && placeFor(at);
+    // (one bound for a waterfall is sent on to where the water is, a little way off)
+    if (dir) { const to = worldPlaces.goalOn(key); return !!to && (at.kind === 'falls' && worldPlaces.goal.kind === 'falls' || to.dot(_v.copy(dir).normalize()) > 1 - 1e-8); }
     return worldPlaces.goal?.key === key || flightPlan?.star.id === at.star && flightPlan.bodyId === at.body
       || !!goal && (goal.star?.id ?? universe.system.star.id) === at.star && (goal.star ? goal.bodyId : goal.body?.bodyId) === at.body;
   },

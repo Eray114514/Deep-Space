@@ -75,6 +75,11 @@ body:has(#farshore:not(.hidden)) #pause-overlay { visibility: hidden; }
 .farshore .fs-act.is-main { min-width: 148px; }
 .farshore .fs-act.is-quiet { background: none; color: var(--soft); font-weight: 500; }
 .farshore .fs-act.is-quiet:hover { color: #fff; background: var(--up); }
+.farshore .fs-act.is-set { gap: 9px; color: var(--me); background: rgba(236, 223, 189, .1); cursor: default; }
+.fs-act.is-set i { width: 15px; height: 15px; }
+.fs-act.is-set svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 17; }
+.fs-act.is-set.is-fresh svg { animation: fs-tick .32s ease-out both; }
+@keyframes fs-tick { from { stroke-dashoffset: 17; } to { stroke-dashoffset: 0; } }
 .fs-bound { padding: 0 12px 0 30px; color: var(--me); }
 .fs-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 18px; }
 .fs-strip small { grid-column: 1 / -1; color: var(--soft); font: 400 var(--small)/1.4 var(--font-latin); }

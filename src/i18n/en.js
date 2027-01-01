@@ -766,7 +766,7 @@ export default {
     'farshore.lightYears': 'About {n} light years',
     'farshore.take': 'Take it on',
     'farshore.go': 'Set as destination',
-    'farshore.bound': 'Set as destination',
+    'farshore.bound': 'Destination set',
     'farshore.drop': 'Give it up',
     'farshore.fromRoll': 'These from your album would do. Pick one to hand it in:',
     'farshore.tell': 'Say what it was like',

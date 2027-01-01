@@ -39,7 +39,7 @@ export class Farshore {
     this.forum = new Forum({ i, say: subjectName, name: localName, when: g.when, far: g.far, here: () => this.#here(), around: () => this.worlds.around(), grant: (id, points) => surveyor.survey.grant(id, points) }, record);
     this.view = new ForumView({
       closed: (byEscape, then) => g.closed(byEscape, then), signed: () => this.boards(), standing: () => surveyor.survey.standing, film: surveyor.film,
-      place: (at) => this.place(at), canGo: (at) => g.canGo(at), go: (at) => { g.go(at); this.redraw(); }, file: () => g.file?.() ?? null, isBound: (at) => g.bound(at),
+      place: (at) => this.place(at), canGo: (at) => g.canGo(at), go: (at) => { g.go(at); this.redraw(); }, file: () => g.file?.() ?? null, isBound: (at, exact) => g.bound(at, exact),
       sound: (kind) => g.cue(kind),
       // (what is taken on is made for, unless one is on the way to something else)
       taken: (id, job) => { if (job.star && !g.bound(null)) g.go(job); },
