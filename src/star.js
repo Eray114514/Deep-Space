@@ -188,6 +188,7 @@ function buildProminencesGeometry(radius, seedKey, archCount = 4) {
 }
 
 const CORONA_EXTENT = 9;
+const BRIGHTEST = 24000;    // (of what a half-float picture holds, with something to spare)
 
 export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) {
   const R = spec.radiusRender;
@@ -317,20 +318,22 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       coronaMat.uniforms.uExtinction.value = x;
     },
 
-    update(timeSec, systemFade = 1, eclipseVisibility = 1) {
+    /** pixel: radians to one. */
+    update(timeSec, systemFade = 1, eclipseVisibility = 1, pixel = 0) {
       photosphereMat.uniforms.uTime.value = timeSec;
       promMat.uniforms.uTime.value = timeSec;
       coronaMat.uniforms.uTime.value = timeSec;
 
       const dist = group.position.length();
       const ratio = dist / Math.max(R, 1);
-      // (a disc drawn in shines the harder: the glare around it stays)
-      const seen = seenStarRadius(spec, dist), drawn = seen / R;
+      // (a disc drawn in shines the harder: the glare around it stays. One thinner than a few pixels
+      // would twinkle as it goes from one to the next)
+      const seen = Math.max(seenStarRadius(spec, dist), Math.min(R, 1.3 * pixel * dist)), drawn = seen / R;
       mesh.scale.setScalar(drawn);
       prominences.scale.setScalar(drawn);
       for (const { uniforms } of [photosphereMat, promMat, coronaMat]) {
         uniforms.uRadius.value = seen;
-        uniforms.uRadiance.value = radiance / drawn ** 1.4;
+        uniforms.uRadiance.value = Math.min(BRIGHTEST, radiance / (drawn > .4 ? drawn ** 1.4 : .4 ** -.6 * drawn ** 2));
       }
       // Close-up factor calms the wide corona and streak when skimming.
       const closeFactor = 1 - THREE.MathUtils.smoothstep(ratio, 1.8, 7.5);

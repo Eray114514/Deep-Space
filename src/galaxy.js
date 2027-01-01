@@ -465,7 +465,7 @@ export class Universe {
       starView.light.position.copy(starView.group.position);
       starView.light.intensity = systemIntensity
         * (stellarField.sources[index]?.irradianceFraction || 0);
-      starView.update(nowSec, fade, starView.eclipseVis ?? 1);
+      starView.update(nowSec, fade, starView.eclipseVis ?? 1, this.pixelAngle);
     }
     for (const p of [...sys.planets, ...sys.compactObjects]) {
       p.starFade = starFade;

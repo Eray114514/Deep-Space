@@ -29,7 +29,7 @@ assert.equal(sky.rims[0].mesh.parent, giant.group);
 
 // Going in, both only ever grow, and never by a jump that the eye would see.
 let was = [0, 0];
-for (let apart = 7.6; apart > 6.6; apart -= .001) {
+for (let apart = 7.6; apart > 6.6; apart -= .0004) {     // (a tenth of a second or less, for any moon)
   look(apart); const now = [crown(), dusk() / .05];
   for (const k of [0, 1]) assert.ok(now[k] >= was[k] - 1e-6 && now[k] - was[k] < .06, `${k ? 'dusk' : 'crown'} at ${apart.toFixed(3)}: ${was[k]} -> ${now[k]}`);
   was = now;

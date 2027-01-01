@@ -208,6 +208,7 @@ export class WebGPUPostChain {
     // The voyage's skin bends the finished picture, ship and all.
     if (present && this.voyage.after) read = this.voyage.render(read);
     // (what is dimmed behind the hologram is not a darker world: the eye stays as it was)
+    this.glare?.aim(this.atmosphere.camera);
     if (this.glare?.enabled) this.glare.prepare(read, { meter: present && !(this.hologram?.veil.amount > 0), bloom: this.bloom });
     else this.bloom.render(read);
     if (!present) return read;

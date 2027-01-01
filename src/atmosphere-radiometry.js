@@ -67,7 +67,9 @@ const FAINTEST_MOON = 1e-5;
 
 // The body whose sunlit side sends most light to a point: where it stands, and
 // its light as a share of the sunlight that falls there. Lambert sphere, with
-// its cloud cover. With `up` only bodies over that horizon count.
+// its cloud cover. With `up` only bodies over that horizon count. A moon that is drawn farther out
+// than it was sown (MOON_APART) lights the night as it would from there.
+const apartFrom = (a, b) => (b.parentPlanet === a ? b.orbit?.apart : a.parentPlanet === b ? a.orbit?.apart : 1) ?? 1;
 export function brightestNeighbour(planet, bodies, point, sunDirWorld, out, up = null) {
   let best = FAINTEST_MOON;
   out.body = null;
@@ -75,7 +77,7 @@ export function brightestNeighbour(planet, bodies, point, sunDirWorld, out, up =
     if (body === planet || !body?.posUniv || body.type === 'artificialHabitat') continue;
     _toBody.copy(body.posUniv).sub(point);
     const distance = Math.max(body.R, _toBody.length());
-    const size = body.R / distance;
+    const size = Math.min(1, body.R / distance * apartFrom(planet, body));
     if (size * size < best) continue;
     _toBody.multiplyScalar(1 / distance);
     const risen = up ? smoothstep(0.05, 0.3, _toBody.dot(up)) : 1;

@@ -82,8 +82,14 @@ export function surfaceGravity(radius, isMoon, type) {
   return Math.max(.32, Math.min(1.8, density * r ** .8));
 }
 
+// The moons of the small worlds are drawn this much farther out than they were sown, where they
+// stand in the sky as moons do and not as a second ground. Their days stay as long as they were:
+// whoever lands goes round with the moon, and only sees the sun and its planet go over. The
+// giants fill the sky of their moons, and are meant to.
+export const MOON_APART = 3;
+
 export const ACTIVE_SCALE = Object.freeze({
-  stellarFactor: 1, orbitFactor: 1, clearance: 100000, preserveSpeed: true,
+  stellarFactor: 1, orbitFactor: 1, clearance: 100000, preserveSpeed: true, moonApart: MOON_APART,
   radiusFor(body, spec) {
     if (!body.isMoon) return primaryRadius(body, spec);
     const parent = spec.bodies.find(p => p.bodyId === body.parentId);
@@ -186,13 +192,15 @@ export function projectSystemScale(spec, profile) {
     if (planet.isMoon) continue;
     const radialScale = planet.radius / spec.bodies[index].radius;
     const port = Math.max(portAltitude(spec.systemId, planet.bodyId), portAltitudes?.get(planet.bodyId) ?? 0);
-    let extent = Math.max(outerRadius(planet), planet.radius + port);
+    let extent = Math.max(outerRadius(planet), planet.radius + port), packed = extent;
+    const apart = giantFactor(planet.type) > 1 ? 1 : profile.moonApart ?? 1;
     for (const moon of bodies) {
       if (moon.parentId !== planet.bodyId) continue;
-      const orbit = moon.orbit;
-      moveOrbit(moon, Math.max(orbit.renderRadius * radialScale,
-        (extent + clearance + moon.radius) / (1 - orbit.eccentricity)), false);
-      if (profile.preserveSpeed) orbit.periodHours = moon.rotationPeriodHours = moonPeriodHours(orbit.renderRadius, planet, spec.systemId === '0,0,0');
+      const orbit = moon.orbit, sown = Math.max(orbit.renderRadius * radialScale,
+        (packed + clearance + moon.radius) / (1 - orbit.eccentricity));
+      moveOrbit(moon, sown * apart, false); moon.orbit.apart = apart;
+      if (profile.preserveSpeed) orbit.periodHours = moon.rotationPeriodHours = moonPeriodHours(sown, planet, spec.systemId === '0,0,0');
+      packed = Math.max(packed, sown * (1 + orbit.eccentricity) + moon.radius);
       extent = Math.max(extent, orbit.renderRadius * (1 + orbit.eccentricity) + moon.radius);
     }
     // Keep ownership throughout a trip from the outer moons to the

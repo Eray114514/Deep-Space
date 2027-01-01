@@ -67,7 +67,7 @@ export class EclipseSky {
       let day = 0; for (const [j, other] of views.entries()) if (j !== i && up) day += air * share(j) * shines[j] * smooth(-.1, .05, _to.subVectors(other.positionUniv, eye).normalize().dot(up));
       const dark = 1 - smooth(0, .16, day);
       _sun.divideScalar(far); _light.copy(view.baseColor); _light.multiplyScalar(scale * share(i) / max(_light.r, _light.g, _light.b, 1e-4));
-      const disk = asin(min(1, view.spec.radiusRender * .55 / far)), hidden = 1 - shines[i];
+      const disk = asin(min(1, seenStarRadius(view.spec, far) * 1.375 / far)), hidden = 1 - shines[i];
       if (hidden > .3 && disk < .1) {
         const { mesh, uniforms: u } = this.#part(this.crowns, crowns++, 'crown');
         if (mesh.parent !== view.group) view.group.add(mesh);

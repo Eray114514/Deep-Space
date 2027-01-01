@@ -163,12 +163,13 @@ export function skyTransmission(camera, origin, system) {
   occluders.length = count;
   for (const view of system.starViews) {
     delta.copy(view.positionUniv).sub(eye);
-    const radius = seenStarRadius(view.spec, delta.length());
-    const angle = Math.asin(Math.min(1, radius / Math.max(1, delta.length())));
+    const dist = Math.max(1, delta.length()), radius = seenStarRadius(view.spec, dist);
+    const angle = Math.asin(Math.min(1, radius / dist));
     const weight = inLens(delta.normalize(), angle, Math.atan(tx), Math.atan(ty));
     if (!weight) continue;
     const visibility = eclipseFraction(eye, view.positionUniv, radius, occluders);
-    glare += 55 * smoothstep(.0004, .005, angle) * weight * visibility;
+    // (what it lights up of the eye goes by how bright it is, and not by how small it is drawn)
+    glare += 55 * smoothstep(.0004, .005, Math.max(angle, .4 * view.spec.radiusRender / dist)) * weight * visibility;
   }
   return 1 / (1 + glare);
 }

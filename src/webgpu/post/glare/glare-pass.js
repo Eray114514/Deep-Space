@@ -14,7 +14,7 @@
 // the star is a small blinding disc the scene keeps its exposure; as it grows
 // the exposure comes down smoothly (log domain, asymmetric rates) until the
 // photosphere shows its surface.
-import { HalfFloatType, RenderTarget, Vector2 } from 'three';
+import { HalfFloatType, Quaternion, RenderTarget, Vector2, Vector3 } from 'three';
 import { approachExposure, measureRadiance, printBias } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { LOOK } from '../common/look.js';
@@ -39,11 +39,14 @@ const LEVELS = CORE_WEIGHTS.length + TAIL_WEIGHTS.length;
 const METER_LEVEL = 4; // 1/32 resolution, read back for the eye adaptation
 const READBACK_SLOTS = 3;
 
+const RAY_LEVEL = 3; // 1/16: a sun in its planets' sky fits in a texel or two of it
+const RAYS = 0.03;
+
 // Scene-referred radiance above which a pixel counts as stellar (handed over
 // from half of it). Lit scenes, lamps and engine glow stay below; the
 // photosphere sits at tens.
 export const GLARE_THRESHOLD = 6;
-const CEILING = 4096;
+const CEILING = 24000;
 
 // Exposure response m = (A / (A + E))^Q to the mean stellar radiance E of
 // the frame. Measured on the home star: about 0.9 at 20 stellar radii, 0.6
@@ -62,6 +65,7 @@ function target(name) {
   return t;
 }
 
+const _aim = new Vector3(), _turn = new Quaternion();
 const sourceBinding = { 1: { uniform: 'source', sampler: true } };
 
 export class GlarePassWebGPU {
@@ -70,6 +74,7 @@ export class GlarePassWebGPU {
     this.renderer = renderer;
     this.device = renderer.backend.device;
     this.strength = 1;
+    this.suns = [];            // their places, as the camera has them
     this.tailScale = 1;
     this.down = Array.from({ length: LEVELS }, (_, i) => target('down' + i));
     this.up = Array.from({ length: LEVELS - 1 }, (_, i) => target('up' + i));
@@ -103,9 +108,10 @@ export class GlarePassWebGPU {
     this.composite = new WgslPass(renderer, {
       label: 'glare.composite',
       code: glareCompositeWGSL,
-      layout: [['texel', 'vec2f'], ['strength', 'f32'], ['lost', 'f32']],
-      uniforms: { texel: { value: new Vector2() }, strength: { value: 1 }, lost: { value: 0 }, source: { value: this.up[0].texture } },
-      textures: sourceBinding,
+      layout: [['suns', 'array<vec4f, 2>'], ['texel', 'vec2f'], ['view', 'vec2f'], ['strength', 'f32'], ['lost', 'f32'], ['rays', 'f32']],
+      uniforms: { suns: { value: new Float32Array(8) }, texel: { value: new Vector2() }, view: { value: new Vector2(1, 1) }, strength: { value: 1 }, lost: { value: 0 }, rays: { value: RAYS },
+        source: { value: this.up[0].texture } },
+      textures: { ...sourceBinding, 3: { texture: this.down[RAY_LEVEL].texture } },
       loadOp: 'load',
       targets: [{ blend: { color: { operation: 'add', srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { operation: 'add', srcFactor: 'zero', dstFactor: 'one' } } }],
     });
@@ -150,6 +156,18 @@ export class GlarePassWebGPU {
       const warm = SKIRT_WARMTH * level;
       return [w, w * (1 - warm), w * (1 - 2.2 * warm), 0];
     });
+  }
+
+  /** Where the suns stand in the picture, for the rays of them. */
+  aim(camera, suns = this.suns) {
+    const { suns: out, view } = this.composite.uniforms, up = Math.tan(camera.fov * Math.PI / 360) * 2;
+    view.value.set(up * camera.aspect, up); out.value.fill(0); let k = 0;
+    for (const at of suns) {
+      const way = _aim.copy(at).sub(camera.position).applyQuaternion(_turn.copy(camera.quaternion).invert()); if (k > 1 || way.z >= 0) continue;
+      const x = .5 + way.x / -way.z / view.value.x, y = .5 - way.y / -way.z / view.value.y, out_ = Math.max(Math.abs(x - .5), Math.abs(y - .5));
+      // (half out of the picture it is half gone, and with it what is read of it at the edge)
+      const some = 1 - Math.min(1, Math.max(0, (out_ - .485) / .03)); if (some > 0) out.value.set([x, y, some, 0], 4 * k++);
+    }
   }
 
   /** Builds the glare from the clean HDR frame (before the scene bloom adds to it). */

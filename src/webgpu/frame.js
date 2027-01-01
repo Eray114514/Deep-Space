@@ -406,6 +406,9 @@ export class WebGPUFramePipeline {
     return this.post?.glare?.adapt(dt, { ...options, film, sun: sunUp(this.indirectLight?.lightingFrame) }) ?? 1;
   }
 
+  /** Where the suns are, for the rays of them in the picture. */
+  setSuns(suns) { if (this.post?.glare) this.post.glare.suns = suns; }
+
   /** From aboard the world outside has an exposure of its own; null anywhere else. Returns what to expose the picture at. */
   windowExposure(dt, options) {
     const { window: pane, glare } = this.post ?? {};
