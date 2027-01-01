@@ -127,6 +127,7 @@ const DUST = { grass: .1, forest: .17, dryland: .34, rock: .24, shore: .3, snow:
   ice: .8, ember: .5, ash: .5, regolith: .56, slime: .35, weird: .3 };
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 const TALLEST = 0.88 + 0.26;   // the most a rock is stretched upwards
+const PROBED = 0.45;          // the reach from which the ground is asked for all round a stone
 // how far a rock leans into the slope it lies on
 const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, barStone: 0.85, drift: 1, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
   log: 1, stump: 0.35, snag: 0.12, stick: 1 };
@@ -368,6 +369,17 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
         _v.addScaledVector(run, -Math.max(-4*step,Math.min(4*step,_v.dot(run))));
         if (_v.length() < other.footprint + .23) return null;
       }
+    }
+    // It goes down until none of its rim stands over nothing. Said here and not when somebody is near
+    // (rock-seat.js), or what was a boulder from afar would be a pebble or nothing to who walks up to it.
+    if (!asset.flat && !asset.wood && reach_ > PROBED) {
+      const [wide, high, deep] = asset.about.size, a = 0.36 * wide * scale, b = 0.36 * deep * scale; let hangs = 0;
+      for (let k = 0; k < 4; k++) {
+        _probe.set(k === 0 ? a : k === 1 ? -a : 0, 0.05 * high * tall, k === 2 ? b : k === 3 ? -b : 0).applyQuaternion(quaternion).add(root);
+        const r = _probe.length(); hangs = Math.max(hangs, r - p.R - p.height(_probe.divideScalar(r), full));
+      }
+      if (hangs > 0.42 * high * tall) return null;
+      root.addScaledVector(_up, -hangs);
     }
     const inverse = quaternion.clone().invert();
     const rock = { asset, root, quaternion, inverse, scale, tall,

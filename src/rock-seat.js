@@ -6,8 +6,8 @@
 import { Vector3 } from '../vendor/three.core.js';
 import { packGround, unpackGround } from './rock-lanes.js';
 
-const SECTORS = 12, OUTER = 0.5;   // its foot is asked for this many ways, and no nearer to the middle than half way out
-const MOST = 1.8;                  // (one that finds no rest on the crest of a ridge goes under altogether)
+const SECTORS = 16, OUTER = 0.5;   // its foot is asked for this many ways, and no nearer to the middle than half way out
+const MOST = 3.5;                  // (one that finds no rest on the crest of a ridge goes under altogether)
 const UNDER = 0.02;                // metres the foot goes into the ground
 const _at = new Vector3(), _dir = new Vector3();
 
@@ -41,7 +41,7 @@ export function seatRock(rock, lod, finest) {
   const high = asset.about.size[1] * rock.tall, [bed, slopeX, slopeZ] = unpackGround(rock.bed), foot = footOf(asset);
   let down = 0;
   // (as it goes down a hillside its foot comes over other ground: once more for what that leaves)
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     let hangs = 0;
     for (let k = 0; k < foot.length; k += 3) {
       _at.set(foot[k] * rock.scale, foot[k + 1] * rock.tall, foot[k + 2] * rock.scale).applyQuaternion(rock.quaternion).add(root);
