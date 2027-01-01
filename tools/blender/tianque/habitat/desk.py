@@ -1,16 +1,21 @@
-"""The desk under the window: screen, lamp, cup, notebook, papers, and its chair."""
+"""The desk under the window: the work station with its keys, lamp, cup, notebook, papers, and its chair."""
 from joinery import *
 
 U0, W0, U1, W1 = DESK
 T = DESK_TOP
 SEAT = (.150, .155, .150)
+MAT = (6.04, W0 + .055, 7.06, W0 + .345)
+CASE, CASE_DARK = (.335, .325, .300), (.034, .036, .039)      # the machine: a pale shell, a dark face
+GROMMET = (7.20, W1 - .050)
 
 
 def build(k):
     k.group = 'Cabin'
     top(k)
     pedestal(k)
-    screen(k)
+    station(k)
+    keyboard(k)
+    pointer(k)
     lamp(k)
     papers(k)
     notebook(k)
@@ -25,7 +30,7 @@ def top(k):
         k.section(sec, U0, U1, 'wood', WALNUT)
     # a blotter of leather let into the board
     with k.level(T):
-        k.plate(rounded(6.04, W0 + .055, 6.80, W0 + .375, .010, 5), .0014, .0014, 'leather', HIDE, .0009)
+        k.plate(rounded(*MAT, .010, 5), .0014, .0014, 'leather', HIDE, .0009)
     # rail along the back that keeps things from the wall, and holds the leads
     with k.along('x'):
         k.slab((U0, T, -(W1 + .008)), (U1, T + .030, -(W1 - .012)), 'wood', WALNUT, .0025)
@@ -52,21 +57,178 @@ def pedestal(k):
             k.finger(m - .06, y1 - .046, m + .06, y1 - .022, 0, .014)
 
 
-def screen(k):
-    """Thin as a slate on a brass stem; turned a little towards the chair."""
-    w, h, y = .72, .405, T + .085
-    y0, y = y, -h / 2                        # it tilts about its own middle
-    with k.at(6.96, y0 + h / 2, -6.385, ry=math.radians(-13), rx=math.radians(-4)):
-        k.plate(rounded(-w / 2 - .005, y - .005, w / 2 + .005, y + h + .005, .007, 5), .0052, .0104, 'dark', GRAPHITE, .0018, back=True)
-        k.plate(rounded(-w / 2 - .0035, y - .0035, w / 2 + .0035, y + h + .0035, .0055, 5), .0058, .0012, 'gloss', INK, .0004)
-        k.picture(-w / 2, y, w / 2, y + h, .00595, page('desk'), gain=1.0)
-        k.anchor('screen', at=(0, y + h / 2, .006), size=[w, h])
-        k.slab((-.050, y + h / 2 - .050, -.017), (.050, y + h / 2 + .050, -.005), 'dark', GRAPHITE, .003)
-    k.rope([(6.965, T + .006, -6.445), (6.965, T + .20, -6.445), (6.962, T + .275, -6.410)], .0085, 'brass', BRASS, 18, .05)
-    k.rest('screen', 6.90, T, -6.42)
-    with k.level(T):
-        k.plate(rounded(6.86, 6.355, 7.07, 6.500, .012, 6), .006, .006, 'dark', GRAPHITE, .0015)
-    k.rope([(7.01, T + .26, -6.435), (7.05, T + .10, -6.50), (7.12, T + .012, -6.52), (7.195, T + .010, -6.535), (7.20, T - .02, -6.535)], .0028, 'seal', RUBBER, 8, .03)
+def station(k):
+    """His own machine: a display with its computer behind it, on a foot he can push about.
+    Pale shell, dark face, a pane of glass over both; what heats it goes out at the top."""
+    w, h = .72, .405
+    sx, sz, mid = 6.885, 6.405, T + .318
+    ry, rx = math.radians(-11), math.radians(-5)
+    with k.at(sx, mid, -sz + .030, ry=ry, rx=rx), k.along('x'):
+        X, lo, hi = w / 2, -h / 2, h / 2
+        face = rounded(-X - .0105, lo - .0250, X + .0105, hi + .0125, .013, 7)
+        # the frame that holds the pane, then the pane: its edge stands free in a fine groove
+        with k.whole():
+            k.plate(face, .0, .0150, 'plastic', CASE_DARK, .0030, [offset(face, .0032)])
+            k.band(offset(face, .0032), offset(face, .0032), -.0022, -.0040, 'void', INK)
+            k.sheet(offset(face, .0032), -.0040, 'void', INK)
+        pane = offset(face, .0040)
+        k.plate(pane, .0008, .0040, 'gloss', INK, .0009, steps=3)
+        k.picture(-X, lo, X, hi, .00115, page('desk'), gain=1.0)
+        k.anchor('screen', at=(0, 0, .002), size=[w, h])
+        # eye, its lamp, two microphones; under the picture a row for the hand to wake it
+        k.turned((0, hi + .0056, .0008), [(.0031, 0), (.0031, .0005), (.0024, .0005), (.0021, .0001), (0, .0001)], 'alloy', GUN, 28, (0, 0, 1))
+        k.sheet(circle(0, hi + .0056, .0012, 16), .00145, 'gloss', (.02, .03, .06))
+        k.sheet(circle(.0105, hi + .0056, .00085, 12), .00125, 'signal', tuple(c * .55 for c in GREEN))
+        for x in (-.020, .020 + .004):
+            k.sheet(circle(x, hi + .0056, .0006, 8), .00125, 'void', INK)
+        k.sheet(slot(-.0095, .0095, lo - .0120, .0009, 4), .00125, 'signal', tuple(c * .38 for c in ICE))
+        # the shell: full in the middle, drawn in to a fine edge
+        n = 52
+        ring = lambda d, z, r: [(x, y, z) for x, y in _ring(-X - .0095 + d, lo - .0240 + d, X + .0095 - d, hi + .0115 - d, r, n)]
+        rows = [ring(0, -.0150, .012), ring(.0006, -.0185, .012), ring(.006, -.0215, .014), ring(.030, -.0265, .022), ring(.060, -.0330, .030), ring(.078, -.0410, .032), ring(.088, -.0490, .032), ring(.094, -.0525, .030), ring(.102, -.0540, .028)]
+        k.loft([r[::-1] for r in rows], 'plastic', CASE, True)
+        back = [(x, y) for x, y, _ in rows[-1]]
+        x0, y0 = np.min(back, axis=0); x1, y1 = np.max(back, axis=0)
+        with k.frame((0, 0, -.0540), (-1, 0, 0), (0, 1, 0)):       # seen from behind
+            vents = [slot(-.145 + i * .0145, -.145 + i * .0145, 0, .0026, 5) for i in range(21)]
+            vents = [[(px + (py > 0) * .0, py * 1.0 + y1 - .030 + (.014 if py > 0 else -.014)) for px, py in v] for v in vents]
+            bay = rounded(-.118, y0 + .012, .020, y0 + .050, .006, 4)
+            plate_ = rounded(-.056, -.052, .056, .060, .010, 5)
+            k.sheet([(-x, y) for x, y in reversed(back)], 0, 'plastic', CASE, [*vents, bay, plate_])
+            for v in vents:
+                k.band(v, v, 0, -.008, 'plastic', CASE_DARK); k.sheet(v, -.008, 'void', INK)
+            k.band(bay, bay, 0, -.014, 'plastic', CASE_DARK); k.sheet(bay, -.014, 'plastic', CASE_DARK)
+            for i, (px, half) in enumerate(((-.100, .0065), (-.076, .0046), (-.056, .0046), (-.036, .0046), (-.010, .0100))):
+                o = rounded(px - half, y0 + .0285, px + half, y0 + .0355, .0026, 4)
+                k.sheet(offset(o, -.0011), -.0136, 'steel', GUN, [o]); k.sheet(o, -.0137, 'void', INK)
+            k.band(plate_, plate_, 0, -.003, 'plastic', CASE_DARK); k.sheet(plate_, -.003, 'plastic', CASE_DARK)
+            k.plate(offset(plate_, .0016), .0012, .004, 'alloy', GUN, .0012)
+            for px in (-.040, .040):
+                for py in (-.036, .044):
+                    k.screw(px, py, .0012, .0036)
+            # the hinge: a fork on this plate, a barrel in it
+            for s in (-1, 1):
+                k.slab((s * .0225 - .0045, -.014, .001), (s * .0225 + .0045, .014, .034), 'dark', GRAPHITE, .003, 3)
+                k.turned((s * .0272, 0, .0235), [(.0095, 0), (.0095, .0016), (.0075, .0026), (0, .0026)], 'steel', GUN, 28, (s, 0, 0))
+            k.turned((-.0178, 0, .0235), [(.0125, 0), (.0135, .0010), (.0135, .0346), (.0125, .0356)], 'alloy', ALLOY, 32, (1, 0, 0))
+            # what goes in below: power, and the line to the ring
+            leads = []
+            for px, rr, col in ((-.100, .0044, INK), (-.010, .0062, (.05, .05, .055))):
+                k.slab((px - rr - .0016, y0 + .0275, -.013), (px + rr + .0016, y0 + .0365, .0150), 'plastic', col, .0022, 3)
+                leads.append(k.world((px, y0 + .032, .014)))
+                leads.append(k.world((px, y0 + .022, .030)))
+            pivot = k.world((0, 0, .0235))
+    # foot: a slab with a cable clip on its neck
+    bx, bz = float(pivot[0]), float(pivot[2])
+    turn = ry
+    with k.at(bx, T, bz, ry=turn):
+        with k.level(0):
+            o = rounded(-.118, -.040, .118, .128, .014, 7)
+            o = [(x, -y) for x, y in reversed(o)]
+            k.plate(offset(o, .002), .0016, .0016, 'seal', RUBBER, .0006, steps=1)
+            k.plate(o, .0105, .0090, 'alloy', GUN, .0030)
+            k.plate(rounded(-.034, -.020, .034, .018, .006, 5), .0125, .003, 'dark', GRAPHITE, .0014)
+        k.rest('screen', .05, .0, .06)
+        top = mid - T
+        rows = []
+        for t in np.linspace(0, 1, 17):                       # the neck: wide and flat below, slender at the hinge
+            y = .012 + (top - .012) * t
+            a, b = .027 - .0105 * t ** .8, .0085 - .0022 * t
+            z = -.006 * math.sin(math.pi * t) - .002 * (1 - t)
+            rows.append([(a * np.sign(math.cos(q)) * abs(math.cos(q)) ** .55, y, z - b * np.sign(math.sin(q)) * abs(math.sin(q)) ** .7) for q in np.linspace(0, 2 * math.pi, 33)[:-1]])
+        k.loft(rows, 'alloy', ALLOY, True)
+        y = top * .46
+        k.slab((-.0150, y - .009, -.0300), (.0150, y + .009, -.0095), 'dark', GRAPHITE, .0035, 3)
+        clip = [k.world((x, y, -.0215)) for x in (.0055, -.0055)]
+        foot = [k.world((x, .0062, -.064)) for x in (.0085, -.0035)]
+        over = [k.world((x, y + .07, -.030)) for x in (.0065, -.0055)]
+    gx, gz = GROMMET
+    for i, (r_, col) in enumerate(((.0027, RUBBER), (.0034, (.030, .031, .034)))):
+        end = gx + (i - .5) * .012
+        a = (np.array(clip[i]) + np.array(foot[i])) / 2 + np.array((.004 * (1 - 2 * i), -.030, -.012))
+        k.rope([tuple(leads[2 * i]), tuple(leads[2 * i + 1]), tuple(over[i]), tuple(clip[i]), tuple(a), (foot[i][0] + .035, T + r_ + .0004, foot[i][2] - .012), (end - .060, T + r_ + .0004, -gz + .010 * (1 - 2 * i)), (end - .010, T + r_ + .002, -gz), (end, T - .020, -gz)], r_, 'seal', col, 10, .035, 7)
+
+
+def _ring(x0, y0, x1, y1, r, n):
+    """A rounded rectangle of a fixed number of points that lie at the same places at every size."""
+    out = []
+    for cx, cy, a0, (dx, dy), long in ((x1 - r, y0 + r, -90, (0, 1), y1 - y0 - 2 * r), (x1 - r, y1 - r, 0, (-1, 0), x1 - x0 - 2 * r), (x0 + r, y1 - r, 90, (0, -1), y1 - y0 - 2 * r), (x0 + r, y0 + r, 180, (1, 0), x1 - x0 - 2 * r)):
+        m = n // 4 - 4
+        arc_ = [(cx + r * math.cos(math.radians(a0 + 90 * i / 8)), cy + r * math.sin(math.radians(a0 + 90 * i / 8))) for i in range(9)]
+        out += arc_ + [(arc_[-1][0] + dx * long * i / m, arc_[-1][1] + dy * long * i / m) for i in range(1, m)]
+    return out
+
+
+def keyboard(k):
+    """Short, flat, metal; every key a dish of its own."""
+    turn, x, w = math.radians(3), 6.655, W0 + .172
+    with k.frame((x, T + .0014, -w), (math.cos(turn), 0, math.sin(turn)), (math.sin(turn), 0, -math.cos(turn))), k.along('x'):
+        L, D = .296, .112
+        k.rest('keys', .0, -D / 2 + .012, 0)
+        for s in (-1, 1):
+            for q in (-D / 2 + .012, D / 2 - .012):
+                k.turned((s * (L / 2 - .018), q, 0), [(.0055, 0), (.0055, .0022)], 'seal', RUBBER, 16, (0, 0, 1))
+        o = rounded(-L / 2, -D / 2, L / 2, D / 2, .009, 6)
+        well = rounded(-L / 2 + .0050, -D / 2 + .0055, L / 2 - .0050, D / 2 - .0060, .004, 4)
+        # the case leans: shear what is drawn flat
+        with _lean(k, .0035 / D):
+            k.plate(o, .0098, .0078, 'alloy', GUN, .0024, [well])
+            k.sheet(well, .0052, 'dark', INK)
+            rows = [(.0115, [1] * 15), (.0190, [1] * 13 + [1.9]), (.0190, [1.45] + [1] * 12 + [1.45]), (.0190, [1.7] + [1] * 11 + [2.2]), (.0190, [2.2] + [1] * 10 + [2.7]), (.0190, [1.2, 1.2, 1.2, 6.1, 1.2, 1, 1, 1, 1])]
+            top = D / 2 - .0068
+            for high, keys in rows:
+                total, at = sum(keys), -L / 2 + .0058
+                unit_ = (L - .0116) / total
+                for i, size in enumerate(keys):
+                    a, b = at + .0009, at + size * unit_ - .0009
+                    at += size * unit_
+                    accent = high < .012 and i == 0
+                    col = RUST_KEY if accent else (.105, .108, .110) if (size > 1.3 and size < 5) or high < .012 else (.235, .232, .220)
+                    _key(k, a, top - high + .0009, b, top - .0009, .0052, .0112, col)
+                top -= high
+
+
+RUST_KEY = (.470, .125, .022)
+
+
+@contextmanager
+def _lean(k, by):
+    saved = k.M
+    m = np.eye(4); m[2, 1] = by
+    k.M = saved @ m
+    try:
+        yield
+    finally:
+        k.M = saved
+
+
+def _key(k, x0, y0, x1, y1, z0, z1, col):
+    """A cap: sides that lean in, a rounded rim, a shallow dish."""
+    r = .0016
+    a = rounded(x0, y0, x1, y1, r, 2)
+    b, c, d = offset(a, .0007), offset(a, .0012), offset(a, .0034)
+    with k.whole():
+        k.band(a, b, z0, z1 - .0006, 'plastic', col); k.band(b, c, z1 - .0006, z1, 'plastic', col)
+        k.band(c, d, z1, z1 - .0004, 'plastic', col); k.sheet(d, z1 - .0004, 'plastic', col)
+
+
+def pointer(k):
+    """A low pebble for the hand, split down the middle, with a wheel."""
+    x, w, turn = 6.925, W0 + .165, math.radians(-6)
+    with k.at(x, T + .0014, -w, ry=turn):
+        k.rest('pointer', 0, 0, .0)
+        n = 40
+        def ring(s, y, back=.0):
+            return [(.0305 * s * np.sign(math.cos(q)) * abs(math.cos(q)) ** .78 * (1 - .07 * math.sin(q)), y + back * math.sin(q), .0540 * s * np.sign(math.sin(q)) * abs(math.sin(q)) ** .78) for q in np.linspace(0, 2 * math.pi, n + 1)[:-1]]
+        with k.lying():
+            k.sheet([(a, -c) for a, _, c in ring(.95, 0)][::-1], .0, 'seal', RUBBER)
+        rows = [ring(.93, .0), ring(.95, .0015), ring(.985, .0035), ring(1, .0075), ring(.985, .0135, .001), ring(.93, .0200, .002), ring(.83, .0255, .003), ring(.68, .0295, .0035), ring(.48, .0322, .003), ring(.25, .0336, .002), ring(.03, .0340, .0)]
+        k.loft([r[::-1] for r in rows[:4]], 'dark', GRAPHITE, True)
+        k.loft([r[::-1] for r in rows[3:]], 'plastic', CASE, True, (False, True))
+        # the gap between its two keys, and the wheel that stands in it
+        line = [(0, y + .0002, z) for y, z in ((.0213, -.0455), (.0258, -.0400), (.0296, -.0320), (.0324, -.0210), (.0336, -.0100))]
+        k.rope(line, .0008, 'void', INK, 6)
+        k.turned((-.0032, .0255, -.0290), [(.0075, 0), (.0082, .0008), (.0082, .0056), (.0075, .0064)], 'seal', (.045, .046, .048), 24, (1, 0, 0))
 
 
 def lamp(k):
@@ -105,13 +267,13 @@ def sheet_of(k, x, w, turn, size, name, lift=.0005, curl=.010, corner=(1, 1)):
 def papers(k):
     sheet_of(k, 5.70, 6.30, math.radians(9), (.210, .297), 'paper.b', .0006, .012, (-1, 1))
     sheet_of(k, 5.80, 6.26, math.radians(-6), (.210, .297), 'paper.a', .0034, .016)
-    sheet_of(k, 7.25, 6.14, math.radians(-15), (.148, .210), 'paper.c', .0006, .014, (1, -1))
+    sheet_of(k, 7.245, 6.135, math.radians(-15), (.148, .210), 'paper.c', .0006, .014, (1, -1))
 
 
 def notebook(k):
     """Open at the ribbon; the pages rise to the fold and fall away."""
     turn = math.radians(5)
-    with k.frame((6.34, T + .0014, -(W0 + .20)), (math.cos(turn), 0, math.sin(turn)), (math.sin(turn), 0, -math.cos(turn))):
+    with k.frame((6.255, T + .0014, -(W0 + .20)), (math.cos(turn), 0, math.sin(turn)), (math.sin(turn), 0, -math.cos(turn))):
         w, h, n = .145, .205, 18
         k.plate(rounded(-w - .004, -h / 2 - .003, w + .004, h / 2 + .003, .006, 5), .0022, .0022, 'leather', (.040, .055, .050), .001)
         u0, v0, u1, v1 = page('notes')

@@ -4,11 +4,14 @@ Also the skin of the ring round both windows, as far as one can see from within.
 import cabin
 import drape
 import hall
-from hall import COOL_WHITE, IRON_, JOINT
-from joinery import *
+import keeps
+from fittings import *
+from hall import JOINT
 
 H, A = LOBBY_H, LOBBY_HALF
 Y1 = 2.42                                  # upper edge of the wall sheets
+EMBERED = (.285, .098, .034)               # enamel round the lift: the one wall of this colour in the ring
+GATE = (.815, 1.235, 1.345)                # beside the portal: where that wall begins, where it ends, the post after it
 
 
 def build(k):
@@ -27,69 +30,97 @@ def build(k):
 
 def floor(k):
     with k.level(0):
-        for (x0, w0, x1, w1), col in (((-A, 0, A, .27), FLOOR_DARK), ((-A, .282, A, 3.10), FLOOR), ((-A, 3.112, A, OUTER + .06), FLOOR_DARK)):
-            for p, q in hall.cells(x0, x1, [0], 2.8):
+        for (x0, w0, x1, w1), col in (((-A, .012, A, .262), FLOOR_DARK), ((-A, .276, A, 3.10), FLOOR), ((-A, 3.114, A, OUTER + .06), FLOOR_DARK)):
+            for p, q in hall.cells(x0, x1, [0], 1.3):
                 k.new()
-                k.sheet(rect(p, w0, q, w1), 0, 'floor', col)
-        for w in (.270, 3.10):
-            k.sheet(rect(-A, w, A, w + .012), .0004, 'alloy', GUN)
+                k.plate(offset(rect(p, w0, q, w1), .0022), 0, .004, 'floor', col, .0014, steps=1)
+        k.sheet(rect(-A, 0, A, OUTER + .06), -.005, 'dark', INK)
+        for w in (.262, 3.10):
+            k.plate(rect(-A, w, A, w + .014), .0008, .003, 'alloy', GUN, .0005, steps=1)
+        # the painted line of the corridors comes in on both sides and ends at the lift
+        for s in (-1, 1):
+            k.sheet(rect(*sorted((s * .814, s * A))[:1], .298, sorted((s * .814, s * A))[1], .312), ON, 'print', tuple(v * .55 for v in RUST))
+        o = rounded(-.80, .298, .80, 1.19, .030, 6)           # where one waits
+        k.sheet(offset(o, -.014), ON, 'print', tuple(v * .55 for v in RUST), [o])
+        k.plate(offset(o, .012), .0030, .0030, 'carpet', (.060, .062, .066), .0015, steps=1)
         # a carpet let into the floor where one stands and looks
         k.plate(rect(-A + .42, 3.52, A - .42, OUTER - .30), .0035, .0035, 'carpet', (.090, .100, .108), .002, steps=1)
         frame = rect(-A + .42, 3.52, A - .42, OUTER - .30)
         k.sheet(offset(frame, -.010), .0024, 'alloy', GUN, [frame])
 
 
+def post(k, a, b, top=None):
+    """A narrow upright between two bays."""
+    k.plate(rect(a, -.01, b, top or H - .05), .030, .09, 'panel', RIB, .006)
+
+
+def bay(k, a, b, top=None, glow=0.0):
+    """The wall of the corridor again, here upright to its end."""
+    lower(k, a, b, glow)
+    smooth(k, a, GROOVE, b, top or Y1, FACE, BONE)
+
+
 def front(k):
-    """The wall of the lift. The door itself is landing.py."""
+    """The wall of the lift: the door (landing.py) stands in a field of its own colour, with its name over it."""
+    g0, g1, g2 = GATE
     with k.behind(0):
-        t = .150                                             # half of the portal's breadth stands beside the opening
-        x = DOOR_HALF + t
+        k.sheet(rect(-A, 0, A, H), -.056, 'dark', COAL, [rect(-DOOR_HALF - .10, 0, DOOR_HALF + .10, DOOR_HEAD + .10)])
         for s in (-1, 1):
-            a, b = sorted((s * x, s * (A - .02)))
-            k_ = hall.cells(a, b, [], 1.0)
-            hall.wall_sheets(k, k_, hall.DADO, hall.RAIL, ASH)
-            hall.wall_sheets(k, k_, hall.RAIL + .03, Y1, FROST)
-            hall.skirt(k, a, b)
-            k.box((a, hall.RAIL + .003, -.0195), (b, hall.RAIL + .027, -.019), 'dark', INK, only=['+z'])
-        hall.wall_sheets(k, [(-x, 0), (0, x)], DOOR_HEAD + t, Y1, FROST)
-        k.sheet(rect(-A, 0, A, H), -.021, 'dark', INK, [rect(-DOOR_HALF - .10, 0, DOOR_HALF + .10, DOOR_HEAD + .10)])
+            a, b = sorted((s * g0, s * g1))
+            toe(k, a - .004, b + .004)
+            with k.along('y'):
+                k.plate(rounded(a - .010 * (s > 0), TOE, b + .010 * (s < 0), Y1 + .24, .006, 3), .006, .050, 'panel', EMBERED, .0040)
+            post(k, *sorted((s * (g1 + EDGE), s * (g1 + .040))))
+            bay(k, *sorted((s * (g1 + .040 + EDGE), s * (A - .006))), glow=1.0)
+        k.text('L1', .300, 'print', (.58, .55, .49), font='light', x=(g0 + g1) / 2, y=1.52, z=.006 + ON)
+        # over the door: the same colour, and the sign
+        k.plate(rect(-g0 + .012, DOOR_HEAD + .152, g0 - .012, Y1 + .24), .006, .050, 'panel', EMBERED, .0040)
+        sign(k, -.500, 2.392, .500, 2.617, .085, 'sign.lift', 1.15, .085, glow=3.2)
         crown(k, -A, A)
+    for s in (-1, 1):                                         # and once more across the way, for those who come along the corridor
+        flag(k, s * (g1 + g2) / 2, .085, .585, 2.318, 2.4305, 'sign.lift', 'sign.lift')
+
+
+def flag(k, u, w0, w1, y0, y1, right, left, hang=None):
+    """A lit board across the corridor, hung from the ceiling: one face to either side."""
+    for turn, name in ((k.leftward, right), (k.rightward, left)):
+        with turn(u):
+            x0, x1 = (w0, w1) if turn == k.leftward else (-w1, -w0)
+            sign(k, x0, y0, x1, y1, .022, name, 1.0, .022, glow=.5)
+    hang = hang or H
+    for w in (w0 + .07, w1 - .07):
+        k.rope([(u, y1 + .010, -w), (u, hang, -w)], .0060, 'dark', GRAPHITE, 14)
+        k.turned((u, y1 + .0115, -w), [(.014, 0), (.014, .005), (.008, .009)], 'dark', GRAPHITE, 20)
 
 
 def crown(k, a, b):
     """Shadow gap, then a dark band under the ceiling."""
-    k.box((a, Y1 + .004, -.02), (b, H, -.0195), 'dark', INK, only=['+z'])
-    k.section([(Y1 + .030, -.02), (Y1 + .030, .006), (Y1 + .036, .012), (H - .05, .012), (H - .044, .006), (H - .044, -.02)], a, b, 'dark', GRAPHITE, caps=False)
+    k.section([(H - .215, -.056), (H - .215, .010), (H - .205, .020), (H - .070, .020), (H - .060, .010), (H - .060, -.056)], a, b, 'dark', GRAPHITE, caps=False)
 
 
 def sides(k):
     for s in (-1, 1):
         with (k.rightward(A) if s > 0 else k.leftward(-A)):
             q = lambda w0, w1: (-w1, -w0) if s > 0 else (w0, w1)
-            a, b = q(2.44, OUTER)
-            runs = hall.cells(a, b, [], 1.05)
-            urn_ = q(3.36, 4.14)
-            if s < 0:
-                runs = [(a, urn_[0]), (urn_[1], (urn_[1] + b) / 2), ((urn_[1] + b) / 2, b)]
-            hall.wall_sheets(k, runs, hall.DADO, hall.RAIL, ASH)
-            # from the elbow up it is cloth: the place is meant to be quiet
-            for x0, x1 in runs:
-                with k.along('x'):
-                    k.plate(offset(rect(x0, hall.RAIL + .03, x1, Y1), JOINT / 2), .006, .026, 'wool', (.135, .150, .160), .006)
-            if s < 0:
-                hall.wall_sheets(k, [urn_], 2.02, Y1, FROST)
-            for x0, x1 in hall.merge(runs):
-                hall.skirt(k, x0, x1)
-                hall.grip(k, x0 + .10, x1 - .10)
-            k.sheet(rect(a, 0, b, H), -.021, 'dark', INK, [rect(urn_[0], 0, urn_[1], 2.02)] if s < 0 else [])
+            a, b = q(2.485, OUTER)
+            u0, u1 = q(3.36, 4.14)
+            stops = [(2.485, 2.585), (3.752, 3.788), (5.012, 5.048), (6.272, 6.308)] if s > 0 else [(2.485, 2.585), (3.319, 3.355), (4.145, 4.181), (5.222, 5.258), (6.272, 6.308)]
+            k.sheet(rect(a, 0, b, H), -.056, 'dark', COAL, [rect(u0, 0, u1, 2.02)] if s < 0 else [])
+            for p in stops:
+                post(k, *q(*p), Y1 + .245)
+            for i, ((_, p), (r, _)) in enumerate(zip(stops, stops[1:])):
+                x0, x1 = q(p + .004, r - .004)
+                if s < 0 and i == 1:
+                    k.plate(offset(rect(x0, 2.02, x1, Y1), JOINT / 2), .010, .05, 'panel', BONE, .005)
+                else:
+                    bay(k, x0, x1, glow=.6 if i == 0 else 0)
+                k.plate(offset(rect(x0, Y1 + .004, x1, H - .222), JOINT / 2), .010, .05, 'panel', BONE, .005)
             crown(k, a, b)
             # head over the mouth of the corridor
-            c, d = q(0, 2.44)
-            hall.wall_sheets(k, hall.cells(c, d, [], 1.3), CORRIDOR_H + .012, H - .045, ASH)
-            k.sheet(rect(c, CORRIDOR_H - .02, d, H), -.021, 'dark', INK)
-            # the post where wall and corridor meet
-            e = q(2.36, 2.47)
-            k.slab((e[0], 0, -.06), (e[1], H, .028), 'dark', IRON_, .006, 3, skip=('-y',))
+            c, d = q(-.02, 2.50)
+            k.plate(rect(c, CORRIDOR_H + .088, d, H - .222), .010, .06, 'panel', BONE, .006)
+            k.sheet(rect(c, CORRIDOR_H - .02, d, H), -.056, 'dark', COAL)
+            crown(k, c, d)
 
 
 def window(k):
@@ -116,30 +147,37 @@ def window(k):
 
 
 def ceiling(k):
-    """One slow ring of light over the lift; towards the window it stays dark."""
+    """One slow ring of light before the lift, in a deep frame; towards the window it stays dark."""
     with k.under(H):
         halo = rounded(-1.32, -2.98, 1.32, -.86, .50, 12)
         core = offset(halo, .072)
-        lines = [-A, -1.62, 1.62, A]
-        k.plate(rect(-1.62 + .003, -3.30, 1.62 - .003, -.02), 0, .014, 'panel', FROST, .002, [halo])
-        k.plate(core, -.004, .02, 'panel', FROST, .002)
-        for a, b in ((lines[0], lines[1]), (lines[2], lines[3])):
-            for w0, w1 in ((-3.30, -.02), (-OUTER, -3.306)):
-                k.plate(offset(rect(a, w0, b, w1), JOINT / 2), 0, .014, 'panel', FROST, .002)
+        beam = (-3.36, -3.24)
+        k.plate(rect(-1.62 + .003, beam[1] + .003, 1.62 - .003, -.02), 0, .030, 'panel', BONE, .005, [halo])
+        field = offset(core, .16)
+        k.plate(core, .010, .070, 'panel', BONE, .010, [field])
+        k.plate(offset(field, .005), .010, .070, 'panel', BONE, .0025)
+        k.plate(offset(halo, -.045), .024, .024, 'dark', IRON_, .006, [halo])
+        k.band(halo, offset(halo, .012), .020, -.055, 'dark', SLATE)
+        for a, b in ((-A, -1.62), (1.62, A)):
+            for w0, w1 in ((-1.62, -.02), (beam[1], -1.626), (-4.98, beam[0]), (-OUTER, -4.986)):
+                smooth(k, a + .003, w0 + .003, b - .003, w1 - .003, 0, BONE, .030)
         for a, b in ((-1.62, -.54), (-.54, .54), (.54, 1.62)):
-            k.plate(offset(rect(a, -OUTER, b, -3.306), JOINT / 2), 0, .014, 'panel', FROST, .002)
-        k.sheet(rect(-A, -OUTER, A, 0), -.016, 'dark', INK, [halo])
-        k.band(halo, offset(halo, .010), 0, -.055, 'dark', SLATE)
+            for w0, w1 in ((-4.98, beam[0]), (-OUTER, -4.986)):
+                smooth(k, a + .003, w0 + .003, b - .003, w1 - .003, 0, BONE, .030)
+        k.section([(beam[0], -.03), (beam[0], .050), (beam[0] + .010, .060), (beam[1] - .010, .060), (beam[1], .050), (beam[1], -.03)], -A, A, 'dark', IRON_, caps=False)
+        k.sheet(rect(-A, -OUTER, A, 0), -.032, 'dark', COAL, [halo])
         with k.lit('Hall.lamps'):
-            k.sheet(offset(halo, .010), -.055, 'lamp', tuple(c * .85 for c in COOL_WHITE), [offset(core, .012)])
+            k.sheet(offset(halo, .012), -.055, 'lamp', tuple(c * .85 for c in NEUTRAL), [offset(core, .012)])
             for (x, y, sx, sy) in ((0, -.896, 2.0, .05), (0, -2.944, 2.0, .05), (-1.284, -1.92, .05, 1.5), (1.284, -1.92, .05, 1.5)):
-                k.lamp((x, y, -.045), (0, 0, 1), COOL_WHITE, 9 * max(sx, sy), sx, sy, 160)
+                k.lamp((x, y, -.045), (0, 0, 1), NEUTRAL, 6.5 * max(sx, sy), sx, sy, 160)
+        # a strip close to the wall of the lift, that wall is what one should see first
+        lens(k, -1.12, -.215, 1.12, -.145, 0, .024, SOFT_WHITE, .8, 15, aim=(0, .55, 1), blades=15, spread=120, splay=.012)
         # small spots over the seat, the plant and the machine
         for x, y, p, aim in ((-2.12, -3.75, 9, (-.10, 0, 1)), (2.02, -5.75, 13, (.02, 0, 1)), (0, -4.55, 5, (0, -.06, 1))):
-            k.turned((x, y, 0), [(.048, 0), (.048, .002), (.044, .004), (.036, .002), (.030, -.014), (0, -.014)], 'dark', GRAPHITE, 36, (0, 0, 1))
+            k.turned((x, y, 0), [(.060, 0), (.060, .005), (.052, .009), (.040, .009), (.036, .006), (.030, -.014), (0, -.014)], 'dark', GRAPHITE, 36, (0, 0, 1))
             with k.lit('Hall.lamps'):
                 k.sheet(circle(x, y, .0285, 28), -.0135, 'lamp', tuple(c * .8 for c in DAY))
-                k.light('spot', (x, y, .004), aim, DAY, p * 4.2, size=.028, spread=math.radians(52), blend=.75, group='Hall.lamps')
+                k.light('spot', (x, y, .012), aim, DAY, p * 4.2, size=.028, spread=math.radians(52), blend=.75, group='Hall.lamps')
 
 
 def seat(k):
@@ -150,16 +188,9 @@ def seat(k):
     with k.along('x'):
         sec = [(.335, -w1 + .05), (.352, -w1), (.372, -w1 - .0), (.372, -w0 + .0), (.352, -w0), (.335, -w0 - .05)]
         k.section(sec, -u, u, 'wood', WALNUT)
-    p, f, uv, _ = drape.get('seat')
     for x, s in ((-.485, 1), (.485, -1)):
         with k.at(x, .372, -(w0 + w1) / 2):
-            k.solid('seat', [(s * a, b, s * c) for a, b, c in p], f, 'leather', (.120, .098, .080), uv)
-            keeps_piping(k, .4525, .250, .0855)
-
-
-def keeps_piping(k, x, z, y):
-    import keeps
-    keeps.piping(k, x, z, y, .0036)
+            keeps.cushion(k, drape.SEAT, 'leather', (.120, .098, .080), s)
 
 
 def plant(k, u, w):
@@ -236,8 +267,8 @@ def urn(k):
         a, b = w0, w1
         y0, y1 = .905, 1.965
         frame = rect(a, .0, b, top)
-        k.plate(offset(rect(a, hall.DADO, b, top), JOINT / 2), .010, .030, 'panel', FROST, .003, [rounded(a + .045, y0, b - .045, y1, .035, 7), rounded(a + .045, hall.DADO + .035, b - .045, y0 - .055, .010, 5)])
-        hall.skirt(k, a, b)
+        k.plate(offset(rect(a, TOE, b, top), JOINT / 2), .010, .030, 'panel', BONE, .004, [rounded(a + .045, y0, b - .045, y1, .035, 7), rounded(a + .045, TOE + .035, b - .045, y0 - .055, .010, 5)])
+        toe(k, a, b)
         box = rounded(a + .045, y0, b - .045, y1, .035, 7)
         with k.along('z'):
             k.band(box, box, .008, -deep, 'dark', SLATE)
@@ -245,12 +276,12 @@ def urn(k):
         # counter of dark stone, running out a little over the front
         k.slab((a + .046, y0 - .006, -deep + .002), (b - .046, y0 + .016, .024), 'stone', (.080, .082, .085), .004, 3)
         # cupboard under it
-        door = rounded(a + .045, hall.DADO + .035, b - .045, y0 - .055, .010, 5)
+        door = rounded(a + .045, TOE + .035, b - .045, y0 - .055, .010, 5)
         k.sheet(offset(door, -.002), -.018, 'dark', INK)
         m = (a + b) / 2
         for x0, x1 in ((a + .049, m - .0025), (m + .0025, b - .049)):
             pull = rounded((x0 + x1) / 2 - .05, y0 - .100, (x0 + x1) / 2 + .05, y0 - .078, .0109, 6)
-            k.plate(rect(x0, hall.DADO + .039, x1, y0 - .059), .004, .018, 'panel', ASH, .0025, [pull])
+            k.plate(rect(x0, TOE + .039, x1, y0 - .059), .004, .018, 'panel', ASH, .0025, [pull])
             k.finger((x0 + x1) / 2 - .05, y0 - .100, (x0 + x1) / 2 + .05, y0 - .078, .004, .013, INK)
         # the machine: a dark block with a brushed face, a tap that leans out
         c = a + .30

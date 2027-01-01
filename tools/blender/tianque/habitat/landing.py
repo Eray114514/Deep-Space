@@ -30,7 +30,7 @@ def portal(k):
             for (a, za), (b, zb), col in zip(rows, rows[1:], cols):
                 p, q = path(a), path(b)
                 pts = [(x, y, za) for x, y in p] + [(x, y, zb) for x, y in q]
-                k.mesh(pts, [(j, 4 + j, 5 + j, 1 + j) for j in range(3)], 'dark', col)
+                k.mesh(pts, [(j, 1 + j, 5 + j, 4 + j) for j in range(3)], 'dark', col)
         # a line of light let into the splay
         with k.lit('Hall.lamps'):
             for s in (-1, 1):

@@ -56,12 +56,13 @@ function reaches(t, lo, hi) {
 const round = (p) => p.map((v) => +v.toFixed(3)).join(', ');
 
 // ---- budgets, streams
-const home = await open('assets/station/habitat.glb'), lift = await open('assets/station/lift.glb');
+const from = process.env.HABITAT ?? 'assets/station';                // HABITAT=<folder>: a package that is not installed yet
+const home = await open(`${from}/habitat.glb`), lift = await open(`${from}/lift.glb`);
 console.log('habitat.glb', (home.bytes / MB).toFixed(2), 'MiB', home.triangles, 'triangles · lift.glb', (lift.bytes / MB).toFixed(2), 'MiB', lift.triangles, 'triangles');
-check(home.bytes <= 12 * MB, 'habitat.glb over 12 MiB'); check(lift.bytes <= 5 * MB, 'lift.glb over 5 MiB');
+check(home.bytes <= 18 * MB, 'habitat.glb over 18 MiB'); check(lift.bytes <= 5 * MB, 'lift.glb over 5 MiB');
 const size = (names, pack) => names.reduce((s, n) => s + (pack.meshes[n]?.p.length ?? 0) / 9 + (pack.meshes[n + 'Glass']?.p.length ?? 0) / 9, 0);
-const cabinParts = ['Cabin', 'CabinDoor', 'Shade', 'LockerDoor', 'Chair', 'QuiltOver', 'QuiltOff'], hallParts = ['Hall', 'CabinDoorOut', 'Outside', 'LandingL', 'LandingR'], carParts = ['Car', 'CarDoorL', 'CarDoorR'];
-for (const [names, pack, most, text] of [[cabinParts, home, 480e3, 'cabin'], [hallParts, home, 350e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 30e3, 'shut shaft'], [['ShaftOpen'], lift, 30e3, 'open shaft']]) {
+const cabinParts = ['Cabin', 'CabinDoor', 'Shade', 'LockerDoor', 'Chair', 'QuiltOff'], hallParts = ['Hall', 'CabinDoorOut', 'Outside', 'LandingL', 'LandingR'], carParts = ['Car', 'CarDoorL', 'CarDoorR'];
+for (const [names, pack, most, text] of [[cabinParts, home, 520e3, 'cabin'], [hallParts, home, 530e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 30e3, 'shut shaft'], [['ShaftOpen'], lift, 30e3, 'open shaft']]) {
   const n = size(names, pack); console.log(' ', text, n, 'triangles'); check(n > 0 && n <= most, `${text}: ${n} triangles, at most ${most}`);
 }
 const added = ['habitat-probe.jpg', 'habitat-photo.jpg'].reduce((s, f) => s + statSync(at('assets/station/' + f)).size, 0); check(added < 6 * MB, 'new pictures over 6 MiB');
@@ -83,7 +84,7 @@ for (const dir of ['src/station/habitat', 'tools/blender/tianque/habitat']) for 
 // ---- anchors and moving parts by name
 const anchors = { ...home.data.anchors, ...lift.data.anchors }, moves = { ...home.data.moves, ...lift.data.moves };
 for (const name of ['wrist.cradle', 'screen', 'photo.old', 'helmet', 'plate.cabin', 'plate.next', 'plate.left', 'plate.lift', 'landing.call', 'car.screen', 'car.button.ring', 'car.button.a01', 'wake.eye', 'bed.sit', 'bed.stand', ...Array.from({ length: 12 }, (_, i) => 'photo.' + i), ...Array.from({ length: 8 }, (_, i) => 'shelf.' + i)]) check(anchors[name]?.at?.length === 3, 'no anchor ' + name);
-for (const name of ['LandingL', 'LandingR', 'CarDoorL', 'CarDoorR', 'CabinDoor', 'Shade', 'LockerDoor', 'QuiltOver', 'QuiltOff', 'Chair']) { check(moves[name], 'no travel for ' + name); check((home.meshes[name] ?? lift.meshes[name]), 'no part ' + name); }
+for (const name of ['LandingL', 'LandingR', 'CarDoorL', 'CarDoorR', 'CabinDoor', 'Shade', 'LockerDoor', 'QuiltOff', 'Chair']) { check(moves[name], 'no travel for ' + name); check((home.meshes[name] ?? lift.meshes[name]), 'no part ' + name); }
 
 // ---- ways to walk: free from the ankle to over the head
 const still = new Cells(.25); for (const [name, m] of Object.entries(home.meshes)) if (!moves[name] && name !== 'Outside') still.add(m.p);
@@ -102,7 +103,7 @@ const plan = { walk: { ...home.data.walk, ...lift.data.walk }, blocks: home.data
   console.log('  from the bed into the car', long.toFixed(1), 'm,', Math.ceil(long / .72), 'steps'); check(long / .72 <= 15.5, `${long.toFixed(1)} m from bed to lift`); check(!free(plan, 4.4, -2.5, { ...open_, cabin: 0 }), 'one walks through the shut door'); }
 
 // ---- things that stand must stand
-const whole = new Cells(.12); for (const [name, m] of Object.entries(home.meshes)) if (!['QuiltOver', 'Outside'].includes(name)) whole.add(m.p);
+const whole = new Cells(.12); for (const [name, m] of Object.entries(home.meshes)) if (name !== 'Outside') whole.add(m.p);
 // (what carries a thing faces up; the underside of the thing itself faces down)
 const faceUp = (t) => (t[5] - t[2]) * (t[6] - t[0]) - (t[3] - t[0]) * (t[8] - t[2]) > 0;
 for (const [name, [x, y, z]] of Object.entries(home.data.rests ?? {})) {

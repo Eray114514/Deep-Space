@@ -83,6 +83,7 @@ def build(kit, scene):
         me.update(calc_edges=True)
         me.validate(verbose=False, clean_customdata=False)
         me.set_sharp_from_angle(angle=math.radians(46))
+        soften(me)
         obj = bpy.data.objects.new(name, me)
         scene.collection.objects.link(obj)
         if not name.endswith('Glass'):
@@ -97,6 +98,21 @@ def build(kit, scene):
             me.attributes.new('Shade', 'FLOAT_VECTOR', 'CORNER').data.foreach_set('vector', n)
         objects[name] = obj
     return objects
+
+
+def soften(me):
+    """Bedclothes have no edges: a tight fold is still round."""
+    soft = (finishes(me) == NAMES.index('linen')).tolist()
+    if not any(soft):
+        return
+    bm = bmesh.new(); bm.from_mesh(me)
+    for e in bm.edges:
+        if len(e.link_faces) == 2 and all(soft[f.index] for f in e.link_faces) and e.calc_face_angle(0) < 2.3:
+            e.smooth = True
+    sharp = np.array([not e.smooth for e in bm.edges]); bm.free()
+    kept = me.attributes.get('sharp_edge') or me.attributes.new('sharp_edge', 'BOOLEAN', 'EDGE')
+    kept.data.foreach_set('value', sharp)
+    me.update()
 
 
 def finishes(me):
@@ -240,8 +256,8 @@ def burn(scene, groups, zone, group):
 # ---------------------------------------------------------------- vertex light
 
 # longest edge before the first bake; (shortest edge, relative step) of a split
-COARSE = {'panel': .30, 'wood': .22, 'dark': .40, 'floor': .30, 'carpet': .16, 'felt': .16, 'wool': .16, 'linen': .2, 'leather': .16, 'canvas': .2, 'plastic': .3, 'hull': .8, 'print': .5}
-FINE = {'panel': (.050, .15), 'wood': (.045, .16), 'floor': (.055, .14), 'carpet': (.045, .15), 'felt': (.05, .16), 'wool': (.05, .16), 'dark': (.09, .30), 'plastic': (.06, .25), 'ceramic': (.03, .3)}
+COARSE = {'panel': .30, 'wood': .22, 'dark': .40, 'floor': .30, 'carpet': .16, 'felt': .16, 'wool': .16, 'linen': .2, 'leather': .16, 'canvas': .2, 'plastic': .3, 'hull': .8, 'print': .5, 'coat': .30}
+FINE = {'panel': (.050, .15), 'wood': (.045, .16), 'floor': (.055, .14), 'carpet': (.045, .15), 'felt': (.05, .16), 'wool': (.05, .16), 'dark': (.09, .30), 'plastic': (.06, .25), 'ceramic': (.03, .3), 'coat': (.050, .15)}
 
 
 def refine(obj, table, factor=1.0):
@@ -257,6 +273,15 @@ def refine(obj, table, factor=1.0):
         bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1, use_grid_fill=True)
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     rooms.unsliver(bm)
+    # (a board with round corners is one face of many corners: so far only its rim was cut, and there is
+    # nothing in the middle that could take light)
+    for _ in range(7):
+        long_edges = [e for e in bm.edges if e.link_faces and e.calc_length() > 1.25 * min(reach[f[fin]] for f in e.link_faces)]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+        rooms.unsliver(bm)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
@@ -314,7 +339,7 @@ def split(obj, runs, ceiling, note, rounds=3):
         note('  split', obj.name, 'round', r + 1, len(picked), 'edges ->', len(me.polygons), 'triangles')
 
 
-HIDDEN = {'Shade', 'QuiltOver'}        # what is out of the way while everything else is baked
+HIDDEN = {'Shade'}        # what is out of the way while everything else is baked
 
 
 def show(objects, one):
@@ -323,7 +348,7 @@ def show(objects, one):
     zone, home = ZONE_OF.get(one, one), ('Cabin', 'Hall')
     for name, obj in objects.items():
         node = base(name)
-        hide = node in HIDDEN and node != one or one == 'QuiltOver' and node == 'QuiltOff'
+        hide = node in HIDDEN and node != one
         z = ZONE_OF[node]
         hide |= (z in home) != (zone in home) or z == 'Shaft' and node != one
         obj.hide_render = hide
@@ -332,7 +357,7 @@ def show(objects, one):
 def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
     """name -> dict(ao, light=[per group], range=[per group])"""
     dress(objects, True)
-    setup(scene, 32 if draft else 128)
+    setup(scene, 32 if draft else 256)
     result = {}
     lit = [n for n in objects if not n.endswith('Glass') and (not only or n in only)]
     for name in lit:
@@ -359,7 +384,7 @@ def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
             got.append(np.clip(light, 0, None))
         _, open_, _ = rooms.uncover(me, got[0], ao.copy())
         result[name] = dict(ao=np.clip(yard._fair(me, open_), 0, 1), light=got)
-        scene.cycles.samples = 32 if draft else 128
+        scene.cycles.samples = 32 if draft else 256
         note('baked', name, len(me.polygons), 'triangles', ' '.join('%s %.3f/%.2f' % (g, float((l @ LUMA).mean()), float(np.percentile(l @ LUMA, 99.5))) for g, l in zip(GROUPS[zone], got)))
     show(objects, 'Cabin')
     return result

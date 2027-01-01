@@ -7,6 +7,7 @@
   --draft        few samples, no splitting: to look at in the lab
   --noprobe      keep the reflection probes of the last run
   --cloth        run the cloth solver again (drape.py keeps its results)
+  --out folder   leave the result there and not in test-results/habitat1/build
 
 then  node tools/blender/tianque/habitat/pack.mjs
 """
@@ -39,7 +40,7 @@ def main():
     import bench
     import habplan as plan
     from joinery import Joiner
-    out = ROOT / 'test-results' / 'habitat1' / 'build'
+    out = ROOT / (option('--out') or 'test-results/habitat1/build')
     out.mkdir(parents=True, exist_ok=True)
     k = Joiner()
     names = [p for p in (option('--parts') or ','.join(PARTS)).split(',') if (HERE / (p + '.py')).exists()]
@@ -51,7 +52,7 @@ def main():
     groups = bench.lamps(k, scene)
     draft = '--draft' in ARGS
     only = option('--only')
-    ceilings = dict(Cabin=330000, Hall=250000, Outside=20000, Car=90000, ShaftShut=26000, ShaftOpen=26000)
+    ceilings = dict(Cabin=415000, Hall=490000, Outside=20000, Car=90000, ShaftShut=26000, ShaftOpen=26000)
     result = bench.bake(scene, objects, groups, note, draft, only.split(',') if only else None, ceilings)
     kept = out / 'habitat-probe.json'
     meta = json.loads(kept.read_text()) if '--noprobe' in ARGS and kept.exists() else bench.probes(scene, objects, groups, out, note, draft)

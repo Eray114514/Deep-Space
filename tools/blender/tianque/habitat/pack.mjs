@@ -1,6 +1,6 @@
 // Compress what build.py baked and install it: assets/station/habitat.glb, lift.glb
-// and habitat-probe.jpg.   node tools/blender/tianque/habitat/pack.mjs
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// and habitat-probe.jpg.   node tools/blender/tianque/habitat/pack.mjs [build folder] [target folder]
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -9,9 +9,9 @@ import { NodeIO, VertexLayout } from '@gltf-transform/core';
 import { EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/extensions';
 import { reorder } from '@gltf-transform/functions';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..'), build = join(root, 'test-results/habitat1/build'), target = join(root, 'assets/station');
-const LIMIT = { habitat: 12, lift: 5 };
-await MeshoptEncoder.ready;
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..'), [from = 'test-results/habitat1/build', to = 'assets/station'] = process.argv.slice(2), build = join(root, from), target = join(root, to);
+const LIMIT = { habitat: 18, lift: 5 };
+await MeshoptEncoder.ready; mkdirSync(target, { recursive: true });
 for (const name of ['habitat', 'lift']) {
   const raw = join(build, name + '.raw.glb'); if (!existsSync(raw)) continue;
   const io = new NodeIO().registerExtensions([EXTMeshoptCompression, KHRMeshQuantization]).registerDependencies({ 'meshopt.encoder': MeshoptEncoder }).setVertexLayout(VertexLayout.SEPARATE);

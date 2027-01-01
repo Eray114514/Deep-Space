@@ -4,6 +4,7 @@ Walls are sheets on battens: thin panels, joints of four to six millimetres that
 really open, a dark plinth set back under them and a shadow gap under the ceiling.
 Whatever slides goes into a space that is there.
 """
+from fittings import BONE, leaf
 from joinery import *
 
 U0, W0, U1, W1 = CABIN
@@ -141,8 +142,9 @@ def shade(k):
     x0, y0, x1, y1 = WINDOW
     with k.into('Shade'), k.ahead(6.74):
         a, b, lo, hi = x0 - .040, x1 + .040, y0 + SHADE_GAP, y1 + .030
+        # (the board goes down into the rail: daylight would show between them as a row of bright specks)
         with k.along('x'):
-            k.plate(rect(a, lo + .052, b, hi), .008, .016, 'felt', FELT, .003, back=True)
+            k.plate(rect(a, lo + .040, b, hi), .008, .016, 'felt', FELT, .003, back=True)
         for y in np.linspace(lo + .052, hi, 5)[1:-1]:
             k.sheet(rect(a, y - .0015, b, y + .0015), .0081, 'dark', UMBER)
         k.slab((a, lo + .006, -.0105), (b, lo + .050, .0105), 'dark', UMBER, .003, 3)
@@ -217,7 +219,7 @@ def door_wall(k):
         # lining of the opening: walnut inside, dark outside, a slot on the left where the door comes out of the wall
         t = .018
         for zone, z0, z1, z2, fin, col in (('Cabin', -.150, -.118, .010, 'wood', WALNUT), ('Hall', -.302, -.302, -.182, 'dark', GRAPHITE)):
-            near = (-.150, .010) if zone == 'Cabin' else (-.302, -.1505)
+            near = (-.150, .010) if zone == 'Cabin' else (-.240, -.1505)
             with k.into(zone):
                 k.slab((b, 0, near[0]), (b + t, head + t, near[1]), fin, col, .002, skip=('-y',))
                 with k.along('x'):
@@ -234,7 +236,6 @@ def door_wall(k):
         k.slab((b - .012, 0, -.180), (b, head, -.120), 'seal', RUBBER, .003)
         # track over the door
         k.box((a, head - .0005, -.180), (b, head, -.120), 'void', INK, only=['-y'])
-        k.box((a, 0, -.302), (b, .0045, -.290), 'alloy', GUN, only=['+y', '-z', '+z'])
         k.box((a, 0, -.153), (b, .0035, -.147), 'steel', STEEL, only=['+y', '-z', '+z'])
         # light switch beside the door
         with k.at(b + .16, 1.12, 0):
@@ -260,18 +261,16 @@ def cabin_door(k):
                 else:
                     x0, x1 = -(half - .012), half + .020
                 lead = x1 if face == 'in' else x0          # the edge that shuts
+                if face == 'out':
+                    leaf(k, x0, x1, .010, head - .006, t, lead, BONE, '214')
+                    continue
                 s = 1 if face == 'in' else -1
                 px = lead - s * .085
                 pull = rounded(px - .016, .93, px + .016, 1.19, .0159, 8)
                 with k.along('y'):
                     k.plate(rect(x0, .010, x1, head - .006), t, .004, fin, col, .0015, [pull], skip=True)
                 k.finger(px - .016, .93, px + .016, 1.19, t, .016, col=UMBER if face == 'in' else INK, lip=GUN)
-                if face == 'out':
-                    for y in (.34, 1.62):
-                        k.sheet(rect(x0 + .004, y - .0015, x1 - .004, y + .0015), t + .0003, 'dark', INK)
-                    k.plate(rect(x0 + .004, .016, x1 - .004, .16), t + .0012, .0012, 'alloy', GUN, .0005)
-                else:
-                    k.plate(rect(x0 + .004, .016, x1 - .004, .11), t + .0012, .0012, 'alloy', GUN, .0005)
+                k.plate(rect(x0 + .004, .016, x1 - .004, .11), t + .0012, .0012, 'alloy', GUN, .0005)
         if node == 'CabinDoorOut':
             continue
         with k.into(node), k.ahead(2.55, u=c):
@@ -339,8 +338,14 @@ def canopy(k):
     a, w0, b, w1 = CANOPY
     y = CANOPY_Y
     with k.under(y):
-        k.sheet(rect(a, -w1, b, -w0), -.026, 'felt', tuple(c * .36 for c in FELT))
         n, pitch = 14, (w1 - w0 - .05) / 14
+        # (the felt in strips, one to a gap, with its rows along the battens: one sheet would take light in
+        # some gaps and shade under some battens, and show it as a pattern of squares)
+        flanks = [-w1 - .004, *(-w0 - .040 - pitch * (i + .5) + s * .0145 for i in reversed(range(n)) for s in (-1, 1)), -w0 + .004]
+        for lo, hi in zip(flanks[::2], flanks[1::2]):
+            rows = [lo - .004, lo + .007, (lo + hi) / 2, hi - .007, hi + .004]
+            for y0, y1 in zip(rows, rows[1:]):
+                k.sheet(rect(a, y0, b, y1), -.026, 'felt', tuple(c * .30 for c in FELT))
         with k.along('x'):
             for i in range(n):
                 w = w0 + .040 + pitch * (i + .5)

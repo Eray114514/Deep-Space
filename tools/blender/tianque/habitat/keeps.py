@@ -1,5 +1,6 @@
 """What he keeps: the shelves on the right hand wall, the wall for pictures with the low
 cupboards under it, and by the door the locker, the pegs, the rack for the helmet, the boots."""
+import coat
 import drape
 from joinery import *
 
@@ -200,21 +201,35 @@ def cupboards(k):
             k.box((x - s * .0105, 0, -(w1 - w0)), (x - s * .0100, .078, -.05), 'dark', UMBER, only=[key])
         with k.along('x'):
             k.slab((x0 - .006, .433, -(w1 - w0)), (x1 + .006, BENCH_TOP, .008), 'wood', WALNUT, .0028, 3)
-    p, f, uv, _ = drape.get('cushion')
-    for i in range(3):
-        u = a + .010 + .4535 + i * (b - a - .02) / 3
-        s = 1 if i != 1 else -1
-        with k.at(u, BENCH_TOP, -(w0 + .213)):
-            k.solid('cushion', [(s * x, y, s * z) for x, y, z in p], f, 'wool', (.150, .135, .118), uv)
-            piping(k, .4525, .200, .0525)
+    for u, w, s in drape.cushion_places():
+        with k.at(u, BENCH_TOP, -w):
+            cushion(k, drape.CUSHION, 'wool', (.150, .135, .118), s)
     p, f, uv, _ = drape.get('throw')
-    k.solid('throw', p, f, 'wool', [THROW if round(uv[4 * i][1] / .012) % 26 > 2 else (.42, .36, .27) for i in range(len(f))], uv)
+    # two pale stripes towards either end, and a fringe where the weaver tied it off
+    long = drape.THROW['long']
+    stripe = lambda v: any(abs(min(v, long - v) - c) < h for c, h in ((.075, .013), (.112, .004)))
+    k.solid('throw', p, f, 'wool', [(.42, .36, .27) if stripe(uv[4 * i:4 * i + 4, 1].mean()) else THROW for i in range(len(f))], uv)
+    fringe(k, p, f, uv, long)
 
 
-def piping(k, x, z, y, r=.0032):
-    """The welt along the upper seam of a cushion."""
-    y -= .004
-    k.rope([(-x + .012, y, -z), (x - .012, y, -z), (x, y, -z + .012), (x, y, z - .012), (x - .012, y, z), (-x + .012, y, z), (-x, y, z - .012), (-x, y, -z + .012), (-x + .012, y, -z)], r, 'leather', HIDE, 7)
+def cushion(k, shape, fin, col, side=1):
+    """A filled cushion on y = 0, with a welt in the seam it really has."""
+    p, f, uv, seam = drape.pad(**shape)
+    k.solid('cushion', [(side * x, z, -side * y) for x, y, z in p], f, fin, col, uv)
+    k.rope([(side * x, z, -side * y) for x, y, z in [*seam, seam[0]]], .0030, 'leather', HIDE, 7)
+
+
+def fringe(k, p, f, uv, long):
+    ends = {}
+    for i, q in enumerate(f):
+        for c, v in enumerate(q):
+            if uv[4 * i + c][1] > long - .0005:
+                ends.setdefault(round(float(uv[4 * i + c][0]), 4), []).append(p[v])
+    line = np.array([np.mean(ends[u], axis=0) for u in sorted(ends)])
+    for i in range(1, len(line) - 1, 2):
+        a = line[i]
+        s, t = math.sin(i * 1.9) * .005, math.sin(i * 2.7) * .004
+        k.rope([tuple(a + (0, .004, 0)), tuple(a + (s * .3, -.014, t * .3)), tuple(a + (s, -.034 - .005 * math.sin(i * 3.1), t))], .0021, 'wool', THROW, 5)
 
 
 # ---------------------------------------------------------------- by the door
@@ -227,19 +242,23 @@ def pegs(k):
         for x in (3.445, *PEGS, 3.965):
             k.turned((x, y, .020), [(.0135, 0), (.0135, .002), (.0075, .0035), (.0068, .040), (.0085, .046), (.0135, .050), (.0145, .055), (.0130, .060), (0, .061)], 'brass', BRASS, 30, (0, .16, 1))
         # the coat hangs by its loop, the bag by its strap
-        p, f, uv, mark = drape.get('coat')
-        with k.at(PEGS[0], y - .012, .010):
-            k.solid('coat', [(-q[0], q[1], -q[2]) for q in p], f, 'canvas', [(JACKET, (.040, .045, .040), (.115, .085, .055), (.115, .085, .055))[min(m, 3)] for m in mark], uv)
+        with k.at(PEGS[0], y - .012, .004):
+            coat.build(k)
             # its hanger: walnut, on a steel hook
-            d = drape.HANGER
-            k.rope([(x, z, y) for x, y, z in d], .0085, 'wood', WALNUT, 14, .03)
-            k.rope([(0, d[2][2], d[2][1]), (0, d[2][2] + .030, d[2][1]), (.004, .000, .062), (.004, .0190, .046), (0, .0205, .040), (-.004, .012, .034)], .0021, 'steel', STEEL, 10, .012)
+            d = coat.HANGER
+            k.rope(d, .0070, 'wood', WALNUT, 14, .03)
+            k.rope([d[2], (0, d[2][1] + .030, d[2][2]), (.004, .000, .068), (.004, .0190, .052), (0, .0205, .046), (-.004, .012, .040)], .0021, 'steel', STEEL, 10, .012)
         p, f, uv, mark = drape.get('bag')
         with k.at(PEGS[1], y - .010, .004):
-            k.solid('bag', [(-q[0], q[1], -q[2]) for q in p], f, 'canvas', BAG, uv)
-            strap(k, [(-.150, -.300, .085), (-.128, -.210, .072), (-.050, -.045, .050), (0, .0135, .046), (.050, -.045, .050), (.128, -.210, .072), (.150, -.300, .085)])
+            # a small one, and it leans on the sleeve beside it
+            lean = lambda x, y: .010 + .060 * max(0, min(1, (-.02 - y) / .28)) + .055 * max(0, min(1, (.10 - side * x) / .20)) * max(0, min(1, (-.10 - y) / .2))
+            side = 1 if PEGS[1] > PEGS[0] else -1
+            k.solid('bag', [(-q[0] * .80, q[1], -q[2] * .78 + lean(-q[0] * .80, q[1])) for q in p], f, 'canvas', BAG, uv)
+            hang = [(-.120, -.300, .066), (-.102, -.210, .056), (-.042, -.045, .046), (0, .0135, .046), (.042, -.045, .046), (.102, -.210, .056), (.120, -.300, .066)]
+            strap(k, [(x, y, z + (lean(x, y) if y < -.1 else 0)) for x, y, z in hang])
             for s in (-1, 1):
-                k.slab((s * .150 - .020, -.322, .070), (s * .150 + .020, -.296, .100), 'leather', HIDE, .003)
+                z = .066 + lean(s * .120, -.31)
+                k.slab((s * .120 - .020, -.322, z - .014), (s * .120 + .020, -.296, z + .014), 'leather', HIDE, .003)
         rack(k, a, b)
     k.anchor('hooks', at=(CABIN[0] + .06, y, -3.70), look=(1, 0, 0))
 

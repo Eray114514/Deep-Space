@@ -7,6 +7,8 @@ export const PLACES = {
   'plate.cabin': [1648, 0, 384, 192], 'plate.next': [1648, 208, 384, 192], 'plate.left': [1648, 416, 384, 192], 'plate.lift': [1648, 624, 384, 96],
   photo: [0, 704, 640, 448], 'paper.a': [656, 736, 420, 594], 'paper.b': [1092, 736, 420, 594], 'paper.c': [1528, 736, 420, 594], notes: [0, 1168, 640, 448],
   parcel: [656, 1346, 384, 256], 'car.a': [1056, 1346, 128, 128], 'car.b': [1200, 1346, 128, 128], spines: [0, 1632, 1024, 256], bath: [1344, 1346, 128, 128],
+  'sign.lift': [1056, 1490, 640, 144], 'sign.way': [1712, 1490, 320, 128], 'sign.ahead': [1056, 1650, 400, 128], 'sign.back': [1472, 1650, 400, 128],
+  notice: [1056, 1794, 240, 254], 'label.air': [1312, 1794, 320, 96],
 };
 const LATIN = '"Barlow Semi Condensed", "Segoe UI", sans-serif', CJK = '"Noto Sans SC", "Microsoft YaHei", sans-serif';
 
@@ -40,21 +42,103 @@ function scrawl(g, random, x, y, long, size, colour) {
 }
 
 const WORDS = {
-  zh: { duty: '居住环 · 当值 08:30', rows: ['舱压', '室温', '泊位'], ring: '居住环', berths: '泊位层', own: '勘测', next: '轮机', left: '水培', form: '泊位交接单' },
-  en: { duty: 'Habitat ring · on duty 08:30', rows: ['Pressure', 'Cabin', 'Berth'], ring: 'Habitat ring', berths: 'Berths', own: 'Survey', next: 'Engines', left: 'Greenhouse', form: 'Berth hand-over' },
+  zh: {
+    ring: '居住环', berths: '泊位层', own: '勘测', next: '轮机', left: '水培', form: '泊位交接单',
+    lift: '电梯', liftSmall: 'LIFT', rooms: '居住舱', view: '观景窗', air: '应急空气', airSmall: 'EMERGENCY AIR',
+    notice: ['走廊清洗', '周四 02:00–04:00', '请把鞋子和快递', '收进屋里', '居住环 管理处'],
+    today: '今天', inbox: '收件箱', unread: '4 封未读', rhea: '瑞亚', below: '港口正下方 · 上午', port: '天阙港', free: '空闲',
+    until: (m) => (m >= 60 ? Math.floor(m / 60) + ' 小时 ' + String(m % 60).padStart(2, '0') + ' 分后' : m + ' 分后'), running: '进行中',
+    plan: [[540, '踏勘处报到', 'A01 调度台'], [570, 'A01 · HX-2291 交接', '外勤船 · 交接单待签'], [660, '首次出港', '等踏勘处排班']],
+    mail: [['踏勘处', '你的踏勘员证已经签发', '07:05', 1], ['港务 A01', 'HX-2291 已加注，交接单见附件', '06:50', 1], ['远岸', '有人回复了你关注的帖子', '06:12', 1], ['居住环管理处', '本周四清洗走廊，请收好门口物品', '昨天', 1], ['踏勘处', '第一天要带什么', '昨天', 0], ['水培 212', '番茄熟了，放在走廊，自取', '周一', 0]],
+    weather: ['多云', '17 °C', '西风 6 m/s'], rows: [['舱压', '101.2 kPa'], ['室温', '21.5 °C'], ['A01', 'HX-2291 就位'], ['L1 电梯', '运行正常']],
+  },
+  en: {
+    ring: 'Living ring', berths: 'Berths', own: 'Survey', next: 'Engines', left: 'Greenhouse', form: 'Berth hand-over',
+    lift: 'Lift', liftSmall: 'TO THE BERTHS', rooms: 'Cabins', view: 'Lookout', air: 'Emergency air', airSmall: '2 HOODS · WATER MIST',
+    notice: ['Corridor cleaning', 'Thu 02:00–04:00', 'Please take shoes', 'and parcels inside', 'Living ring office'],
+    today: 'Today', inbox: 'Inbox', unread: '4 unread', rhea: 'Rhea', below: 'Below the port · morning', port: 'Tianque Port', free: 'Free',
+    until: (m) => 'in ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min'), running: 'now',
+    plan: [[540, 'Report to the survey office', 'Dispatch desk, A01'], [570, 'A01 · HX-2291 hand-over', 'Field ship · form to sign'], [660, 'First departure', 'Waiting for a slot']],
+    mail: [['Survey Office', 'Your surveyor licence has been issued', '07:05', 1], ['Port desk A01', 'HX-2291 is fuelled, form attached', '06:50', 1], ['Farshore', 'New replies in a thread you follow', '06:12', 1], ['Ring office', 'Corridor cleaning this Thursday', 'Yesterday', 1], ['Survey Office', 'What to bring on your first day', 'Yesterday', 0], ['Greenhouse 212', 'Ripe tomatoes in the corridor, help yourself', 'Mon', 0]],
+    weather: ['Cloudy', '17 °C', 'West 6 m/s'], rows: [['Pressure', '101.2 kPa'], ['Cabin', '21.5 °C'], ['A01', 'HX-2291 ready'], ['Lift L1', 'In service']],
+  },
 };
+
+const clock = (m) => [m / 60 % 24, m % 60].map((v) => String(Math.floor(v)).padStart(2, '0')).join(':');
+const round = (g, x, y, w, h, r, colour) => { g.fillStyle = colour; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+
+/** Rhea as the port's own camera has it: sea, land, weather, and the night coming in from the left. */
+let globe = null;
+function rhea(size) {
+  if (globe?.width === size) return globe;
+  const c = globe = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'), image = g.createImageData(size, size), d = image.data, R = size / 2 - 3;
+  const hash = (x, y, z) => { const q = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return q - Math.floor(q); }, soft = (t) => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
+  const noise = (x, y, z) => { const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), u = soft(x - i), v = soft(y - j), w = soft(z - k), n = (a, b, e) => hash(i + a, j + b, k + e); return mix(mix(mix(n(0, 0, 0), n(1, 0, 0), u), mix(n(0, 1, 0), n(1, 1, 0), u), v), mix(mix(n(0, 0, 1), n(1, 0, 1), u), mix(n(0, 1, 1), n(1, 1, 1), u), v), w); };
+  const cloudy = (x, y, z, n = 5) => { let s = 0, a = .5; for (let i = 0; i < n; i++) { s += noise(x, y, z) * a; a *= .5; x = x * 2.03 + 11.3; y = y * 2.03 + 7.1; z = z * 2.03 + 3.7; } return s; }, step = (a, b, v) => soft(Math.min(1, Math.max(0, (v - a) / (b - a))));
+  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+    const x = (i + .5 - size / 2) / R, y = (size / 2 - j - .5) / R, rr = x * x + y * y, at = (j * size + i) * 4; if (rr > 1.0) { const e = Math.max(0, 1 - (Math.sqrt(rr) - 1) * R / 3); d[at] = 90; d[at + 1] = 160; d[at + 2] = 230; d[at + 3] = e * 110 * step(-.5, .6, x * .8 + y * .3); continue; }
+    const z = Math.sqrt(1 - rr), sun = Math.max(0, x * .62 + y * .28 + z * .73), air = 1 - z, land = step(.49, .54, cloudy(x * 1.7 + 4.2, y * 1.7 + 1.3, z * 1.7 + 8.1)), dry = step(.35, .65, cloudy(x * 5 + 2, y * 5, z * 5 + 1));
+    const swirl = cloudy(x * 2.2 + 9, y * 4.1 + 2, z * 2.2), white = step(.47, .68, cloudy(x * 3.3 + swirl * 1.9, y * 5.2 + swirl, z * 3.3 + 5, 6)) * .92, light = Math.pow(sun, .8), glint = Math.pow(Math.max(0, x * .33 + y * .15 + z * .93), 60) * .5 * (1 - land) * (1 - white);
+    const put = (sea, green, sand, sky, k) => { const ground = mix(sea, mix(green, sand, dry), land); d[at + k] = Math.min(255, 255 * Math.pow(Math.min(1, (mix(ground, .95, white) * light + sky * air * light * .9 + glint * light)), 1 / 1.9)); };
+    put(.012, .060, .22, .16, 0); put(.055, .085, .165, .36, 1); put(.125, .038, .095, .80, 2); d[at + 3] = 255 * Math.min(1, (1 - Math.sqrt(rr)) * R / 1.2);
+  }
+  g.putImageData(image, 0, 0); return c;
+}
+
+/** The desktop he left open last night: the day on the left, letters in the middle, the port and the planet under it on the right. */
+function desktop(g, w, h, W, minutes, name) {
+  const LINE = 'rgba(214,226,232,.10)', DIM = '#7e8d95', TEXT = '#d9e2e6', SOFT = '#a5b3ba', WARMTH = '#f0a35c';
+  fill(g, w, h, '#0c1114');
+  // bar
+  g.fillStyle = '#11181c'; g.fillRect(0, 0, w, 40); g.fillStyle = LINE; g.fillRect(0, 40, w, 1);
+  g.fillStyle = WARMTH; g.fillRect(22, 14, 12, 12); say(g, W.port, 46, 27, 18, TEXT, { font: CJK, weight: 500 }); say(g, name ? '214 · ' + name : '214', w / 2, 27, 18, SOFT, { font: CJK, align: 'center', weight: 400 });
+  for (let i = 0; i < 4; i++) { g.fillStyle = i < 3 ? SOFT : 'rgba(165,179,186,.3)'; g.fillRect(w - 118 + i * 7, 26 - i * 4 - 2, 4, i * 4 + 4); } say(g, clock(minutes), w - 22, 28, 20, TEXT, { align: 'right' });
+  // dock
+  g.fillStyle = '#0f1519'; g.fillRect(0, 41, 66, h); g.fillStyle = LINE; g.fillRect(66, 41, 1, h);
+  const icons = [(x, y) => { g.strokeRect(x - 11, y - 9, 22, 19); g.beginPath(); g.moveTo(x - 11, y - 3); g.lineTo(x + 11, y - 3); g.moveTo(x - 5, y - 13); g.lineTo(x - 5, y - 7); g.moveTo(x + 5, y - 13); g.lineTo(x + 5, y - 7); g.stroke(); }, (x, y) => { g.strokeRect(x - 12, y - 8, 24, 17); g.beginPath(); g.moveTo(x - 12, y - 8); g.lineTo(x, y + 2); g.lineTo(x + 12, y - 8); g.stroke(); },
+    (x, y) => { g.beginPath(); g.arc(x, y, 11, 0, 7); g.moveTo(x - 11, y); g.lineTo(x + 11, y); g.ellipse(x, y, 5, 11, 0, 0, 7); g.stroke(); }, (x, y) => { g.beginPath(); g.moveTo(x - 10, y + 10); g.lineTo(x - 10, y - 9); g.lineTo(x + 10, y - 9); g.lineTo(x + 10, y + 4); g.lineTo(x - 3, y + 4); g.closePath(); g.stroke(); }, (x, y) => { g.beginPath(); for (let i = 0; i < 3; i++) { g.moveTo(x - 11, y - 7 + i * 7); g.lineTo(x + 11, y - 7 + i * 7); } g.stroke(); }];
+  icons.forEach((draw, i) => { const y = 84 + i * 62; if (i === 1) { round(g, 11, y - 22, 44, 44, 4, '#1d282e'); g.fillStyle = WARMTH; g.fillRect(0, y - 22, 3, 44); } g.strokeStyle = i === 1 ? TEXT : DIM; g.lineWidth = 2; draw(33, y); }); g.fillStyle = WARMTH; g.beginPath(); g.arc(50, 132, 5, 0, 7); g.fill();
+  // the day
+  const x0 = 92; say(g, clock(minutes), x0 - 4, 148, 104, '#eef3f5', { weight: 400 }); say(g, W.ring + ' · R', x0, 182, 20, SOFT, { font: CJK, weight: 400 });
+  say(g, W.today, x0, 240, 18, DIM, { font: CJK, weight: 500 }); g.fillStyle = LINE; g.fillRect(x0, 252, 300, 1);
+  const next = W.plan.findIndex(([at]) => at > minutes);
+  W.plan.forEach(([at, what, where], i) => { const y = 292 + i * 104, on = i === next; if (on) { round(g, x0, y - 28, 300, 92, 4, '#172126'); g.fillStyle = WARMTH; g.fillRect(x0, y - 28, 3, 92); }
+    say(g, clock(at), x0 + 16, y, 24, on ? WARMTH : SOFT, { weight: 500 }); say(g, at > minutes ? (on ? W.until(at - minutes) : '') : W.running, x0 + 284, y - 1, 16, on ? WARMTH : DIM, { font: CJK, align: 'right', weight: 400 }); say(g, what, x0 + 16, y + 28, 20, on ? '#f0f4f5' : TEXT, { font: CJK, weight: 500 }); say(g, where, x0 + 16, y + 52, 16, DIM, { font: CJK, weight: 400 }); });
+  // letters
+  const x1 = 424, w1 = 436; round(g, x1, 62, w1, h - 84, 5, '#131b1f'); say(g, W.inbox, x1 + 22, 98, 22, TEXT, { font: CJK, weight: 500 }); say(g, W.unread, x1 + w1 - 22, 97, 16, WARMTH, { font: CJK, align: 'right', weight: 400 }); g.fillStyle = LINE; g.fillRect(x1, 116, w1, 1);
+  W.mail.forEach(([from, what, when, fresh], i) => { const y = 148 + i * 86; if (!i) { g.fillStyle = '#1c272d'; g.fillRect(x1, y - 31, w1, 85); } if (fresh) { g.fillStyle = WARMTH; g.beginPath(); g.arc(x1 + 18, y - 6, 4, 0, 7); g.fill(); } say(g, from, x1 + 34, y, 19, fresh ? '#eef3f5' : SOFT, { font: CJK, weight: fresh ? 600 : 400 }); say(g, when, x1 + w1 - 20, y, 16, DIM, { font: CJK, align: 'right', weight: 400 }); say(g, what, x1 + 34, y + 29, 17, fresh ? '#b9c6cc' : DIM, { font: CJK, weight: 400 }); g.fillStyle = LINE; g.fillRect(x1 + 34, y + 54, w1 - 54, 1); });
+  // the planet under the port, and the port
+  const x2 = 884, w2 = w - x2 - 24; round(g, x2, 62, w2, 336, 5, '#06090b'); g.save(); g.beginPath(); g.roundRect(x2, 62, w2, 336, 5); g.clip();
+  const random = seeded(17); for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(220,232,240,${.1 + random() * .5})`; g.fillRect(x2 + random() * w2, 62 + random() * 250, 1.4, 1.4); } g.drawImage(rhea(230), x2 + w2 - 222, 76); g.restore();
+  g.strokeStyle = WARMTH; g.lineWidth = 1.5; g.beginPath(); g.arc(x2 + w2 - 118, 196, 9, 0, 7); g.moveTo(x2 + w2 - 127, 196); g.lineTo(x2 + 40, 196); g.stroke();
+  say(g, W.rhea, x2 + 20, 102, 30, '#eef3f5', { font: CJK, weight: 500 }); say(g, W.weather[1], x2 + 20, 184, 26, TEXT); say(g, W.below, x2 + 20, 342, 16, SOFT, { font: CJK, weight: 400 }); say(g, W.weather[0] + ' · ' + W.weather[2], x2 + 20, 372, 19, TEXT, { font: CJK, weight: 400 });
+  round(g, x2, 414, w2, h - 436, 5, '#131b1f'); W.rows.forEach(([a, b], i) => { const y = 455 + i * 54; say(g, a, x2 + 20, y, 17, DIM, { font: CJK, weight: 400 }); say(g, b, x2 + w2 - 20, y, 19, i > 1 ? '#8fd6ae' : TEXT, { font: CJK, align: 'right', weight: 400 }); if (i < 3) { g.fillStyle = LINE; g.fillRect(x2 + 20, y + 20, w2 - 40, 1); } });
+}
+
+/** Two arrows in a box: what stands for the lift on every board of the ring. */
+function liftMark(g, x, y, s, box = '#b8461a', ink = '#f6efe0') {
+  round(g, x, y, s, s, s * .08, box); g.fillStyle = ink; for (const [cx, up] of [[.32, 1], [.68, -1]]) { const m = x + s * cx, c = y + s * .5; g.beginPath(); g.moveTo(m - s * .15, c - up * s * .02); g.lineTo(m, c - up * s * .30); g.lineTo(m + s * .15, c - up * s * .02); g.lineTo(m + s * .055, c - up * s * .02); g.lineTo(m + s * .055, c + up * s * .28); g.lineTo(m - s * .055, c + up * s * .28); g.lineTo(m - s * .055, c - up * s * .02); g.fill(); }
+}
+function arrow(g, x, y, s, angle, colour) { g.save(); g.translate(x, y); g.rotate(angle); g.strokeStyle = colour; g.lineWidth = s * .15; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.beginPath(); g.moveTo(-s * .5, 0); g.lineTo(s * .42, 0); g.moveTo(s * .06, -s * .40); g.lineTo(s * .46, 0); g.lineTo(s * .06, s * .40); g.stroke(); g.restore(); }
+
+function signs(g, W, english) {
+  const PALE = '#e9e3d3', INK = '#15191c';
+  place(g, 'sign.lift', (g, w, h) => { fill(g, w, h, PALE); liftMark(g, 18, 18, h - 36); say(g, W.lift, 150, english ? 104 : 98, english ? 96 : 80, INK, { font: english ? LATIN : CJK, weight: 600 }); say(g, W.liftSmall, english ? 316 : 330, 96, english ? 26 : 44, '#5a5d5c', { weight: 500, space: english ? 1 : 3 }); say(g, 'L1', w - 24, 104, 96, INK, { align: 'right', weight: 600 }); });
+  place(g, 'sign.way', (g, w, h) => { fill(g, w, h, PALE); liftMark(g, 16, 20, h - 40); say(g, W.lift, 120, english ? 84 : 82, english ? 60 : 50, INK, { font: english ? LATIN : CJK, weight: 600 }); arrow(g, w - 50, h / 2, 54, 0, '#b8461a'); });
+  place(g, 'sign.ahead', (g, w, h) => { fill(g, w, h, PALE); arrow(g, 52, h / 2, 62, -Math.PI / 2, '#b8461a'); liftMark(g, 104, 22, h - 44); say(g, W.lift, 206, 62, 46, INK, { font: english ? LATIN : CJK, weight: 600 }); say(g, W.view, 207, 103, 27, '#5a5d5c', { font: CJK, weight: 400 }); });
+  place(g, 'sign.back', (g, w, h) => { fill(g, w, h, PALE); arrow(g, 52, h / 2, 62, -Math.PI / 2, '#15191c'); say(g, '214 – 216', 104, 66, 54, INK, { weight: 600 }); say(g, W.rooms, 106, 104, 27, '#5a5d5c', { font: CJK, weight: 400 }); });
+  place(g, 'label.air', (g, w, h) => { fill(g, w, h, '#1d5a45'); g.strokeStyle = '#eef0e6'; g.lineWidth = 6; g.beginPath(); g.arc(46, 42, 20, 2.6, 6.9); g.lineTo(62, 76); g.lineTo(30, 76); g.closePath(); g.stroke(); say(g, W.air, 92, 48, english ? 28 : 34, '#f1f2e8', { font: CJK, weight: 600 }); say(g, W.airSmall, 93, 78, 20, '#bcd2c4', { weight: 500, space: 1 }); });
+  place(g, 'notice', (g, w, h) => { fill(g, w, h, '#efeade'); g.fillStyle = '#b8461a'; g.fillRect(0, 0, w, 14); W.notice.forEach((line, i) => say(g, line, 20, [60, 98, 146, 174, 226][i], [30, 25, 21, 21, 16][i], i === 4 ? '#85857f' : i === 1 ? '#b8461a' : '#2a2d30', { font: CJK, weight: i < 2 ? 600 : 400 })); });
+}
 
 /** name: who lives behind the door with 214 on it. */
 export function drawPage(g, { floor = 'R', moving = 0, screen = true, photo = null, name = '', english = false, minutes = 462 } = {}) {
   const W = WORDS[english ? 'en' : 'zh'];
   g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
   place(g, 'desk', (g, w, h) => {
-    fill(g, w, h, screen ? '#0a1014' : '#020304'); if (!screen) return;
-    const glow = g.createRadialGradient(w * .74, h * 1.5, h * .4, w * .74, h * 1.5, h * 1.42); glow.addColorStop(0, '#27506a'); glow.addColorStop(.72, '#16303f'); glow.addColorStop(.965, '#3f7f9c'); glow.addColorStop(1, '#0a1014'); g.fillStyle = glow; g.fillRect(0, 0, w, h);
-    say(g, [minutes / 60 % 24, minutes % 60].map((v) => String(Math.floor(v)).padStart(2, '0')).join(':'), 64, 170, 132, '#e6eef2', { weight: 400 }); say(g, minutes % 1440 < 510 ? W.duty : W.ring, 70, 222, 30, '#9fb4bf', { font: CJK, weight: 400 });
-    g.fillStyle = 'rgba(255,255,255,.10)'; g.fillRect(70, 262, 330, 1.5);
-    for (const [i, [a, b]] of [[W.rows[0], '101.2 kPa'], [W.rows[1], '21.5 °C'], [W.rows[2], 'A01']].entries()) { say(g, a, 70, 316 + i * 48, 26, '#7f949f', { font: CJK, weight: 400 }); say(g, b, 400, 316 + i * 48, 28, '#d6e0e5', { align: 'right' }); }
+    if (screen) desktop(g, w, h, W, minutes % 1440, name); else fill(g, w, h, '#020304');
   });
+  signs(g, W, english);
   place(g, 'car', (g, w, h) => {
     fill(g, w, h, '#05080a'); say(g, floor, w / 2, 210, 190, '#e4edf1', { align: 'center', weight: 500 }); say(g, floor === 'R' ? W.ring : W.berths, w / 2, 262, 34, '#8fa4ae', { font: CJK, align: 'center', weight: 400 });
     g.strokeStyle = 'rgba(150,190,210,.35)'; g.lineWidth = 3; g.beginPath(); g.moveTo(w / 2, 320); g.lineTo(w / 2, 510); g.stroke();

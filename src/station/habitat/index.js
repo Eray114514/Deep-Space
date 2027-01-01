@@ -23,7 +23,7 @@ const ASSETS = '/assets/station/', SHEETS = '/assets/halcyon/surfacing/';
 const LAYERS = ['walnut', 'linen-weave', 'wall-weave', 'leather-pad', 'carpet-loop', 'deck-coating', 'panel-satin'];
 const V3 = THREE.Vector3, V4 = THREE.Vector4, vec = (n) => Array.from({ length: n }, () => new V4());
 const ZONE = { Cabin: 0, Hall: 1, Car: 2, Shaft: 3 };
-const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOver: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingL: 'Hall', LandingR: 'Hall', Car: 'Car', CarDoorL: 'Car', CarDoorR: 'Car', ShaftShut: 'Shaft', ShaftOpen: 'Shaft' };
+const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingL: 'Hall', LandingR: 'Hall', Car: 'Car', CarDoorL: 'Car', CarDoorR: 'Car', ShaftShut: 'Shaft', ShaftOpen: 'Shaft' };
 // a room's exposure and contrast; the strength of every group that makes the picture with all of them on
 export const LOOK = {
   exposure: 1, contrast: { Cabin: .20, Hall: .26, Car: .22, Shaft: .25 },
@@ -119,11 +119,11 @@ export async function loadHabitat(options = {}) {
   const mean = {}; for (const mesh of meshes) { const { node } = mesh.userData, zone = OF[node]; if (!node || node !== zone) continue; const G = mesh.geometry; mean[zone] = names[zone].map((_, i) => { const a = G.getAttribute('aLight' + i); let s = 0, n = 0; for (let k = 0; k < a.count; k += 7) { const v = (a.getX(k) * 65280 + a.getY(k) * 255) / 65520; s += v * v; n++; } return s / n * ranges[zone][i]; }); }
 
   // ---- state
-  const state = { shade: 0, cabinDoor: 0, landing: 0, carDoor: 0, locker: 0, chair: { slide: 0, turn: 0 }, quilt: 'off', metres: 0, exposure: LOOK.exposure,
+  const state = { shade: 0, cabinDoor: 0, landing: 0, carDoor: 0, locker: 0, chair: { slide: 0, turn: 0 }, metres: 0, exposure: LOOK.exposure,
     lights: { cabin: { ceiling: 1, bed: 1, desk: 1, window: 1 }, hall: { lamps: 1, window: 1 }, car: { lamp: 1, glass: 1 }, shaft: { ring: 1, space: 1 } },
     sun: { direction: new V3(-.59, .29, -.75).normalize(), colour: new THREE.Color(1, .93, .84), strength: 0, haze: .016 } };
   // what stands in the sun: low and high corners in the plan's frame
-  const solids = [[[2.9, 0, -6.55], [5.10, .70, -5.45]], [[5.36, .70, -6.60], [7.96, .745, -5.95]], [[6.02, .86, -6.34], [6.98, 1.36, -6.30]], [[6.26, .40, -5.86], [6.74, .47, -5.38]], [[6.28, .55, -5.40], [6.72, .96, -5.36]], [[5.36, 0, -6.6], [5.86, .70, -6.0]]];
+  const solids = [[[2.9, 0, -6.55], [5.10, .70, -5.45]], [[5.36, .70, -6.60], [7.96, .745, -5.95]], [[6.53, .84, -6.45], [7.24, 1.28, -6.34]], [[6.26, .40, -5.86], [6.74, .47, -5.38]], [[6.28, .55, -5.40], [6.72, .96, -5.36]], [[5.36, 0, -6.6], [5.86, .70, -6.0]]];
   function box(i, lo, hi) { boxes[i * 2].set(...lo, 0); boxes[i * 2 + 1].set(...hi, 1); }
   solids.forEach(([lo, hi], i) => box(i, lo, hi));
   const slide = (name, share) => { const node = nodes[name], move = moves[name]; if (!node || !move) return; node.position.copy(node.userData.home); if (move.slide) node.position.addScaledVector(new V3(...move.slide), share); };
@@ -134,7 +134,6 @@ export async function loadHabitat(options = {}) {
     const { lights, sun } = state;
     slide('Shade', state.shade); slide('CabinDoor', state.cabinDoor); slide('CabinDoorOut', state.cabinDoor); slide('LandingL', state.landing); slide('LandingR', state.landing); slide('CarDoorL', state.carDoor); slide('CarDoorR', state.carDoor);
     turn('LockerDoor', state.locker); slide('Chair', state.chair.slide); turn('Chair', state.chair.turn);
-    if (nodes.QuiltOver) nodes.QuiltOver.visible = state.quilt === 'over'; if (nodes.QuiltOff) nodes.QuiltOff.visible = state.quilt !== 'over';
     for (const [zone, U] of Object.entries(zones)) {
       const dial = lights[zone.toLowerCase()], base = LOOK[zone];
       U.dials.value.x = state.exposure;

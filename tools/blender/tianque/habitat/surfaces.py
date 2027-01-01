@@ -4,14 +4,14 @@ Colours are linear albedo.
 """
 
 NAMES = ('panel', 'dark', 'alloy', 'steel', 'seal', 'wood', 'linen', 'wool', 'canvas', 'leather', 'carpet', 'floor', 'paper', 'print', 'gloss',
-         'screen', 'lamp', 'signal', 'glass', 'void', 'leaf', 'ceramic', 'stone', 'sand', 'hull', 'photo', 'plastic', 'brass', 'felt')
+         'screen', 'lamp', 'signal', 'glass', 'void', 'leaf', 'ceramic', 'stone', 'sand', 'hull', 'photo', 'plastic', 'brass', 'felt', 'coat')
 ID = {name: i for i, name in enumerate(NAMES)}
 UNLIT = {'lamp', 'signal', 'screen', 'glass', 'void'}
 LAMP_GAIN = 10.0
 
 # roughness and metalness for the probes
 GLOSS = {'panel': (.46, 0), 'dark': (.45, 0), 'alloy': (.32, 1), 'steel': (.18, 1), 'seal': (.75, 0), 'wood': (.42, 0), 'floor': (.34, 0), 'gloss': (.06, 0),
-        'ceramic': (.2, 0), 'plastic': (.5, 0), 'brass': (.3, 1), 'hull': (.5, .2), 'leather': (.45, 0)}
+        'ceramic': (.2, 0), 'plastic': (.5, 0), 'brass': (.3, 1), 'hull': (.5, .2), 'leather': (.45, 0), 'coat': (.40, .35)}
 ROUGH = (.85, 0)
 
 # the cabin: warm
@@ -22,8 +22,9 @@ WALNUT = (.185, .092, .043)
 OAK = (.235, .138, .072)
 UMBER = (.055, .044, .036)         # dark structure in the cabin
 SHEET = (.520, .500, .465)
-QUILT = (.085, .115, .140)         # grey blue
-QUILT_IN = (.085, .115, .140)
+QUILT = (.100, .130, .152)         # grey blue, with a pale thread in it
+QUILT_LINE = (.330, .325, .295)
+QUILT_IN = (.360, .342, .308)
 THROW = (.290, .105, .040)         # rust
 FELT = (.170, .150, .127)
 RUG_A, RUG_B = (.150, .118, .088), (.045, .055, .066)

@@ -68,7 +68,6 @@ def moves():
         'Shade': dict(pivot=((WINDOW[0] + WINDOW[2]) / 2, WINDOW[1], 6.74), slide=(0, SHADE_TRAVEL, 0)),
         'LockerDoor': dict(pivot=(LOCKER[2], 0, LOCKER[3] - .012), turn=((0, 1, 0), 112)),
         'Chair': dict(pivot=(CHAIR[0], 0, CHAIR[1]), turn=((0, 1, 0), 360), slide=(0, 0, -.62)),
-        'QuiltOver': dict(pivot=(0, 0, 0)),
         'QuiltOff': dict(pivot=(0, 0, 0)),
     }
 
@@ -82,7 +81,7 @@ SOURCES = {
     'Car': [(0, 2.44, -1.45), (0, 1.3, -3.3)],
     'Shaft': [(0, 3, -2.0), (0, 3, -6)],
 }
-ZONE_OF = {'Cabin': 'Cabin', 'CabinDoor': 'Cabin', 'Shade': 'Cabin', 'LockerDoor': 'Cabin', 'Chair': 'Cabin', 'QuiltOver': 'Cabin', 'QuiltOff': 'Cabin',
+ZONE_OF = {'Cabin': 'Cabin', 'CabinDoor': 'Cabin', 'Shade': 'Cabin', 'LockerDoor': 'Cabin', 'Chair': 'Cabin', 'QuiltOff': 'Cabin',
            'CabinDoorOut': 'Hall', 'Hall': 'Hall', 'Outside': 'Hall', 'LandingL': 'Hall', 'LandingR': 'Hall',
            'Car': 'Car', 'CarDoorL': 'Car', 'CarDoorR': 'Car', 'ShaftShut': 'Shaft', 'ShaftOpen': 'Shaft'}
 
@@ -132,6 +131,8 @@ PAGE = {
     'plate.cabin': (1648, 0, 384, 192), 'plate.next': (1648, 208, 384, 192), 'plate.left': (1648, 416, 384, 192), 'plate.lift': (1648, 624, 384, 96),
     'photo': (0, 704, 640, 448), 'paper.a': (656, 736, 420, 594), 'paper.b': (1092, 736, 420, 594), 'paper.c': (1528, 736, 420, 594), 'notes': (0, 1168, 640, 448),
     'parcel': (656, 1346, 384, 256), 'car.a': (1056, 1346, 128, 128), 'car.b': (1200, 1346, 128, 128), 'spines': (0, 1632, 1024, 256), 'bath': (1344, 1346, 128, 128),
+    'sign.lift': (1056, 1490, 640, 144), 'sign.way': (1712, 1490, 320, 128), 'sign.ahead': (1056, 1650, 400, 128), 'sign.back': (1472, 1650, 400, 128),
+    'notice': (1056, 1794, 240, 254), 'label.air': (1312, 1794, 320, 96),
 }
 
 

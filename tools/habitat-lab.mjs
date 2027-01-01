@@ -1,18 +1,21 @@
 // The hero's cabin, the corridor and the lift in the game's renderer, without the game.
-//   node tools/habitat-lab.mjs <out folder> [names|all] [--size 1600x900] [--jobs jobs.json]
+//   node tools/habitat-lab.mjs <out folder> [names|all] [--size 1600x900] [--jobs jobs.json] [--assets folder]
+// --assets: a folder that pack.mjs wrote to, to look at before it is installed.
 // Names are views of tools/habitat-lab.page.js; a job is { name: { view, ...state } } (window.lab.shoot).
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const args = process.argv.slice(2), option = (name) => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
-const [w, h] = (option('--size') ?? '1600x900').split('x').map(Number), file = option('--jobs'), [out = 'test-results/habitat1/lab', wanted = 'all'] = args;
+const [w, h] = (option('--size') ?? '1600x900').split('x').map(Number), file = option('--jobs'), assets = option('--assets'), [out = 'test-results/habitat1/lab', wanted = 'all'] = args;
 mkdirSync(out, { recursive: true });
 const { server, port } = await startServer(0), browser = await launchWebGPUHardwareBrowser();
 setTimeout(() => { console.error('too long'); process.exit(3); }, 900000).unref();
 let failed = 0;
 try {
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  if (assets) await page.route(/\/assets\/station\/(habitat|lift)[^/]*$/, (route) => { const own = join(assets, basename(new URL(route.request().url()).pathname)); return existsSync(own) ? route.fulfill({ path: own }) : route.continue(); });
   page.on('response', (r) => { if (r.status() >= 400 && !/favicon|habitat-photo/.test(r.url())) console.log('HTTP', r.status(), r.url()); });
   page.on('pageerror', (e) => { failed++; console.log('ERROR', String(e.stack || e).slice(0, 1500)); });
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/favicon|404/.test(m.text())) console.log(m.text().slice(0, 1500)); });

@@ -1,34 +1,46 @@
-"""The corridor of the ring: three stretches with a bend of six degrees between them,
-each hidden in a rib that reads as a door frame. Cool, quiet, a little worn; other
-people live behind the other doors."""
-import keeps
-from joinery import *
+"""The corridor of the ring: three stretches with a bend of six degrees between them.
 
-H, W = CORRIDOR_H, CORRIDOR_W
+It is meant to be read at one glance: two walls that run from the rail up and over in
+single sheets, a line of light along either side of the ceiling, and at the end of both
+the pressure door (bulkhead.py). Narrow ribs stand only beside the doors, heavy ones only
+where the corridor begins and where it bends. What else there is one finds on the way:
+a niche with air and water, one hatch, one grille, and what the neighbours have left.
+"""
+import bulkhead
+import keeps
+from fittings import *
+
+H = CORRIDOR_H
 JOINT = .006
-DADO, RAIL = .11, .98
-GUARD = .11                                # the rib covers this much of a stretch on either side of a bend
+BEND_RIB = .160                            # half the breadth of the rib that hides a bend
+NEAR, FAR = BEND_RIB, .034                 # how much of a stretch it covers, on the inner and on the outer wall
+DOOR_BAY = .84                             # from the middle of a door to the ribs beside it
+R, END = .017, .100                        # half the breadth of a slim rib; what the frame of the end door covers
+LINE = .050                                # breadth of the line of light
 
 
 def build(k):
     k.group = 'Hall'
-    stretch(k, RIGHT[0] + .19, RIGHT[1] - .15, [(CABIN_DOOR[0], 'plate.cabin', True)], 0)
+    c = CABIN_DOOR[0]
+    # (rib, half of it at the inner wall, at the outer wall), then what hangs in the bay after it
+    stretch(k, [(RIGHT[0] + .065, .085, .085), (c - DOOR_BAY, R, R), (c + DOOR_BAY, R, R), (RIGHT[1], NEAR, FAR)],
+            ['mouth', ('door', c, 'plate.cabin', True, '214'), 'long'])
     with bent(k, 1):
         length = RIGHT[2] - RIGHT[1]
-        stretch(k, .15, length, [(1.95, 'plate.next', False)], 1)
-        bulkhead(k, length, 1)
-        with k.at(1.52, 0, -(W - .17), ry=math.radians(84)):
+        stretch(k, [(0, NEAR, FAR), (1.95 - DOOR_BAY, R, R), (1.95 + DOOR_BAY, R, R), (length, END, END)], ['plain', ('door', 1.95, 'plate.next', False, '216'), 'plain'])
+        bulkhead.build(k, length, 1)
+        mat(k, 1.95)
+        with k.at(1.56, 0, -(W - .155), ry=math.radians(84)):
             shoes(k)
     with bent(k, -1):
         length = LEFT[0] - LEFT[1]
-        stretch(k, -length, -.15, [(-2.05, 'plate.left', False)], 2)
-        bulkhead(k, -length, -1)
-        parcel(k, -1.24, W - .20)
-    for u, a, wide in ((RIGHT[1], BEND / 2, .21), (LEFT[0] - .0, -BEND / 2, .21)):
+        stretch(k, [(-length, END, END), (-2.05 - DOOR_BAY, R, R), (-2.05 + DOOR_BAY, R, R), (0, NEAR, FAR)], ['return', ('door', -2.05, 'plate.left', False, '212'), 'plain'])
+        bulkhead.build(k, -length, -1)
+        parcel(k, -1.36, W - .165)
+    for u, a in ((RIGHT[1], BEND / 2), (LEFT[0], -BEND / 2)):
         with k.frame((u, 0, 0), (math.cos(math.radians(a)), 0, math.sin(math.radians(a))), (0, 1, 0)):
-            rib(k, 0, wide)
-    with k.at(RIGHT[0], 0, 0):
-        rib(k, .06, .15)
+            rib(k, 0, BEND_RIB, .070)
+            threshold(k, 0, BEND_RIB)
 
 
 @contextmanager
@@ -47,270 +59,225 @@ def cells(a, b, stops, near=1.45):
     return out
 
 
-def wall_sheets(k, runs, y0, y1, col, z=0.0, grain='y'):
-    with k.along(grain):
-        for i, (a, b) in enumerate(runs):
-            tone = col[i % len(col)] if isinstance(col, list) else col
-            k.plate(offset(rect(a, y0, b, y1), JOINT / 2), z, .020, 'panel', tone, .0022, edge=('dark', SLATE))
+def stretch(k, ribs, kinds):
+    for x, near, far in ribs:
+        if near == R:
+            slim(k, x, R)
+        elif near == .085:
+            rib(k, x, near, .060)
+            threshold(k, x, near)
+    for kind, (x0, n0, f0), (x1, n1, f1) in zip(kinds, ribs, ribs[1:]):
+        door = kind if isinstance(kind, tuple) else None
+        name = door[0] if door else kind
+        a, b = x0 + min(n0, f0), x1 - min(n1, f1)
+        floor(k, a, b)
+        with k.behind(0):
+            inner(k, -x1 + n1 + EDGE, -x0 - n0 - EDGE, name, door)
+        with k.ahead(W):
+            outer(k, x0 + f0 + EDGE, x1 - f1 - EDGE, name, door)
+        ceiling(k, a, b, name)
+    if kinds[0] == 'mouth':                                   # on the way out of one's door: where the lift is
+        import lobby
+        lobby.flag(k, ribs[1][0], W / 2 - .25, W / 2 + .25, 2.190, 2.350, 'sign.ahead', 'sign.back', TOP - .020)
 
 
-def stretch(k, a, b, doors, seed):
-    half, head = CABIN_DOOR[1], CABIN_DOOR[2]
-    # ---- floor: a poured field between two dark borders, a metal line between them
+def backing(k, a, b, holes=()):
+    k.sheet(rect(a - .03, -.01, b + .03, HY + .03), -.056, 'dark', COAL, holes)
+    with slope(k):
+        k.sheet(rect(a - .03, -.06, b + .03, .44), -.085, 'dark', COAL)
+
+
+# ---------------------------------------------------------------- floor
+
+def floor(k, a, b):
+    """Plates of dark composite with a worn middle, set in metal; a gutter along either wall."""
+    g0, g1 = .262, W - .262
     with k.level(0):
-        for w0, w1, col in ((.0, .27, FLOOR_DARK), (.282, W - .282, FLOOR), (W - .27, W + .02, FLOOR_DARK)):
-            for p, q in cells(a, b, [], 3.0):
-                k.new()
-                k.sheet(rect(p + .001, w0, q - .001, w1), 0, 'floor', col)
-                k.box((p - .001, w0, -.004), (p + .001, w1, -.003), 'dark', INK, only=['+z'])
-        for w in (.270, W - .282):
-            k.sheet(rect(a, w, b, w + .012), .0004, 'alloy', GUN)
-    # ---- outer wall, with the doors
-    with k.ahead(W):
-        stops = [e for c, *_ in doors for e in (c - half - .075, c + half + .075)]
-        runs = cells(a, b, stops, 1.25)
-        between = [(p, q) for p, q in runs if not any(p > c - half - .09 and q < c + half + .09 for c, *_ in doors)]
-        wall_sheets(k, between, DADO, RAIL, ASH)
-        wall_sheets(k, between, RAIL + .030, 2.30, FROST)
-        wall_sheets(k, [(c - half - .075, c + half + .075) for c, *_ in doors], head + .075, 2.30, FROST)
-        holes = [rect(c - half - .001, 0, c + half + .001, head + .001) for c, *_ in doors]
-        k.sheet(rect(a, 0, b, H), -.021, 'dark', INK, holes)
-        for p, q in merge(between):
-            skirt(k, p, q)
-            grip(k, p + .10, q - .10)
-        for c, name, own in doors:
-            doorset(k, c, name, own)
-        # where the wall meets the ceiling
-        k.section([(2.306, -.02), (2.306, .010), (2.312, .016), (2.330, .016), (2.336, .010), (2.336, -.02)], a, b, 'dark', GRAPHITE, caps=False)
-    # ---- inner wall: closed, with what the ring needs behind it
-    with k.behind(0):
-        runs = cells(-b, -a, [], 1.50)
-        wall_sheets(k, runs, DADO, RAIL, ASH)
-        wall_sheets(k, runs, RAIL + .030, 2.14, FROST)
-        k.sheet(rect(-b, 0, -a, H), -.021, 'dark', INK)
-        skirt(k, -b, -a); grip(k, -b + .10, -a - .10)
-        cove(k, -b, -a)
-        i = min(1, len(runs) - 1)
-        hatch(k, (runs[i][0] + runs[i][1]) / 2 + .18, seed)
-        grille(k, (runs[0][0] + runs[0][1]) / 2, .26)
-    ceiling(k, a, b)
+        for p, q in cells(a, b, [], 1.65):
+            k.new()
+            k.plate(offset(rect(p, g0 + .010, q, g1 - .010), .0020), 0, .004, 'floor', FLOOR, .0014, steps=1)
+        for w0, w1 in ((.012, g0), (g1, W - .012)):
+            gutter(k, a, w0, b, w1, -.0012, tuple(v * .8 for v in SLATE))
+        k.sheet(rect(a, 0, b, W), -.005, 'dark', INK)
+        for w in (g0, g1 - .010):
+            k.plate(rect(a, w, b, w + .010), .0008, .003, 'dark', GUN, .0005, steps=1)
+        # one painted line: it goes to the lift
+        k.sheet(rect(a, g0 + .036, b, g0 + .050), ON, 'print', tuple(v * .55 for v in RUST))
 
 
-def merge(runs):
-    out = []
-    for p, q in runs:
-        if out and abs(out[-1][1] - p) < 1e-6:
-            out[-1] = (out[-1][0], q)
+# ---------------------------------------------------------------- walls
+
+def inner(k, a, b, name, door):
+    """The closed wall, across from the doors."""
+    m = (a + b) / 2
+    if name != 'long':
+        backing(k, a, b)
+        shell(k, a, b)
+        if name == 'return':                                  # where the air goes back: the one grille of the corridor
+            toe(k, a - .02, b + .02)
+            hole = rounded(a + .075, .520, b - .075, .800, .010, 4)
+            smooth(k, a, TOE, b, LOW, FACE, STONE, holes=[hole])
+            k.band(hole, hole, FACE - .004, -.050, 'dark', COAL); k.sheet(hole, -.050, 'void', INK)
+            for y in np.linspace(.520, .800, 9)[:-1]:
+                k.section([(y + .002, -.001), (y + .0045, .001), (y + .0335, -.027), (y + .031, -.029)], a + .070, b - .070, 'dark', SLATE, caps=False)
+            rail(k, a, b)
         else:
-            out.append((p, q))
-    return out
-
-
-def skirt(k, a, b):
-    """A coved foot of dark rubber: the machine that washes the floor runs along it."""
-    sec = [(0, -.02), (0, .016), *[(.016 - .016 * math.cos(math.radians(t)) + .0, .016 * math.sin(math.radians(90 - t)) * 1.0 + .0) for t in (30, 60)], (.030, .0010), (DADO - .008, .0010), (DADO - .006, -.001), (DADO - .006, -.02)]
-    k.section(sec, a, b, 'seal', (.030, .031, .033))
-
-
-def grip(k, a, b):
-    """The rail one's hand follows: an oval bar held off the wall, over a dark groove."""
-    if b - a < .3:
+            lower(k, a, b, 0 if door else 1.0)
+        if door and door[3]:                                  # opposite one's own door: which way
+            sign(k, m - .190, 1.500, m + .190, 1.652, FACE + .006, 'sign.way', .80, .010)
         return
-    k.box((a - .10, RAIL + .003, -.0195), (b + .10, RAIL + .027, -.019), 'dark', INK, only=['+z'])
-    y, z = RAIL + .015, .052
-    sec = [(y + .0165 * math.sin(t), z + .0095 * math.cos(t)) for t in np.linspace(0, 2 * math.pi, 21)[:-1]]
-    with k.along('x'):
-        k.section(sec, a + .012, b - .012, 'alloy', ALLOY, caps=False)
-        for x, s in ((a + .012, -1), (b - .012, 1)):
-            k.slab((x - (.014 if s < 0 else 0), y - .0165, z - .0095), (x + (.014 if s > 0 else 0), y + .0165, z + .0095), 'dark', GRAPHITE, .006, 3)
-    n = max(2, round((b - a) / .95) + 1)
-    for i in range(n):
-        x = a + .10 + (b - a - .20) * i / (n - 1)
-        k.slab((x - .013, y - .0062, -.019), (x + .013, y + .0062, z - .004), 'dark', GRAPHITE, .0028)
+    # the long wall: two sheets; a hatch in the one, the niche in the other
+    x0, h0, x1, h1 = niche(a, m - EDGE)
+    backing(k, a, b, [rect(x0 - .02, h0 - .02, x1 + .02, h1 + .02)])
+    lower(k, a, b, 1.0, [m])
+    rescue(k, a, m - EDGE)
+    shell(k, m + EDGE, b)
+    c = (m + b) / 2
+    hatch(k, c - .30, 1.16, c + .30, 1.86, FACE, 'H3-07')
 
 
-def cove(k, a, b):
-    """The upper edge of the inner wall leans out and hides the light that washes ceiling and wall."""
-    sec = [(2.146, -.02), (2.146, .004), (2.150, .008), (2.215, .112), (2.222, .117), (2.250, .117), (2.255, .112), (2.255, .104), (2.226, .100), (2.200, .030), (2.200, -.02)]
-    with k.along('x'):
-        k.section(sec, a, b, 'panel', FROST)
-    with k.lit('Hall.lamps'):
-        k.quad((a + .02, 2.2035, .036), (b - .02, 2.2035, .036), (b - .02, 2.2195, .078), (a + .02, 2.2195, .078), 'lamp', tuple(c * .30 for c in COOL_WHITE))
-        n = max(1, round((b - a) / 2))
-        for i in range(n):
-            p, q = a + (b - a) * i / n, a + (b - a) * (i + 1) / n
-            k.lamp(((p + q) / 2, 2.216, .060), (0, 1, .12), COOL_WHITE, 2.1 * (q - p), q - p - .04, .05, 165)
+def niche(a, b):
+    m = (a + b) / 2
+    return m - .235, 1.215, m + .235, 1.955
 
 
-COOL_WHITE = (.93, .97, 1.0)
+def rescue(k, a, b):
+    """Air and water for the first minutes of a bad day: open, lit, and strapped down."""
+    x0, n0, x1, n1 = niche(a, b)
+    hole = rounded(x0, n0, x1, n1, .022, 6)
+    shell(k, a, b, hole=(x0 - .006, n0 - .006, x1 + .006, n1 + .006))
+    k.plate(offset(hole, -.016), FACE + .0045, .0050, 'dark', IRON_, .0030, [hole])
+    k.band(hole, hole, FACE, -.150, 'panel', SLATE); k.sheet(hole, -.150, 'panel', SLATE)
+    # a bottle of water mist, its valve, its hose
+    c = x0 + .145
+    k.turned((c, n0 + .004, -.072), [(0, 0), (.046, 0), (.052, .006), (.0525, .012), (.0525, .355), (.049, .380), (.036, .402), (.018, .413), (.016, .430), (0, .430)], 'panel', (.300, .030, .018), 48)
+    k.turned((c, n0 + .150, -.072), [(.0530, 0), (.0530, .085)], 'print', (.56, .54, .50), 48)
+    k.turned((c, n0 + .432, -.072), [(.021, 0), (.021, .026), (.014, .030), (.014, .044), (0, .044)], 'brass', BRASS, 24)
+    k.slab((c - .010, n0 + .470, -.110), (c + .010, n0 + .482, -.018), 'dark', GRAPHITE, .004)
+    k.slab((c - .008, n0 + .492, -.116), (c + .008, n0 + .503, -.010), 'dark', GRAPHITE, .004)
+    k.rope([(c + .016, n0 + .446, -.072), (c + .072, n0 + .440, -.064), (c + .082, n0 + .330, -.058), (c + .070, n0 + .140, -.060), (c + .050, n0 + .098, -.052)], .0078, 'seal', RUBBER, 12, .035)
+    # two hoods of clear air, folded, one over the other
+    for i, y in enumerate((n0 + .022, n0 + .265)):
+        d = x1 - .105
+        k.slab((d - .078, y, -.140), (d + .078, y + .205, -.036), 'canvas', (.46, .16, .025), .020, 5)
+        k.slab((d - .050, y + .120, -.040), (d + .050, y + .164, -.0345), 'print', (.55, .53, .48), .002)
+        k.slab((d - .012, y + .200, -.100), (d + .012, y + .222, -.076), 'canvas', (.05, .05, .05), .004)
+    for y in (n0 + .250, n0 + .330):                         # straps
+        k.slab((c - .060, y, -.020), (c + .060, y + .022, -.0165), 'canvas', (.045, .046, .048), .0015, 1)
+        for s in (-1, 1):
+            k.slab((c + s * .056 - .003, y, -.149), (c + s * .056 + .003, y + .022, -.017), 'canvas', (.045, .046, .048), .0015, 1)
+        k.slab((c - .018, y - .003, -.0185), (c + .018, y + .025, -.0105), 'steel', GUN, .003)
+    with k.lit('Hall.lamps'), facing_down(k, n1 - .002):
+        k.sheet(rounded(x0 + .05, -.050, x1 - .05, -.034, .006, 4), .0006, 'lamp', tuple(v * .55 for v in COOL_WHITE))
+        k.lamp(((x0 + x1) / 2, -.042, .004), (0, -.25, 1), COOL_WHITE, 1.5, x1 - x0 - .12, .014, 160)
+    k.picture(x0 + .02, n1 + .040, x0 + .30, n1 + .124, .0100 + ON, page('label.air'), fin='photo')
 
 
-def ceiling(k, a, b):
-    with k.under(H):                                         # Y = -w
-        lamp0, lamp1 = -2.02, -1.88
-        for y0, y1, col in ((-W, lamp0 - .012, FROST), (lamp1 + .012, -.02, FROST)):
-            for i, (p, q) in enumerate(cells(a, b, [], 1.5)):
-                k.plate(offset(rect(p, y0, q, y1), JOINT / 2), 0, .012, 'panel', col, .002)
-        k.sheet(rect(a, -W, b, 0), -.0125, 'dark', INK, [rect(a + .05, lamp0, b - .05, lamp1)])
-        # one line of light near the doors, in short lengths with a dark bar between them
-        k.band(rect(a + .05, lamp0, b - .05, lamp1), rect(a + .05, lamp0 + .012, b - .05, lamp1 - .012), 0, -.040, 'dark', SLATE)
-        with k.lit('Hall.lamps'):
-            # every other length burns: the corridor goes by in pools of light
-            for i, (p, q) in enumerate(cells(a + .05, b - .05, [], .95)):
-                on = i % 2 == 0
-                if on:
-                    k.sheet(rect(p + .012, lamp0 + .012, q - .012, lamp1 - .012), -.040, 'lamp', tuple(c * .9 for c in COOL_WHITE))
-                    k.lamp(((p + q) / 2, (lamp0 + lamp1) / 2, -.034), (0, 0, 1), COOL_WHITE, 7.6 * (q - p), q - p - .03, .11, 130)
-                else:
-                    k.sheet(rect(p + .012, lamp0 + .012, q - .012, lamp1 - .012), -.030, 'dark', SLATE)
-                k.sheet(rect(p - .012, lamp0, p + .012, lamp1), -.0385, 'dark', GRAPHITE)
-        # a track for the carts of the cleaners, and the heads of the sprinklers
-        for y in (-.98, -1.04):
-            k.box((a, y - .004, -.0125), (b, y + .004, .0008), 'dark', GRAPHITE, only=['+z', '+y', '-y'])
-        for p, q in cells(a, b, [], 2.4):
-            k.turned(((p + q) / 2 + .2, -1.01, 0), [(.030, 0), (.030, .003), (.021, .006), (.011, .007), (.010, .020), (.016, .024), (.016, .0255), (0, .0255)], 'alloy', GUN, 28, (0, 0, 1))
+def outer(k, a, b, name, door):
+    """The wall the cabins lie behind."""
+    if door:
+        _, c, plate_, own, number = door
+        half, head = CABIN_DOOR[1], CABIN_DOOR[2]
+        backing(k, a, b, [rect(c - half - .03, -.02, c + half + .03, head + .03)])
+        doorset(k, c, a, b, plate_, own, number)
+        with slope(k):                                        # a number one can read from afar
+            k.text(number, .120, 'print', (.085, .088, .090), font='light', x=c, y=.150, z=FACE + ON)
+        return
+    backing(k, a, b)
+    runs = cells(a, b, [], 1.9)
+    lower(k, a, b, 0, [q for _, q in runs[:-1]])
+    for i, (p, q) in enumerate(runs):
+        shell(k, p + EDGE * (i > 0), q - EDGE * (i < len(runs) - 1))
+    if name == 'long':
+        p, q = runs[-1]
+        sheet_on(k, p + .46, 1.56, FACE + .0012, .19, .202, 'notice', turn=-.020)
 
 
-def rib(k, x, half):
-    """The frame of the ring: deep, dark, with one thin line of light on its inner edge."""
-    t = .150
-    # section across the rib: (how far it stands into the corridor, along the corridor)
-    sec = [(-.06, -half), (t - .035, -half), (t - .008, -half + .030), (t, -half + .042), (t, -.012), (t - .010, -.010), (t - .010, .010), (t, .012), (t, half - .042), (t - .008, half - .030), (t - .035, half), (-.06, half)]
-    cols = [SLATE, GRAPHITE, GRAPHITE, IRON_, INK, None, INK, IRON_, GRAPHITE, GRAPHITE, SLATE]
-    with k.whole():
-        for i, ((d0, a0), (d1, a1)) in enumerate(zip(sec, sec[1:])):
-            p, q = gate(d0), gate(d1)
-            m = len(p)
-            pts = [(x + a0, y, -w) for w, y in p] + [(x + a1, y, -w) for w, y in q]
-            faces = [(j, m + j, m + j + 1, j + 1) for j in range(m - 1)]
-            if cols[i] is None:
-                with k.lit('Hall.lamps'):
-                    k.mesh(pts, faces, 'lamp', tuple(c * .16 for c in COOL_WHITE))
-            else:
-                k.mesh(pts, faces, 'dark', cols[i])
-    # screws along the uprights, a threshold plate in the floor
-    for y in (.30, 1.10, 1.90):
-        for w, s in ((t, 1), (W - t, -1)):
-            for a in (-half + .075, half - .075):
-                with k.frame((x + a, y, -w), (0, 1, 0), (1 * s, 0, 0)):
-                    k.screw(0, 0, .0004, .0065)
-    with k.level(0, x):
-        k.plate(rect(-half - .02, .0, half + .02, W), .0022, .0022, 'dark', SLATE, .0012, steps=1)
-        for a in (-half + .02, half - .02):
-            k.sheet(rect(a - .004, 0, a + .004, W), .0026, 'alloy', GUN)
+# ---------------------------------------------------------------- ceiling
+
+def ceiling(k, a, b, name):
+    """One board from wall to wall, hung a little lower than the walls end: along both its sides light comes out of the gap."""
+    y0, y1 = -(W - HR - .035), -(HR + .035)
+    with k.under(TOP):
+        k.sheet(rect(a - .03, -W + HR - .08, b + .03, -HR + .08), -.100, 'dark', COAL)
+        runs = cells(a, b, [], 1.9)
+        for i, (p, q) in enumerate(runs):
+            smooth(k, p + EDGE * (i > 0), y0, q - EDGE * (i < len(runs) - 1), y1, .006, BONE, .040, bevel=.010, r=.012)
+        m, power = (a + b) / 2, {'door': 3.6, 'mouth': 6.0}.get(name, 7.0)
+        for s, y in ((1, y1 + .026), (-1, y0 - .026)):
+            # the trough, and the lamp at its bottom
+            lo, hi = sorted((y - s * .0262, y + s * .0300))
+            k.section([(lo, -.010), (lo, -.036), (hi, -.036), (hi, -.010), (hi + .002, -.010), (hi + .002, -.040), (lo - .002, -.040), (lo - .002, -.010)], a, b, 'panel', FROST, caps=False)
+            with k.lit('Hall.lamps'):
+                k.sheet(rect(a, y - LINE / 2, b, y + LINE / 2), -.036 + ON, 'lamp', tuple(v * .80 for v in NEUTRAL))
+                k.lamp((m, y, -.031), (0, s * .35, 1), NEUTRAL, power * (b - a), b - a - .01, LINE, 170)
 
 
-IRON_ = (.066, .070, .076)
+# ---------------------------------------------------------------- doors
 
-
-def gate(d, r=.17):
-    """Inner line of a rib that stands d into the corridor: floor, corner, ceiling, corner, floor. (w, y)"""
-    top, lo, hi = H - d * .62, d, W - d
-    out = [(lo, 0), (lo, top - r)]
-    out += [(lo + r - r * math.cos(math.radians(a)), top - r + r * math.sin(math.radians(a))) for a in (18, 36, 54, 72)] + [(lo + r, top)]
-    return out + [(W - w, y) for w, y in reversed(out)]
-
-
-def doorset(k, c, name, own):
-    """Frame, name plate and pad of a cabin. A neighbour's door is shut for good."""
+def doorset(k, c, a, b, plate_, own, number):
+    """Portal of a cabin: a cast frame with a splay, its seal, the sill; the post with plate and pad.
+    A neighbour's door is shut for good."""
     half, head = CABIN_DOOR[1], CABIN_DOOR[2]
-    a, b, t = c - half, c + half, .068
-    hole = rect(a, -.01, b, head)
-    out = [(a - t, 0), (b + t, 0), (b + t, head + t), (a - t, head + t)]
-    # an architrave of two steps, open at the floor
-    for x0, x1 in ((a - t, a), (b, b + t)):
-        k.slab((x0, 0, -.02), (x1, head + t, .012), 'dark', GRAPHITE, .0030, 3, skip=('-y',))
-    k.slab((a, head, -.02), (b, head + t, .012), 'dark', GRAPHITE, .0030, 3)
-    k.sheet(rect(a - t + .012, head + t - .020, b + t - .012, head + t - .017), .0123, 'dark', INK)
+    l, r, t, z = c - half, c + half, .072, .034
+    path = lambda d: [(r + d, 0), (r + d, head + d), (l - d, head + d), (l - d, 0)]
+    rows = [(t, -.05), (t, z - .006), (t - .006, z), (.030, z), (.022, z - .006), (.004, -.040), (.001, -.046), (.001, -.060)]
+    with k.whole():
+        for (d0, z0), (d1, z1), col in zip(rows, rows[1:], (GRAPHITE, IRON_, IRON_, GRAPHITE, GRAPHITE, GRAPHITE, GRAPHITE)):
+            p, q = path(d0), path(d1)
+            k.mesh([(x, y, z0) for x, y in p] + [(x, y, z1) for x, y in q], [(j, 1 + j, 5 + j, 4 + j) for j in range(3)], 'dark', col)
+    for s, x in ((1, r), (-1, l)):                            # the frame's shoe
+        k.slab((min(x + s * .001, x + s * (t + .004)), 0, -.05), (max(x + s * .001, x + s * (t + .004)), .070, z + .004), 'alloy', GUN, .004)
+    k.box((l, 0, -.105 if own else -.16), (r, .0045, .030), 'alloy', GUN, only=['+y', '+z', '-z'])
+    for zz in np.linspace(-.110, .018, 7):
+        k.box((l, .0045, zz - .0018), (r, .0058, zz + .0018), 'alloy', ALLOY, only=['+y', '+z', '-z'])
+    # the wall beside and over it: the same shells, here down to the foot
+    for p, q, s in ((a, l - t - EDGE, -1), (r + t + EDGE, b, 1)):
+        toe(k, p - .02 * (s < 0), q + .02 * (s > 0))
+        shell(k, p, q, TOE)
+    shell(k, l - t + EDGE, r + t - EDGE, head + t + 2 * EDGE)
+    k.sheet(rect(l - t - .01, head + t - .001, r + t + .01, HY + .02), -.050, 'dark', COAL)
     if not own:
-        z = -.128
-        for x0, x1, key in ((a - .001, a, '+x'), (b, b + .001, '-x')):
-            k.box((x0, 0, z - .03), (x1, head, -.019), 'dark', SLATE, only=[key])
-        k.box((a, head, z - .03), (b, head + .001, -.019), 'dark', SLATE, only=['-y'])
-        k.box((a, 0, z - .03), (b, .0045, .0), 'alloy', GUN, only=['+y', '+z'])
-        px = a + .093
-        pull = rounded(px - .016, .93, px + .016, 1.19, .0159, 8)
-        k.slab((a - .0, .010, z - .012), (a + .006, head, z + .004), 'seal', RUBBER, .002)
-        with k.along('y'):
-            k.plate(rect(a + .007, .010, b, head - .002), z, .02, 'panel', ASH, .0015, [pull])
-        k.finger(px - .016, .93, px + .016, 1.19, z, .016, col=INK)
-        for y in (.34, 1.62):
-            k.sheet(rect(a + .012, y - .0015, b - .004, y + .0015), z + .0003, 'dark', INK)
-        k.plate(rect(a + .012, .016, b - .004, .16), z + .0012, .0012, 'alloy', GUN, .0005)
-        k.sheet(rect(a - .02, -.01, b + .02, head + .02), z - .031, 'void', INK)
-    # a small warm lamp in the head of the frame: somebody lives here
-    with k.lit('Hall.lamps'), k.frame((c, head - .0005, .0), (1, 0, 0), (0, 0, 1)):
-        k.sheet(rounded(-.16, -.052, .16, -.036, .0079, 6), .0004, 'lamp', tuple(v * .8 for v in WARM))
-        k.lamp((0, -.044, .004), (0, .10, 1), WARM, 3.2 if own else 1.7, .30, .014, 150)
-    # name plate, and a pad with a ring that glows
-    x, y = b + t + .115, 1.53
-    k.plate(rounded(x - .083, y - .043, x + .083, y + .043, .008, 5), .0075, .0075, 'gloss', INK, .0016)
-    k.picture(x - .079, y - .0395, x + .079, y + .0395, .0077, page(name), gain=.42)
-    k.anchor(name, at=(x, y, .008), size=[.158, .079])
-    y = 1.22
-    k.plate(rounded(x - .036, y - .052, x + .036, y + .052, .010, 6), .0070, .0070, 'dark', GRAPHITE, .0018)
-    k.sheet(circle(x, y + .012, .0190, 40), .00725, 'gloss', INK)
-    k.sheet(circle(x, y + .012, .0232, 40), .00735, 'signal', tuple(v * (.55 if own else .16) for v in ICE), [circle(x, y + .012, .0218, 40)])
-    for i in range(3):
-        k.sheet(slot(x - .012, x + .012, y - .024 - i * .006, .0013, 5), .0073, 'void', INK)
+        zz = -.085
+        for x0, x1, key in ((l - .001, l, '+x'), (r, r + .001, '-x')):
+            k.box((x0, 0, zz - .03), (x1, head, -.045), 'dark', SLATE, only=[key])
+        k.box((l, head, zz - .03), (r, head + .001, -.045), 'dark', SLATE, only=['-y'])
+        k.slab((l - .002, .006, zz - .012), (l + .010, head, zz + .006), 'seal', RUBBER, .003)
+        k.slab((r - .006, .006, zz - .012), (r + .002, head, zz + .006), 'seal', RUBBER, .003)
+        k.slab((l, head - .006, zz - .012), (r, head + .002, zz + .006), 'seal', RUBBER, .003)
+        leaf(k, l + .011, r - .004, .010, head - .006, zz, l + .011, BONE, number)
+        k.sheet(rect(l - .02, -.01, r + .02, head + .02), zz - .032, 'void', INK)
+    # a warm lamp in the head of the frame: somebody lives here
+    with k.lit('Hall.lamps'), facing_down(k, head - .0005):
+        k.sheet(rounded(c - .30, -.034, c + .30, -.018, .0079, 6), ON, 'lamp', tuple(v * .85 for v in WARM))
+        k.lamp((c, -.026, .004), (0, .22, 1), WARM, 6.5 if own else 4.2, .58, .014, 160)
+    # the post: name plate, and under it a pad with a ring that glows
+    x, y = (r + t + b) / 2, 1.53
+    k.plate(rounded(x - .083, y - .043, x + .083, y + .043, .008, 5), .0190, .010, 'dark', IRON_, .003)
+    k.plate(rounded(x - .080, y - .040, x + .080, y + .040, .005, 4), .0196, .001, 'gloss', INK, .0005)
+    k.picture(x - .079, y - .0395, x + .079, y + .0395, .0196 + ON, page(plate_), gain=.5)
+    k.anchor(plate_, at=(x, y, .020), size=[.158, .079])
+    y = 1.27
+    k.plate(rounded(x - .040, y - .066, x + .040, y + .066, .010, 6), .0200, .011, 'dark', GRAPHITE, .0035)
+    k.turned((x, y + .020, .0200), [(.0270, 0), (.0270, .0016), (.0240, .0026), (.0228, .0016), (.0228, .0002)], 'steel', GUN, 40, (0, 0, 1))
+    k.sheet(circle(x, y + .020, .0228, 40), .0200 + ON, 'signal', tuple(v * (.60 if own else .18) for v in ICE), [circle(x, y + .020, .0208, 40)])
+    k.turned((x, y + .020, .0200), [(.0206, 0), (.0206, .0018), (.0190, .0026), (.0080, .0016), (0, .0013)], 'gloss', INK, 40, (0, 0, 1))
+    for i in range(4):
+        k.sheet(slot(x - .016, x + .016, y - .022 - i * .0070, .0013, 5), .0200 + ON, 'void', INK)
+    for dx in (-.032, .032):
+        for dy in (-.058, .058):
+            k.screw(x + dx, y + dy, .0200, .0026)
 
 
-def hatch(k, x, seed):
-    """A flush service panel: a quarter turn lock at each corner, a printed number."""
-    y0, y1, w = 1.18, 1.86, .40
-    o = rounded(x - w / 2, y0, x + w / 2, y1, .016, 5)
-    k.sheet(offset(o, -.0045), .0003, 'dark', INK)
-    k.plate(o, .0016, .0016, 'panel', FROST, .0010)
-    for px, py in ((x - w / 2 + .030, y0 + .030), (x + w / 2 - .030, y0 + .030), (x - w / 2 + .030, y1 - .030), (x + w / 2 - .030, y1 - .030)):
-        k.turned((px, py, .0016), [(.0105, 0), (.0105, .0012), (.0095, .0018), (0, .0018)], 'steel', GUN, 26, (0, 0, 1))
-        k.box((px - .0072, py - .0011, .0034), (px + .0072, py + .0011, .00355), 'void', INK, only=['+z'])
-    k.text(('H3-07', 'H3-09', 'H3-04')[seed % 3], .020, 'print', (.16, .17, .18), font='light', x=x - w / 2 + .030, y=y0 + .062, z=.0017)
+def mat(k, x):
+    """Somebody has laid a mat before the door: bristle in a rubber edge."""
+    with k.level(0, x - .06, W - .315):
+        o = rounded(-.33, -.20, .33, .20, .018, 5)
+        k.plate(o, .0065, .0065, 'seal', RUBBER, .003, [offset(o, .022)])
+        k.sheet(offset(o, .021), .0052, 'carpet', (.105, .078, .050))
 
 
-def grille(k, x, y):
-    holes = [slot(x - .17, x + .17, y + i * .017, .0040, 6) for i in range(8)]
-    o = rounded(x - .20, y - .022, x + .20, y + .141, .012, 5)
-    k.plate(o, .0022, .0022, 'dark', SLATE, .0008, holes, steps=1)
-    k.sheet(offset(o, .002), .0002, 'void', INK)
-
-
-def bulkhead(k, x, side):
-    """The pressure door that shuts the stretch, and the lit passage one sees through its light."""
-    with (k.rightward(x) if side > 0 else k.leftward(x)):
-        lo, hi = (-W, 0) if side > 0 else (0, W)
-        m = (lo + hi) / 2
-        a, b, head = m - .66, m + .66, 2.14
-        door = cut(a, .02, b, head, .20)
-        k.plate(rect(lo, 0, hi, H), .02, .10, 'panel', ASH, .003, [offset(door, -.16)])
-        # collar in three steps
-        with k.whole():
-            for (d0, z0), (d1, z1), col in (((.16, .02), (.16, .075), SLATE), ((.16, .075), (.145, .090), IRON_), ((.145, .090), (.045, .090), IRON_), ((.045, .090), (.030, .075), GRAPHITE), ((.030, .075), (.030, -.02), GRAPHITE), ((.030, -.02), (.0, -.035), INK)):
-                k.band(offset(door, -d0), offset(door, -d1), z0, z1, 'dark', col)
-        for px, py in [(a - .095, y) for y in (.35, .95, 1.55)] + [(b + .095, y) for y in (.35, .95, 1.55)] + [(m - .36, head + .095), (m + .36, head + .095)]:
-            k.turned((px, py, .090), [(.017, 0), (.017, .004), (.0145, .007), (0, .007)], 'steel', GUN, 6, (0, 0, 1))
-        light = rounded(m - .15, 1.36, m + .15, 1.80, .070, 7)
-        k.plate(door, -.030, .06, 'panel', FROST, .006, [offset(light, -.040)])
-        k.band(offset(light, -.040), offset(light, -.012), -.030, -.012, 'dark', GRAPHITE); k.band(offset(light, -.012), offset(light, -.004), -.012, -.014, 'dark', GRAPHITE)
-        k.band(offset(light, -.004), light, -.014, -.090, 'seal', RUBBER)
-        k.sheet(offset(light, -.004), -.045, 'glass', (.02, .03, .03))
-        # middle seam, latch housings, a bar one could throw by hand
-        for y0, y1 in ((.02, 1.30), (1.86, head)):
-            k.sheet(rect(m - .003, y0, m + .003, y1), -.0296, 'dark', INK)
-        for y in (.62, 1.14):
-            for s in (-1, 1):
-                k.slab((m + s * .012, y - .055, -.031), (m + s * .150, y + .055, -.004), 'dark', IRON_, .005)
-        k.rope([(m - .115, .72, -.006), (m - .115, .74, .026), (m - .115, 1.02, .026), (m - .115, 1.04, -.006)], .0095, 'dark', OCHRE, 14, .012)
-        k.sheet(rect(a + .06, .16, b - .06, .175), -.0296, 'dark', INK)
-        # beyond it
-        for pts, col in (([(m - .9, 0, -2.6), (m + .9, 0, -2.6), (m + .9, 2.3, -2.6), (m - .9, 2.3, -2.6)], ASH), ([(m - .9, 0, -.12), (m - .9, 0, -2.6), (m - .9, 2.3, -2.6), (m - .9, 2.3, -.12)], FROST),
-                         ([(m + .9, 0, -2.6), (m + .9, 0, -.12), (m + .9, 2.3, -.12), (m + .9, 2.3, -2.6)], FROST), ([(m - .9, 0, -.12), (m + .9, 0, -.12), (m + .9, 0, -2.6), (m - .9, 0, -2.6)], FLOOR), ([(m - .9, 2.3, -2.6), (m + .9, 2.3, -2.6), (m + .9, 2.3, -.12), (m - .9, 2.3, -.12)], ASH)):
-            k.mesh(pts, [(0, 1, 2, 3)], 'panel', col)
-        for y in (.95, 1.45, 1.95):
-            k.box((m - .9, y, -2.595), (m + .9, y + .012, -2.590), 'dark', GRAPHITE, only=['+z'])
-        with k.lit('Hall.lamps'), k.frame((m, 2.295, -1.5), (1, 0, 0), (0, 0, 1)):
-            k.sheet(rect(-.55, -.09, .55, .09), 0, 'lamp', tuple(c * .8 for c in COOL_WHITE))
-            k.lamp((0, 0, .01), (0, 0, 1), COOL_WHITE, 11, 1.1, .18, 165)
-
+# ---------------------------------------------------------------- what people leave
 
 def shoes(k):
     """The neighbour takes them off before he goes in."""
@@ -326,10 +293,10 @@ def parcel(k, u, w):
             a, h, d, card = .19, .27, .10, (.30, .205, .115)
             k.slab((-a, 0, -d), (a, h, d), 'paper', card, .0035, 2)
             with k.lying(0, h, 0):
-                k.sheet(rect(-a + .002, -.0012, a - .002, .0012), .0003, 'dark', (.09, .06, .035))
-                k.sheet(rect(-a - .0002, -.024, a + .0002, .024), .0006, 'plastic', (.36, .28, .17))
+                k.sheet(rect(-a + .002, -.0012, a - .002, .0012), .0010, 'dark', (.09, .06, .035))
+                k.sheet(rect(-a - .0012, -.024, a + .0012, .024), .0016, 'plastic', (.36, .28, .17))
             for s in (-1, 1):
                 with k.frame((s * (a + .0004), 0, 0), (0, 0, -s), (0, 1, 0)):
-                    k.sheet(rect(-.024, h - .062, .024, h), .0002, 'plastic', (.36, .28, .17))
-            k.picture(-.135, .085, .035, .198, d + .0009, page('parcel'), fin='photo')
+                    k.sheet(rect(-.024, h - .062, .024, h + .0016), .0010, 'plastic', (.36, .28, .17))
+            k.picture(-.135, .085, .035, .198, d + ON, page('parcel'), fin='photo')
             k.anchor('parcel', at=(0, h / 2, d), look=(0, 0, 1))

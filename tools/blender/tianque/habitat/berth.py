@@ -166,7 +166,7 @@ def clothes(k):
     k.slab((U0 + .004, TRAY + .030, -(W1 - .004)), (U1 - .004, BED_TOP - .10, -(W0 + .006)), 'canvas', (.42, .41, .39), .02, 4)
     p, f, uv, _ = drape.get('pillow')
     k.solid('pillow', p, f, 'linen', tuple(c * 1.03 for c in SHEET), uv)
-    for name, node in (('over', 'QuiltOver'), ('off', 'QuiltOff')):
-        p, f, uv, mark = drape.get(name)
-        with k.into(node):
-            k.solid(name, p, f, 'linen', [QUILT_IN if m else QUILT for m in mark], uv)
+    p, f, uv, mark = drape.get('off')
+    with k.into('QuiltOff'):
+        line = lambda s: round(s / 1.2 * 98 - .5) % 14 in (4, 6)          # two threads' breadth of cells, along its length
+        k.solid('quilt', p, f, 'linen', [QUILT_IN if m else QUILT_LINE if line(uv[4 * i:4 * i + 4, 0].mean()) else QUILT for i, m in enumerate(mark)], uv)

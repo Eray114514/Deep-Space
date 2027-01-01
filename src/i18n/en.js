@@ -824,7 +824,7 @@ export default {
     'home.where': 'Tianque Port, living ring',
     'home.call': '[F] Call the lift',
     'home.down': '[F] A01 hangar',
-    'home.up': '[F] Habitat ring',
+    'home.up': '[F] Living ring',
     'home.wrist': '[Tab] Look at the wrist',
     'home.walk': '[WASD] Walk   [Shift] Run',
     'photo.previewTooSlow': 'Frame rate too low here. Restored your previous quality.',

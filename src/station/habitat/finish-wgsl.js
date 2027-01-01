@@ -20,7 +20,7 @@ const FINISHES = [
   ['lamp', .4, 0, -1, 1, 0, 0, 0, 0], ['signal', .4, 0, -1, 1, 0, 0, 0, 0], ['glass', .04, 0, -1, 1, 0, 0, 0, 0], ['void', 1, 0, -1, 1, 0, 0, 0, 0],
   ['leaf', .46, 0, 3, .30, .35, .45, .06, .2], ['ceramic', .16, 0, -1, 1, 0, 0, 0, .8], ['stone', .82, 0, 5, .12, 1.0, .9, 0, 0], ['sand', .95, 0, 4, .05, .7, .5, 0, 0],
   ['hull', .48, .15, 6, .60, .3, .3, 0, 0], ['photo', .30, 0, -1, 1, 0, 0, 0, .7], ['plastic', .52, 0, 5, .06, .20, .15, 0, .1], ['brass', .30, 1, -1, 1, 0, 0, 0, 0],
-  ['felt', .96, 0, 2, .15, .8, .5, .8, 0],
+  ['felt', .96, 0, 2, .15, .8, .5, .8, 0], ['coat', .40, .35, 6, .60, .34, .45, 0, .3],
 ];
 export const FINISH = Object.fromEntries(FINISHES.map(([name], i) => [name, i]));
 const f = (v) => (Number.isInteger(v) ? v + '.0' : String(v));
@@ -216,7 +216,7 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
   // (paint indoors is wiped down; nobody touches a ceiling)
   let kept = select(1.0, mix(0.50, 0.12, smoothstep(1.75, 2.25, pos.y)), (zone < 1.5 && (${is('panel')} || ${is('plastic')})) || ${is('dark')});
   let wipe = (w1.r * 0.6 + w2.r * 0.4 - 0.5) * kept; let runs = (w1.g * 0.5 + w2.g * 0.5 - 0.5) * kept;
-  let hard = select(0.0, 1.0, ${['panel', 'dark', 'plastic', 'floor', 'hull', 'wood'].map(is).join(' || ')});
+  let hard = select(0.0, 1.0, ${['panel', 'dark', 'plastic', 'floor', 'hull', 'wood', 'coat'].map(is).join(' || ')});
   let bare = select(0.0, 1.0, ${['alloy', 'steel', 'brass'].map(is).join(' || ')});
   let ground = select(0.0, 1.0, flat.y > 0.8 && pos.y < 0.02 && pos.y > -0.02);
   let height = max(pos.y, 0.0);
@@ -338,7 +338,9 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
   radiance = seen * f * 1.1 + U.flux.rgb * film * 0.010 * (1.0 + 7.0 * pow(max(dot(-v, U.sun.xyz), 0.0), 12.0)) + body * film * 0.02;
   alpha = clamp(f * 0.75 + 0.015, 0.0, 1.0);` : `if (${is('screen')}) {
     let p = textureSampleGrad(pageMap, pageSampler, i.sheet, sx, sy).rgb;
-    radiance = p * p * (i.base.r * 2.0 * U.glow[2].w) + vec3f(0.0015) + seen * brdf * hollow;
+    // a panel is brightest to whoever sits before it, its black is never quite black, and its glass shows the room
+    let facing = 0.42 + 0.58 * smoothstep(0.05, 0.95, nv);
+    radiance = (p * p * (i.base.r * 2.0) + vec3f(0.0011, 0.0014, 0.0018)) * (U.glow[2].w * facing) + seen * (brdf * hollow + 0.022 * (1.0 - nv));
   } else if (${is('lamp')}) {
     let number = u32(tone * 16.0 + 0.5);
     let strength = U.glow[number / 4u][number % 4u];

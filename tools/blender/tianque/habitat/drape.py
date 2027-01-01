@@ -1,6 +1,7 @@
-"""Everything soft, by Blender's cloth solver: sheet, pillow, two quilts, coat, bag,
-cushions, rug. Each piece starts flat or as it was sewn and falls, is lain on, is
-pulled off: its folds come from what happened to it.
+"""Everything soft, by Blender's cloth solver: sheet, pillow, two quilts, throw, bag,
+rug. Each piece starts flat or as it was sewn and falls, is lain on, is pulled off: its
+folds come from what happened to it. Cushions are not solved (pad), so that the throw
+can lie on the very shape that is drawn; the coat is cut in coat.py.
 
 Results are kept in test-results/habitat1/cloth; `--cloth` or a missing file solves again.
 All coordinates here are Blender's own, x = u, y = w, z = up.
@@ -13,9 +14,13 @@ import bmesh
 import bpy
 import numpy as np
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.append(str(HERE))
+
 from habplan import *
 
-STORE = Path(__file__).resolve().parents[4] / 'test-results' / 'habitat1' / 'cloth'
+STORE = HERE.parents[3] / 'test-results' / 'habitat1' / 'cloth'
 FORCE = '--cloth' in sys.argv
 TOP = BED_TOP
 
@@ -30,10 +35,8 @@ def get(name):
     p = d['pts']
     faces = np.split(d['loops'], np.cumsum(d['counts'])[:-1])
     faces, mark = [tuple(int(i) for i in f) for f in faces], d['mark']
-    if name in ('off', 'over'):
+    if name == 'off':
         p = _clear(p, faces)
-    if name == 'coat':
-        p, mark = _tailor(p, mark)
     return np.stack([p[:, 0], p[:, 2], -p[:, 1]], 1), faces, d['uv'], mark
 
 
@@ -79,28 +82,6 @@ def _clear(p, faces):
     return np.array([v[:] for v in q], np.float32) + np.concatenate([push, push]).astype(np.float32)
 
 
-def _tailor(p, mark):
-    """The crown of each sleeve is let into the shoulder it hangs from."""
-    p = p.copy()
-    n, body = len(p) // 2, (NU + 1) * (NV + 1)
-    trunk = p[:body]
-    for s in range(2):
-        first = body + s * MU * (MV + 1)
-        move = np.zeros((MU, 3), np.float32)
-        for i in range(MU):
-            at = p[first + i]
-            d = np.linalg.norm((trunk - at) * (1, 1, .7), axis=1)
-            d[trunk[:, 2] < -.36] = 9
-            to = trunk[int(np.argmin(d))]
-            move[i] = to + np.array((-.006 * np.sign(at[0]), 0, -.003)) - at
-        for j in range(11):
-            k = (1 - j / 11) ** 2 * (1 + 2 * j / 11)
-            for half in (0, n):
-                a = half + first + j * MU
-                p[a:a + MU] += move * k
-    return p, mark
-
-
 def _solve(name):
     main = bpy.context.window.scene if bpy.context.window else bpy.context.scene
     scene = bpy.data.scenes.new('Cloth')
@@ -109,7 +90,7 @@ def _solve(name):
     scene.render.fps = 25
     scene.gravity = (0, 0, -9.81)
     with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0]):
-        obj = {'sheet': sheet, 'pillow': pillow, 'over': over, 'off': off, 'coat': coat, 'bag': bag, 'rug': rug, 'cushion': cushion, 'seat': seat, 'throw': throw}[name](scene)
+        obj = {'sheet': sheet, 'pillow': pillow, 'off': off, 'bag': bag, 'rug': rug, 'throw': throw}[name](scene)
         _keep(name, scene, obj)
     if bpy.context.window:
         bpy.context.window.scene = main
@@ -288,9 +269,20 @@ def sheet(scene):
         if d > skirt - .014:
             pins.append((i, 1.0))
     obj = mesh(scene, 'Sheet', pts, f, uv)
-    solver(obj, mass=.14, tension=9, bend=.02, pin=group(obj, 'pin', pins), shrink=-.022, self_=0, quality=8)
-    run(scene, 46)
-    return freeze(scene, obj)
+    solver(obj, mass=.14, tension=9, bend=.02, pin=group(obj, 'pin', pins), shrink=-.024, self_=0, quality=8)
+    # somebody has lain here and turned over: shoulder, back and hip press it down and drag it along
+    for (x, y), (a, b), (dx, dy) in (((3.88, 5.88), (.40, .15), (.045, .070)),):
+        part = bounce(ball(scene, (x, y, TOP + .30), (a, b, .10), (0, 0, .10), 40), 80, .002)
+        for fr in range(1, 92):
+            down, along, up = (min(1, max(0, (fr - s) / n)) for s, n in ((18, 14), (34, 26), (64, 12)))
+            part.location = (x + dx * along, y + dy * along, TOP + .30 - .197 * down + .25 * up)
+            part.keyframe_insert('location', frame=fr)
+    run(scene, 88)
+    freeze(scene, obj)
+    # the edge of the mattress has given way where he sits down to put his boots on
+    for v in obj.data.vertices:
+        v.co.z -= .015 * math.exp(-((v.co.x - 3.92) / .20) ** 2 - ((v.co.y - w0 - .03) / .14) ** 2) * min(1, max(0, (v.co.z - TOP + .12) / .10))
+    return obj
 
 
 def bagged(scene, name, size, cells, z, belly=.004, mark=None):
@@ -311,11 +303,14 @@ def bagged(scene, name, size, cells, z, belly=.004, mark=None):
     return mesh(scene, name, verts, faces, uv)
 
 
+HEAD = (3.260, 5.950)                       # where it lay on the pillow
+
+
 def pillow(scene):
     bed(scene)
     obj = bagged(scene, 'Pillow', (.42, .66), (54, 84), 0)
-    obj.location = (3.245, 6.03, TOP + .10)
-    head = bounce(ball(scene, (3.235, 6.05, TOP + .60), (.105, .082, .098)), 30)
+    obj.location = (3.255, 5.965, TOP + .10)
+    head = bounce(ball(scene, (*HEAD, TOP + .60), (.135, .108, .135)), 8)
     m = solver(obj, mass=.005, tension=70, bend=.10, pressure=4.6, self_=0, quality=9)
     m.settings.shrink_min = -.010
 
@@ -334,16 +329,14 @@ def pillow(scene):
 NX, NY, KEEP = 98, 94, .006
 
 
-def _quilt(scene, z, wave=.006):
-    x0, x1, y0, y1 = 3.54, 5.00, 5.13, 6.545
-    v, f, uv = lattice(x0, y0, x1, y1, z, NX, NY, wave)
-    return mesh(scene, 'Quilt', v, f, uv)
+QUILT = (3.775, 4.975, 5.50, 6.50, 1.42)   # the part of the bed it covers before it is pushed away, and how long it is
+ASIDE = dict(w=(6.13, 6.52), u=(3.75, 5.00), high=.28)      # where it may be afterwards: the rest is for who gets up
 
 
 def _fill(obj):
     """Down is never even: the filling lies in clouds."""
     g = obj.vertex_groups.new(name='fill')
-    n, w, d = NX + 1, 1.47, 1.415
+    n, w, d = NX + 1, QUILT[1] - QUILT[0], QUILT[4]
     for i in range(len(obj.data.vertices)):
         x, y = i % n / NX * w, i // n / NY * d
         edge = min(x, w - x, y, d - y)
@@ -352,66 +345,300 @@ def _fill(obj):
     return 'fill'
 
 
-def over(scene):
-    """The quilt over someone who lies on his back."""
-    bed(scene, True, .016)
-    obj = _quilt(scene, TOP + .36)
-    solver(obj, mass=.55, tension=15, bend=1.0, self_=KEEP, quality=8, shrink=-.012)
-    run(scene, 80)
-    freeze(scene, obj, 9)
-    t = thick(obj, .024, 1); t.vertex_group = _fill(obj); t.thickness_vertex_group = .25
-    return obj
+def _shove(scene, name, out, high, turn=1):
+    """An uneven board as broad as the bed, such as arms and knees make of themselves. It leans back as it goes up."""
+    us, zs = np.linspace(3.60, 5.10, 46), np.linspace(-.03, high, 12)
+    v = [(u, out + .016 * math.sin(u * 7.3 + 1) + .011 * math.sin(u * 17 + z * 9) - .38 * max(0, z - .05) ** 1.3, TOP + z) for z in zs for u in us]
+    n = len(us)
+    f = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i)[::turn] for j in range(len(zs) - 1) for i in range(n - 1)]
+    return bounce(mesh(scene, name, v, f), 4, .008)
 
 
 def off(scene):
-    """The same quilt, taken by its near corner and thrown towards the feet and the wall."""
-    bed(scene, False, .018)
-    obj = _quilt(scene, TOP + .05)
-    n = NX + 1
-    held = [i for i in range(len(obj.data.vertices)) if i % n < 7 and i // n < 46]
-    pins = group(obj, 'pin', [(i, 1.0) for i in held])
-    obj.shape_key_add(name='Basis')
-    start = {i: obj.data.vertices[i].co.copy() for i in held}
-    keys, frames = [], (1, 14, 26, 38, 50)
-    # up off the chest, over, and down on what lies there already
-    path = [(0, 0, 0), (.16, .10, .34), (.62, .38, .46), (.98, .62, .30), (1.00, .62, .060)]
-    for k, (dx, dy, dz) in enumerate(path[1:]):
-        key = obj.shape_key_add(name='K%d' % k, from_mix=False)
-        for i in held:
-            row = (i // n) / 46
-            p = start[i]
-            gather = .30                                # the hand draws the hem together
-            key.data[i].co = (p.x + dx - .10 * row, p.y + dy + (.45 - row) * .84 * gather * min(1, (k + 1) / 2), p.z + dz + .035 * math.sin(row * 9))
-        keys.append(key)
-    for k, key in enumerate(keys):
-        for j, f in enumerate(frames):
-            key.value = 1.0 if j == k + 1 else 0.0
-            key.keyframe_insert('value', frame=f)
-    m = solver(obj, mass=.5, tension=15, bend=.9, pin=pins, self_=KEEP, quality=9)
-    m.settings.pin_stiffness = 1.0
-    m.settings.keyframe_insert('pin_stiffness', frame=52)
-    m.settings.pin_stiffness = 0.0
-    m.settings.keyframe_insert('pin_stiffness', frame=54)
-    run(scene, 135)
-    freeze(scene, obj, 9)
-    # Its outer side lies on its outer side where it is folded: the filling goes the other way.
-    t = thick(obj, .015, 1, -1.0); t.vertex_group = _fill(obj); t.thickness_vertex_group = .3
+    """The quilt, pushed away to the window before he opened his eyes: it was over the bed, now it lies in a heap along the wall."""
+    bed(scene, False, .010)
+    wall(scene, (3.0, ASIDE['w'][1] - .012, 0), (5.2, 6.8, 2), 12)
+    wall(scene, (3.0, 5.0, TOP - .1), (ASIDE['u'][0] + .010, 6.6, 1.6), 4)
+    wall(scene, (ASIDE['u'][1] - .010, 5.0, TOP - .1), (5.3, 6.6, 1.6), 4)
+    x0, x1, y0, y1, long = QUILT
+    _, f, uv = lattice(x0, 0, x1, long, 0, NX, NY, 0)
+    # it has been slept under: it begins in the waves its length needs to find room between the edge of the bed and the wall
+    ts = np.linspace(0, 1, 2000)
+    line = lambda high: np.stack([y0 + (y1 - y0) * ts, high * (.5 - .5 * np.cos(2 * math.pi * 3 * ts))], 1)
+    far = lambda high: np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line(high), axis=0), axis=1))])
+    low, high = 0.0, .5
+    for _ in range(30):
+        mid = (low + high) / 2
+        low, high = (mid, high) if far(mid)[-1] < long else (low, mid)
+    run_, at = far(high), line(high)
+    v = []
+    for s_, t_ in uv:
+        y, z = np.interp(t_, run_, at[:, 0]), np.interp(t_, run_, at[:, 1])
+        v.append((x0 + s_, y, TOP + .030 + z * (.86 + .14 * math.sin(s_ * 6 + 1)) + .010 * (1 + math.sin(s_ * 11 + 2 * math.sin(t_ * 6)))))
+    obj = mesh(scene, 'Quilt', v, f, uv)
+    arm = _shove(scene, 'Arm', 5.44, .50, -1)                 # cloth only feels the side a face looks to
+    lid = wall(scene, (3.5, 5.0, TOP + .60), (5.2, 6.6, TOP + .66), 2)      # a hand that pats it down
+    ease = lambda t: t * t * (3 - 2 * t)
+    far, near = ASIDE['w'][0] + .060 - 5.44, ASIDE['w'][0] + .034 - 5.44
+    for fr in range(1, 131):
+        push = ease(min(1, max(0, (fr - 8) / 62)))
+        arm.location.y = far * push + (near - far) * ease(min(1, max(0, (fr - 84) / 14)))
+        arm.keyframe_insert('location', frame=fr)
+        press = ease(min(1, max(0, (fr - 58) / 20))) - .55 * ease(min(1, max(0, (fr - 86) / 14)))
+        lid.location.z = -.345 * press
+        lid.keyframe_insert('location', frame=fr)
+    m = solver(obj, mass=.35, tension=18, bend=7.0, self_=KEEP, quality=10, damp=7)
+    m.collision_settings.collision_quality, m.collision_settings.friction = 5, 5
+    run(scene, 128)
+    freeze(scene, obj, 14)
+    t = thick(obj, .034, 1, 0); t.vertex_group = _fill(obj); t.thickness_vertex_group = .3
     return obj
+
+
+# ---- cushions: a seam below, a side that swells, a seam above, a full crown
+
+CUSHION = dict(w=.910, d=.392, h=.050, crown=.026, dents=((-.16, .02, .17, .010), (.14, -.03, .13, .004)))
+SEAT = dict(w=.905, d=.500, h=.080, crown=.030, dents=((.12, .0, .19, .011),))
+CUSHION_W = BENCH[1] + .209                # middle of the cushions' depth
+
+
+def cushion_places():
+    a, _, b, _ = BENCH
+    return [(a + (b - a) * (i + .5) / 3, CUSHION_W, 1 if i != 1 else -1) for i in range(3)]
+
+
+def _round(w, d, r, n):
+    """A rounded rectangle about the origin, counter clockwise seen from above, with close points at its corners."""
+    out = []
+    for cx, cy, a0 in ((w / 2 - r, d / 2 - r, 0), (-w / 2 + r, d / 2 - r, 90), (-w / 2 + r, -d / 2 + r, 180), (w / 2 - r, -d / 2 + r, 270)):
+        out += [(cx + r * math.cos(math.radians(a0 + 90 * i / 6)), cy + r * math.sin(math.radians(a0 + 90 * i / 6))) for i in range(7)]
+    full = []
+    for p, q in zip(out, out[1:] + out[:1]):
+        m = max(1, round(math.hypot(q[0] - p[0], q[1] - p[1]) / n))
+        full += [(p[0] + (q[0] - p[0]) * i / m, p[1] + (q[1] - p[1]) * i / m) for i in range(m)]
+    return np.array(full)
+
+
+def pad(w, d, h, crown, dents=(), seed=0.0):
+    """-> points (x, y, z up), faces, sheet coordinates, and the line of the upper seam."""
+    edge = _round(w, d, .030, .020)
+    n = len(edge)
+    long = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(np.append(edge, edge[:1], 0), axis=0), axis=1))])
+    normal = np.roll(edge, -1, 0) - np.roll(edge, 1, 0)
+    normal = np.stack([normal[:, 1], -normal[:, 0]], 1) / np.linalg.norm(normal, axis=1)[:, None]
+    rows, uv = [], []
+
+    def ring(at, z, run):
+        rows.append(np.column_stack([at, np.broadcast_to(z, n)])); uv.append(run)
+    for out, z in ((-.040, .0006), (-.012, .0008), (-.0035, .0030), (-.0005, .0075)):
+        ring(edge + normal * out, z, [(long[i], z + out) for i in range(n)])
+    for t in np.linspace(0, 1, 8)[1:-1]:                      # the side, drawn in a little where it has been sat on
+        pull = .0011 * np.sin(long[:n] * 47 + seed) * math.sin(math.pi * t) + .0006 * np.sin(long[:n] * 113 + seed * 3)
+        ring(edge + normal * (.0052 * math.sin(math.pi * t) ** .8 + pull)[:, None], .0075 + (h - .0075) * t, [(long[i], h * t) for i in range(n)])
+    seam = len(rows); ring(edge - normal * .0008, h, [(long[i], h) for i in range(n)])
+
+    def top(x, y):
+        a, b = np.abs(2 * x / w), np.abs(2 * y / d)
+        z = h + crown * (1 - a ** 7) ** .55 * (1 - b ** 4) ** .55
+        for cx, cy, r, deep in dents:
+            q = np.hypot(x - cx, (y - cy) * 1.25) / r
+            z = z - deep * np.exp(-q ** 2 * 1.4) + deep * .35 * np.exp(-((q - 1.35) / .42) ** 2)
+        # cloth that is a little too large for its filling
+        rim = np.exp(-(1 - np.maximum(a, b)) * 9)
+        return z + .0011 * np.sin(x * 61 + 2.3 * np.sin(y * 23 + seed)) * rim * np.sqrt(np.clip(1 - np.maximum(a, b) ** 6, 0, 1)) + .0007 * np.sin(x * 17 + y * 29 + seed)
+    for s in (.992, .978, .958, .93, .895, .85, .79, .71, .62, .52, .41, .30, .19, .09):
+        at = edge * (1 - (1 - s) * np.array([1.0, 1.0]))
+        ring(at, top(at[:, 0], at[:, 1]), [(x + .5, y + .5) for x, y in at])
+    pts = np.concatenate([*rows, [[0, 0, float(top(np.float64(0), np.float64(0)))]]])
+    faces, sheet = [], []
+    for j in range(len(rows) - 1):
+        u, v = uv[j], uv[j + 1]
+        if j == seam:
+            u = [(x + .5, y + .5) for x, y in edge]
+        for i in range(n):
+            q = (i + 1) % n
+            faces.append((j * n + i, j * n + q, (j + 1) * n + q, (j + 1) * n + i))
+            sheet += [u[i], (long[i + 1], u[q][1]) if j < seam else u[q], (long[i + 1], v[q][1]) if j < seam else v[q], v[i]]
+    j, c = len(rows) - 1, len(pts) - 1
+    for i in range(n):
+        q = (i + 1) % n
+        faces.append((j * n + i, j * n + q, c)); sheet += [uv[j][i], uv[j][q], (.5, .5)]
+    return pts, faces, np.array(sheet), rows[seam]
+
+
+def under_throw(scene=None):
+    """What the throw lies on, as it is drawn: cushions, the top of the cupboards, their front."""
+    a, b, c, d = BENCH
+    p, f, _, _ = pad(**CUSHION)
+    out = [(np.array([(s * x + u, s * y + w, z + BENCH_TOP) for x, y, z in p]), f) for u, w, s in cushion_places()]
+    for lo, hi in (((a - .006, b, .430), (c + .006, d + .008, BENCH_TOP)), ((a, b, 0), (c, d, .433)), ((a - 1, b - .2, 0), (c + .5, b, 1.2)), ((a - 1, b, -.1), (c + 1, d + 1, 0))):
+        x, y, z = zip(lo, hi)
+        v = np.array([(x[i & 1], y[(i >> 1) & 1], z[(i >> 2) & 1]) for i in range(8)], float)
+        out.append((v, [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]))
+    return out
+
+
+THROW = dict(at=7.46, wide=.60, back=BENCH[1] + .050, long=.765, n=(74, 76), thick=.0050, gap=.0035)
+
+
+def _hill(t, lean):
+    """One fold seen from its end: round on top, easy on one side and steeper on the other, flat at its foot."""
+    t = t + lean * (1 - np.clip(np.abs(t), 0, 1) ** 2)
+    return np.where(np.abs(t) < 1, (.5 + .5 * np.cos(math.pi * np.clip(t, -1, 1))) ** .9, 0)
+
+
+# where a fold runs (share of the breadth at the wall, over the edge, at the hem), half its breadth, its height at the same three, its lean
+FOLDS = [((.07, .10, .05), .085, (.010, .016, .020), .20), ((.27, .25, .21), .120, (.022, .030, .044), -.30), ((.41, .47, .43), .085, (.000, .014, .030), .25),
+         ((.58, .63, .66), .125, (.030, .027, .046), .32), ((.80, .78, .86), .090, (.008, .019, .032), -.25), ((.95, .96, .99), .070, (.016, .010, .016), .1)]
 
 
 def throw(scene):
-    """A wool throw left over the end of the low cupboards."""
-    a, b, c, d = BENCH
-    wall(scene, (a, b, 0), (c, d, BENCH_TOP + .055)); wall(scene, (a - 1, b - .5, -.1), (c + 1, d + 1.5, 0)); wall(scene, (a - 1, b - .3, 0), (c + 1, b, 2.4))
-    v, f, uv = lattice(7.16, 2.735, 7.72, 3.60, BENCH_TOP + .085, 56, 86, .0)
-    q = [(7.42 + (x - 7.42) * .80 + .05 * math.sin((y - 2.8) * 2.2), y, z + .016 * math.sin((x - 7.16) * 62 + 2 * math.sin(y * 5))) for x, y, z in v]
-    obj = mesh(scene, 'Throw', q, f, uv)
-    # its upper end leans on the wall and stays there
-    solver(obj, mass=.35, tension=13, bend=.30, self_=.0032, quality=8, pin=group(obj, 'pin', [(i, 1.0) for i in range(57)]))
-    run(scene, 70)
-    freeze(scene, obj)
-    thick(obj, .0045, 1)
+    """A wool throw somebody has pulled over the end of the seat. Not solved but laid: it follows what is
+    really under it, and the cloth that goes into its folds is missing from its breadth."""
+    from mathutils import Vector
+    solids, (nx, ny), long, wide, w0 = under_throw(), THROW['n'], THROW['long'], THROW['wide'], THROW['back']
+    grown = trees(solids)
+    cushions = [t for t in grown if not isinstance(t, tuple)]
+    lip, lip_z = BENCH[3] + .008, BENCH_TOP
+    ws = np.linspace(w0, BENCH[3] + .004, 90)
+    v, s = np.linspace(0, long, ny + 1), np.linspace(0, 1, nx + 1)
+
+    def under(x):
+        """The line a cloth takes over everything at x: no hollows in it. -> points and normals along `v`."""
+        pts = [(w0 - .05, BENCH_TOP + CUSHION['h'] + CUSHION['crown'] * .6)]
+        for w in ws:
+            hits = [h[0].z for h in (t.ray_cast(Vector((x, w, 1.2)), Vector((0, 0, -1))) for t in cushions) if h[0] is not None]
+            if hits:
+                pts.append((w, max(hits)))
+        pts += [(lip, lip_z), (lip, 0.0)]
+        hull = []
+        for q in pts:
+            while len(hull) > 1 and (hull[-1][0] - hull[-2][0]) * (q[1] - hull[-2][1]) - (hull[-1][1] - hull[-2][1]) * (q[0] - hull[-2][0]) >= 0:
+                hull.pop()
+            hull.append(q)
+        hull = np.array(hull)
+        run_ = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(hull, axis=0), axis=1))])
+        start = np.interp(w0, hull[:, 0], run_)
+        fine = np.arange(0, long + .12, .002)
+        line = np.stack([np.interp(start + fine, run_, hull[:, i]) for i in (0, 1)], 1)
+        # wool does not turn on an edge: ease the line, always to the outside
+        for _ in range(3):
+            pad_ = np.concatenate([np.repeat(line[:1], 12, 0), line, line[-1:] + (line[-1:] - line[-2:-1]) * np.arange(1, 13)[:, None]])
+            kern = np.hanning(25); kern /= kern.sum()
+            line = np.stack([np.convolve(pad_[:, i], kern, 'valid') for i in (0, 1)], 1)
+        way = np.gradient(line, axis=0); way /= np.linalg.norm(way, axis=1)[:, None]
+        return [np.stack([np.interp(v, fine, c) for c in q.T], 1) for q in (line, np.stack([-way[:, 1], way[:, 0]], 1))]
+
+    edge = .36                                                # about here it goes over the front
+    keys = np.array([0, edge, long])
+    smooth_ = lambda q: np.interp(v, np.linspace(0, long, 200), np.convolve(np.pad(np.interp(np.linspace(0, long, 200), keys, q), 30, 'edge'), np.hanning(61) / np.hanning(61).sum(), 'valid'))
+    V, S = np.meshgrid(v, s, indexing='ij')
+    hang = np.clip((V - edge) / .12, 0, 1)
+    d = np.zeros_like(V)
+    for i, (run_, half, tall, lean) in enumerate(FOLDS):
+        c = smooth_(run_) + .010 * np.sin(v * 8 + i * 2.1)
+        w = half * (1 + .18 * np.sin(v * 5 + i * 1.7))
+        d = np.maximum(d, 0) + smooth_(tall)[:, None] * _hill((S - c[:, None]) / w[:, None], lean)
+    # slack: long low waves across it where it lies, and the pull from the edge down into the folds
+    d += .0026 * (1 + np.sin(S * 23 + 2.2 * np.sin(V * 11))) * (1 - .5 * hang) + .0016 * (1 + np.sin(V * 46 + S * 17 + 2 * np.sin(S * 9))) * (1 - hang)
+    d += .012 * hang ** 2 * (V - edge) / (long - edge) + THROW['gap']
+    d += .006 * np.exp(-V / .02) * (1 + np.sin(S * 11 + 1))   # the far end is not pressed down
+    # the same cloth everywhere: what goes up in a fold is missing in its breadth
+    step = np.maximum(wide / nx, 1e-6)
+    rise = np.diff(d, axis=1)
+    dx = np.sqrt(np.maximum(step ** 2 - rise ** 2, (.30 * step) ** 2))
+    x = np.concatenate([np.zeros((ny + 1, 1)), np.cumsum(dx, axis=1)], 1)
+    kern = np.hanning(15) / np.hanning(15).sum()
+    x = np.stack([np.convolve(np.pad(c, 7, 'edge'), kern, 'valid') for c in x.T], 1)
+    x = x - x[:, [nx // 2]] + THROW['at'] + (.035 * np.sin((v - .1) * 3.2) - .030 * (v / long) ** 2)[:, None]
+    lines = {}
+    def line(u):
+        key = round(u / .004)
+        if key not in lines:
+            lines[key] = under(key * .004)
+        return lines[key]
+    q = np.zeros((ny + 1, nx + 1, 3))
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            at, out = line(x[j, i])
+            # the hem is not a ruler: folds draw it up
+            m = min(j, ny)
+            q[j, i] = (x[j, i], at[m, 0] + out[m, 0] * d[j, i], at[m, 1] + out[m, 1] * d[j, i] + .25 * d[j, i] * max(0, (v[j] - .6) / .2))
+    for _ in range(3):                                        # the steps between two looks at the cushions
+        q[:, 1:-1] = q[:, 1:-1] * .5 + (q[:, :-2] + q[:, 2:]) * .25
+    f = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(ny) for i in range(nx)]
+    q = q.reshape(-1, 3)
+    f = [tuple(reversed(c)) for c in f] if _down(q, f[0]) else f
+    obj = mesh(scene, 'Throw', q, f, [(a * wide, b) for b in v for a in s])
+    _lift(scene, obj, solids, THROW['gap'] * .7)
+    thick(obj, THROW['thick'], 1)
     return obj
+
+
+def _down(q, f):
+    a, b, c = (np.array(q[i]) for i in f[:3])
+    return np.cross(b - a, c - b)[2] < 0
+
+
+def trees(solids):
+    """Shapes to measure from: a box as its two corners, anything else as a tree of its faces."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    return [(Vector(np.min(p, axis=0)), Vector(np.max(p, axis=0))) if len(f) == 6 else BVHTree.FromPolygons([Vector(v) for v in np.asarray(p).tolist()], f) for p, f in solids]
+
+
+def _to_box(at, lo, hi):
+    from mathutils import Vector
+    out = Vector([max(lo[i] - at[i], 0) - max(at[i] - hi[i], 0) for i in range(3)])
+    if out.length > 1e-9:
+        return out.length, -out.normalized()
+    depth, i, s = min((min(at[i] - lo[i], hi[i] - at[i]), i, -1 if at[i] - lo[i] < hi[i] - at[i] else 1) for i in range(3))
+    return -depth, Vector([s if j == i else 0 for j in range(3)])
+
+
+def clearance(at, grown):
+    """Signed distance to the nearest of some closed shapes, and the way out of it."""
+    best, way = 9.0, None
+    for tree in grown:
+        if isinstance(tree, tuple):
+            d, normal = _to_box(at, *tree)
+            if d < best:
+                best, way = d, normal
+            continue
+        hit, normal, _, d = tree.find_nearest(at, .2)
+        if hit is None:
+            continue
+        side = (at - hit).dot(normal)
+        d = d if side >= 0 else -d
+        if d < best:
+            best, way = d, normal
+    return best, way
+
+
+def _lift(scene, obj, solids, gap):
+    """Nothing of the cloth may be nearer than `gap` to what it lies on: push out what is, and let its neighbours follow."""
+    me = bpy.data.meshes.new_from_object(obj.evaluated_get(scene.view_layers[0].depsgraph)) if obj.modifiers else obj.data
+    obj.modifiers.clear(); obj.data = me
+    grown = trees(solids)
+    near = [[] for _ in me.vertices]
+    for e in me.edges:
+        a, b = e.vertices; near[a].append(b); near[b].append(a)
+    from mathutils import Vector
+    for _ in range(14):
+        push = {}
+        for v in me.vertices:
+            d, way = clearance(v.co, grown)
+            if d < gap:
+                push[v.index] = way * (gap - d + .0002)
+        if not push:
+            break
+        for i, d in push.items():
+            me.vertices[i].co += d
+        soft = {n: [] for i in push for n in near[i] if n not in push}
+        for n, l in soft.items():
+            l += [push[i] for i in near[n] if i in push]
+            me.vertices[n].co += sum(l, Vector()) / len(near[n]) * .8
+    me.update()
 
 
 def rug(scene):
@@ -430,150 +657,6 @@ def rug(scene):
     run(scene, 40)
     freeze(scene, obj)
     thick(obj, .0085, 1)
-    return obj
-
-
-def _cushion(scene, w, d, h, pressure, dent=()):
-    """Six panels sewn along their edges, filled, sat on."""
-    bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1)
-    for v in bm.verts:
-        v.co = (v.co.x * w, v.co.y * d, v.co.z * h)
-    for _ in range(5):
-        long_ = [e for e in bm.edges if e.calc_length() > .024]
-        if not long_:
-            break
-        bmesh.ops.subdivide_edges(bm, edges=long_, cuts=1, use_grid_fill=True)
-    me = bpy.data.meshes.new('Cushion'); bm.to_mesh(me); bm.free()
-    layer = me.uv_layers.new(name='Sheet')
-    for p in me.polygons:
-        n = [abs(c) for c in p.normal]
-        ax = n.index(max(n))
-        for li in p.loop_indices:
-            co = me.vertices[me.loops[li].vertex_index].co
-            layer.data[li].uv = (co.y, co.z) if ax == 0 else (co.x, co.z) if ax == 1 else (co.x, co.y)
-        p.use_smooth = True
-    for _ in range(4):
-        me.materials.append(None)
-    obj = bpy.data.objects.new('Cushion', me); scene.collection.objects.link(obj)
-    obj.location = (0, 0, h / 2 + .002)
-    wall(scene, (-w, -d, -.1), (w, d, 0), 60, .001)
-    seams = [(v.index, 1.0) for v in me.vertices if v.co.z < -h * .499]
-    for k, (x, y, r) in enumerate(dent):
-        b = bounce(ball(scene, (x, y, h + .24), (r, r * .8, .11)), 20)
-        b.location.z = h + .24; b.keyframe_insert('location', frame=20)
-        b.location.z = h + .082; b.keyframe_insert('location', frame=38)
-    solver(obj, mass=.012, tension=70, bend=.3, pressure=pressure * 2.6, pin=group(obj, 'pin', seams), self_=0, quality=9, shrink=-.012)
-    run(scene, 52)
-    return freeze(scene, obj)
-
-
-def cushion(scene):
-    return _cushion(scene, .905, .40, .052, 1.5, ((-.12, .01, .20),))
-
-
-def seat(scene):
-    return _cushion(scene, .905, .50, .085, 1.7, ((.10, .0, .21),))
-
-
-HANGER = [(-.205, .082, -.160), (-.105, .082, -.108), (0, .082, -.078), (.105, .082, -.108), (.205, .082, -.160)]
-
-
-NU, NV, MU, MV = 92, 72, 30, 60
-
-
-def coat(scene):
-    """A work jacket on a hanger. Authored flat against the wall:
-    x across it, y out from the wall (0 at the wall), z up; the peg is at the origin."""
-    nu, nv = NU, NV                                     # round the body, from collar to hem
-    verts, uv, faces, mark, pins = [], [], [], [], []
-    long, half, deep = .68, .270, .058
-
-    def body(s, t):
-        """s: 0..1 round from the opening in front, t: 0 at the collar .. 1 at the hem."""
-        a = 2 * math.pi * (s * .955 + .0225)
-        wide = half * (.30 + .70 * min(1, (t / .16)) ** .55) * (1 + .03 * t)
-        d = deep * (.62 + .38 * min(1, t / .2))
-        return (-wide * math.sin(a), .025 + d + d * math.cos(a), -.062 - long * t - .070 * min(1, t / .16) * abs(math.sin(a)) ** 1.3 * (1 - t))
-    for j in range(nv + 1):
-        for i in range(nu + 1):
-            verts.append(body(i / nu, j / nv)); uv.append((i / nu * 1.12, j / nv * long))
-    for j in range(nv):
-        for i in range(nu):
-            faces.append((j * (nu + 1) + i, (j + 1) * (nu + 1) + i, (j + 1) * (nu + 1) + i + 1, j * (nu + 1) + i + 1))
-            mark.append(1 if i < 2 or i >= nu - 2 or j >= nv - 4 else 0)
-    # sleeves: tubes from the shoulders that hang beside the body
-    mu, mv, r = MU, MV, .068
-    for side in (1, -1):
-        base = len(verts)
-        for j in range(mv + 1):
-            t = j / mv
-            cx, cz = side * (.222 + .070 * min(1, t * 3.2) - .02 * t), -.168 - .58 * t
-            rr = r * (1.12 - .34 * t)
-            for i in range(mu):
-                a = 2 * math.pi * i / mu
-                verts.append((cx + rr * math.cos(a) * (1 + .15 * (1 - t)), .082 + rr * .80 * math.sin(a), cz + (.055 * (1 - t) ** 3) * -side * math.cos(a))); uv.append((i / mu * .42 + 2 * (side > 0), t * .60))
-        for j in range(mv):
-            for i in range(mu):
-                q = (base + (j + 1) * mu + i, base + (j + 1) * mu + (i + 1) % mu, base + j * mu + (i + 1) % mu, base + j * mu + i)
-                faces.append(q); mark.append(1 if j >= mv - 5 else 0)
-        for i in range(mu):
-            pins.append((base + i, .0))
-        # the armhole: springs of no length that draw the sleeve onto the body
-        coat.seams = getattr(coat, 'seams', [])
-    # collar: a standing band on the first ring
-    base, rows = len(verts), 7
-    for j in range(1, rows + 1):
-        for i in range(nu + 1):
-            x, y, z = verts[i]
-            verts.append((x * (1 + .012 * j), .082 + (y - .082) * (1 + .015 * j), z + .008 * j)); uv.append((i / nu * .5 + 3, j * .008))
-    for j in range(rows):
-        for i in range(nu):
-            a0 = i if j == 0 else base + (j - 1) * (nu + 1) + i
-            b0 = base + j * (nu + 1) + i
-            faces.append((a0, a0 + 1, b0 + 1, b0)); mark.append(1)
-    obj = mesh(scene, 'Coat', verts, faces, uv, mark)
-    mid = nu // 2
-    # what the hanger carries: the ring of the neck, the line of the shoulders, the crown of each sleeve
-    pin = [(i, 1.0) for i in range(nu + 1)]
-    for j in range(1, 15):
-        for i in range(nu + 1):
-            across = abs(math.sin(2 * math.pi * (i / nu * .955 + .0225)))
-            if across > .86:
-                pin.append((j * (nu + 1) + i, 1.0))
-    for s in range(2):
-        first = (nu + 1) * (nv + 1) + s * mu * (mv + 1)
-        pin += [(first + j * mu + i, 1.0 if j < 2 else .5) for j in range(3) for i in range(mu)]
-    pin += [(base + (j - 1) * (nu + 1) + i, 1.0) for j in range(1, rows + 1) for i in range(nu + 1)]
-    # sewn armholes: loose edges between the first ring of a sleeve and the nearest cloth of the body
-    me = obj.data
-    co = np.array([v.co[:] for v in me.vertices])
-    bodies = (nu + 1) * (nv + 1)
-    sew = []
-    for s in range(2):
-        first = bodies + s * mu * (mv + 1)
-        for i in range(mu):
-            d = np.linalg.norm(co[:bodies] - co[first + i], axis=1)
-            d[co[:bodies, 2] < -.35] = 9
-            sew.append((first + i, int(np.argmin(d))))
-    bm = bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table()
-    for a, b in sew:
-        if bm.edges.get((bm.verts[a], bm.verts[b])) is None:
-            bm.edges.new((bm.verts[a], bm.verts[b]))
-    bm.to_mesh(me); bm.free()
-    wall(scene, (-1, -.2, -2), (1, 0, 1), 18)
-    for (ax, ay, az), (bx, by, bz) in zip(HANGER, HANGER[1:]):
-        d = math.hypot(bx - ax, bz - az)
-        bounce(ball(scene, ((ax + bx) / 2, ay, (az + bz) / 2), (d * .62, .016, .012), (0, -math.atan2(bz - az, bx - ax), 0)), 30)
-    m = solver(obj, mass=.38, tension=20, bend=1.1, pin=group(obj, 'pin', pin), self_=.0030, quality=9)
-    m.settings.use_sewing_springs, m.settings.sewing_force_max = True, 3.0
-    run(scene, 105)
-    freeze(scene, obj)
-    # the threads are not drawn
-    bm = bmesh.new(); bm.from_mesh(obj.data)
-    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context='EDGES')
-    bm.to_mesh(obj.data); bm.free()
-    thick(obj, .0035, 0, -1.0).material_offset = 2
     return obj
 
 
@@ -606,13 +689,13 @@ def bag(scene):
     pin = [(v.index, 1.0) for v in me.vertices if v.co.z > top - .004 and abs(abs(v.co.x) - w * .44) < .016 and abs(v.co.y - .085) < .03]
     solver(obj, mass=.05, tension=30, bend=.5, pressure=1.1, pin=group(obj, 'pin', pin), self_=.0040, quality=9, shrink=-.02)
     run(scene, 80)
-    return freeze(scene, obj)
+    return freeze(scene, obj, 7)
 
 
 if __name__ == '__main__':
     import time
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    wanted = sys.argv[sys.argv.index('--') + 1:] or ['sheet', 'pillow', 'over', 'off', 'throw', 'rug', 'cushion', 'seat', 'coat', 'bag']
+    wanted = sys.argv[sys.argv.index('--') + 1:] or ['sheet', 'pillow', 'off', 'throw', 'rug', 'bag']
     for name in wanted:
         if name.startswith('--'):
             continue
