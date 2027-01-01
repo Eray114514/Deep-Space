@@ -3,6 +3,16 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.123.0', date: '2027-01-01', items: [
+    { id: 'bike', pic: 'bike', title: ['带喷口的山地车', 'A mountain bike with jets'],
+      text: ['能站人的地方都能骑：森林、荒漠、冰原，还有没有空气的卫星。空中可以翻转和做动作，喷口能帮你冲坡，也能托住你越过断崖。', 'Ride wherever you can stand: woods, deserts, ice, moons without air. Flip and pull tricks in the air; the jets push you uphill and carry you over the cliffs.'],
+      how: ['步行时，手环 [TAB] → 装备 → 山地车。', 'On foot: wristband [TAB] → Gear → Mountain bike.'] },
+    { id: 'bike-race', pic: 'bike-race', title: ['山地车竞速', 'Mountain bike races'],
+      text: ['长一点的下坡都能开赛，对手还是论坛上的那几位。小卫星上引力弱，一跳能飞很远。', 'Any long way down can be raced, against the same people from the forum. On a small moon, one jump goes a very long way.'],
+      how: ['骑上车后按 [G]。', 'In the saddle, press [G].'] },
+  ], also: [
+    ['飞船停在赛道上时，开赛前会自己升空让路。', 'A ship parked on the course lifts off to clear the way before a race.'],
+  ] },
   { version: '0.122.1', date: '2027-01-01', items: [
     { id: 'hills', pic: 'hills', title: ['七处值得专门飞一趟的雪坡', 'Seven slopes worth the flight'],
       text: ['有一处每天都有一场日全食，有一处正对着一颗带环的巨行星，还有一处天是黑的。', 'One has a total eclipse every day. One faces a giant with rings. On one the sky is black.'],
