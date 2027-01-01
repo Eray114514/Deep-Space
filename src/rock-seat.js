@@ -9,6 +9,7 @@ import { packGround, unpackGround } from './rock-lanes.js';
 const SECTORS = 16, OUTER = 0.5;   // its foot is asked for this many ways, and no nearer to the middle than half way out
 const MOST = 3.5;                  // (one that finds no rest on the crest of a ridge goes under altogether)
 const UNDER = 0.02;                // metres the foot goes into the ground
+const FINE = 0.08;                 // how closely a face is looked over, of the stone's half width
 const _at = new Vector3(), _dir = new Vector3();
 
 /** Is this the ground that will stay: no finer tile to come, and none on its way into another? */
@@ -19,14 +20,26 @@ function lasting(node, finest) {
   return true;
 }
 
-/** The lowest points of a scan's rim, one for each way round it: x, y, z, one after another. */
+/**
+ * The lowest points of a scan's rim, one for each way round it: x, y, z, one after another. They are
+ * looked for all over its faces and not at the corners: the simplest mesh has a few dozen of those, and
+ * some ways the lowest of them is at the stone's waist, or its top. Set down by that a stone three
+ * metres high went under. (The ring of its shadow, which comes after the stone in that mesh, is no part
+ * of it: rock-distance.js.)
+ */
 export function footOf(asset) {
   if (asset.foot) return asset.foot;
-  const at = asset.geometries.at(-1).attributes.position, out = new Float32Array(SECTORS), foot = [], ways = new Uint8Array(at.count);
-  for (let i = 0; i < at.count; i++) { const x = at.getX(i), z = at.getZ(i), k = ways[i] = Math.floor((Math.atan2(z, x) / 2 / Math.PI + 1) * SECTORS) % SECTORS; out[k] = Math.max(out[k], Math.hypot(x, z)); }
-  const low = new Int32Array(SECTORS).fill(-1);
-  for (let i = 0; i < at.count; i++) { const k = ways[i]; if (Math.hypot(at.getX(i), at.getZ(i)) >= OUTER * out[k] && (low[k] < 0 || at.getY(i) < at.getY(low[k]))) low[k] = i; }
-  for (const i of low) if (i >= 0) foot.push(at.getX(i), at.getY(i), at.getZ(i));
+  const mesh = asset.geometries.at(-1), { position } = mesh.attributes, faces = mesh.index, stone = mesh.userData.stone ?? position.count, all = [], far = new Float32Array(SECTORS);
+  const at = (i) => [position.getX(i), position.getY(i), position.getZ(i)]; let size = 0; for (let i = 0; i < stone; i++) size = Math.max(size, Math.hypot(position.getX(i), position.getZ(i)));
+  const put = (x, y, z) => { const k = Math.floor((Math.atan2(z, x) / 2 / Math.PI + 1) * SECTORS) % SECTORS, r = Math.hypot(x, z); far[k] = Math.max(far[k], r); all.push(k, r, x, y, z); };
+  for (let f = 0, n = faces?.count ?? position.count; f < n; f += 3) {
+    const [ia, ib, ic] = [0, 1, 2].map((e) => faces ? faces.getX(f + e) : f + e); if (ia >= stone || ib >= stone || ic >= stone) continue;
+    const a = at(ia), b = at(ib), c = at(ic), long = Math.max(Math.hypot(a[0] - b[0], a[2] - b[2]), Math.hypot(b[0] - c[0], b[2] - c[2]), Math.hypot(c[0] - a[0], c[2] - a[2])), m = Math.min(12, Math.max(1, Math.ceil(long / size / FINE)));
+    for (let u = 0; u <= m; u++) for (let v = 0; v <= m - u; v++) { const p = u / m, q = v / m, w = 1 - p - q; put(a[0] * p + b[0] * q + c[0] * w, a[1] * p + b[1] * q + c[1] * w, a[2] * p + b[2] * q + c[2] * w); }
+  }
+  const low = new Int32Array(SECTORS).fill(-1), foot = [];
+  for (let i = 0; i < all.length; i += 5) { const k = all[i]; if (all[i + 1] >= OUTER * far[k] && (low[k] < 0 || all[i + 3] < all[low[k] + 3])) low[k] = i; }
+  for (const i of low) if (i >= 0) foot.push(all[i + 2], all[i + 3], all[i + 4]);
   return asset.foot = foot;
 }
 

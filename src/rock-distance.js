@@ -52,6 +52,7 @@ export function farForm(geometry, ring = 10) {
   out.setIndex(index);
   sphere.radius += 6 * half.y;
   out.boundingSphere = sphere;
+  out.userData.stone = n;       // (what comes after these vertices is no part of the stone)
   return out;
 }
 
