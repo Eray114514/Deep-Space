@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
 import { encodePair } from '../src/life/bird-draw.js';
 import { birds } from '../src/life/bird-model.js';
-import { Roost, roostPose, stepAt } from '../src/life/roost.js';
+import { Roost, lyingDown, roostPose, stepAt } from '../src/life/roost.js';
 import { restPoint } from '../src/life/perches.js';
 import { insectMotion } from '../src/life/insects.js';
 import { parhelion } from '../src/life/optics.js';
@@ -77,6 +77,26 @@ for (const kind of [0,3,4]) {
     roost.update({p,eye,height:1,t:4+phase*0.38,dt:0.016,focal:0.9,observer:true,sees:()=>true},1,models);
   }
   assert.ok(touches>=169);
+}
+// Ducks swim on open water and stand, walk or lie on water that the frost has shut.
+{
+  const R = 2500000, axis = new Vector3(0,1,0), plant = new Roost().patches.plant;
+  const lake = (snow,capLat = 0.9)=>({ R, seaLevel:0, fullMaxFreq:4000, snowWeightAt:()=>snow, beltAt:()=>0.8, pal:{ capLat }, height:()=>40 });
+  const land = (p,key)=>plant(p,{ key, axis, east:new Vector3(1,0,0), north:new Vector3(0,0,1), h:40, top:40, water:40, shore:40, river:-1, wet:true, marsh:0, wood:0, steep:0 });
+  let lying = 0, stay = 0;
+  for (let key=1;key<=60;key++) {
+    const open = land(lake(0),key), shut = land(lake(1),key);
+    assert.ok(open.swim && !open.lies); assert.equal(land(lake(1,0.6),key),undefined);
+    if (!shut) continue;
+    assert.ok(!shut.swim); stay++;
+    if (!shut.lies) continue;
+    lying++;
+    shut.threat = null;
+    assert.equal(lyingDown(shut,4),0); assert.equal(lyingDown(shut,shut.stay),0); assert.equal(lyingDown(shut,20),1);
+    for (let age=0;age<shut.stay;age+=0.05) assert.ok(Math.abs(lyingDown(shut,age+0.05)-lyingDown(shut,age))<0.07);
+    shut.threat = 20; close(lyingDown(shut,20),1); assert.equal(lyingDown(shut,20.44),0);
+  }
+  assert.ok(lying>5 && stay>lying && stay<45);
 }
 for (const seam of [-0.01,0,4,6.66,34,34.4,39.1]) {
   const a=roostPose(seam-1e-6,34), b=roostPose(seam+1e-6,34);

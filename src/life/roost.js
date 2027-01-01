@@ -1,9 +1,12 @@
 import { mulberry32 } from '../rng.js';
+import { frozenOver } from '../snow-depth.js';
 import { Patches, V, ramp, tau } from './field.js';
 
 const { sin, cos, max, min, floor, abs } = Math;
 const q = new V(), pos = new V(), forward = new V();
 const stride = 0.103;
+// How high the middle of a standing bird is over its feet, and of one that lies on the ice, in body lengths.
+const STANDS = 0.202, LIES = 0.080;
 const windowed = (a,b,edge,t) => ramp(a,a+edge,t)*(1-ramp(b-edge,b,t));
 
 // Walking distance belongs to the body, but the support feet stay in
@@ -15,6 +18,13 @@ export function stepAt(n, side) {
   const from = max(0,2*completed+side-1);
   const to = min(6,2*completed+side+1);
   return { z: from+(to-from)*ramp(0,1,swing), lift: 0.036*sin(Math.PI*swing)**2 };
+}
+
+// Most of the ducks on a shut lake lie down on it once they have walked a little, and are up again before they leave: 0..1.
+export function lyingDown(s, age) {
+  if (!s.lies) return 0;
+  const down = windowed(7.6,s.stay-1.5,1.3,age);
+  return s.threat===null ? down : min(down,windowed(7.6,s.stay-1.5,1.3,s.threat))*(1-ramp(0,0.4,age-s.threat));
 }
 
 export function roostPose(age, stay, threat = null) {
@@ -61,7 +71,11 @@ function site(p,s) {
   const woods = s.wood>0.32 && s.shore>6 && rand()<0.42;
   if ((!shore && !duck && !woods) || s.steep>0.28 || s.shore<0) return;
   s.kind = duck ? 3 : shore ? 0 : 4;
-  s.swim = duck && s.river<0 && s.water>=s.h-0.01;
+  const over = duck && s.river<0 && s.water>=s.h-0.01, shut = over && frozenOver(p,s.axis,s.h);
+  s.swim = over && !shut;
+  // (few of them stay on when it freezes over, and none where nothing has grown for a thousand kilometres)
+  if (shut && (rand()>0.42 || (p.beltAt?.(s.axis) ?? abs(s.axis.y))>(p.pal?.capLat || 9)+0.05)) return;
+  s.lies = shut && rand()<0.6;
   const a = rand()*tau;
   s.dir = s.east.clone().multiplyScalar(cos(a)).addScaledVector(s.north,sin(a));
   s.origin = s.axis.clone().multiplyScalar(p.R+s.top);
@@ -164,14 +178,17 @@ export class Roost {
       const along = walk*size+(m.along-walk)*(s.kind===4 ? 0.5 : 1);
       const lift = s.slope*walk*size;
       const feet = size*(s.kind===3 ? -0.094 : s.kind===4 ? -0.025 : 0);
-      const body = s.swim ? 0.046+0.009*sin(f.t*2.7+s.phase) : 0.202;
-      const height = body*size+(m.high-0.202)*(size+flight*((s.kind===4 ? 1.65 : 1)-size));
+      const down = lyingDown(s,age);
+      const body = s.swim ? 0.046+0.009*sin(f.t*2.7+s.phase) : STANDS+(LIES-STANDS)*down;
+      const height = body*size+(m.high-STANDS)*(size+flight*((s.kind===4 ? 1.65 : 1)-size));
       pos.addScaledVector(s.dir,along).addScaledVector(s.axis,height+lift+feet*s.slope);
       if (!f.sees(pos,size*1.1) || (f.hasShip && f.ship.distanceTo(pos)<14)) continue;
       forward.copy(s.dir).addScaledVector(s.axis,m.tilt).normalize();
       const cadence = s.kind===4 ? 2.82 : s.kind===3 ? 1.54 : 1;
-      let left = m.ly+m.lz*s.slope-0.037*s.bank;
-      let right = m.ry+m.rz*s.slope+0.037*s.bank;
+      // (the feet stay where they are as the body comes down between them)
+      const fold = min(0.14,(STANDS-LIES)*down);
+      let left = fold+m.ly+m.lz*s.slope-0.037*s.bank;
+      let right = fold+m.ry+m.rz*s.slope+0.037*s.bank;
       const weight = s.swim ? 0 : (1-ramp(7,15,distance*f.focal/size))*(1-flight);
       let incline = 0, cant = 0;
       if (weight>0) {
@@ -187,7 +204,7 @@ export class Roost {
         incline = Math.atan(s.samples ? s.toeSlope/s.samples : s.slope)*weight;
         cant = Math.atan(s.samples ? s.toeBank/s.samples : s.bank)*weight;
       }
-      model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs,m.yaw,m.pitch,
+      model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs*(1-ramp(0.6,1,down)),m.yaw,m.pitch,
         m.lz,left,m.rz,right,s,incline,cant);
     }
   }
