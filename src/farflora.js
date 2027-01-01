@@ -39,6 +39,7 @@ import { treePick } from './vegetation/tree-lanes.js';
 import { LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
 import { barkLight, mossShown, treeMoss } from './vegetation/moss-beds.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { treeSnowOf } from './webgpu/world/materials/bough-snow-wgsl.js';
 
 export const FAR_FLORA_ENABLED = true;
 
@@ -199,6 +200,7 @@ export class FarFlora {
       // Low sun lifts the shade line on each crown.
       uCrownShade: { value: 0 },
       uStandTone: { value: new THREE.Vector3(0, 1e6, 2e6) },
+      uTreeSnow: { value: new THREE.Vector4(1e9, 0, 9, 0) },
       uTreeOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       ...disturbanceUniforms(),
     };
@@ -243,6 +245,7 @@ export class FarFlora {
     if (this.field) growCanopy(planet);
     configureBark();
     this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
+    this.uniforms.uTreeSnow.value.set(...treeSnowOf(planet));
     this.plates = new Map();
     const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
     if (planet.pal?.forest) floor.lerp(planet.pal.forest, 0.3);

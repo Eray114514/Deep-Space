@@ -30,7 +30,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //   suit(e)          how well the ground suits, 0 and up (past 1: thicker than its
 //                    peak). e: wood (cover of the trees above), moist (-0.5 dry ..
 //                    0.5 wet), t (height of the land, 0 shore .. 1 summit), slope
-//                    (rise over run), snow, rain (0 temperate .. 1 rainforest),
+//                    (rise over run), snow, hem (snow, and where its lowest drifts lie), rain (0 temperate .. 1 rainforest),
 //                    bank (1 at the water's edge, 0 a few metres above it),
 //                    bar (1 on the gravel a river has laid)
 // (The graphics card sows the plants beyond the processor's by these very rules, which are read
@@ -40,41 +40,44 @@ const open = (e) => 1 - smooth(0.03, 0.14, e.wood);
 // The belt's edge: the temperate plants thin out as the rainforest's thicken.
 const jungle = (e) => smooth(0.12, 0.8, e.rain);
 const temperate = (e) => 1 - smooth(0.1, 0.7, e.rain);
+// green things are under the snow as soon as it lies, and only straw stands out of it
+const clear = (e) => 1 - smooth(0.04, 0.34, e.hem);
+const mild = (e) => temperate(e) * clear(e);
 const parched = (e) => temperate(e) * (1 - smooth(-0.3, -0.06, e.moist));
 // Under the canopy the floor is full; where the trees stand apart it thins, and
 // where one has fallen the light brings up everything tall.
 const under = (e) => 0.3 + 0.7 * smooth(0.08, 0.5, e.wood);
 const gap = (e) => smooth(0.04, 0.2, e.wood) * (1 - smooth(0.55, 0.9, e.wood));
-export const COUNTRY = { open, jungle, temperate, parched, under, gap };
+export const COUNTRY = { open, jungle, temperate, clear, mild, parched, under, gap };
 // `rich`: how many times its peak the best of its ground may bear
 const GROWN = [
   { plant: 'lady_fern', size: [0.75, 1.25], peak: 0.4, drift: [17, 0.44, 0.62], stray: 0.05,
-    suit: (e) => temperate(e) * smooth(0.28, 0.6, e.wood) * smooth(0.02, 0.26, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
+    suit: (e) => mild(e) * smooth(0.28, 0.6, e.wood) * smooth(0.02, 0.26, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
   { plant: 'bracken_fern', size: [0.85, 1.4], peak: 0.45, drift: [36, 0.47, 0.6], stray: 0.015,
-    suit: (e) => temperate(e) * smooth(0.05, 0.22, e.wood) * (1 - smooth(0.6, 0.9, e.wood)) * smooth(-0.05, 0.18, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
+    suit: (e) => mild(e) * smooth(0.05, 0.22, e.wood) * (1 - smooth(0.6, 0.9, e.wood)) * smooth(-0.05, 0.18, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
   { plant: 'leather_fern', size: [0.9, 1.5], peak: 0.5, drift: [9, 0.5, 0.66], stray: 0.02,
-    suit: (e) => temperate(e) * smooth(0.45, 0.78, e.wood) * smooth(0.12, 0.34, e.moist) * (1 - smooth(0.36, 0.46, e.t)) },
+    suit: (e) => mild(e) * smooth(0.45, 0.78, e.wood) * smooth(0.12, 0.34, e.moist) * (1 - smooth(0.36, 0.46, e.t)) },
   { plant: 'leafy_weeds', size: [0.8, 1.5], peak: 0.9, drift: [6.5, 0.5, 0.68], stray: 0.03,
-    suit: (e) => temperate(e) * (0.22 + 0.78 * smooth(0.1, 0.4, e.wood)) * smooth(-0.3, -0.05, e.moist) * (1 - smooth(0.44, 0.54, e.t)) },
+    suit: (e) => mild(e) * (0.22 + 0.78 * smooth(0.1, 0.4, e.wood)) * smooth(-0.3, -0.05, e.moist) * (1 - smooth(0.44, 0.54, e.t)) },
   { plant: 'grass_clumps', size: [0.9, 1.7], peak: 0.6, drift: [23, 0.47, 0.62], stray: 0.04,
-    suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) * (1 - parched(e)) },
+    suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) * (1 - parched(e)) * clear(e) },
   { plant: 'tundra_grass', size: [0.9, 1.6], peak: 0.9, drift: [13, 0.4, 0.58], stray: 0.1,
     // (and in dry country, where those above would be the one dark green thing)
-    suit: (e) => temperate(e) * Math.max(Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow)), 0.62 * parched(e) * (1 - smooth(0.25, 0.55, e.wood)))
+    suit: (e) => temperate(e) * Math.max(Math.max(smooth(0.47, 0.58, e.t), smooth(0.10, 0.60, e.hem)), 0.62 * parched(e) * (1 - smooth(0.25, 0.55, e.wood)))
       * (1 - smooth(0.34, 0.6, e.snow)) },
   { plant: 'field_poppy', size: [0.8, 1.2], peak: 1.2, drift: [64, 0.6, 0.72], fine: [8, 0.3, 0.62], stray: 0.004,
-    suit: (e) => temperate(e) * open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
+    suit: (e) => mild(e) * open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
       * (1 - smooth(0.34, 0.44, e.t)) * (1 - smooth(0.1, 0.22, e.slope)) },
   { plant: 'white_windflower', size: [0.5, 0.8], peak: 1.5, drift: [26, 0.53, 0.66], fine: [5, 0.25, 0.6], stray: 0.006,
-    suit: (e) => temperate(e) * Math.max(smooth(0.03, 0.12, e.wood) * (1 - smooth(0.42, 0.7, e.wood)), 0.5 * smooth(0.12, 0.3, e.moist))
+    suit: (e) => mild(e) * Math.max(smooth(0.03, 0.12, e.wood) * (1 - smooth(0.42, 0.7, e.wood)), 0.5 * smooth(0.12, 0.3, e.moist))
       * smooth(-0.02, 0.16, e.moist) * (1 - smooth(0.4, 0.5, e.t)) },
 
   // Along a temperate river: broad leaves in the damp behind the gravel, tall
   // clumps leaning over the water, and higher up the coarse grass of the fells.
   { name: 'bank:weeds', plant: 'leafy_weeds', size: [1.0, 1.8], peak: 1.5, drift: [7, 0.36, 0.56], stray: 0.08, vary: 0.3,
-    suit: (e) => temperate(e) * smooth(0.25, 0.7, e.bank) * (1 - e.bar) * (1 - smooth(0.36, 0.5, e.t)) },
+    suit: (e) => mild(e) * smooth(0.25, 0.7, e.bank) * (1 - e.bar) * (1 - smooth(0.36, 0.5, e.t)) },
   { name: 'bank:clumps', plant: 'grass_clumps', size: [1.2, 2.3], peak: 0.7, drift: [11, 0.42, 0.6], stray: 0.06, vary: 0.3,
-    suit: (e) => temperate(e) * smooth(0.3, 0.8, e.bank) * (1 - 0.9 * e.bar) * (1 - smooth(0.4, 0.56, e.t)) },
+    suit: (e) => mild(e) * smooth(0.3, 0.8, e.bank) * (1 - 0.9 * e.bar) * (1 - smooth(0.4, 0.56, e.t)) },
   { name: 'bank:tundra', plant: 'tundra_grass', size: [1.0, 1.9], peak: 1.1, drift: [9, 0.4, 0.58], stray: 0.1,
     suit: (e) => temperate(e) * smooth(0.25, 0.7, e.bank) * (1 - 0.9 * e.bar) * smooth(0.26, 0.42, e.t) * (1 - smooth(0.3, 0.6, e.snow)) },
 
@@ -99,10 +102,10 @@ const GROWN = [
   // Hillsides in flower. (A rule's place in this list is its seed: new ones come last.)
   // Lupins on the open, damp floors and lower slopes of some valleys, thick as a crop
   { plant: 'hill_lupin', size: [1.0, 1.4], peak: 3.7, valley: [0.46, 0.56], drift: [256, 0.4, 0.55], fine: [14, 0.16, 0.5], stray: 0.004, vary: 0.12,
-    suit: (e) => temperate(e) * (1 - smooth(0.05, 0.3, e.wood)) * smooth(-0.26, -0.04, e.moist) * (1 - smooth(0.48, 0.6, e.t)) * (1 - smooth(0.4, 0.55, e.slope)) * (1 - e.snow) },
+    suit: (e) => mild(e) * (1 - smooth(0.05, 0.3, e.wood)) * smooth(-0.26, -0.04, e.moist) * (1 - smooth(0.48, 0.6, e.t)) * (1 - smooth(0.4, 0.55, e.slope)) },
   // willowherb where a wood thins out, up its slopes and about its clearings
   { plant: 'rosebay', size: [0.85, 1.25], peak: 3.2, valley: [0.45, 0.55], drift: [128, 0.4, 0.55], fine: [9, 0.16, 0.48], stray: 0.004, vary: 0.12,
-    suit: (e) => temperate(e) * (0.5 + 0.5 * smooth(0.02, 0.08, e.wood)) * (1 - smooth(0.2, 0.5, e.wood)) * smooth(-0.24, -0.04, e.moist) * (1 - smooth(0.46, 0.58, e.t)) * (1 - e.snow) },
+    suit: (e) => mild(e) * (0.5 + 0.5 * smooth(0.02, 0.08, e.wood)) * (1 - smooth(0.2, 0.5, e.wood)) * smooth(-0.24, -0.04, e.moist) * (1 - smooth(0.46, 0.58, e.t)) },
 ];
 export const SETS = { lush: GROWN, ocean: GROWN };
 
@@ -154,7 +157,7 @@ const field = (x, y, z, many, salt) => noise(x * many / 256, y * many / 256, z *
 const drifted = (x, y, z, scale, salt) => 0.68 * field(x, y, z, steps(scale), salt) + 0.32 * field(x, y, z, steps(scale * 0.29), salt ^ 0x5bd1e995);
 
 export const VALLEY = 2048;
-// Flowers in stands thin out under the snow and are gone where its lowest drifts lie,
+// What is green thins out under the snow and is gone where its lowest drifts lie,
 // which is lower than snowWeightAt knows: in heights of the band over which it closes
 export const HEM = [-0.45, -0.27];
 const hemOf = (p, dir, h) => (p.pal.snow && p.pal.snowLine < 1e8 ? smooth(...HEM, (h - p.snowLineAt(Math.abs(dir.y))) / (0.1 * p.hAmp)) : 0);
@@ -264,14 +267,14 @@ export function buildPlantCell(p, rules, cell, exclusions) {
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(plants.centre);
   const cellSeed = cellSeedOf(cell.face, cell.x, cell.y, p.intSeed);
-  const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0, bar: 0 };
+  const env = { wood: 0, moist: 0, snow: 0, hem: 0, rain: 0, t: 0, slope: 0, bank: 0, bar: 0 };
   const list = [], spans = [];
   for (const rule of rules) {
     const kind = rule.kind;
     // how thick it stands at each node: nothing of it grows in a cell where that is nowhere
     let most = 0;
     for (let n = 0; n < W * W; n++) {
-      env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[(rule.valley ? 8 : 2) * W * W + n]; env.rain = _climate[3 * W * W + n];
+      env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n]; env.hem = _climate[8 * W * W + n]; env.rain = _climate[3 * W * W + n];
       env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n]; env.bar = _climate[7 * W * W + n];
       const suited = rule.suit(env) * (1 - 0.94 * env.bar);
       _thick[n] = suited > 0.01 ? suited * thickness(rule, _plain[n * 3], _plain[n * 3 + 1], _plain[n * 3 + 2]) : 0;

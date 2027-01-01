@@ -29,7 +29,7 @@ export const SOW_HEAD = /* wgsl */`
 export const SOW_HEAD_WORDS = 20;
 
 /**
- * @param groups  kinds by the parts that each is sorted into, 128 at most
+ * @param groups  kinds by the parts that each is sorted into, 256 at most
  * @param rule    WGSL of a struct Sow that opens with SOW_HEAD, and of the pass `plant`
  */
 export const sowPasses = (groups, rule) => /* wgsl */`
@@ -71,7 +71,7 @@ ${rule}
 }
 @compute @workgroup_size(64) fn sort(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= min(atomicLoad(&tally[0]), sow.hold.x)) { return; }
-  let o = i * ${WORDS}u; let to = (sow.start + atomicAdd(&tally[1u + GROUPS + (found[o + 4u] & 127u)], 1u)) * ${WORDS}u;
+  let o = i * ${WORDS}u; let to = (sow.start + atomicAdd(&tally[1u + GROUPS + (found[o + 4u] & 255u)], 1u)) * ${WORDS}u;
   for (var w = 0u; w < ${WORDS}u; w++) { pool[to + w] = found[o + w]; }
 }
 `;

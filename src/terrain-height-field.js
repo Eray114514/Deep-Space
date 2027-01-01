@@ -1,6 +1,7 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
 import { treesBeside, WADES } from './vegetation/river-bank.js';
+import { gladesAt, lastTrees, slidesAt, treeBand } from './vegetation/tree-line.js';
 import { OPENED, OPENINGS, forestRelief, underTrees } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
@@ -219,13 +220,17 @@ export class TerrainHeightField {
   // Match the canopy channel painted by Planet.extrasAt without sampling
   // unrelated grass and rock fields in the understory placement worker.
   treeCoverAt(dir, h, tl, moist, snow, maxFreq) {
-    if (!this.pal.forest || tl >= 0.6 || snow > 0.28 || (this.hasLiquid && h < this.seaLevel + (this.landform ? 0 : 1.5))) return 0;
+    // (on a solved landform the woods go on into the snow, as far as lastTreesAt)
+    if (!this.pal.forest || tl >= 0.6 || (snow > 0.28 && !this.landform) || (this.hasLiquid && h < this.seaLevel + (this.landform ? 0 : 1.5))) return 0;
     return this.woodlandCover(dir, tl, moist, maxFreq);
   }
 
   // Height of the snow line here, and of the last trees below it. On a solved
   // landform it comes down to the sea around the poles.
   snowLineAt(y) { return this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, y) - (this.landform ? 0.33 * smoothstep(0.88, 0.99, y) : 0)); }
+
+  // Height over the sea of the last trees here, on a solved landform.
+  lastTreesAt(dir, moisture) { const lat = Math.abs(dir.y); return lastTrees(this.snowLineAt(lat), this.pal.capLat || 9, lat, moisture); }
 
   woodlandCover(dir, landT, moisture, maxFreq) {
     if (this.type === 'toxic') return 0;   // ground of bare minerals
@@ -234,7 +239,8 @@ export class TerrainHeightField {
     const g = this.landform ? this.groundAt(dir, maxFreq) : null;
     // whether a valley, a bank or a beach can be told from the land beside it
     const told = g ? frequencyBlend(this.R / 6000, maxFreq) : 1;
-    const margin = g ? Math.min(lerp(1, (g.shore - 6) / 9, told), (0.66 * this.snowLineAt(Math.abs(dir.y)) - g.h) / 300, (moisture - 0.09) / 0.24)
+    const last = g ? this.lastTreesAt(dir, moisture) : 0;
+    const margin = g ? Math.min(lerp(1, (g.shore - 6) / 9, told), (last - g.h) / treeBand(this.pal.snowLine) - 0.5, (moisture - 0.09) / 0.24)
       : Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
     const broad = this.R / 1300, fine = this.R / 240;
     const broadWeight = frequencyBlend(broad, maxFreq), fineWeight = frequencyBlend(fine, maxFreq);
@@ -295,11 +301,13 @@ export class TerrainHeightField {
       // Roots hold wet ground to half a right angle. Towards the last trees
       // frost and slides take the steep and the rocky from them sooner.
       const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
-      const holds = lerp(0.98, 0.72, upper);
+      const holds = lerp(0.98, 0.72, upper), over = (g.h - last) / treeBand(this.pal.snowLine) - district;
+      // (the last of them stand in clumps with open ground between)
+      cover *= gladesAt(over, 0.50 * clump + 0.30 * tuft + 0.45 * small, clumpsWeight) * (1 - told * slidesAt(over, g.crease, pitch));
       const dry = swamp < 1 ? smoothstep(3, 14, g.shore) * smoothstep(0.1, 0.9, g.h) * treesBeside(g.river, g.rel, told * smoothstep(0.1, 0.6, g.carr)) : 0;
       if (g.fell > 0) cover *= 1 - smoothstep(0.42, 0.7, g.fell);   // nothing roots on the wall of a fall
       return cover * lerp(smoothstep(-20, 14, g.h), swamp ? lerp(dry, smoothstep(-WADES[0], -WADES[1], g.rel), swamp) : dry, told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
-        * (1 - smoothstep(-0.4, 0.4, (g.h - 0.70 * this.snowLineAt(Math.abs(dir.y))) / 300 - district));
+        * (1 - smoothstep(-0.4, 0.4, over));
     }
     // Broken belts of trees follow the banks in otherwise open country.
     // Use the same signed relief as the meadow tint and the same patch

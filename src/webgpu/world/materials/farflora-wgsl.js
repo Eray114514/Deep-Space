@@ -2,6 +2,7 @@ import { woodlandView, localAir, lightIsolation, woodlandLight } from '../../../
 import { BARK_SKIN, BARK_SKIN_WGSL, skinCube } from './bark-skin-wgsl.js';
 import { CANE_WGSL } from './cane-wgsl.js';
 import { WOOD_LIGHT_WGSL, WOOD_SUN_WGSL } from '../../../vegetation/understorey-light.js';
+import { BOUGH_SNOW_WGSL } from './bough-snow-wgsl.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // WGSL for the tree field (src/farflora.js): one material per tree and level
 // of detail (horizon, far, mid, near), and its shadow pass.
@@ -111,6 +112,8 @@ export const FARFLORA_LAYOUT = [
   ['uTreeCane', 'f32'],
   // how much of the stand colours this world takes, and the heights between which its woods turn grey
   ['uStandTone', 'vec3f'],
+  // the snow line, one over the breadth of its hem, the latitude of the polar cap, 1 where there is snow (bough-snow-wgsl.js)
+  ['uTreeSnow', 'vec4f'],
   ['uTreeOrigin', 'vec4f'],
   // where real leaves stand for the cards (leaf-sprigs.js): x out to how many
   // metres (0: nowhere), y the same in the shadow maps, z and w which vertices
@@ -124,7 +127,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uMossShown', 'uTreeLod',
-  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeOrigin',
+  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeSnow', 'uTreeOrigin',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -341,11 +344,12 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 `;
 
 export const TONE_WGSL = /* wgsl */`
-${STAND_TONE_WGSL}
+${STAND_TONE_WGSL}${BOUGH_SNOW_WGSL}
 // the leaves of the tree rooted there (planet frame), beside the colour of its species
 fn leafTone(root: vec3f, rand: f32) -> vec3f {
   let high = smoothstep(U.uStandTone.y, U.uStandTone.z, length(root) - U.uTreeOrigin.w);
-  return standTone(root, high, U.uStandTone.x) * treeTone(rand, U.uStandTone.x);
+  // (needles that stay on in the cold go dark)
+  return standTone(root, high, U.uStandTone.x) * treeTone(rand, U.uStandTone.x) * mix(vec3f(1.0), vec3f(0.66, 0.64, 0.74), boughSnow(root, rand));
 }
 // and beside those of its stand
 fn ownTone(rand: f32) -> vec3f {
@@ -392,6 +396,7 @@ struct TreeSurface {
   transmission: f32,
   open: f32,          // leaves: how far out in the crown, 1 where nothing stands over them (their colour has that shade already);
                       // bark: how much of the sun its ridges let past
+  snow: f32,          // how much of the surface snow covers: the albedo has it, and no light comes through
 }
 // The air of a wood before what stands in it. It is lit through its leaves, dim
 // and green. Open sky in it outshone the bark behind: every trunk past thirty
@@ -426,10 +431,13 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   // root, 1 at the top (of the canopy round the tree, where that is not its own
   // height: U.uTreeLod.w, for a rainforest's emergents and its palms).
   let ht = min(s.ht / select(1.0, U.uTreeLod.w, U.uTreeLod.w > 0.0), 1.0);
-  let upK = s.upK;
+  // (the drift against a stem lies open to the sky, whatever the bark over it does)
+  let upK = max(s.upK, 0.85 * s.snow * (1.0 - leafK));
   let up = normalize(object.normalMatrix * (U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0)));
   let over = roofOver(s.roof, ht);
-  let wood = woodLight(over, leafGlowToward(dot(s.normal, up), dot(up, lights.directionalLights[0].direction), dot(s.normal, lights.directionalLights[0].direction)));
+  var wood = woodLight(over, leafGlowToward(dot(s.normal, up), dot(up, lights.directionalLights[0].direction), dot(s.normal, lights.directionalLights[0].direction)));
+  // (laden leaves let less through, and snow shows what does as it shows it on the ground: grey)
+  wood.leaves = mix(wood.leaves, vec3f(0.5 * dot(wood.leaves, vec3f(0.3, 0.6, 0.1))), 0.9 * s.snow);
 
   let geometryNormal = s.normal;
   let geometryClearcoatNormal = vec3f(0.0);
@@ -489,7 +497,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       // leaves deep: what comes through the first is lost in the next, and
       // only its rim lights up.
       let through = (0.18 * saturate(0.5 - nl) + mix(2.6, 0.85, deep) * against) * mix(0.55, 1.0, upK)
-        * mix(s.open * s.open, 1.0, deep);
+        * mix(s.open * s.open, 1.0, deep) * (1.0 - s.snow);
       reflectedLight.directDiffuse += directLight.color * mix(shade, day, mix(0.13, 0.05, deep)) * through * s.transmission
         * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
       if (roughness < 0.95) {
@@ -522,6 +530,8 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   if (over > 0.01 && lights.numDirectionalLights > 0u) {
     irradiance += lights.directionalLights[0].color * day * wood.leaves;
   }
+  // (round what lies under snow the ground is white as well, not turf)
+  irradiance = mix(irradiance, vec3f(0.93, 1.0, 1.10) * dot(irradiance, vec3f(0.2126, 0.7152, 0.0722)), 0.85 * s.snow);
   irradiance *= occlusion;
   RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   {
@@ -529,14 +539,14 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     let crownAo = mix(mix(0.70, 0.44, deep), mix(1.12, 0.98, deep), upK) * mix(1.0 - 0.28 * leafK, 1.0, s.open);
     reflectedLight.indirectDiffuse *= crownAo;
     // light from the ground below, as much of it as the wood lets down there, and the sky above
-    let envFillCol = mix(U.uTreeGroundColor * (1.0 - 0.7 * s.roof), U.uTreeSkyColor * wood.sky, mix(0.35, 0.88, upK));
+    let envFillCol = mix(mix(U.uTreeGroundColor, 0.7 * U.uTreeSkyColor, s.snow) * (1.0 - 0.7 * s.roof), U.uTreeSkyColor * mix(wood.sky, vec3f(dot(wood.sky, vec3f(0.3, 0.6, 0.1))), s.snow), mix(0.35, 0.88, upK));
     let bounceGain = mix(0.32, 0.44, leafK) * U.uTreeEnvParams.y * crownAo * occlusion;
     reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * bounceGain;
     // the underside of a crown is lit through the leaves over it
     let underCanopy = (1.0 - upK) * leafK;
     let canopyTrans = diffuseColor.rgb * vec3f(1.18, 1.34, 0.68)
       * (U.uTreeSkyColor * (0.30 * U.uTreeEnvParams.y) + U.uTreeSunColor * (0.22 * U.uTreeEnvParams.x * day));
-    reflectedLight.indirectDiffuse += canopyTrans * (mix(0.24, 0.0, deep) + 0.7 * underCanopy) * leafK * (1.0 - 0.6 * over);
+    reflectedLight.indirectDiffuse += canopyTrans * (mix(0.24, 0.0, deep) + 0.7 * underCanopy) * leafK * (1.0 - 0.6 * over) * (1.0 - s.snow);
   }
   ${lightIsolation}
   let light = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse${woodlandView === 'ambient' ? '' : ' + sunSpecular'};
@@ -968,7 +978,7 @@ struct VOut {
   @location(6) vWeights: vec4f,
   @location(7) vAxisX: vec4f,
   @location(8) vAxisY: vec4f,
-  @location(9) @interpolate(flat) vLeafTone: vec3f,
+  @location(9) @interpolate(flat) vLeafTone: vec4f,      // (w: the snow on it)
   // where its pictures are (Card.sheet), and how tall it stands
   @location(10) @interpolate(flat) vSheet: vec4f,
 }
@@ -995,8 +1005,8 @@ struct VOut {
   let ownShade = 2.0 * card.crown.x - card.tall - card.crown.y * sunRise / sqrt(1.0 - sunRise * sunRise);
   out.vFogDepth = vec4f(-mvPosition.z, length(root) - U.uTreeOrigin.w
     + card.ball.x, districtShare(root, card.tall, select(card.cover, 0.0, OF_SCRUB), length(mvPosition.xyz)), ownShade / card.tall);
-  out.vLeafTone = leafTone(root, aRand);
-  if (OF_SCRUB) { out.vLeafTone = scrubTone(out.vLeafTone, select(select(card.cover, -1.0, card.cover < 0.002), -2.0, card.cover > 0.998), aRand); }
+  out.vLeafTone = vec4f(leafTone(root, aRand), select(boughSnow(root, aRand), 0.0, OF_SCRUB));
+  if (OF_SCRUB) { out.vLeafTone = vec4f(scrubTone(out.vLeafTone.xyz, select(select(card.cover, -1.0, card.cover < 0.002), -2.0, card.cover > 0.998), aRand), 0.0); }
   out.vLocal = card.local;
   out.vSheet = vec4f(card.sheet, card.tall);
   out.vViews = card.views;
@@ -1043,8 +1053,9 @@ struct VOut {
   // reflectance: the hue of the bark, and what its cracks take from the
   // light, come from the scan (fs of the meshes has the same in full).
   let bark = U.uBarkMean / max(dot(U.uBarkMean, vec3f(0.2126, 0.7152, 0.0722)), 1e-3) * 0.8;
-  let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
-    * mix(bark, in.vLeafTone, detail.a)
+  let painted = a.rgb * share.x + b.rgb * share.y + c.rgb * share.z;
+  var albedo = painted * U.diffuse
+    * mix(bark, in.vLeafTone.xyz, detail.a)
     * (vec3f(1.0) + in.vFogDepth.z*DISTRICT) * ownTone(in.vThird.z);
   // Octahedral decoding leaves a direction with L1 length one. Normalize
   // before blending so diagonal leaf normals get the same vote as axial ones.
@@ -1064,7 +1075,10 @@ struct VOut {
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   // (under the leaves, where most of the sky is hidden too)
   let shaded = (1.0 - detail.a) * smoothstep(in.vFogDepth.w, in.vFogDepth.w + 0.12, ht);
-  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0 - 0.38 * shaded, detail.a, in.vThird.w, ht, upK, 1.0, 1.0 - 0.74 * shaded),
+  let depth = saturate(dot(painted, vec3f(0.2126, 0.7152, 0.0722)) * U.uLeafOpen);
+  let snow = snowLies(in.vLeafTone.w, upK, depth, depth, detail.a, boughsSeen(geometryViewDir, normalize(object.normalMatrix * worldUp)));
+  albedo = mix(albedo, SNOW_ALBEDO * mix(1.0, 0.55 + 0.45 * depth, detail.a), snow);
+  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0 - 0.38 * shaded, detail.a, in.vThird.w, ht, upK, 1.0, 1.0 - 0.74 * shaded, snow),
     geometryPosition, geometryViewDir, in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + U.emissive;
   var fragColor = vec4f(outgoingLight, 1.0);
   if (U.fog > 0.5) {
@@ -1119,7 +1133,7 @@ fn leafAt(at: vec3f, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafAt {
   let struck = struckTree(im3.w);
   var p = crownSpread(at, clamp(-im1.w - 100.0, 0.0, 1.0));
   p = treeWind(p, im3.xyz, rand, struck.fell * 0.88, 1.0, 0.0, vec2f(dot(ax, U.uTreeWindAxis), dot(az, U.uTreeWindAxis)));
-  p.y += footLift(groundClimb(struck.climb) * (1.0 - struck.fell), p.xz * scale.xz, p.y * scale.y - 0.25) / scale.y;
+  p.y += (footLift(groundClimb(struck.climb) * (1.0 - struck.fell), p.xz * scale.xz, p.y * scale.y - 0.25) - 0.22 * boughSnow(U.uTreeOrigin.xyz + im3.xyz, rand) * (1.0 - struck.fell)) / scale.y;
   let def = placeVertex(struck, im3.xyz, ax, ay, az, scale, p, vec3f(0.0, 1.0, 0.0), at, 1.0, 0.0, rand);
   return LeafAt(im3.xyz + def.at, def.cut);
 }
@@ -1150,10 +1164,11 @@ fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f
   out.place = vec4f(place, select(0.0, 1.0, here));
   out.normal = v.vNormal;
   out.along = normalize(object.normalMatrix * (im0.xyz * t.x + im1.xyz * t.y + im2.xyz * t.z));
-  let rA = v.vTreeSeed - 0.5;
-  let rB = fract(v.vTreeSeed * 13.73) - 0.5;
+  let rA = v.vTreeSeed.x - 0.5;
+  let rB = fract(v.vTreeSeed.x * 13.73) - 0.5;
   out.tone = v.vColor * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
   out.wood = v.vTreeStand.yz;
+  out.snow = v.vTreeSeed.y;
   out.up = normalize(object.normalMatrix * im1.xyz);
   out.out = normalize(object.normalMatrix * (im0.xyz * s.out.x + im1.xyz * s.out.y + im2.xyz * s.out.z));
   if (lights.numDirectionalShadows > 0u) {
@@ -1228,7 +1243,8 @@ struct VOut {
   @location(5) vColor: vec3f,
   @location(6) @interpolate(flat) vTreeFade: vec2f,
   @location(7) vTreeUv: vec2f,
-  @location(8) @interpolate(flat) vTreeSeed: f32,
+  // the tree's own random number, the snow on it, the card's own number
+  @location(8) @interpolate(flat) vTreeSeed: vec3f,
   @location(9) @interpolate(flat) vTreeDist: f32,
   // x metres above the ground at the root, y the roof over the tree's foot, z height as a share of the tree's
   // w is the vertex's sky exposure including root occlusion.
@@ -1326,7 +1342,8 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
   ${wind('1.0')}
   var facing = normal;
   ${tier.gpuOwner ? `let climb = groundClimb(struck.climb) * (1.0 - struck.fell);
-  let onSlope = footLift(climb, transformed.xz * vec2f(scaleX, scaleZ), transformed.y * scaleY - 0.25) / scaleY;
+  let buried = boughSnow(U.uTreeOrigin.xyz + treeBase, aRand) * (1.0 - struck.fell);
+  let onSlope = (footLift(climb, transformed.xz * vec2f(scaleX, scaleZ), transformed.y * scaleY - 0.25) - footUnder(buried, select(vec2f(0.0), transformed.xz * vec2f(scaleX, scaleZ), uv.x < 0.0), transformed.y * scaleY - 0.25)) / scaleY;
   transformed.y += onSlope;
   if (uv.x < 0.0) {
     let lean = climb * (1.0 - smoothstep(0.0, 2.4, position.y * scaleY - 0.25));
@@ -1344,7 +1361,7 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
   out.vNormal = transformedNormal;
   let upFactor = clamp(dot(def.normal, ay) * 0.5 + 0.5, 0.0, 1.0);
   let trunkRootAo = smoothstep(0.0, 2.2, max(position.y * scaleY, 0.0));
-  out.vTreeSeed = aRand;
+  out.vTreeSeed = vec3f(aRand, boughSnow(U.uTreeOrigin.xyz + treeBase, aRand), ${tier.gpuOwner ? 'fract(turn * 5.77)' : '0.5'});
   out.vTreeStand.w = upFactor * (0.72 + 0.28 * trunkRootAo);
   let mvPosition = object.modelViewMatrix * vec4f(meshPos, 1.0);
   out.position = frame.projectionMatrix * mvPosition;
@@ -1409,7 +1426,8 @@ struct ShadowVOut {
   ${tier.name === 'near' ? `if (uv.x < 0.0 && uv.x >= TORN && uprooted(struck)) { transformed.y = rootsHeld(transformed, struck); }` : ''}
   ${tier.gpuOwner ? 'transformed = crownSpread(transformed, clamp(-aBorn - 100.0, 0.0, 1.0));' : ''}
   ${wind('0.0')}
-  ${tier.gpuOwner ? `transformed.y += footLift(groundClimb(struck.climb) * (1.0 - struck.fell), transformed.xz * vec2f(scaleX, scaleZ), transformed.y * scaleY - 0.25) / scaleY;` : ''}
+  ${tier.gpuOwner ? `transformed.y += (footLift(groundClimb(struck.climb) * (1.0 - struck.fell), transformed.xz * vec2f(scaleX, scaleZ), transformed.y * scaleY - 0.25)
+    - footUnder(boughSnow(U.uTreeOrigin.xyz + treeBase, aRand) * (1.0 - struck.fell), select(vec2f(0.0), transformed.xz * vec2f(scaleX, scaleZ), uv.x < 0.0), transformed.y * scaleY - 0.25)) / scaleY;` : ''}
 ${isFar ? /* wgsl */`  let stemMask = glslSmoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
   if (stemMask > 0.001) {
     var radialXZ = vec2f(1.0, 0.0);
@@ -1539,7 +1557,7 @@ ${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL + BARK_PLATE_WGSL : '
   // GPU placements alias variation and birth to the first two matrix lanes.
   // The colour of a card says which level it is on.
   ${gives ? 'var' : 'let'} v = treeVertex(position, normal, uv, color, im0.w, im1.w, im0, im1, im2, im3);
-${gives ? '  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut${tier.name === 'near' ? ', v.vBole.xyz, v.vGrain, v.vTreeSeed, v.vBole.w' : ''});
+${gives ? '  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut${tier.name === 'near' ? ', v.vBole.xyz, v.vGrain, v.vTreeSeed.x, v.vBole.w' : ''});
 }
 
 // a direction of the bole's own space in the view: how the same step across the screen goes in both tells how one is turned to the other
@@ -1637,13 +1655,14 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   // Foliage normals describe the crown as one rounded volume and are not
   // flipped on back faces; bark's are perturbed by its normal map below.
   var normal = normalize(in.vNormal);
+  let cardFace = normalize(cross(dpdx(in.vViewPosition), -dpdy(in.vViewPosition)) + vec3f(0.0, 0.0, 1e-12));
   var roughness = 0.96;
   var transmission = 1.0;
   var occlusion = 1.0;
   var open = saturate(in.vTreeStand.x);
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-  let rB = fract(in.vTreeSeed * 13.73) - 0.5;
+  let rB = fract(in.vTreeSeed.x * 13.73) - 0.5;
   if (isLeaf) {
 ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test discards
     // neighbours at a leaf edge. Fade subpixel and grazing details
@@ -1657,7 +1676,7 @@ ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test
     let focus = close * (1.0 - smoothstep(0.005, 0.023, max(length(dx), length(dy))));` : ''}
     diffuseColor *= leafTexel(sprig.xy, length(in.vViewPosition));
     diffuseColor *= vec4f(in.vColor, sprig.z);
-    diffuseColor = vec4f(diffuseColor.rgb * ownTone(in.vTreeSeed), diffuseColor.a);
+    diffuseColor = vec4f(diffuseColor.rgb * ownTone(in.vTreeSeed.x), diffuseColor.a);
     leafCoverage(diffuseColor.a, in.vTreeDist, edge);
 ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, including mirrored sides.
     if (focus > 0.0) {
@@ -1690,7 +1709,7 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     uvX.x *= turns.often;
     uvY.x *= turns.often;
 ${tier.name === 'near' ? `    let boleX = dpdx(in.vBole.xyz); let boleY = -dpdy(in.vBole.xyz);
-    var lie = barkLie(in.vBole.xyz, in.vGrain, boleX, boleY, in.vTreeSeed);
+    var lie = barkLie(in.vBole.xyz, in.vGrain, boleX, boleY, in.vTreeSeed.x);
     if (torn || heart) { lie = BarkLie(0, 0, 0.0); }
     // the bark here, and the one it gives way to
     var here = BarkSpot(barkUv, uvX, uvY, 0); var there = here;
@@ -1728,7 +1747,7 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
       other = there.uv - here.uv;
     } else if (skinNear > 0.0) {
       // (patches of a metre or so)
-      let which = skinNoise(in.vBole.xyz * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed * 53.0).w - 0.5;
+      let which = skinNoise(in.vBole.xyz * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed.x * 53.0).w - 0.5;
       other = select(vec2f(0.37, 0.43), vec2f(-0.37, -0.43), which > 0.0);
       if (which > 0.0) { barkUv += vec2f(0.37, 0.43); uv = barkUv; }
       both = 1.0 - smoothstep(0.0, 0.05, abs(which));
@@ -1770,12 +1789,12 @@ ${tier.name === 'near' ? `    both = max(both * 0.5 * (1.0 - close), fade);
       // the soil of this ground, and what of it sticks to the roots
       let soil = U.uTreeFloor * vec3f(1.2, 1.0, 0.86);
       var wet = 0.0;
-      let clods = barkNoise(barkUv * 4.7 + in.vTreeSeed * 31.0) * 0.6 + barkNoise(barkUv * 13.0) * 0.4;
+      let clods = barkNoise(barkUv * 4.7 + in.vTreeSeed.x * 31.0) * 0.6 + barkNoise(barkUv * 13.0) * 0.4;
       if (earth) {
         // (of the scan mostly how light it is: its own brown over the soil's
         // comes out orange. Damp and dark in places, crumbling dry in others.)
         let crumbs = max(dot(colour.rgb, lumaW), 1e-3);
-        let damp = smoothstep(0.3, 0.62, 0.62 * barkNoise(barkUv * 1.9 + in.vTreeSeed * 13.0) + 0.38 * clods);
+        let damp = smoothstep(0.3, 0.62, 0.62 * barkNoise(barkUv * 1.9 + in.vTreeSeed.x * 13.0) + 0.38 * clods);
         albedo = soil * in.vColor.rgb * mix(vec3f(1.0), colour.rgb / crumbs, 0.3)
           * pow(crumbs / ${EARTH_SCAN.luma}, 1.6) * mix(1.02, 0.4, damp) * (0.55 + 0.75 * clods);
         // its rim and its upper side are what grew there: black humus, and moss and turf over it (olive, as barkSkin has it)
@@ -1792,7 +1811,7 @@ ${tier.name === 'near' ? `    both = max(both * 0.5 * (1.0 - close), fade);
 ${tier.name === 'near' ? `      let fibre = 0.65 * skinNoise(in.vBole.xyz * vec3f(74.0, 1.7, 74.0)).w + 0.35 * skinNoise(in.vBole.xyz * vec3f(190.0, 9.0, 190.0)).w;
       let blotch = 0.6 * skinNoise(in.vBole.xyz * vec3f(9.0, 5.0, 9.0)).w + 0.4 * skinNoise(in.vBole.xyz * vec3f(31.0, 17.0, 31.0)).w;` : '      let fibre = 0.5; let blotch = barkNoise(barkUv * vec2f(6.0, 9.0));'}
       let spot = caneRound(vec2f(fract(-in.vTreeUv.x), in.vTreeUv.y), posX, crossX, crossY, vec4f(uvX / vec2f(turns.often, ${tier.name === 'near' ? 'in.vBole.w' : '1.0'}), uvY / vec2f(turns.often, ${tier.name === 'near' ? 'in.vBole.w' : '1.0'})), normal, geometryViewDir);
-      let cane = caneSkin(spot.y, length(vec2f(dpdx(in.vTreeUv.y), dpdy(in.vTreeUv.y))), fract(spot.x), in.vColor.rgb * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06), fibre, blotch, in.vTreeSeed, in.vTreeStand.x);
+      let cane = caneSkin(spot.y, length(vec2f(dpdx(in.vTreeUv.y), dpdy(in.vTreeUv.y))), fract(spot.x), in.vColor.rgb * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06), fibre, blotch, in.vTreeSeed.x, in.vTreeStand.x);
       albedo = cane.albedo; roughness = mix(cane.rough, 0.22, 0.5 * U.uFilm.x); occlusion = cane.shade; caneSlope = cane.slope;
       // earth splashed up its foot, and green in the damp of the first joints
       let soil = 1.0 - smoothstep(-0.02, 0.16 + 0.22 * blotch, in.vTreeStand.x);
@@ -1805,12 +1824,12 @@ ${tier.name === 'near' ? `      let fibre = 0.65 * skinNoise(in.vBole.xyz * vec3
       // Cross the main grain with a finer sample of the same bark scan.
       // Whole wraps on U keep the secondary sample continuous at the seam.
       let weave = mat2x2f(vec2f(3.0,1.0), vec2f(-.83,2.1));
-      let grain = textureSampleGrad(barkColor,barkSampler,weave*uv+in.vTreeSeed*17.0,layer,weave*uvX,weave*uvY);
+      let grain = textureSampleGrad(barkColor,barkSampler,weave*uv+in.vTreeSeed.x*17.0,layer,weave*uvX,weave*uvY);
       let flakes = saturate(.53*grain.a+.24*colour.a+.23*detail.a+.27*(detail.g-.5));
       let warp = vec2f(grain.a,colour.a)*.087+detail.xy*.045;
-      var broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed*91.0);
-      var patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed*37.0);
-${tier.name === 'near' ? '      if (U.uTreeFoot > 0.0) { broad = skinNoise(in.vBole.xyz * 1.6 + 0.2 * vec3f(warp, 0.0) + in.vTreeSeed * 91.0).w; patches = skinNoise(in.vBole.xyz * 5.1 + 0.6 * vec3f(warp, 0.0) + in.vTreeSeed * 37.0).w; }\n' : ''}      let soil = select(1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24), 0.0, U.uTreeWater > 0.0);
+      var broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed.x*91.0);
+      var patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed.x*37.0);
+${tier.name === 'near' ? '      if (U.uTreeFoot > 0.0) { broad = skinNoise(in.vBole.xyz * 1.6 + 0.2 * vec3f(warp, 0.0) + in.vTreeSeed.x * 91.0).w; patches = skinNoise(in.vBole.xyz * 5.1 + 0.6 * vec3f(warp, 0.0) + in.vTreeSeed.x * 37.0).w; }\n' : ''}      let soil = select(1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24), 0.0, U.uTreeWater > 0.0);
       let outward = transformNormalByInverseViewMatrix(normal,frame.viewMatrix);
       let aspect = outward.y*sign(U.uTreeOrigin.y);
       let damp = saturate(.47+.38*aspect+.21*U.uFilm.x+.22*(broad-.5));
@@ -1821,7 +1840,7 @@ ${tier.name === 'near' ? '      if (U.uTreeFoot > 0.0) { broad = skinNoise(in.vB
       albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
 ${tier.name === 'near' ? `      if (skinNear > 0.0) {
         let step = max(length(posX), length(posY));
-        let skin = barkSkin(in.vBole.xyz, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, mossDamp(mossSide(aspect, transformNormalByInverseViewMatrix(fromBole(normalize(vec3f(in.vBole.x, 1e-4, in.vBole.z)), boleX, boleY, posX, posY), frame.viewMatrix).y * sign(U.uTreeOrigin.y), U.uTreeFoot, above), U.uFilm.x, mossBroad(in.vBole.xyz, in.vTreeSeed)),
+        let skin = barkSkin(in.vBole.xyz, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed.x, mossDamp(mossSide(aspect, transformNormalByInverseViewMatrix(fromBole(normalize(vec3f(in.vBole.x, 1e-4, in.vBole.z)), boleX, boleY, posX, posY), frame.viewMatrix).y * sign(U.uTreeOrigin.y), U.uTreeFoot, above), U.uFilm.x, mossBroad(in.vBole.xyz, in.vTreeSeed.x)),
           mossShelf(dot(outward, normalize(U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0))), above), step, skinNear, U.uMossShown * (1.0 - smoothstep(0.8, 4.0, in.vTreeDist)), normalize(cross(boleX, boleY) + vec3f(0.0, 1e-20, 0.0)));
         albedo = skin.albedo; skinSlope = skin.slope; occlusion *= skin.shade; skinRough = skin.rough;
       }` : ''}
@@ -1867,8 +1886,17 @@ ${tier.name === 'near' ? `    if (skinNear > 0.0) {
     }` : ''}
     normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04))${tier.name === 'near' ? ' - skinTilt' : ''});
   }
-  let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
-    in.vTreeStand.y, in.vTreeStand.z, in.vTreeStand.w, transmission, open), geometryPosition, geometryViewDir,
+  var snow = 0.0;
+  if (in.vTreeSeed.y > 0.0) {
+    // (cards are wound either way: which side of one is seen is told by how it lies on the screen)
+    let sky = normalize(object.normalMatrix * (U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0)));
+    snow = snowLies(in.vTreeSeed.y, in.vTreeStand.w, open, select(0.5, onSprig(in.vMapUv * vec2f(${ATLAS_SIZE * LEAF_SLOTS / ATLAS_TALL}.0, ${LEAF_SLOTS}.0), in.vTreeSeed.z), isLeaf), leafK, mix(0.34, 1.0, smoothstep(-0.25, 0.20, dot(cardFace, sky))));
+    // what drifts against the foot of a stem
+    if (!isLeaf) { snow = max(snow, smoothstep(0.0, 0.5, in.vTreeSeed.y) * (1.0 - smoothstep(0.24, 0.44, in.vTreeStand.x + 0.10 * dot(normal, sky)))); normal = normalize(mix(normal, normalize(in.vNormal), 0.85 * snow)); occlusion = mix(occlusion, 1.0, 0.7 * snow); }
+  }
+  diffuseColor = vec4f(mix(diffuseColor.rgb, SNOW_ALBEDO * mix(1.0, 0.55 + 0.45 * open, leafK), snow), diffuseColor.a);
+  let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, mix(roughness, 0.96, snow), occlusion, leafK,
+    in.vTreeStand.y, in.vTreeStand.z, in.vTreeStand.w, transmission, open, snow), geometryPosition, geometryViewDir,
     in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + totalEmissiveRadiance;
   var fragColor = vec4f(outgoingLight, 1.0);
   if (U.fog > 0.5) {
@@ -1910,6 +1938,7 @@ export function farFloraUniforms(material, fieldUniforms) {
     // (leaf-sprigs.js sets both when it has leaves for this tree)
     uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
     leafTable: { value: null },
+    uTreeSnow: { value: new THREE.Vector4(1e9, 0, 9, 0) },
     ...(fieldUniforms || {}),
     uStrikes: { get value() { return trees.texture; } },
     uStrikeTurn: { get value() { return trees.turn.value; } },

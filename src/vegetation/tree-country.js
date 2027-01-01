@@ -18,19 +18,25 @@ const COUNTRY = {
   oak:       [-1.00, 0.46,      0.26, 1.05,     1.00,   1.0,        1.0,        1.0,          0.02],
   beech:     [0.16, 0.56,       0.44, 1.10,     0.90,   0.5,        0.7,        0.8,          0.0],
   ash:       [0.08, 0.50,       0.46, 1.10,     0.40,   1.2,        1.8,        1.0,          0.25],
-  birch:     [0.36, 1.00,       0.26, 1.10,     0.60,   1.7,        1.0,        1.0,          0.7],
-  aspen:     [0.30, 0.92,       0.22, 0.82,     0.35,   1.6,        1.4,        1.0,          0.1],
+  birch:     [0.36, 0.72,       0.26, 1.10,     0.60,   1.7,        1.0,        1.0,          0.7],
+  aspen:     [0.30, 0.70,       0.22, 0.82,     0.35,   1.6,        1.4,        1.0,          0.1],
   willow:    [-1.00, 0.50,      0.10, 1.20,     0.07,   1.4,        9.0,        1.0,          1.0],
   lime:      [0.12, 0.52,       0.36, 0.84,     0.35,   0.8,        1.0,        1.0,          0.0],
   poplar:    [-1.00, 0.50,      0.14, 0.72,     0.08,   2.0,        4.5,        1.0,          0.1],
-  spruce:    [0.50, 1.40,       0.34, 1.20,     1.00,   0.8,        0.8,        0.9,          0.5],
+  spruce:    [0.50, 2.60,       0.34, 1.20,     1.00,   0.8,        0.8,        0.9,          0.5],
   scots:     [0.28, 1.05,       -0.20, 0.54,    0.70,   1.3,        0.7,        1.4,          0.1],
-  larch:     [0.58, 1.40,       0.10, 0.74,     0.50,   1.4,        1.0,        0.7,          0.6],
+  larch:     [0.58, 2.60,       0.10, 0.74,     0.50,   1.4,        1.0,        0.7,          0.6],
   acacia:    [-1.00, 0.24,      -1.00, 0.34,    1.10,   2.0,        1.0,        0.8,          0.0],
   holm:      [-1.00, 0.36,      0.04, 0.44,     0.90,   1.2,        0.8,        1.2,          0.0],
   cypress:   [-1.00, 0.36,      0.06, 0.46,     0.18,   1.5,        1.0,        1.0,          0.0],
   stonepine: [-1.00, 0.38,      0.08, 0.56,     0.30,   1.3,        0.8,        3.5,          0.0],
+  // (any tree that sheds, where the snow lies: for as long as it does, they are all one)
+  winter:    [-1.00, 1.90,      0.20, 1.20,     0.20,   1.7,        1.3,        0.8,          0.5],
 };
+// Which shed their leaves. How much of a winter a cell has: 0 to 1, by how far over the snow line
+// it lies, in breadths of its hem, and by its latitude, cap being that of the polar ice
+const SHEDS = ['oak', 'beech', 'ash', 'birch', 'aspen', 'willow', 'lime', 'poplar', 'larch'], WINTER = [-1.2, -0.2];
+export const winterAt = (over, lat, cap) => Math.max(ramp(...WINTER, over), ramp(cap - 0.04, cap + 0.01, lat));
 // The tree that shallow water is the home of, held up out of it on roots of its own:
 // it grows nowhere else, and there it is most of the wood but in the cold. Beside it
 // so many that the water killed.
@@ -40,6 +46,8 @@ const SWAMP = { stilt: 7, cold: [0.46, 0.585], drowned: 0.55 };      // (by the 
 const STRAY = 0.07;
 // ...and how common it is where nothing that does better grows
 const LAST = 0.015;
+// (but a tree whose country ends below this has no stray in it, nor in the snow)
+const HARDY = 1.0, FROST = [0.56, 0.76];
 // Stands: a few hundred metres and a few kilometres across, in which one kind crowds
 // out the others; how much either counts, as a power of e
 export const STANDS = [[420, 1.25], [2700, 1.2]];
@@ -66,7 +74,8 @@ const STRANGE = ['veil', 'chalice', 'frond', 'dragon', 'bottle', 'quiver', 'grou
 // from here up they are the rainforest's
 export const RAIN_KIND = WOOD_KINDS + STRANGE.length + 1;
 export const KINDS = [...WOODS, ...STRANGE, STILT, ...STOREYS.flatMap(({ kinds }) => Object.keys(kinds))];
-export const SNAG_KIND = KINDS.indexOf(SNAG), STILT_KIND = KINDS.indexOf(STILT);
+export const SNAG_KIND = KINDS.indexOf(SNAG), STILT_KIND = KINDS.indexOf(STILT), WINTER_KIND = KINDS.indexOf('winter');
+const SHED = KINDS.map((name) => SHEDS.includes(name)), SHED_BITS = SHED.reduce((bits, sheds, kind) => bits + (sheds ? 2 ** kind : 0), 0);
 const NEEDLED = new Set(['spruce', 'scots', 'larch', 'cypress', 'stonepine'].map((name) => KINDS.indexOf(name)));
 export const isConifer = (kind) => NEEDLED.has(kind);
 
@@ -81,16 +90,16 @@ export const coldAt = (high, lat) => high + 0.6 * ramp(0.35, 0.9, lat);
 export const wetAt = (moist) => (moist + 0.35) / 1.15;
 
 /** How well a kind of temperate tree does in a place, before it is a matter of luck. `marsh` is how much of a swamp that is. */
-export function countryOf(kind, { cold, wet, inside, river, sea, marsh = 0 }) {
+export function countryOf(kind, { cold, wet, inside, river, sea, marsh = 0, winter = 0 }) {
   if (kind === STILT_KIND) return SWAMP.stilt * marsh * (1 - ramp(...SWAMP.cold, cold));
   if (kind === SNAG_KIND) return SWAMP.drowned * marsh;
   const [c0, c1, w0, w1, common, edge, bank, coast, wades] = NUMBERS[kind];
-  return common * (LAST + within(c0, c1, cold) * within(w0, w1, wet)) * mix(edge, 1, inside)
+  return (kind === WINTER_KIND ? winter : SHED[kind] ? 1 - winter : 1) * common * (LAST * (c1 < HARDY ? 1 - ramp(...FROST, cold) : 1) + within(c0, c1, cold) * within(w0, w1, wet)) * mix(edge, 1, inside)
     * mix(bank, 1, ramp(14, 60, river)) * mix(coast, 1, ramp(8, 34, sea)) * mix(1, wades, marsh);
 }
 // (each kind has a field of luck of its own, and keeps it when another is put in before it: those that
 // came later have the numbers after all the others)
-const LATER = [STILT, ...STRANGE.slice(3)], FIELD = KINDS.map((name, kind) => (LATER.includes(name) ? KINDS.length - LATER.length + LATER.indexOf(name) : kind - LATER.filter((other) => KINDS.indexOf(other) < kind).length));
+const LATER = [STILT, ...STRANGE.slice(3), 'winter'], FIELD = KINDS.map((name, kind) => (LATER.includes(name) ? KINDS.length - LATER.length + LATER.indexOf(name) : kind - LATER.filter((other) => KINDS.indexOf(other) < kind).length));
 function luck(p, at, kind) {
   let sum = 0; const own = FIELD[kind];
   for (const [metres, power] of STANDS) {
@@ -151,26 +160,29 @@ const f = (x) => { const v = String(+x); return /[.e]/.test(v) ? v : v + '.0'; }
 // `world` of the ground's passes; `grows` is growsOf)
 export const TREE_COUNTRY_WGSL = /* wgsl */`
 const COUNTRY = array<vec4f, ${2 * NUMBERS.length}>(${NUMBERS.map((row) => [row.slice(0, 4), row.slice(4, 8)].map((v) => `vec4f(${v.map(f).join(', ')})`).join(', ')).join(',\n  ')});
+// (the field of luck of each, the dead and the tree of the swamps last)
+const FIELDS = array<u32, ${NUMBERS.length + 2}>(${[...NUMBERS.keys(), SNAG_KIND, STILT_KIND].map((kind) => FIELD[kind] + 'u').join(', ')});
 const WADES = array<f32, ${NUMBERS.length}>(${NUMBERS.map((row) => f(row[8])).join(', ')});
 fn coldAt(high: f32, lat: f32) -> f32 { return high + 0.6 * ramp(0.35, 0.9, lat); }
 fn wetAt(moist: f32) -> f32 { return (moist + 0.35) / 1.15; }
 fn within(a: f32, b: f32, x: f32) -> f32 { return ramp(a - ${f(STRAY)}, a + ${f(STRAY)}, x) * (1.0 - ramp(b - ${f(STRAY)}, b + ${f(STRAY)}, x)); }
-fn countryOf(kind: u32, cold: f32, wet: f32, inside: f32, river: f32, sea: f32, marsh: f32) -> f32 {
+fn winterAt(over: f32, lat: f32, cap: f32) -> f32 { return max(ramp(${WINTER.map(f).join(', ')}, over), ramp(cap - 0.04, cap + 0.01, lat)); }
+fn countryOf(kind: u32, cold: f32, wet: f32, inside: f32, river: f32, sea: f32, marsh: f32, winter: f32) -> f32 {
   if (kind == ${STILT_KIND}u) { return ${f(SWAMP.stilt)} * marsh * (1.0 - ramp(${SWAMP.cold.map(f).join(', ')}, cold)); }
   if (kind == ${SNAG_KIND}u) { return ${f(SWAMP.drowned)} * marsh; }
   let a = COUNTRY[2u * kind]; let b = COUNTRY[2u * kind + 1u];
-  return b.x * (${f(LAST)} + within(a.x, a.y, cold) * within(a.z, a.w, wet)) * mix(b.y, 1.0, inside) * mix(b.z, 1.0, ramp(14.0, 60.0, river)) * mix(b.w, 1.0, ramp(8.0, 34.0, sea)) * mix(1.0, WADES[kind], marsh);
+  return select(select(1.0, 1.0 - winter, ((${SHED_BITS}u >> kind) & 1u) == 1u), winter, kind == ${WINTER_KIND}u) * b.x * (${f(LAST)} * select(1.0, 1.0 - ramp(${FROST.map(f).join(', ')}, cold), a.y < ${f(HARDY)}) + within(a.x, a.y, cold) * within(a.z, a.w, wet)) * mix(b.y, 1.0, inside) * mix(b.z, 1.0, ramp(14.0, 60.0, river)) * mix(b.w, 1.0, ramp(8.0, 34.0, sea)) * mix(1.0, WADES[kind], marsh);
 }
 fn luck(at: vec3f, kind: u32) -> f32 {
   let k = f32(kind); let aside = vec3f(17.3 * k + 5.0, -9.1 * k, 3.7 * k);
   return exp(${STANDS.map(([metres, power]) => `${f(power)} * noise(1u, at * (world.R / ${f(metres)}) + aside)`).join(' + ')});
 }
-fn treeCountry(at: vec3f, cold: f32, wet: f32, inside: f32, river: f32, sea: f32, marsh: f32, steps: u32, grows: u32) -> vec3u {
+fn treeCountry(at: vec3f, cold: f32, wet: f32, inside: f32, river: f32, sea: f32, marsh: f32, winter: f32, steps: u32, grows: u32) -> vec3u {
   var best = vec4f(0.0); var which = vec4u(0u);
   for (var n = 0u; n < select(${NUMBERS.length}u, ${NUMBERS.length + 2}u, marsh > 0.0); n++) {
     let kind = select(n, ${STILT_KIND}u, n == ${NUMBERS.length + 1}u);
     if (((grows >> select(n, ${bitOf(STILT_KIND)}u, n == ${NUMBERS.length + 1}u)) & 1u) == 0u) { continue; }
-    let share = luck(at, select(n, ${FIELD[STILT_KIND]}u, n == ${NUMBERS.length + 1}u)) * countryOf(kind, cold, wet, inside, river, sea, marsh);
+    let share = luck(at, FIELDS[n]) * countryOf(kind, cold, wet, inside, river, sea, marsh, winter);
     var k = 4u; while (k > 0u && share > best[k - 1u]) { k--; }
     if (k == 4u) { continue; }
     for (var j = 3u; j > k; j--) { best[j] = best[j - 1u]; which[j] = which[j - 1u]; }

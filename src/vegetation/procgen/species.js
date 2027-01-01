@@ -106,6 +106,17 @@ export const SPECIES = {
     crown: { clumps: 104, size: [0.5, 0.95], inner: 0.3, flat: 1.1, tufts: 5, crook: 0.34, rise: 0.22, acute: 1.1, lift: 0.04, hang: 0.62, fill: 1.7, along: 0.7 },
     leaves: { card: 'betula', sprig: 'birch', size: 0.56, width: 0.9, fold: -0.3, normals: 0.68, roll: 0.9, variants: [0.3, 0.36, 0.24, 0.1] },
   },
+  // What every tree that sheds its leaves comes to in the snow: a birch to its last
+  // twig, a few withered sprays still on it (`kept` of its leaves, tree-species.js).
+  winter: {
+    height: 17, width: 10.4, bark: 'birch', cards: 5200, thin: 'winter',
+    trunk: { radius: 0.18, flare: 0.28, gnarl: 0.07, lean: 0.14, sway: 0.45, taper: 0.32 },
+    bole: 0.24, trunkTop: 0.96,
+    profile: [0.6, 0.92, 1, 0.94, 0.78, 0.54, 0.26],
+    limbs: { count: [22, 28], angle: [60, 30], upturn: 0.42 },
+    crown: { clumps: 210, size: [0.6, 1.15], inner: 0.3, flat: 1.1, tufts: 8, crook: 0.36, rise: 0.22, acute: 1.1, lift: 0.04, hang: 0.5, fill: 1.7, along: 0.7 },
+    leaves: { card: 'betula', sprig: 'birch', size: 0.4, width: 0.9, fold: -0.3, normals: 0.5, roll: 0.9, kept: 0.016, variants: [0.3, 0.36, 0.24, 0.1] },
+  },
   // Aspen: a slender white stem that keeps its leader, short limbs climbing
   // steeply, fine twigs that hang; a narrow crown high off the ground.
   aspen: {

@@ -64,7 +64,7 @@ const CLIMBER = 'fig';
 const DEFAULT_TREES = { oak: [0.6, 0.5, 0.3], spruce: [0.4, 0.5, 0.7] };
 const ALIEN = new Set(['toxic', 'exotic']);
 const ordinary = { river: 1e4, sea: 1e4 };
-const ORDINARY = [{ ...ordinary, cold: 0.27, wet: 0.6, inside: 1 }, { ...ordinary, cold: 0.27, wet: 0.5, inside: 0 }, { ...ordinary, cold: 0.8, wet: 0.55, inside: 1 }];
+const ORDINARY = [{ ...ordinary, cold: 0.27, wet: 0.6, inside: 1 }, { ...ordinary, cold: 0.27, wet: 0.5, inside: 0 }, { ...ordinary, cold: 0.8, wet: 0.55, inside: 1 }, { ...ordinary, cold: 0.8, wet: 0.5, inside: 0, winter: 1 }];
 // (what cannot be grown yet, and what is written down under another name)
 const HABITS = {}, grown = (name) => Boolean(SPECIES[HABITS[name] ?? name]);
 function temperateShares() {
@@ -121,7 +121,7 @@ const ROSTER = {
     lime: [['tall', 1, [0, 3]], ['mid', 6, 1]], poplar: [['tall', 1, 1], ['mid', 6, 1]], cypress: [['tall', 1, 1], ['mid', 6, 1]],
     spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 3]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
     acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 3]], ['mid', 6, 1]],
-    snag: [['tall', 7, [0, 1, 3, 4]]], bones: [['tall', 7, 4]],
+    winter: [['tall', 1, [0, 3]], ['mid', 6, 1]], snag: [['tall', 7, [0, 1, 3, 4]]], bones: [['tall', 7, 4]],
     // (a swamp has one tree more than all others together, and it is walked through under their roots)
     stilt: [['tall', 1, [0, 1, 2, 3]], ['mid', 6, 1]],
     // (a strange world has two or three kinds and no more, and can have all their lives)
@@ -166,7 +166,7 @@ const SHRUB_TONE = 0.13;
 // the rest of that is CROWN_DEPTH in stand-tone.js).
 const LEAF_TONE = {
   oak: [0, 0.004, -0.30, 0.104], ash: [1, -0.030, -0.20, 0.150], beech: [0.35, -0.012, -0.14, 0.126],
-  birch: [0.8, -0.046, -0.26, 0.172], aspen: [1, -0.014, -0.38, 0.172], spruce: [0.2, 0.022, -0.3, 0.070],
+  birch: [0.8, -0.046, -0.26, 0.172], winter: [0.8, -0.046, -0.26, 0.120], aspen: [1, -0.014, -0.38, 0.172], spruce: [0.2, 0.022, -0.3, 0.070],
   // (needles from near black to the light green of a larch, the greys and olives of
   // dry country, the yellow greens of limes and poplars; what hangs on a snag is lichen)
   larch: [0.8, -0.050, -0.16, 0.156], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
@@ -275,6 +275,7 @@ const THINNING = {
   // walked under: cut short of its twigs it had arms that ended in the air like horns, and heads on nothing)
   bottle: { near: { wood: 0.88 }, mid: { keep: 0.5, grow: 1.4, upright: 0, wood: 0.5 }, far: { keep: 0.29, grow: 1.95, upright: 0, wood: 0.3 } },
   // dead: all of it is wood
+  winter: { near: { wood: 0.98 }, mid: { keep: 1, grow: 1, wood: 0.96, minRadius: 0.006 }, far: { keep: 0.5, grow: 1, wood: 0.9, minRadius: 0.02 } },
   bare: { near: { wood: 0.97 }, mid: { keep: 1, grow: 1, wood: 0.94, minRadius: 0.008 }, far: { keep: 0.7, grow: 1.2, wood: 0.85, minRadius: 0.03 } },
   forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
 };
@@ -504,6 +505,8 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
       grown = grow(Math.min(3.5, Math.max(0.3, Math.pow(ratio, whorled ? 1 : 1 / Math.min(2, habit.shoots.length)))));
     }
   }
+  // (shed: what still hangs there is dead)
+  if (habit.leaves.kept) { grown.cards = grown.cards.filter((_, i) => leafHash(seed, i, 97) < habit.leaves.kept); for (const c of grown.cards) c.dry = 1; }
   const plant = grown, { cards } = grown;
   const kind = habit.leaves.card;
   const skin = barkOf(habit.bark), { layer } = skin;

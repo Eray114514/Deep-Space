@@ -284,9 +284,9 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       // The crown as seen from overhead, for whoever paints woodland.
       // (what dead limbs a snag has left may reach less than a metre, and so may the one
       // rosette that a tree of the umbrella kind is until it first flowers; the sky is all there is
-      // to see through the crown of one that has been bare for a hundred years)
+      // to see through the crown of one that has been bare for a hundred years, and most of it through one bare for the winter)
       const oneShoot = sp.stage === 'young' && speciesByName(sp.name).crown.umbrella;
-      assert.ok(sp.crown.radius > (oneShoot ? 0.4 : sp.kind === SNAG_KIND ? 0.5 : 1) && sp.crown.height > sp.crown.base && sp.crown.cover > (sp.name === 'bones' ? 0.05 : 0.3) && sp.crown.cover <= 1,
+      assert.ok(sp.crown.radius > (oneShoot ? 0.4 : sp.kind === SNAG_KIND ? 0.5 : 1) && sp.crown.height > sp.crown.base && sp.crown.cover > (sp.name === 'bones' ? 0.05 : sp.name === 'winter' ? 0.15 : 0.3) && sp.crown.cover <= 1,
         `${sp.name}: crown measurements ${JSON.stringify(sp.crown)}`);
       assert.ok(sp.crown.color.length === 3 && sp.crown.color.every((v) => v > 0 && v < 1), `${sp.name}: crown colour`);
     }

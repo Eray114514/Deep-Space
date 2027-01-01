@@ -91,10 +91,11 @@ const mix = (a, b, t) => a + (b - a) * t;
  *   is (below zero: a bed of reeds) are left in scrubChance.deep and scrubChance.jungle
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
-  const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
+  const sea = ground.h - p.seaLevel, line = p.snowLineAt(Math.abs(dir.y)), high = ground.h / line;
+  // (the snow begins so far under its line as its hem is broad, and there is no green in it)
   // (where it is wet and warm soil lies on rock that would be bare elsewhere: countryAt in cell-sampling.js)
   const sod = ramp(-0.2, 0.2, moist) * (1 - ramp(0.42, 0.90, high - 0.25 * moist));
-  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45 + 0.30 * sod, 0.85 + 0.40 * sod, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high)) * (1 - 0.96 * buried(p.pal?.capLat || 9, Math.abs(dir.y), high));
+  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45 + 0.30 * sod, 0.85 + 0.40 * sod, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(-0.75, -0.2, (ground.h - line) / (0.1 * p.hAmp))) * (1 - buried(p.pal?.capLat || 9, Math.abs(dir.y), high));
   scrubChance.deep = 0;
   // the edge of slow water is the reeds', and nothing else grows among them
   const reeds = sea > 0.1 ? reedChance(p, dir, ground, moist, high) : 0;
@@ -163,8 +164,8 @@ export const SCRUB_WGSL = /* wgsl */`${REED_WGSL}${RAINFOREST_WGSL}// ground: th
 // above: the metres over the water of that river, whose floods keep its bars bare; fall: how fast it runs
 struct Scrub { chance: f32, deep: f32, jungle: f32 }
 fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
-  let sea = ground.x;
-  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high)) * (1.0 - 0.96 * ramp(world.cover.y - 0.05, world.cover.y + 0.02, abs(d.y) + 0.10 * high));
+  let sea = ground.x; let sod = ramp(-0.2, 0.2, moist) * (1.0 - ramp(0.42, 0.90, high - 0.25 * moist));
+  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45 + 0.30 * sod, 0.85 + 0.40 * sod, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(-0.75, -0.2, (sea + sow.land.x) * (1.0 - 1.0 / high) / world.cover.w)) * (1.0 - ramp(world.cover.y - 0.05, world.cover.y + 0.02, abs(d.y) + 0.10 * high));
   if (sea > 0.1) { let reeds = reedChance(d, ground.y, above, fall, ground.z, moist, high); if (reeds.x > 0.0) { return Scrub(reeds.x, reeds.y, -1.0); } }
   if (holds <= 0.0 || sea < 1.0) { return Scrub(0.0, 0.0, 0.0); }
   let a = world.R / ${SCRUB_WAVES[0]}.0; let b = world.R / ${SCRUB_WAVES[1]}.0; let c = world.R / ${SCRUB_WAVES[2]}.0;

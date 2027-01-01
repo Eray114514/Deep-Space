@@ -128,11 +128,16 @@ struct WindowDepthColor { @location(0) color: vec4f, @builtin(frag_depth) depth:
   // less of what a low sun sends through a crown from behind: measured beside the nearest mesh, with the sun all round.
   let against = (1.0 - smoothstep(-0.6, 0.1, dot(sunLocal, eyeLocal))) * (1.0 - smoothstep(0.35, 0.85, dot(sunLocal, up)));
   let above = smoothstep(0.35, 0.9, dot(eyeLocal, up));
-  let albedo = shown.color * mix(own.paint.rgb, shown.tone, shown.leaf) * U.diffuse * (0.97 + 0.08 * against + 0.07 * above);
+  var albedo = shown.color * mix(own.paint.rgb, shown.tone, shown.leaf) * U.diffuse * (0.97 + 0.08 * against + 0.07 * above);
   // Wood under the leaves of its own crown has little of the sky. Leaves have that shade in their colour already.
   let under = (1.0 - shown.leaf) * (1.0 - voxelOpen(shown, up));
   let open = mix(1.0, saturate(dot(shown.color, vec3f(0.2126, 0.7152, 0.0722)) * own.paint.w), shown.leaf);
-  var color = lightTree(TreeSurface(albedo, normal, 0.96, 1.0 - 0.38 * under, shown.leaf, shown.roof, shown.high / max(own.kind.x, 1e-3), upK, 1.0, open),
+  var snow = 0.0;
+  if (own.kind.z < 0.5) {
+    snow = snowLies(boughSnow(U.uTreeOrigin.xyz + shown.root, shown.rand), upK, open, open, shown.leaf, boughsSeen(eyeLocal, up));
+    albedo = mix(albedo, SNOW_ALBEDO * mix(1.0, 0.55 + 0.45 * open, shown.leaf), snow);
+  }
+  var color = lightTree(TreeSurface(albedo, normal, 0.96, 1.0 - 0.38 * under, shown.leaf, shown.roof, shown.high / max(own.kind.x, 1e-3), upK, 1.0, open, snow),
     away.xyz, toEye, shadowCoord, fragCoordGL(in.position)) + U.emissive;
   if (U.fog > 0.5) { color = applyFog(color, -away.z); }
   /* @motion

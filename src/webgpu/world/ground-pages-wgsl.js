@@ -2,6 +2,7 @@
 // lookup that the terrain and the sea read it back with.
 import { LAKES, MARSH } from '../../landform/channel.js';
 import { WADES } from '../../vegetation/river-bank.js';
+import { TREE_LINE_WGSL } from '../../vegetation/tree-line.js';
 import { OPENED, OPENINGS } from '../../vegetation/woodland-pattern.js';
 import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
@@ -237,12 +238,13 @@ fn moistureOf(d: vec3f, st: vec2f, g: Ground) -> f32 {
   return c + 0.22 * shade + (0.34 * mix(0.25, 1.0 - smoothstep(20.0, 200.0, g.floor_), told) - 0.05 * told * clamp(g.crease, -1.0, 1.0)) * (1.0 - g.wet) * (1.0 - c);
 }
 
+${TREE_LINE_WGSL}
 // The share of the ground under trees: the field they are planted by.
 fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   if (world.cover.x > 1e8) { return 0.0; }   // (no snow line, no trees: a world of minerals)
   let R = world.R; let see = page.see; let snow = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)));
   let told = admit(R / 6000.0, see);   // whether a valley, a bank or a beach can be told from the land beside it
-  let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (0.66 * snow - g.h) / 300.0), (moist - 0.09) / 0.24);
+  let last = lastTrees(snow, world.cover.y, abs(d.y), moist); let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (last - g.h) / treeBand(world.cover.x) - 0.5), (moist - 0.09) / 0.24);
   let large = R / 3600.0; let wide = R / 1300.0; let fine = R / 240.0; let wideK = admit(wide, see); let fineK = admit(fine, see); let largeK = admit(large, see); var drift = 0.0;
   if (largeK > 0.0) { drift = largeK * noise(1u, d.yzx * large + vec3f(3.0, -11.0, 47.0)); }
   var patch_ = drift * 0.34; var small = 0.0;
@@ -269,14 +271,16 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   let swamp = told * smoothstep(0.3, 0.7, g.marsh); cover = mix(cover, mix(0.18, 0.96, smoothstep(0.35, 0.65, g.carr)), swamp);
   // Roots hold wet ground to half a right angle; towards the last trees frost
   // and slides take the steep and the rocky from them sooner.
-  let upper = smoothstep(0.34, 0.62, g.h / snow); let holds = mix(0.98, 0.72, upper);
+  let upper = smoothstep(0.34, 0.62, g.h / snow); let holds = mix(0.98, 0.72, upper); let over = (g.h - last) / treeBand(world.cover.x) - district;
+  // (the last of them stand in clumps with open ground between)
+  cover *= gladesAt(over, 0.50 * clump + 0.30 * tuft + 0.45 * small, clumpsK) * (1.0 - told * slidesAt(over, g.crease, length(g.grad)));
   // They stand at the very edge of a high bank and not on what a river floods
   // (treesBeside in river-bank.js); a wide texel is thinned by its share of water.
   // (a marsh rises by inches and sweeps nothing away: the woods about it come down to its water)
   let wide_ = page.out_.w; let dry_ = mix(smoothstep(0.7, 1.4, g.rel), smoothstep(0.0, 0.3, g.rel), told * smoothstep(0.1, 0.6, g.carr));
   let beside = select(smoothstep(0.3, 1.3, g.river) * dry_, smoothstep(-0.55, 0.55, g.river / wide_) * select(dry_, 1.0, g.rel < 0.0), wide_ > 6.0);
   return cover * mix(smoothstep(-20.0, 14.0, g.h), mix(smoothstep(3.0, 14.0, g.shore) * smoothstep(0.1, 0.9, g.h) * beside, smoothstep(${-WADES[0]}, ${-WADES[1]}, g.rel), swamp), told) * (1.0 - smoothstep(0.42, 0.7, g.fell)) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
-    * (1.0 - smoothstep(-0.4, 0.4, (g.h - 0.70 * snow) / 300.0 - district));
+    * (1.0 - smoothstep(-0.4, 0.4, over));
 }
 
 @compute @workgroup_size(8, 8) fn lands(@builtin(global_invocation_id) id: vec3u) {

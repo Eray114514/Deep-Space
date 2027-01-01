@@ -8,19 +8,21 @@ import { CARD_KINDS } from '../../plant-cards.js';
 import { THIN } from './distant-ground-plants-wgsl.js';
 
 const f = (v) => { const s = String(v); return /[.e]/.test(s) ? s : s + '.0'; };
-const inWGSL = (fn) => /^\(?e\)?\s*=>\s*([\s\S]*)$/.exec(String(fn))[1].replace(/\bMath\.max\(/g, 'max(').replace(/\bsmooth\(/g, 'smoothstep(').replace(/\b(open|jungle|temperate|parched|under|gap)\(e\)/g, 'fl_$1(e)');
+const NAMED = new RegExp(`\\b(${Object.keys(COUNTRY).join('|')})\\(e\\)`, 'g'), named = (fn) => [...String(fn).matchAll(NAMED)].map((m) => m[1]);
+// (the snow it is given is that of the hem)
+const inWGSL = (fn) => /^\(?e\)?\s*=>\s*([\s\S]*)$/.exec(String(fn))[1].replace(/\bMath\.max\(/g, 'max(').replace(/\bsmooth\(/g, 'smoothstep(').replace(/\be\.hem\b/g, 'e.snow').replace(NAMED, 'fl_$1(e)');
 // what a stand of each is seen as from far off: its spikes with some of the leaves between them, over the bare turf's own brightness
 const SEEN = { hill_lupin: [0.105, 0.080, 0.148], rosebay: [0.146, 0.064, 0.118] };
 const RULES = SETS.lush.map((rule, index) => ({ rule, index })).filter(({ rule }) => rule.valley);
 const LAST = CARD_KINDS.find(({ id }) => id === RULES[0].rule.plant);
-const used = [...new Set(RULES.flatMap(({ rule }) => [...String(rule.suit).matchAll(/\b(open|jungle|temperate|parched|under|gap)\(e\)/g)].map((m) => m[1])))];
+const used = new Set(RULES.flatMap(({ rule }) => named(rule.suit))); for (const name of used) for (const more of named(COUNTRY[name])) used.add(more);
 
 export const FLOWERING_LAYOUT = [['uFlowerSeed', 'vec2f']];
 export const floweringUniforms = (planet) => { const seed = (planet?.intSeed ?? 0) >>> 0, value = new Vector2(seed >>> 16, seed & 65535); return { uFlowerSeed: { value } }; };
 
 export const FLOWERING_WGSL = /* wgsl */`
 struct Env { wood: f32, moist: f32, snow: f32, rain: f32, t: f32, slope: f32, bank: f32, bar: f32 }
-${used.map((name) => `fn fl_${name}(e: Env) -> f32 { return ${inWGSL(COUNTRY[name])}; }`).join('\n')}
+${[...used].map((name) => `fn fl_${name}(e: Env) -> f32 { return ${inWGSL(COUNTRY[name])}; }`).join('\n')}
 fn flBits(v: u32) -> u32 { var x = (v ^ (v >> 16u)) * 0x7feb352du; x = (x ^ (x >> 15u)) * 0x846ca68bu; return x ^ (x >> 16u); }
 fn flAt(p: vec3i, salt: u32) -> f32 { return f32(flBits((u32(p.x) * 0x8da6b343u) ^ (u32(p.y) * 0xd8163841u) ^ (u32(p.z) * 0xcb1ab31fu) ^ salt) >> 8u) / 16777216.0; }
 fn flNoise(q: vec3f, salt: u32) -> f32 {

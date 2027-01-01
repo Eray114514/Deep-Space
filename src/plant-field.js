@@ -852,8 +852,8 @@ export class PlantField {
     const h = p.height(dir, p.fullMaxFreq);
     if (p.hasLiquid && h < p.seaLevel + 1.6) return 0;
     p.extrasAt(dir, h, p.fullMaxFreq, _extras);
-    const moist = p.landMoisture(dir);
-    return rule.suit({ wood: _extras.w, moist, snow: p.snowWeightAt(dir, h), rain: p.rainforestAt?.(dir, h, moist) ?? 0, t: p.landT(h), slope: 0.08,
+    const moist = p.landMoisture(dir), snow = p.snowWeightAt(dir, h);
+    return rule.suit({ wood: _extras.w, moist, snow, hem: snow, rain: p.rainforestAt?.(dir, h, moist) ?? 0, t: p.landT(h), slope: 0.08,
       bank: p.hasLiquid ? 1 - smooth(2.5, 9, h - p.seaLevel) : 0 }) * thickness(rule, dir.x * p.R, dir.y * p.R, dir.z * p.R);
   }
 

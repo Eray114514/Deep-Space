@@ -5,6 +5,7 @@
 // here: maps are made on threads of their own.
 import { clamp, lerp, smoothstep } from '../noise.js';
 import { landPalette, mineralColourAt } from '../landform/palette.js';
+import { gladesAt, treeBand } from '../vegetation/tree-line.js';
 
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const admit = (at, most) => { if (most <= at) return 0; if (most >= 2 * at) return 1; const t = Math.log2(most / at); return t * t * (3 - 2 * t); };
@@ -96,8 +97,8 @@ export class LandLook {
 
   // How much of the ground is under trees: coverOf, for a pixel that size
   woods(d, h, g, moist, see) {
-    const f = this.field, R = f.R, snow = f.snowLineAt(Math.abs(d.y)), told = admit(R / 6000, see), { nC, nD } = f;
-    const margin = Math.min(lerp(1, (h - 6) / 9, told), (0.66 * snow - h) / 300, (moist - 0.09) / 0.24);
+    const f = this.field, R = f.R, snow = f.snowLineAt(Math.abs(d.y)), told = admit(R / 6000, see), { nC, nD } = f, last = f.lastTreesAt(d, moist), band = treeBand(f.pal.snowLine);
+    const margin = Math.min(lerp(1, (h - 6) / 9, told), (last - h) / band - 0.5, (moist - 0.09) / 0.24);
     const large = R / 3600, wide = R / 1300, wideK = admit(wide, see), largeK = admit(large, see), region = R / 24000, belt = R / 7200, mid = R / 2100;
     const drift = largeK ? largeK * nC.noise(d.y * large + 3, d.z * large - 11, d.x * large + 47) : 0;
     const patch = drift * 0.34 + (wideK ? 0.56 * wideK * nD.noise(d.x * wide + 17, d.y * wide, d.z * wide) : 0), kr = admit(region, 0.25 * see), kb = admit(belt, 0.25 * see);
@@ -109,8 +110,8 @@ export class LandLook {
     const stands = lerp(1 / (1 + Math.exp((edge + 0.08) / 0.16)), grove, wideK), meadow = (0.004 + Math.max(strewn, 0.76 * stands)) * smoothstep(-0.85, -0.45, moist);
     let cover = lerp(meadow, 0.77 + 0.23 * smoothstep(-0.16, 0.40, patch), forest);
     cover = lerp(cover, Math.max(cover, 0.76 * smoothstep(-0.62, -0.2, moist)), 0.055 * (1 - told) + 0.05 * told);
-    const upper = smoothstep(0.34, 0.62, h / snow), pitch = Math.hypot(g.gx, g.gy, g.gz), holds = lerp(0.98, 0.72, upper);
-    return clamp(cover * smoothstep(-20, 14, h) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
-      * (1 - smoothstep(-0.4, 0.4, (h - 0.70 * snow) / 300 - district)), 0, 1);
+    const upper = smoothstep(0.34, 0.62, h / snow), pitch = Math.hypot(g.gx, g.gy, g.gz), holds = lerp(0.98, 0.72, upper), over = (h - last) / band - district;
+    return clamp(cover * gladesAt(over, 0, 0) * smoothstep(-20, 14, h) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
+      * (1 - smoothstep(-0.4, 0.4, over)), 0, 1);
   }
 }

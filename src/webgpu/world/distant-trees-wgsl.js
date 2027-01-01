@@ -90,8 +90,8 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   let cover = select(0.0, groveCover / f32(max(inside, 1)), inside > 0); let closed = ${f(WOOD)} * min(1.0, 0.45 + cover);
   if (inside == 0 && open == 0.0) { return; }
   let lat = abs(centre.y); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
-  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, steps, bitcast<u32>(sow.kinds.x));
-  let stand = stature(centre);
+  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, winterAt((here.h - last) / world.cover.w, lat, world.cover.y), steps, bitcast<u32>(sow.kinds.x));
+  let stand = stature(centre, stuntedAt((here.h - lastTrees(last, world.cover.y, lat, here.moist)) / treeBand(world.cover.x) - districtAt(centre)));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = groveAt(groves.x, groves.y, u32(lane)); let crowd = crowdAt(groves.x, groves.y, u32(lane), u32(LANES), cover);
@@ -101,15 +101,15 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
     // from here on as in vegetation-placement-wgsl.js
     let kind = treeKind(sorts, own, u32(lane), u32(LANES), grove, seed); let stage = treeStage(kind, own, u32(lane), u32(LANES), crowd, seed);
     let part = min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u);
-    putDown(seed, kind * ${PARTS}u + part, t, soil.h, select(0.25, mix(${f(WATERLINE)}, 0.25, ramp(-0.15, 0.2, soil.rel)), wades), (stage << 7u) | (u32(round(crowd * 255.0)) << 16u) | (stand << 24u));
+    putDown(seed, kind * ${PARTS}u + part, t, soil.h, select(0.25, mix(${f(WATERLINE)}, 0.25, ramp(-0.15, 0.2, soil.rel)), wades), (stage << 8u) | (u32(round(crowd * 255.0)) << 16u) | (stand << 24u));
   }
 }
 `);
 
 export const SHOW_PASS = showPass(DISTANT, /* wgsl */`${TREE_FORM_WGSL}${INDIVIDUAL_WGSL}
 fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
-  let stage = (what >> 7u) & 3u; let crowd = f32((what >> 16u) & 255u) / 255.0; let form = treeForm(seed, (what & 127u) >> 2u, crowd, statureIn(2.0 * f32(what >> 24u)));
+  let stage = (what >> 8u) & 3u; let crowd = f32((what >> 16u) & 255u) / 255.0; let form = treeForm(seed, (what & 255u) >> 2u, crowd, statureIn(2.0 * f32(what >> 24u)));
   let width = form.x * select(1.0, select(u.stage.x, u.stage.y, stage == 2u), stage > 0u) * wider;
   let height = form.y * select(1.0, select(u.stage.z, u.stage.w, stage == 2u), stage > 0u) * mix(1.0, ${f(DISTANT.tall)}, saturate(wider - 1.0));
-  return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage) + min(individualRoll((what & 127u) >> 2u, crowd, seed), 0.99999), crowd, woodRoof(crowd, 1.0, 1.0));
+  return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage) + min(individualRoll((what & 255u) >> 2u, crowd, seed), 0.99999), crowd, woodRoof(crowd, 1.0, 1.0));
 }`, true);

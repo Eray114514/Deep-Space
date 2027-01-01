@@ -69,8 +69,8 @@ fn spotAt(corner_: vec2f) -> Spot {
   let lie = clamp(0.55 * g.crease, -0.8, 0.8) - 0.7 * (1.0 - smoothstep(15.0, 190.0, g.floor_)) * (1.0 - g.wet); var tint = vec4f(0.0);
   if (g.h >= cover.sea) {
     let tall = pow(clamp((g.h - cover.t0) * cover.span, 0.0, 1.0), cover.curve); let moist = moistureOf(d, st, g);
-    if (cover.forest > 0.0 && tall < 0.6 && snowAt(d, g.h) <= 0.28) {
-      tint.x = 0.85 * smoothstep(0.05, 0.3, moist) * smoothstep(0.04, 0.1, tall) * (1.0 - smoothstep(0.4, 0.55, tall));
+    if (cover.forest > 0.0 && tall < 0.6) {
+      if (snowAt(d, g.h) <= 0.28) { tint.x = 0.85 * smoothstep(0.05, 0.3, moist) * smoothstep(0.04, 0.1, tall) * (1.0 - smoothstep(0.4, 0.55, tall)); }
       if (g.h >= cover.sea + 1.5) { tint.w = coverOf(d, g, moist); }
     }
     tint.y = rainforestAt(d, tall, moist); let sward = swardAt(d); tint.z = sward - tint.y * max(0.0, sward - 0.42);

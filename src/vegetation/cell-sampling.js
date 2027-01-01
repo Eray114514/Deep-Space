@@ -7,8 +7,9 @@ import { riverBank, rootedAt, WADES } from './river-bank.js';
 import { blowdown, underTrees } from './woodland-pattern.js';
 import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
-import { SNAG_KIND, coldAt, treeCountry, wetAt } from './tree-country.js';
+import { SNAG_KIND, coldAt, treeCountry, wetAt, winterAt } from './tree-country.js';
 import { packStand, stature } from './stand-age.js';
+import { overTrees, stuntedAt } from './tree-line.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
@@ -37,7 +38,7 @@ export const UPLAND=[0.22,0.38];
 const ramp=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
 
 // Which kinds of tree a cell has (tree-country.js), in data[21..23].
-const place={cold:undefined,wet:0,inside:0,high:0,river:0,sea:0,marsh:0};
+const place={cold:undefined,wet:0,inside:0,high:0,river:0,sea:0,marsh:0,winter:0};
 /** How much of a marsh the middle of a cell lies in, as what grows there goes by it. */
 const swampAt=(p,at)=>p.landform ? ramp(0.3,0.7,p.groundAt(at).marsh) : 0;
 function woodOf(p,centre,h,cover,jungle,data) {
@@ -46,6 +47,7 @@ function woodOf(p,centre,h,cover,jungle,data) {
   const land=p.landT(h), temperate=p.type==='lush' || p.type==='ocean', lat=Math.abs(centre.y);
   place.inside=ramp(0.3,0.75,cover); place.high=ramp(UPLAND[0],UPLAND[1],land);
   place.cold=temperate ? coldAt(h/p.snowLineAt(lat),lat) : undefined;
+  place.winter=temperate && p.pal.snow ? winterAt((h-p.snowLineAt(lat))/(0.1*p.hAmp),lat,p.pal.capLat || 9) : 0;
   if (temperate) {
     place.wet=wetAt(p.landMoisture(centre));
     place.river=p.landform ? p.groundAt(centre).river : 1e5; place.marsh=swampAt(p,centre); place.sea=p.hasLiquid ? h-p.seaLevel : 1e5;
@@ -494,7 +496,7 @@ export function describe(p,cell,field) {
     }
   }
   data[15]=treeDensity*area;
-  centre.toArray(data,16); data[19]=wood ? packStand(cover,stature(p,centre)) : cover;
+  centre.toArray(data,16); data[19]=wood ? packStand(cover,stature(p,centre,sown ? stuntedAt(overTrees(p,centre,h,p.landMoisture(centre))) : 0)) : cover;
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=strays ? openDensity : openDensity*area; }
   if (!wood && !shrub) {

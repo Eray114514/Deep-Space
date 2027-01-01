@@ -34,7 +34,7 @@ struct Sow {${SOW_HEAD}
 }
 ${TERRAIN_FIELD_WGSL}
 ${RAINFOREST_WGSL}
-struct Env { wood: f32, moist: f32, snow: f32, rain: f32, t: f32, slope: f32, bank: f32, bar: f32 }
+struct Env { wood: f32, moist: f32, snow: f32, hem: f32, rain: f32, t: f32, slope: f32, bank: f32, bar: f32 }
 struct Rule { peak: f32, rich: f32, lo: f32, hi: f32, stray: f32, fineLo: f32, fineHi: f32, many: i32, frayed: i32, fine: i32, salt: u32, kind: u32, valley: vec2f }
 const RULES = array<Rule, ${WORK}>(${RULES.map(one).join(',\n  ')});
 ${COUNTRY_WGSL}
@@ -100,11 +100,11 @@ fn cellSeedOf(at: vec2i) -> u32 { return mixBits((u32(sow.face + 1) * 0x9e3779b1
   let which = u32(work % ${WORK}); let rule = RULES[which];
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let corner = vec2f(ij);
   // the climate of the cell, at its corners: cover, wet, snow, rainforest
-  var corners: array<vec4f, 4>;
+  var corners: array<vec4f, 4>; var hems: array<f32, 4>;      // (and where the lowest drifts of the snow lie)
   for (var j = 0; j < 4; j++) {
     let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t)); let land = landOf(soil.h); let snow = snowOf(d, soil.h);
-    var lying = snow; if (rule.valley.y > 0.0) { lying = max(snow, hemOf(d, soil.h)); }
-    corners[j] = vec4f(select(soil.cover, 0.0, land >= 0.6 || snow > 0.28 || soil.h < sow.land.x), soil.moist, lying, rainforest(d, land, soil.moist));
+    hems[j] = max(snow, hemOf(d, soil.h));
+    corners[j] = vec4f(select(soil.cover, 0.0, land >= 0.6 || soil.h < sow.land.x), soil.moist, snow, rainforest(d, land, soil.moist));
   }
   var climate: array<vec4f, ${NODES}>; var soils: array<vec3f, ${NODES}>; var at: array<vec3f, ${NODES}>;      // soils: height, metres from a river, metres over it
   for (var n = 0; n < ${NODES}; n++) {
@@ -121,6 +121,7 @@ fn cellSeedOf(at: vec2i) -> u32 { return mixBits((u32(sow.face + 1) * 0x9e3779b1
     let beside = besideRiver(ground.y, ground.z); let shore = ground.x - sow.land.x; let tide = ramp(0.12, 0.8, climate[n].w) * (1.0 - ramp(2.5, 9.0, shore)); e.bank = max(tide, beside.x); e.bar = beside.y;
     let sand = strandOf(normalize(page.centre.xyz + at[n] / world.R), shore, ground.y);
     climate[n] = vec4f(climate[n].x * (1.0 - sand), mix(climate[n].y, -0.45, sand), climate[n].z, climate[n].w * (1.0 - sand));
+    let q = vec2f(f32(i), f32(j)) / ${f(GRID)}; e.hem = mix(mix(hems[0], hems[1], q.x), mix(hems[2], hems[3], q.x), q.y);
     e.wood = climate[n].x; e.moist = climate[n].y; e.snow = climate[n].z; e.rain = climate[n].w;
     let s = suited(which, e) * (1.0 - 0.94 * e.bar); thick[n] = 0.0; if (s > 0.01) { thick[n] = s * thickness(rule, salt, at[n]); } most = max(most, thick[n]);
   }

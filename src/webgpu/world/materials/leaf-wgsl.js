@@ -231,6 +231,7 @@ struct LeafStand {
   along: vec3f,      // the way of its midrib
   sunAt: vec4f,      // the place as the shadow maps take it
   tone: vec3f,       // the colour of the leaves of this plant's sprig
+  snow: f32,         // the snow on the plant, 0 to 1
   wood: vec2f,       // the roof over the plant, how high up it this is
   up: vec3f,         // the way the plant stands, in the view
   out: vec3f,        // the way out of the bough this sprig is part of
@@ -243,7 +244,7 @@ struct LeafVOut {
   @location(3) sunAt: vec4f,
   @location(4) uv: vec4f,                        // on the blade, then the wood of its stand
   @location(5) @interpolate(flat) tone: vec4f,   // its colour, how much sky its sprig has
-  @location(6) @interpolate(flat) kind: vec2u,   // shape (255 twig, 254 stalk), age
+  @location(6) @interpolate(flat) kind: vec2u,   // shape (255 twig, 254 stalk); age, and over that the snow, eight bits each
   @location(7) @interpolate(flat) own: vec4f,    // the way its plant stands, its own lot
   @location(8) open: vec2f,                      // sky over and under it here, past the leaves of its sprig
   @location(9) @interpolate(flat) mass: vec2f,   // how far its bough faces the sun here, and the sky
@@ -340,7 +341,7 @@ fn leafCorner(position: vec3f, normal: vec4f, along: vec4f, uv: vec2f, hinge: ve
   out.sunAt = stand.sunAt;
   out.uv = vec4f(uv, stand.wood);
   out.tone = vec4f(stand.tone, s.open);
-  out.kind = kind.xy;
+  out.kind = vec2u(kind.x, kind.y | (u32(255.0 * saturate(stand.snow)) << 8u));
   out.open = vec2f(kind.zw) / 255.0;
   out.own = vec4f(stand.up, fract(hinge.w + 7.31 * s.lot));
   out.mass = vec2f(dot(stand.out, lights.directionalLights[0].direction), dot(stand.out, stand.up));
@@ -356,7 +357,7 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
   let v = select(normalize(in.place), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let g = normalize(in.normal);
   let front = dot(g, v) > 0.0;
-  let age = f32(in.kind.y) / 255.0;
+  let age = f32(in.kind.y & 255u) / 255.0;
   let wet = U.uFilm.x * (1.0 - smoothstep(22.0, 180.0, length(in.place)));
   // no two leaves are quite one green, and the youngest are the yellowest
   let hue = in.own.w - 0.5;
@@ -395,8 +396,15 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
   light.open *= mix(1.0, ${MASS.sky[0]} + ${MASS.sky[1]} * (0.5 + 0.5 * in.mass.y), off);
   // what the leaves about it throw on it
   light.bounce = tone * vec3f(1.1, 1.2, 0.7) * (0.30 + 0.5 * in.tone.w) * (leafSky(skyUp) + light.bounce);
-  let body = bladeBody(front, tone, b);
+  var body = bladeBody(front, tone, b);
   var shown = bladeShade(select(n, face, wooden), v, look, tone, glow, b, light);
+  let much = f32(in.kind.y >> 8u) / 255.0;
+  if (much > 0.0) {
+    // (it lies on the bough, over leaves and gaps alike: what faces the sky of one shows it)
+    let lies = smoothstep(1.02 - 0.66 * much, 1.24 - 0.66 * much, 0.44 + 0.29 * in.mass.y + 0.44 * in.tone.w) * mix(0.34, 1.0, smoothstep(-0.10, 0.45, dot(g * select(-1.0, 1.0, front), in.own.xyz)));
+    let white = vec3f(0.74, 0.79, 0.86); body = mix(body, white, lies);
+    shown = mix(shown, white * (light.sun * saturate(0.25 + 0.75 * dot(in.own.xyz, light.l)) + light.open.x * leafSky(in.own.xyz)), lies);
+  }
   for (var i = 0u; i < lights.numPointLights; i++) {
     let lamp = getPointLightInfo(lights.pointLights[i], -in.place);
     let c = dot(face, lamp.direction);

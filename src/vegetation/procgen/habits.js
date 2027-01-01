@@ -455,6 +455,11 @@ export const OPEN_GROWN = {
     height: 16, width: 10.5, bole: 0.17, trunkTop: 0.94, cards: 3400, profile: [0.56, 0.86, 1, 0.94, 0.78, 0.54, 0.24],
     trunk: { radius: 0.21, lean: 0.12 }, limbs: { count: [22, 27], angle: [70, 30], upturn: 0.32 }, crown: { clumps: 122, size: [0.5, 1.05] },
   },
+  // (of all that shed: broad and low as often as not)
+  winter: {
+    height: 14, width: 12.4, bole: 0.16, trunkTop: 0.72, cards: 5200, profile: [0.7, 0.96, 1, 0.92, 0.74, 0.5, 0.24],
+    trunk: { radius: 0.27, gnarl: 0.1 }, limbs: { count: [14, 18], angle: [68, 30], upturn: 0.34 }, crown: { clumps: 200, size: [0.6, 1.15] },
+  },
   aspen: {
     height: 17, width: 11.5, bole: 0.14, trunkTop: 0.92, cards: 3500, profile: [0.74, 0.98, 1, 0.9, 0.72, 0.5, 0.24],
     trunk: { radius: 0.24 }, limbs: { count: [20, 25], angle: [74, 32], upturn: 0.34 }, crown: { clumps: 116, size: [0.55, 1.1] },

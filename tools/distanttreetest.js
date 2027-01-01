@@ -1,26 +1,35 @@
 // The trees and the scrub that the GPU sows out to the horizon must be the very
 // plants that the processor sets when somebody comes near: the same places, kinds
 // and ages.
-//   node tools/distanttreetest.js [--time] [--detail]
-// Compares them page by page on the home world, in a page with no game in it.
+//   node tools/distanttreetest.js [--time] [--detail] [--world MW-0903:planet-0]
+// Compares them page by page on the home world or the one named, in a page with no game in it.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
+import { GalaxyCatalog } from '../src/galaxy-layout.js';
+import { generateSystemSpec } from '../src/astronomy.js';
+import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 
-const { spec, tuning } = canonicalHomeBody(), timed = process.argv.includes('--time'), detail = process.argv.includes('--detail');
+const named = process.argv[process.argv.indexOf('--world') + 1 || Infinity];
+function bodyOf(name) {
+  const [systemId, bodyId] = name.split(':'), galaxyId = ACTIVE_GALAXY_ID, { seed } = getGalaxyConfig(galaxyId), star = new GalaxyCatalog(seed).getSystem(systemId), tuningOf = (id) => resolveBodyTuning({ galaxyId, seed, systemId: star.id, bodyId: id });
+  return { spec: applySystemBodyTuning(generateSystemSpec(seed, star), tuningOf).bodies.find((b) => b.bodyId === bodyId), tuning: tuningOf(bodyId) };
+}
+const { spec, tuning } = named ? bodyOf(named) : canonicalHomeBody(), timed = process.argv.includes('--time'), detail = process.argv.includes('--detail');
 const { server, port } = await startServer(0), browser = await launchWebGPUHardwareBrowser(), page = await browser.newPage(), errors = [];
 page.on('console', (m) => { const text = m.text(); if (/^(distant|land under|ground|GPU)/.test(text)) errors.push(text.slice(0, 600)); console.log('  ' + text.slice(0, 900)); });
 page.on('pageerror', (e) => { errors.push(String(e.stack || e).slice(0, 900)); console.log(errors.at(-1)); });
 const imports = readFileSync('index.html', 'utf8').match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
 await page.route('**/__lab', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html>${imports}<body></body>` }));
 await page.goto(`http://127.0.0.1:${port}/__lab`);
-const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
+const results = await page.evaluate(async ({ spec, tuning, timed, detail, home }) => {
   const THREE = await import('three'), { Planet } = await import('/src/planet.js'), { GroundPages } = await import('/src/webgpu/world/ground-pages.js');
   const { BATCH } = await import('/src/webgpu/world/ground-pages.js'), { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD } = await import('/src/webgpu/world/distant-trees-wgsl.js'), { WORDS } = await import('/src/webgpu/world/distant-plants-wgsl.js');
   const { DistantScrub } = await import('/src/webgpu/world/distant-scrub.js'), { SCRUB_CELL, SCRUB_DENSITY, SCRUB_KINDS, SCRUB_LANES, scrubKindOf } = await import('/src/vegetation/scrub-country.js');
   const { CELL_FLOATS, contactSamples, cellPoint, describe, groveBit, plantSeed, randomLane } = await import('/src/vegetation/cell-sampling.js');
+  const { overTrees } = await import('/src/vegetation/tree-line.js');
   const { treeAge, treeKind, treeStage } = await import('/src/vegetation/tree-lanes.js'), { KINDS, RAIN_KIND, WOOD_KINDS } = await import('/src/vegetation/tree-country.js'), { coverIn, statureIn } = await import('/src/vegetation/stand-age.js');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), stamps = timed && adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice({ requiredFeatures: stamps ? ['timestamp-query'] : [] }); device.addEventListener('uncapturederror', (e) => console.log('GPU error ' + e.error.message));
@@ -28,15 +37,20 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   // (every kind that a temperate world can have, without growing them)
   planet.flora = { trees: { rain: true, kinds: KINDS.map((name, k) => (k < WOOD_KINDS || k >= RAIN_KIND ? { name, rain: k >= RAIN_KIND } : undefined)) } };
   const ground = new GroundPages(planet); ground.attach(device); await ground.atlas.ready;
-  const density = 1, trees = new DistantTrees(planet, { density }), scrub = new DistantScrub(planet, { density: SCRUB_DENSITY }); for (let i = 0; i < 400 && !(trees.open(ground) && scrub.open(ground)); i++) await new Promise((r) => setTimeout(r, 25));
+  const density = 1, trees = new DistantTrees(planet, { density }), scrub = new DistantScrub(planet, { density: SCRUB_DENSITY }); for (let i = 0; i < 2400 && !(trees.open(ground) && scrub.open(ground)); i++) await new Promise((r) => setTimeout(r, 25));
   if (!trees.device || !scrub.device) throw Error('the passes did not compile');
   const sites = { meadow: [0.7110618, -0.1647211, 0.6835628], forest: [0.7340455, -0.2613808, 0.6267833], north: [0.642321, 0.336336, 0.688696], river: [0.123912, 0.646946, 0.752401], bend: [0.772027, -0.12915, 0.62233] };
   // and a place in the rain, one in the high woods and one on a coast
-  const V = THREE.Vector3, d = new V(), seek = (name, want) => { for (let k = 0; k < 40000; k++) { const y = ((k * 0.6180339887) % 1 * 2 - 1) * 0.8, a = k * 2.399963, r = Math.sqrt(1 - y * y); d.set(Math.cos(a) * r, y, Math.sin(a) * r); const h = planet.height(d, 512); if (h > planet.seaLevel + 3 && want(h, planet.landMoisture(d), d)) { sites[name] = d.toArray(); return; } } };
+  if (!home) for (const name in sites) delete sites[name];
+  const V = THREE.Vector3, d = new V(), seek = (name, want, most = 0.8) => { for (let k = 0; k < 40000; k++) { const y = ((k * 0.6180339887) % 1 * 2 - 1) * most, a = k * 2.399963, r = Math.sqrt(1 - y * y); d.set(Math.cos(a) * r, y, Math.sin(a) * r); const h = planet.height(d, 512); if (h > planet.seaLevel + 3 && want(h, planet.landMoisture(d), d)) { sites[name] = d.toArray(); return; } } };
   seek('rain', (h, m, at) => planet.rainforestAt(at, h, m) > 0.9 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.6);
   seek('mixed', (h, m, at) => { const k = planet.rainforestAt(at, h, m); return k > 0.35 && k < 0.65 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.6; });
   seek('high', (h, m, at) => h > 1500 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.5);
+  if (!home) seek('meadow', (h, m, at) => h > planet.seaLevel + 60 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.4, 1);
   seek('coast', (h, m, at) => h < planet.seaLevel + 12 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.5);
+  // the last trees under a summit, in the snow, and the belt of them round the pole
+  seek('snowy', (h, m, at) => planet.snowWeightAt(at, h) > 0.8 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.45, 1);
+  seek('stunted', (h, m, at) => { const over = overTrees(planet, at, h, m); return over > -0.7 && over < -0.3 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.2; }, 1);
   const read = async (buffer, offset, size) => { const b = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = device.createCommandEncoder(); e.copyBufferToBuffer(buffer, offset, b, 0, size); device.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ); const out = b.getMappedRange().slice(0); b.destroy(); return out; };
   const out = [], shrubs = [];
   // the scrub, on open ground of every sort: the same shrubs, on the same ground
@@ -67,7 +81,7 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
     for (const slot of slots) {
       const count = slot.parts.at(-1), raw = await read(trees.pool, slot.start * WORDS * 4, HOLD * WORDS * 4), U = new Uint32Array(raw), F = new Float32Array(raw), sown = new Map(), { page } = slot;
       const middle = new V(page.ux, page.uy, page.uz).multiplyScalar(planet.R);
-      for (let i = 0; i < count; i++) { const o = i * WORDS, what = U[o + 4]; sown.set(U[o + 3], { root: new V(F[o], F[o + 1], F[o + 2]).add(middle), kind: (what & 127) >> 2, stage: what >> 7 & 3, crowd: (what >>> 16 & 255) / 255, stand: statureIn(2 * (what >>> 24)) }); }
+      for (let i = 0; i < count; i++) { const o = i * WORDS, what = U[o + 4]; sown.set(U[o + 3], { root: new V(F[o], F[o + 1], F[o + 2]).add(middle), kind: (what & 255) >> 2, stage: what >> 8 & 3, crowd: (what >>> 16 & 255) / 255, stand: statureIn(2 * (what >>> 24)) }); }
       const I = new Int32Array(trees.scratch), k = slots.indexOf(slot) * trees.scratch.byteLength / 4 / BATCH, [x0, y0, w, h] = [I[k + 8], I[k + 9], I[k + 10], I[k + 11]], field = { wood: true, shrub: false, size: 96, stride: 7, heights: new Map() };
       let planted = 0, same = 0, kinds = 0, ages = 0, stands = 0, apart = 0, worst = 0, high = 0, crowds = 0; const lost = { density: 0, water: 0 }, seen = new Set(), sorts = {};
       for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
@@ -101,7 +115,7 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
     GPUCommandEncoder.prototype.beginComputePass = begin;
   }
   return { out, shrubs };
-}, { spec, tuning, timed, detail });
+}, { spec, tuning, timed, detail, home: !named });
 let planted = 0, same = 0, union = 0, ages = 0, stands = 0, kinds = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0, scrubAlike = 0;
 for (const r of results.shrubs) {
   scrubPlanted += r.planted; scrubSame += r.same; scrubAlike += r.alike; scrubAll += r.planted + r.extra;
@@ -116,7 +130,7 @@ for (const r of results.out) {
 console.log(`all together ${(100 * same / Math.max(1, union)).toFixed(1)}% of ${union}`);
 await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); server.close();
 assert.equal(errors.length, 0, errors.join('\n'));
-assert.ok(planted > 2000, 'woods to compare: ' + planted);
-assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(kinds > 0.97 * same, 'of the same kinds: ' + kinds / same); assert.ok(ages > 0.97 * same, 'as old: ' + ages / same); assert.ok(stands > 0.97 * same, 'in stands as old: ' + stands / same); assert.ok(scrubPlanted > 2000 && scrubSame > 0.93 * scrubAll, 'the same scrub');
+assert.ok(planted > (named ? 500 : 2000), 'woods to compare: ' + planted);
+assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(kinds > 0.97 * same, 'of the same kinds: ' + kinds / same); assert.ok(ages > 0.97 * same, 'as old: ' + ages / same); assert.ok(stands > 0.97 * same, 'in stands as old: ' + stands / same); assert.ok(scrubPlanted > (named ? 500 : 2000) && scrubSame > 0.93 * scrubAll, 'the same scrub');
 assert.ok(scrubAlike > 0.97 * scrubSame, 'of the same kinds: ' + scrubAlike / scrubSame);
 process.exit(0);
