@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>IBEX 山地车实验</title>
+<script type="importmap">{"imports":{
+  "three/addons/": "/node_modules/three/examples/jsm/", "three": "/vendor/three.module.js",
+  "three/webgpu": "/vendor/three.webgpu.js", "three/tsl": "/vendor/three.tsl.js" }}</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #c9b9a4; color: #fbf7f0; font: 14px/1.5 "Microsoft YaHei", system-ui, sans-serif; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  .hud { position: fixed; text-shadow: 0 1px 3px rgba(40, 24, 10, .6); pointer-events: none; }
+  #speed { right: 34px; bottom: 26px; text-align: right; }
+  #speed b { font: 600 56px/1 Bahnschrift, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+  #speed span { font-size: 15px; margin-left: 6px; opacity: .85; }
+  #fuel { width: 150px; height: 4px; margin: 10px 0 0 auto; background: rgba(255, 255, 255, .28); border-radius: 2px; overflow: hidden; }
+  #fuel i { display: block; height: 100%; background: #ffb35c; transform-origin: right; }
+  #run { right: 34px; top: 24px; text-align: right; font-size: 13px; opacity: .92; }
+  #trick { left: 50%; top: 18%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .22s; white-space: nowrap; }
+  #trick.on { opacity: 1; }
+  #trick b { display: block; font-size: 30px; font-weight: 600; letter-spacing: .04em; }
+  #trick span { font-size: 15px; opacity: .9; }
+  #keys { left: 28px; bottom: 24px; display: grid; grid-template-columns: auto auto; gap: 3px 14px; align-items: baseline; font-size: 13px; }
+  #keys b { font: 600 12px Bahnschrift, Consolas, monospace; white-space: nowrap; }
+  #bar { position: fixed; left: 28px; top: 22px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 62vw; }
+  button, select { font: inherit; font-size: 12px; color: #33241a; background: rgba(255, 250, 240, .74); border: 0; border-radius: 5px; padding: 5px 11px; cursor: pointer; }
+  button:hover, select:hover { background: #fffaf0; }
+  button[aria-pressed=true] { background: #33241a; color: #fffaf0; }
+  button:focus-visible, select:focus-visible { outline: 2px solid #33241a; outline-offset: 2px; }
+  .hide .hud, .hide #bar { display: none !important; }
+  #say { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); font-size: 15px; background: rgba(46, 32, 20, .84); padding: 12px 20px; border-radius: 8px; transition: opacity .3s; }
+  #say.off { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="top">回到起点 R</button><button id="view">第一人称 V</button><button id="slow">慢放 T</button><button id="demo">自动演示</button>
+  <select id="go" aria-label="直接去某一段"><option value="">去某一段…</option></select>
+  <select id="pull" aria-label="重力"><option value="1.6">重力 1.6　月球</option><option value="3.7">重力 3.7　火星</option><option value="9.8" selected>重力 9.8　地球</option><option value="14">重力 14　重星球</option></select>
+</div>
+<div id="run" class="hud"></div>
+<div id="trick" class="hud"><b></b><span></span></div>
+<div id="speed" class="hud"><b>0</b><span>km/h</span><div id="fuel"><i></i></div></div>
+<div id="keys" class="hud">
+  <b>W</b><span>前进；和 S 一起按，抬前轮</span>
+  <b>S</b><span>刹车；和空格一起按，抬后轮</span>
+  <b>A D</b><span>转弯；刹车时打方向甩尾</span>
+  <b>空格</b><span>地面按住蓄力，松开起跳；空中按一下做动作，配合方向换动作</span>
+  <b>空中 W A S D</b><span>重新按下：前空翻、左转体、后空翻、右转体</span>
+  <b>鼠标右键 / Shift</b><span>喷口：加速、爬坡；空中飘得更久；低重力时把车压住</span>
+  <b>鼠标</b><span>看四周（先点一下画面），滚轮远近</span>
+  <b>H</b><span>隐藏文字</span>
+</div>
+<div id="say">正在加载…</div>
+<script type="module" src="./ibex-lab.page.js"></script>
+</body>
+</html>
