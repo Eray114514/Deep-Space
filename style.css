@@ -824,6 +824,19 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
   background: linear-gradient(90deg, var(--brand-1) 0 25%, var(--brand-2) 25% 50%, var(--brand-3) 50% 75%, var(--brand-4) 75%);
 }
 #arrival-title.arrival-visible { opacity: 1; filter: blur(0); transform: translate(-50%, 0); }
+/* Struck: the ship has stopped dead, and the name is there with the blow. The letters run together as she does, and the rest opens out while the light goes off her. */
+#arrival-title.is-struck { transform: translate(-50%, 0); transition: opacity .32s ease, filter .32s ease; }
+#arrival-title.is-struck.arrival-visible { transition: none; }
+#arrival-title.is-struck.arrival-visible #arrival-name { animation: arrive-name .5s cubic-bezier(.06, .84, .16, 1) backwards; }
+#arrival-title.is-struck.arrival-visible::before { animation: arrive-bar .46s .12s cubic-bezier(.2, .8, .2, 1) backwards; }
+#arrival-title.is-struck.arrival-visible #arrival-kicker { animation: arrive-line .4s .2s ease-out backwards; }
+#arrival-title.is-struck.arrival-visible #arrival-system { animation: arrive-line .5s .34s ease-out backwards; }
+@keyframes arrive-name {
+  from { opacity: 0; letter-spacing: .6em; transform: scale(1.34); filter: blur(9px); text-shadow: 0 0 40px rgba(255, 255, 255, .9); }
+  22% { opacity: 1; filter: blur(1px); text-shadow: 0 0 34px rgba(255, 255, 255, .75); }
+}
+@keyframes arrive-bar { from { transform: scaleX(0); } }
+@keyframes arrive-line { from { opacity: 0; transform: translateY(-5px); } }
 #arrival-kicker { color: rgba(232, 234, 235, .7); font: 600 12px/1 var(--font-hud); letter-spacing: .48em; }
 #arrival-name { font: 500 clamp(28px, 4vw, 50px)/1.12 var(--font-latin); letter-spacing: .1em; }
 #arrival-system { color: rgba(224, 237, 235, .62); font: 500 12px/1.2 var(--font-hud); letter-spacing: .2em; }

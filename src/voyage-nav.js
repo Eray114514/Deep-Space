@@ -27,7 +27,7 @@ export function etaText(seconds) {
 
 /**
  * game: { ctl, nav, world(), hint(text), prepare(goal), failed(goal),
- *         cue(kind), arrived(goal), release(goal) }
+ *         cue(kind), standing(goal), arrived(goal), release(goal) }
  */
 export class Navigator {
   constructor(game) {
@@ -127,6 +127,9 @@ export class Navigator {
         game.hint(t('voyage.notReady'));
       }
     }
+    // What one has come to is named as she stops dead before it, with the light and the sound of
+    // that, and not when the helm is given back a second later.
+    if (voyage?.plan?.dash && voyage.released && !voyage.left && this.named !== voyage.goal) { this.named = voyage.goal; game.standing?.(voyage.goal); }
     if (voyage?.held) {
       this.waited += dt;
       if (this.waited > FAR_LIMIT) voyage.goal.overdue = true;

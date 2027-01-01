@@ -2298,6 +2298,11 @@ const voyageWorld = {
   lens: () => ({ fov: BASE_FOV + shipView.fovOffset(), aspect: camera.aspect }),
   exit: departureCorridor,
 };
+// The name of the world she has come to, and of its star.
+function nameArrival(goal) {
+  const { system } = universe, body = goal.body ?? system.bodyById.get(goal.bodyId);
+  ui.showArrival(body?.name || system.name, system.name, () => t('arrival.voyage'), { struck: true });
+}
 const voyageNav = new Navigator({
   ctl: spaceCtl,
   nav,
@@ -2311,16 +2316,17 @@ const voyageNav = new Navigator({
   failed: () => deferredWorldPublication?.state === 'build-failed',
   cue: kind => audio.cue(kind),
   release: releaseFarCourse,
+  standing(goal) { nameArrival(goal); goal.named = true; },
   arrived(goal) {
     if (goal.port) focusPlanet = spaceCtl.focus = goal.port.planet;
     if (!goal.star) {
-      ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint : t('arrival.arrivedAt', { name: localName(goal.label) }), false);
+      ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint : goal.named ? '' : t('arrival.arrivedAt', { name: localName(goal.label) }), false);
       // What is looked at from one spot is flown to as far as that.
       if (goal.destination && goal.body) queueMicrotask(() => { if (state === 'space' && nearest === goal.body && !spaceCtl.voyage && placeHere()?.view) worldCourse.engage(nav, true); });
       return;
     }
     const { system } = universe, body = system.bodyById.get(goal.bodyId);
-    ui.showArrival(body?.name || system.name, system.name, () => t('arrival.voyage'));
+    if (!goal.named) nameArrival(goal);
     // The rest of the way to one place on it is a flight of its own.
     if (goal.destination && body) queueMicrotask(() => {
       if (state === 'space' && universe.system === system && !spaceCtl.voyage) setCourse({ body, destination: goal.destination }, true);
@@ -12976,6 +12982,8 @@ window.NMS = {
     setState('walk');
     return true;
   },
+  /** As the settings page does it, which may begin the page anew. */
+  applyGraphics(patch) { ui.cb.onApplyGraphics({ ...graphicsSettings, ...patch }); },
   // stand on the seabed of planet i, eyes underwater (water-depth checks).
   // Picks a sunlit spot ~15 m down so light still reads through the surface.
   dive(i) {

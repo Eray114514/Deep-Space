@@ -10,6 +10,7 @@ import { resolveRingSpec } from '../src/rings.js';
 import { applySystemBodyTuning } from '../src/world-config.js';
 import { VOYAGE, Voyage, planVoyage, sampleSpeed, steerHull } from '../src/voyage.js';
 import { ARRIVAL_FACTOR } from '../src/voyage-route.js';
+import { Navigator } from '../src/voyage-nav.js';
 import { hullField, shellSource, voyageWater } from '../src/voyage-shell.js';
 import { veilSource } from '../src/voyage-veil.js';
 import { wakeSource } from '../src/voyage-wake.js';
@@ -357,5 +358,14 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   let light = 0, bright = 0;
   for (let i = 0; i < tile.length; i += 4) { const x = 12 * (tile[i] / 255) ** 2; light += x; bright += x > 3; }
   assert.ok(Math.abs(light / (tile.length / 4) - 1) < .2 && bright / (tile.length / 4) < .12, 'the water is flat or blown out');
+}
+// What one has come to is named in the frame she stops dead before it, once, and not at all when the voyage was broken off.
+{
+  const said = [], ctl = {}, system = {}, nav = new Navigator({ ctl, nav: {}, world: () => ({ system }), cue() {}, hint() {}, failed: () => false, release() {}, prepare() {}, standing: (goal) => said.push(goal), arrived: (goal) => said.push('helm', goal) });
+  const flight = (more) => Object.assign(ctl.voyage = { goal: { system }, plan: { dash: 1 }, glow: 0, phase: 'run', lit: true, released: false }, more), goal = flight().goal;
+  nav.goal = goal; for (let i = 0; i < 5; i++) nav.update(1 / 60); assert.equal(said.length, 0);
+  ctl.voyage.released = true; nav.update(1 / 60); assert.deepEqual(said, [goal]); for (let i = 0; i < 70; i++) nav.update(1 / 60); assert.equal(said.length, 1);
+  Object.assign(ctl.voyage, { arrived: true }); nav.finish(ctl.voyage); assert.deepEqual(said, [goal, 'helm', goal]);
+  flight({ left: true, released: true }); nav.update(1 / 60); flight({ plan: {}, released: true }); nav.update(1 / 60); assert.equal(said.length, 3); assert.ok(VOYAGE.snap < .1 && VOYAGE.still > 1);
 }
 console.log('Voyage flight law passed');

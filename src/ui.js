@@ -652,7 +652,8 @@ export class UI {
     document.body.classList.add('travel-cinematic');
   }
 
-  showArrival(name, systemName = '', kicker = () => t('arrival.kicker')) {
+  /** struck: it comes with the blow of stopping dead, all at once, and is gone again soon after the helm is back. */
+  showArrival(name, systemName = '', kicker = () => t('arrival.kicker'), { struck = false } = {}) {
     clearTimeout(this._arrivalTimer);
     clearTimeout(this._arrivalHideTimer);
     cancelAnimationFrame(this._arrivalRaf);
@@ -663,7 +664,9 @@ export class UI {
     say(this.els.arrivalSystem, () => (systemName && systemName !== name ? localName(systemName) : t('arrival.confirmed')));
     this.els.arrivalTitle.classList.remove('hidden');
     this.els.arrivalTitle.classList.remove('arrival-visible');
-    this._arrivalRaf = requestAnimationFrame(() => this.els.arrivalTitle.classList.add('arrival-visible'));
+    this.els.arrivalTitle.classList.toggle('is-struck', struck);
+    if (struck) { this.els.arrivalTitle.classList.add('arrival-visible'); }
+    else this._arrivalRaf = requestAnimationFrame(() => this.els.arrivalTitle.classList.add('arrival-visible'));
     this._arrivalTimer = setTimeout(() => {
       this.els.arrivalTitle.classList.remove('arrival-visible');
       this._arrivalHideTimer = setTimeout(() => {
@@ -671,8 +674,8 @@ export class UI {
         // Cockpit chrome fades back in as the arrival title clears, instead
         // of snapping on at the end of the travel cinematic.
         this._revealChrome('travel-cinematic');
-      }, 700);
-    }, 2800);
+      }, struck ? 340 : 700);
+    }, struck ? 2300 : 2800);
   }
 
   endTravel() {
