@@ -1,6 +1,7 @@
 // HUD: system info, target card, contextual hints, land prompt,
 // HUD, transitions and input affordances. Pure DOM, no dependencies.
 
+import { wordSide } from './screen-mark.js';
 import { focusEl, spatialTarget } from './gamepad.js';
 import { ShipHUD } from './ship-hud.js';
 import { NewsPage } from './news-page.js';
@@ -683,7 +684,8 @@ export class UI {
     this._revealChrome('travel-cinematic');
   }
 
-  setDestinationMarker({ show = false, name = '', distance = '', x = 0, y = 0, out = false, turn = 0 } = {}) {
+  /** hidden: behind the instruments, as one sits before them. */
+  setDestinationMarker({ show = false, name = '', distance = '', x = 0, y = 0, out = false, turn = 0, hidden = false } = {}) {
     const marker = this.els.destinationMarker, mark = this.shipHud?.mark;
     marker.classList.toggle('hidden', !show);
     if (mark) { mark.x = x - innerWidth / 2; mark.y = show ? y - innerHeight / 2 : -1e4; }
@@ -691,12 +693,24 @@ export class UI {
     this._placeMark(marker, x, y, out, turn);
     this._setText(this.els.destinationMarkerName, name);
     this._setText(this.els.destinationMarkerDistance, distance);
+    this._clearWords(marker, x, y, out, hidden);
   }
 
   // Out of the picture a mark is an arrow at the edge (screen-mark.js); on the right its words go inwards
   _placeMark(marker, x, y, out, turn) {
     marker.style.left = `${x}px`; marker.style.top = `${y}px`; marker.style.setProperty('--turn', `${turn}rad`);
     marker.classList.toggle('is-out', out); marker.classList.toggle('is-right', out && x > innerWidth / 2);
+  }
+
+  // The words of a mark keep off those of the instruments (wordSide). Looked at a few times a second.
+  _clearWords(marker, x, y, out, hidden) {
+    const now = performance.now(); marker.classList.toggle('is-behind', hidden && !out);
+    if (now - (this._wordsAt ?? 0) > 120) {
+      this._wordsAt = now; this._instruments ??= ['ship-hud-drive', 'ship-hud-altitude', 'ship-hud-speed', 'ship-hud-pulse', 'ship-hud-gun', 'ship-hud-boost', 'flight-drive'].map((id) => document.getElementById(id)).filter(Boolean);
+      const taken = this._instruments.filter((e) => !e.classList.contains('is-out') && e.textContent && e.offsetParent).map((e) => e.getBoundingClientRect()).filter(({ width }) => width > 4);
+      this._words = out ? '' : wordSide({ x, y, w: marker.offsetWidth, h: marker.offsetHeight }, taken, this._words);
+    }
+    marker.classList.toggle('is-left', this._words === 'left'); marker.classList.toggle('is-bare', this._words === 'bare');
   }
 
   /** Something come upon ahead, which is not where one is bound. */

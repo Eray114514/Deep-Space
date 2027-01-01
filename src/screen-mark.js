@@ -2,6 +2,18 @@
 // Out of it, or behind one's back, it waits at the edge on the side one has to turn to, and
 // points there: a thing behind that is drawn in the middle is taken for a second place.
 
+/**
+ * On which side of its mark the words of a place stand: '' to the right of it, 'left', or 'bare' where neither
+ * is free and the mark has to do alone. x, y: the mark; w, h: the words with it; taken: [{ left, right, top, bottom }],
+ * what else is written there. `was` is kept until something lies on it by more than a little.
+ */
+export function wordSide({ x, y, w, h }, taken, was = '', slack = 6) {
+  const box = { '': [x - 9, x - 9 + w], left: [x + 9 - w, x + 9] };
+  const over = (side, by) => taken.some((o) => box[side][0] < o.right + by && box[side][1] > o.left - by && y - h / 2 < o.bottom + by && y + h / 2 > o.top - by);
+  if (was !== 'bare' && !over(was, 0)) return was;
+  return !over('', slack) ? '' : !over('left', slack) ? 'left' : 'bare';
+}
+
 const SIDE = .82, TOP = .72, LOW = .56;         // (shares of half the screen; the two lower corners have their own words)
 
 /**
