@@ -10,6 +10,7 @@ import { BUTTONS, PAD_ACTIONS, PAD_PRESETS, actionLabel, familyName, buttonLabel
 import { inputDevice, onInputDevice, padFamily, padGlyph } from './key-glyphs.js';
 import { padReadout, setPadCapture } from './gamepad.js';
 import { LANGUAGES, onLanguageChange, t } from './i18n/index.js';
+import { turnPage } from './panel-motion.js';
 
 // The settings page. Graphics keep their own draft (a change there may need
 // a pipeline rebuild); player preferences preview live while the page is
@@ -208,6 +209,7 @@ export class GraphicsMenu {
     this.prefs = structuredClone(this.prefsSaved);
     this.capturing = null;
     this.selectTab(tab, false);
+    turnPage(this.list);
   }
 
   get isOpen() { return !this.panel.classList.contains('hidden'); }
@@ -317,6 +319,7 @@ export class GraphicsMenu {
 
   selectTab(tab, play = true) {
     this.endCapture();
+    const by = Math.sign(tabs.indexOf(tab) - tabs.indexOf(this.tab));
     this.tab = tab;
     if (play) this.sound('ui_click');
     for (const button of this.panel.querySelectorAll('[data-tab]')) {
@@ -324,7 +327,6 @@ export class GraphicsMenu {
     }
     this.panel.classList.toggle('gfx-graphics-tab', GRAPHICS_TABS.has(tab));
     this.list.replaceChildren();
-    let index = 0;
     if (tab === 'controls') {
       this.padStatus = document.createElement('p');
       this.padStatus.className = 'gfx-pad-status';
@@ -343,7 +345,6 @@ export class GraphicsMenu {
         row.dataset.setting = key;
         row.dataset.kind = kind;
         row.className = 'gfx-row';
-        row.style.animationDelay = Math.min(index++, 14) * 14 + 'ms';
         row.innerHTML = '<span></span>' + (kind === 'slider'
           ? '<input type="range"><output></output>'
           : kind === 'bind' ? '<b class="gfx-bind"><kbd></kbd></b>'
@@ -374,6 +375,7 @@ export class GraphicsMenu {
     this.current = this.list.querySelector('.gfx-row');
     this.refresh();
     this.focusRow(this.current);
+    if (play && by) turnPage(this.list, { by });
   }
 
   label(key) {
@@ -497,6 +499,7 @@ export class GraphicsMenu {
     this.current = row;
     this.sound('ui_hover');
     this.describe();
+    turnPage(this.guide.querySelector('.gfx-info'), { soft: true });
   }
 
   describe() {

@@ -4,13 +4,14 @@
 .device {
   --me: #ecdfbd; --me-ink: #1b1810; --ink: #f1f4f5; --soft: rgba(222, 230, 234, .64); --line: rgba(222, 234, 242, .13); --up: rgba(222, 234, 242, .085); --screen: rgba(10, 13, 16, .74);
   --corner: 6px; --small: clamp(12px, .84vw, 14.5px); --gutter: clamp(16px, 1.45vw, 26px); --rim: clamp(13px, 1.05vw, 19px);
-  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 4.6vh 5vw; color: var(--ink); background: rgba(6, 9, 12, .12); font-family: var(--font-latin);
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 4.6vh 5vw; color: var(--ink); font-family: var(--font-latin);
 }
+/* 打开和关闭时各层自己淡（src/panel-motion.js），所以压暗、玻璃底色、棱光都单独成层 */
+.device::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(6, 9, 12, .12); }
 .device-shell {
   position: relative; z-index: 0; width: min(100%, 1480px); height: min(100%, 980px); min-height: 0; display: flex; flex-direction: column; padding: var(--rim); box-sizing: border-box; border-radius: 16px;
-  box-shadow: 0 34px 100px rgba(0, 0, 0, .44), 0 3px 14px rgba(0, 0, 0, .28); animation: device-rise .3s cubic-bezier(.2, .85, .25, 1) backwards;
 }
-.device-shell::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: linear-gradient(168deg, rgba(210, 226, 236, .12), rgba(150, 170, 184, .05) 50%, rgba(190, 210, 222, .09)); }
+.device-shell::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: 0 34px 100px rgba(0, 0, 0, .44), 0 3px 14px rgba(0, 0, 0, .28); background: linear-gradient(168deg, rgba(210, 226, 236, .12), rgba(150, 170, 184, .05) 50%, rgba(190, 210, 222, .09)); }
 /* 折弯身后景的只有四条边（src/liquid-glass.js），整块都算要多花两帧 */
 .device-edge { position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
 .device-edge b { position: absolute; inset: 0 auto auto 0; width: 100%; height: 100%; backdrop-filter: var(--lens, blur(14px)) saturate(1.25) brightness(.94); }
@@ -23,7 +24,8 @@
 /* 玻璃的棱：迎光的两边亮，另外两边暗 */
 .device-shell::after, .device-glass::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: linear-gradient(142deg, rgba(255, 255, 255, .78), rgba(255, 255, 255, .16) 24%, rgba(255, 255, 255, .05) 52%, rgba(255, 255, 255, .14) 78%, rgba(255, 255, 255, .5)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
 .device-glass { position: relative; background: linear-gradient(rgba(190, 206, 216, .17), rgba(120, 138, 150, .11)); backdrop-filter: blur(1.6px) var(--lens, blur(12px)) saturate(1.25) brightness(.82); box-shadow: 0 6px 22px rgba(0, 0, 0, .26); }
-@keyframes device-rise { from { transform: translateY(16px) scale(.985); } }
+/* 从拿着它的手边向上展开 */
+.device-shell::before, .device-shell::after, .device-edge b, .device-plate { transform-origin: 50% 100%; }
 .device button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: inherit; text-align: left; }
 .device kbd:not(.kc) { min-width: 20px; padding: 4px 5px; color: var(--soft); background: none; border: 0; box-shadow: inset 0 0 0 1px rgba(222, 234, 242, .26); border-radius: 3px; font: 600 11.5px/1 var(--font-hud); text-align: center; box-sizing: border-box; }
 .device :is(button, input):focus-visible { outline: 2px solid var(--me); outline-offset: 2px; }
@@ -31,7 +33,8 @@
 .device-head { flex: none; display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: stretch; gap: clamp(22px, 2.6vw, 48px); height: clamp(54px, 7.2vh, 72px); padding: 0 var(--gutter); background: var(--screen); border-bottom: 1px solid var(--line); border-radius: 7px 7px 0 0; }
 .device-head > * { align-self: center; }
 .device-app { display: flex; align-items: center; gap: 12px; }
-.device-app > svg { width: clamp(25px, 1.9vw, 32px); aspect-ratio: 1; fill: none; stroke: var(--me); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.device-app > svg { width: clamp(25px, 1.9vw, 32px); aspect-ratio: 1; fill: none; stroke: var(--me); stroke-width: 1.4; }
+.device-app > svg .is-pale { fill: var(--me); stroke: none; opacity: .26; } .device-app > svg .is-full { fill: var(--me); stroke: none; }
 .device-app h2 { margin: 0; font: 600 clamp(18px, 1.36vw, 23px)/1.2 var(--font-latin); letter-spacing: .08em; white-space: nowrap; }
 .device-head .device-tabs { align-self: stretch; display: flex; align-items: center; gap: clamp(12px, 1vw, 18px); }
 .device-tabs > div { align-self: stretch; display: flex; gap: clamp(18px, 1.9vw, 34px); }
@@ -57,4 +60,4 @@
 .device .device-act.is-main kbd:not(.kc) { color: inherit; box-shadow: inset 0 0 0 1px rgba(27, 24, 16, .34); }
 @media (max-width: 1100px) { .device-tabs kbd { display: none; } }
 @media (max-width: 900px) { .device { padding: 0; } .device-shell { height: 100%; border-radius: 0; } .device-app h2 { display: none; } .device-head { gap: 16px; } }
-@media (prefers-reduced-motion: reduce) { .device-shell { animation: none; } .device-tabs button::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .device-tabs button::before { transition: none; } }

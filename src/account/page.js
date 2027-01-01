@@ -2,6 +2,7 @@
 // in with, and after that only how it stands (sync.js).
 import { MenuPage, cue, el } from '../menu-page.js';
 import { focusEl } from '../gamepad.js';
+import { turnPage } from '../panel-motion.js';
 import { lang, onLanguageChange, t } from '../i18n/index.js';
 
 const WORDS = { address: 'cloud.badAddress', code: 'cloud.badCode', stale: 'cloud.staleCode', often: 'cloud.often', full: 'cloud.full', unsent: 'cloud.unsent', offline: 'cloud.offline', closed: 'cloud.closed', newer: 'cloud.newer' };
@@ -23,9 +24,9 @@ export class AccountPage extends MenuPage {
   open() { if (this.isOpen) return; this.me = null; this.sentTo = null; this.sure = false; this.busy = false; super.open(); this.say(); void this.#ask(); }
   /** (the page takes every key before its fields do) */
   key(e, writing) { if (!writing || e.key !== 'Enter' || e.isComposing || this.sentTo) return false; this.#send(); return true; }
-  closed() { clearInterval(this.clock); this.body.replaceChildren(); }
+  closed() { clearInterval(this.clock); }
   async #ask() { try { this.me = await this.account.me(); if (this.me.in) void this.account.sync().catch(() => {}); } catch (error) { this.me = { in: false, shut: error.code === 'offline' ? 'offline' : 'closed' }; } if (this.isOpen) this.#redraw(); }
-  #redraw() { this.draw(); if (!this.root.contains(document.activeElement) || document.activeElement === document.body) focusEl(this.first() ?? this.root.querySelector('footer button')); else if (this.first() && !this.body.contains(document.activeElement)) focusEl(this.first()); }
+  #redraw() { this.draw(); turnPage(this.body, { of: '.cloud-do > *' }); if (!this.root.contains(document.activeElement) || document.activeElement === document.body) focusEl(this.first() ?? this.root.querySelector('footer button')); else if (this.first() && !this.body.contains(document.activeElement)) focusEl(this.first()); }
 
   // One thing is asked for at a time.
   async #do(work) {

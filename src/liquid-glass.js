@@ -67,5 +67,5 @@ export function glaze(pane, { band = 18, reach = 26, split = .1 } = {}) {
  *  as deep as the bend fetches from: over a page that fills the picture, a filter of all of it costs two frames more. */
 export function slab({ band = 22, reach = 60, split = .08 } = {}) {
   const [edge, plate] = ['device-edge', 'device-plate'].map((name) => Object.assign(document.createElement('i'), { className: name })); for (let n = 0; n < 4; n++) edge.append(document.createElement('b'));
-  if (able) { panes.set(edge, { band, reach, split, deep: reach + 4, key: '' }); sizes.observe(edge); } return [edge, plate];
+  if (able) { edge.dataset.deep = reach + 4; panes.set(edge, { band, reach, split, deep: reach + 4, key: '' }); sizes.observe(edge); } return [edge, plate];
 }

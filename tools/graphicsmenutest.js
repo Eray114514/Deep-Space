@@ -18,9 +18,12 @@ try {
   page.on('console', m => {
     if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/i.test(m.text())) errors.push(m.text());
   });
-  const click = selector => page.locator(selector).click();
+  // (the game keeps the mouse while a menu is open, and moves a pointer of its own: src/soft-pointer.js has its tests)
+  const click = async selector => { const one = page.locator(selector); await one.waitFor({ state: 'visible' }); await one.evaluate(el => el.click()); };
   const press = key => page.keyboard.press(key);
   const panel = page.locator('#graphics-settings-panel');
+  // (closed is closed at once; its picture takes a moment longer to go)
+  const isOpen = () => panel.evaluate((el) => !el.classList.contains('hidden'));
   const shot = async name => {
     await panel.locator('.gfx-guide img').evaluate(img => (img.offsetParent && img.currentSrc ? img.decode() : null));
     await page.waitForTimeout(500);
@@ -55,7 +58,7 @@ try {
   await press('ArrowLeft');
   await shot('audio');
   await press('KeyF');
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await isOpen(), false);
   const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')));
   assert.equal(prefs.audio.music, 95);
   assert.deepEqual(prefs.controls.bindings, { KeyW: 'KeyT', KeyT: 'KeyW' });
@@ -75,7 +78,7 @@ try {
   await compareReady();
   assert.equal(await panel.locator('[data-scene] strong').textContent(), '林下');
   await press('Escape');
-  assert.equal(await panel.isVisible(), true);
+  assert.equal(await isOpen(), true);
   assert.equal(await panel.locator('#graphics-settings-apply').isDisabled(), true);
   await press('KeyE');
   await shot('world');
@@ -89,17 +92,18 @@ try {
   await click('[data-setting=shadows]');
   await shot('light');
   await press('Escape');
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await isOpen(), false);
   await click('#hero-settings-btn');
   assert.equal(await panel.locator('#graphics-settings-apply').isDisabled(), true);
   await click('#graphics-settings-panel [data-tab=display]');
   await click('[data-setting=adaptive]');
+  await click('[data-setting=fsr]');      // (automatic, native, quality)
   await click('[data-setting=fsr]');
   await page.locator('[data-setting=sharpness] input').focus();
   await press('ArrowRight');
   await press('KeyF');
   console.log('live applied');
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await isOpen(), false);
   const stats = await page.evaluate(() => NMS.stats());
   assert.equal(stats.adaptiveMaxStage, 0);
   assert.equal(stats.fsrScale, 2 / 3);
@@ -129,7 +133,7 @@ try {
   await click('#graphics-settings-panel [data-tab=light]');
   for (const key of ['shadows', 'ao', 'lighting']) await click('[data-setting=' + key + ']');
   await press('KeyF');
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await isOpen(), false);
   const live = await page.evaluate(() => NMS.stats());
   assert.notEqual(live.graphicsDetail.terrain, before.graphicsDetail.terrain);
   assert.equal(live.graphicsDetail.bloom, !before.graphicsDetail.bloom);
@@ -155,7 +159,7 @@ try {
   assert.equal(after.quality, 'high');
   assert.deepEqual(after.graphicsOverrides, { terrain: 'ultra', shadows: 'ultra' });
   assert.equal(after.shadowDistance, 500);
-  assert.equal(after.adaptiveMaxStage, 3);
+  assert.equal(after.adaptiveMaxStage, 0);      // (chosen once, and it stays)
   assert.deepEqual(errors, []);
   console.log('PASS: hero, pause, cancellation, live settings and custom preset reload');
 } finally {

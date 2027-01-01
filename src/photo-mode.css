@@ -1,6 +1,6 @@
 /* 拍照模式样式：面板沿用菜单语言（--menu-plate + 反相选中），取景器沿用 HUD 语言（冷白线稿 + --hud-halo） */
 
-body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):not(script):not(link):not(style) {
+body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):not(.is-leaving[inert]):not(script):not(link):not(style) {
   visibility: hidden !important;
   pointer-events: none !important;
   transition: none !important;
@@ -255,15 +255,8 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):no
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  background: var(--menu-plate);
-  border-top: 2px solid var(--menu-ink);
-  box-shadow: 0 24px 72px rgba(0, 0, 0, .58);
-  animation: pm-panel-in .22s var(--ease-out) both;
-}
-
-@keyframes pm-panel-in {
-  from { opacity: 0; transform: translateX(-24px); }
-  to { opacity: 1; transform: translateX(0); }
+  padding-top: 3px;
+  --lift: 0 24px 72px rgba(0, 0, 0, .58);
 }
 
 .pm-header {
@@ -892,7 +885,6 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):no
   inset: 0;
   z-index: 12;
   pointer-events: auto;
-  background: rgba(0, 0, 0, .9);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -900,6 +892,8 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):no
   gap: 16px;
   padding: 28px;
 }
+
+.pm-lightbox::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(0, 0, 0, .9); }
 
 .pm-lightbox.hidden {
   display: none;
@@ -969,7 +963,6 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):no
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pm-panel,
   .pm-thumb {
     animation: none;
   }

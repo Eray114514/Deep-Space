@@ -83,20 +83,12 @@ try {
   await wait(2500);
 
   // ---- fleet viewer -------------------------------------------------------
-  // Stand at the dispatch desk, facing it, and press the interact button.
-  // The open floor in front of the desk (the station departure survey's
-  // dispatch view, stepped in to within reach).
-  await page.evaluate(() => {
-    const d = window.NMS._internals.departure;
-    const desk = d.bay.dispatch;
-    const ax = -5.4 - desk.x, az = -191 - desk.z, len = Math.hypot(ax, az);
-    const r = Math.min(3.2, desk.reach * 0.7);
-    d.eye.x = desk.x + ax / len * r;
-    d.eye.z = desk.z + az / len * r;
-    d.yaw = Math.atan2(-ax, -az);
-    d.pitch = 0;
-    d.velocity?.setScalar?.(0);
-  });
+  // Stand at the dispatch desk, facing it, and press the interact button:
+  // the two steps and the place are those of tools/journeytest.js.
+  for (const at of [[0, -190, 0], [-5.84, -189.81, -.83]]) {
+    await page.evaluate(([x, z, yaw]) => { const d = window.NMS._internals.departure; d.velocity?.setScalar?.(0); d.eye.x = x; d.eye.z = z; d.yaw = yaw; d.pitch = .07; }, at);
+    await wait(200);
+  }
   await page.waitForFunction(() => window.NMS._internals.departure.atDispatch(), null, { timeout: 5000 }).catch(async (e) => {
     console.log('dispatch', await page.evaluate(() => {
       const d = window.NMS._internals.departure;
@@ -108,17 +100,18 @@ try {
   assert.ok(interact != null, 'on foot some button interacts');
   await tap(interact);
   // the desk has the board first; the ship's file is at the foot of it
-  await page.waitForFunction(() => document.querySelectorAll('.fs-foot button').length > 1, null, { timeout: 10000 });
-  await wait(400);
-  await tap(B.Y, 200);
-  await page.waitForFunction(() => document.querySelector('dialog.fleet')?.open, null, { timeout: 20000 }).catch(async (e) => {
+  const noFile = async (e) => {
     await page.screenshot({ path: `${out}/no-file.png` });
     console.log('no file', await page.evaluate(async () => {
       const { pad } = await import('/src/pad-state.js'), { farshore, departure } = window.NMS._internals;
       return { context: pad.context, board: farshore.isOpen, file: farshore.view.file?.textContent ?? null, foot: document.querySelector('.fs-foot')?.textContent, desk: departure.atDispatch(), frame: window.NMS.frame() };
     }));
     throw e;
-  });
+  };
+  await page.waitForFunction(() => document.querySelectorAll('.fs-foot button').length > 1, null, { timeout: 10000 }).catch(noFile);
+  await wait(400);
+  await tap(B.Y, 200);
+  await page.waitForFunction(() => document.querySelector('dialog.fleet')?.open, null, { timeout: 20000 }).catch(noFile);
   await page.waitForFunction(() => document.querySelector('dialog.fleet [data-status]')?.hidden, null, { timeout: 30000 });
   await wait(900);
   const viewer = (src) => page.evaluate(async (code) => {

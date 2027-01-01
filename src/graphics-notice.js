@@ -3,6 +3,7 @@
 // WebGPU is sent to one that has it, and one whose graphics card did not answer
 // is told what to look at.
 import { t } from './i18n/index.js';
+import { closePanel, openPanel } from './panel-motion.js';
 import { VERSION } from './version.js';
 
 const NOTICES = {
@@ -61,7 +62,7 @@ export function showGraphicsNotice(code, reason = '', { memory, gpu, light = tru
   });
 
   return new Promise((answer) => {
-    const choose = choice => () => { panel.classList.add('hidden'); answer(choice); };
+    const choose = choice => () => { closePanel(panel, { kind: 'notice' }); answer(choice); };
     const run = {
       // Another browser needs the address.
       async copy({ target }) {
@@ -85,7 +86,7 @@ export function showGraphicsNotice(code, reason = '', { memory, gpu, light = tru
       return button;
     });
     el('actions').replaceChildren(...buttons);
-    panel.classList.remove('hidden');
+    openPanel(panel, { kind: 'notice' });
     buttons[0].focus({ preventScroll: true });
   });
 }

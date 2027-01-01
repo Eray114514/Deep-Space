@@ -36,10 +36,10 @@ try {
   await page.hover('#hero-settings-btn');
   await check('hero-settings-btn', 'hover');
   await page.keyboard.press('ArrowUp');
-  await check('hero-start-btn', 'keyboard');
+  await check('hero-cloud-btn', 'keyboard');
   await page.mouse.move(0, 0);
   await page.setViewportSize({ width: 1024, height: 740 });
-  await check('hero-start-btn', 'resized');
+  await check('hero-cloud-btn', 'resized');
   await page.evaluate(async () => {
     for (const link of document.querySelectorAll('link[rel$="icon"]')) {
       const img = new Image();

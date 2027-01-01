@@ -11,15 +11,14 @@ import { focusEl, initialFocus, spatialTarget } from './gamepad.js';
 import { clock } from './hud-readings.js';
 import { decorateStaticKeys } from './key-glyphs.js';
 import { glaze, slab } from './liquid-glass.js';
+import { closePanel, openPanel, turnPage } from './panel-motion.js';
 import { lang, onLanguageChange, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
 const el = (tag, name = '', text = null) => { const e = document.createElement(tag); if (name) e.className = name; if (text != null) e.textContent = text; if (tag === 'button') e.type = 'button'; return e; };
-const key = (name) => el('kbd', '', name), draw = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+const key = (name) => el('kbd', '', name);
 // A few prints in a pile
-const SIGNS = {
-  app: 'M7.400 8h11.200A2.400 2.400 0 0 1 21 10.400v7.200A2.400 2.400 0 0 1 18.600 20H7.400A2.400 2.400 0 0 1 5 17.600v-7.200A2.400 2.400 0 0 1 7.400 8ZM5.400 17l4-3.800 3 2.800 3.400-3.600 5 4.800M3 15V7.400A3.400 3.400 0 0 1 6.400 4H16',
-};
+const SIGN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="is-pale" d="M2.600 16.200V4h15.800v2.600H5.600v9.600zM5.600 6.600h15.800v13.800H5.600z"/><path d="M4 15.600H2.600V4h15.800v1.400M5.600 6.600h15.800v13.800H5.600z"/><path class="is-full" d="M5.600 18.200 10.400 12l3.300 3.900 2.300-2.500 5.400 5.600v1.400H5.600zM18.700 9.800a1.500 1.500 0 1 1-3 0 1.500 1.500 0 0 1 3 0z"/></svg>';
 const cue = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
 const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8.6 6.3 12.2 13.4 4.2"/></svg>';
 
@@ -36,15 +35,19 @@ export class Album {
 
   async open(tab = this.tab) {
     if (this.isOpen) return;
-    this.isOpen = true; this.tab = tab; this.shown = null; this.world = null; this.root.classList.remove('hidden'); document.body.classList.add('album-open');
-    this.roll = []; this.#fill(); await this.#read(); if (this.isOpen) { this.#fill(); focusEl(initialFocus(this.body)); }
+    this.isOpen = true; this.tab = tab; this.world = null; this.#clear(); this.#fill(); this.body.replaceChildren(); openPanel(this.root, { kind: 'device' }); document.body.classList.add('album-open');
+    await this.#read(); if (this.isOpen) { this.#fill(); this.#turned(); focusEl(initialFocus(this.body)); }
   }
 
   close(byEscape = false, then = null) {
     if (!this.isOpen) return;
-    this.isOpen = false; this.root.classList.add('hidden'); document.body.classList.remove('album-open'); this.shut();
-    this.body.replaceChildren(); for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); this.roll = [];
+    this.isOpen = false; this.shown = null; document.body.classList.remove('album-open'); closePanel(this.root, { kind: 'device', done: () => this.#clear() });
     cue('ui_click'); this.g.closed(byEscape, then);
+  }
+  // (what was on it is still seen while it folds up)
+  #clear() {
+    this.view?.remove(); this.view = this.shown = this.from = null; this.body.inert = false; this.body.replaceChildren();
+    for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); this.roll = [];
   }
 
   async #read() { this.roll = await this.surveyor.film.list().catch(() => []); }
@@ -52,7 +55,7 @@ export class Album {
   // ---- the frame of it --------------------------------------------------------------------
 
   #frame() {
-    const head = el('header', 'device-head'), name = el('div', 'device-app'), title = el('h2', '', t('album.title')); title.id = 'album-title'; name.innerHTML = draw(SIGNS.app); name.append(title);
+    const head = el('header', 'device-head'), name = el('div', 'device-app'), title = el('h2', '', t('album.title')); title.id = 'album-title'; name.innerHTML = SIGN; name.append(title);
     const standing = el('div', 'album-standing'); this.standing = el('strong'); standing.append(el('small', '', t('album.standing')), this.standing);
     const tabs = el('nav', 'device-tabs'), row = el('div'); this.tabs = {}; tabs.append(key('Q'), row, key('E')); head.append(name, tabs, standing);
     for (const id of ['photos', 'survey']) { const b = this.tabs[id] = el('button'); b.append(el('span', '', t('album.' + id)), el('b')); b.addEventListener('click', () => { cue('ui_click'); this.#turn(id); }); row.append(b); }
@@ -61,7 +64,9 @@ export class Album {
     this.foot = el('span', 'album-tip'); foot.append(back, this.note, this.foot); this.shell.replaceChildren(...this.slab, head, this.body, foot); decorateStaticKeys(this.shell);
   }
 
-  #turn(tab) { if (this.shown) this.shut(); if (tab === this.tab) return; this.tab = tab; this.#fill(); focusEl(initialFocus(this.body)); }
+  #turn(tab) { if (this.shown) this.shut(); if (tab === this.tab) return; this.tab = tab; this.#fill(); this.#turned(tab === 'survey' ? 1 : -1); focusEl(initialFocus(this.body)); }
+  #turned(by = 0) { turnPage(this.body, { of: '.album-worlds > *', by }); this.#leafed(by); }
+  #leafed(by = 0) { turnPage(this.body, { of: '.album-empty, .album-roll > h3, .album-photo, .album-page > :is(header, h4), .album-slot', by }); }
 
   #fill() {
     const { survey } = this.surveyor, pages = this.#pages();
@@ -121,9 +126,10 @@ export class Album {
 
   /** One picture by itself; `among` what is on either side of it. */
   async look(photo, among = this.roll) {
-    this.from ??= document.activeElement; this.shown = photo; this.among = among; this.sure = 0; this.view?.remove();
+    const last = this.shown && among.indexOf(this.shown), by = last == null || last < 0 ? 0 : Math.sign(among.indexOf(photo) - last);
+    this.from ??= document.activeElement; this.shown = photo; this.among = among; this.sure = 0; const old = by ? this.view?.querySelector('figure > img:last-of-type') : null; this.view?.remove();
     const view = this.view = el('div', 'album-view'), stage = el('figure'), img = el('img'), side = el('aside'), at = among.indexOf(photo);
-    img.alt = ''; this.#hang(img, photo); stage.append(img);
+    img.alt = ''; img.decoding = 'sync'; this.#hang(img, photo); if (old) stage.append(old); stage.append(img);
     for (const [by, name] of [[-1, 'album-before'], [1, 'album-after']]) if (among[at + by]) { const b = el('button', name); b.setAttribute('aria-label', t(by < 0 ? 'album.before' : 'album.after')); b.addEventListener('click', () => this.#step(by)); b.classList.add('device-glass'); stage.append(glaze(b, { band: 12, reach: 22 })); }
     const things = el('div', 'album-things'); for (const thing of photo.things ?? []) things.append(el('span', '', subjectText(thing)));
     if (!things.childNodes.length) things.append(el('span', '', localName(photo.world) || t('album.elsewhere')));
@@ -134,14 +140,17 @@ export class Album {
     const put = this.g.canPost?.() ? el('button', 'album-act device-act') : null; if (put) { put.append(el('span', '', t(this.g.posted(photo.id) ? 'album.posted' : 'album.post')), key('R')); put.disabled = this.g.posted(photo.id); put.addEventListener('click', () => this.#post()); }
     save.addEventListener('click', () => this.#save()); drop.addEventListener('click', () => this.#drop());
     side.append(el('small', '', `${at + 1} / ${among.length}`), things, facts, el('i', 'album-gap'), save, ...(put ? [put] : []), drop); view.append(stage, side); this.shell.append(view); decorateStaticKeys(view); this.body.inert = true; focusEl(save);
+    turnPage(view, { of: 'figure > img:last-of-type', by, old }); turnPage(view, { of: 'aside > *', by, each: 10 }); if (!by) turnPage(view, { of: 'figure > button', each: 0 });
     const whole = await this.surveyor.film.original(photo.id).catch(() => null); if (!whole || this.shown !== photo) return;
     const big = new Image(), url = big.src = URL.createObjectURL(whole); try { await big.decode(); } catch { /* the small one stays */ URL.revokeObjectURL(url); return; }
+    await Promise.allSettled(img.getAnimations().map((a) => a.finished));   // (it takes the place of the small one when that has come in)
     if (this.shown === photo) { big.alt = ''; img.replaceWith(big); } setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   shut() {
     if (!this.shown) return;
-    this.shown = null; this.view.remove(); this.view = null; this.body.inert = false; const { from } = this; this.from = null; if (from?.isConnected && this.isOpen) focusEl(from); else if (this.isOpen) focusEl(initialFocus(this.body));
+    this.shown = null; this.view.remove(); this.view = null; this.body.inert = false; const { from } = this; this.from = null; focusEl(from?.isConnected ? from : initialFocus(this.body));
+    turnPage(this.shell, { of: ':is(.device-head, .album-body, .device-foot) > *', soft: true });
   }
   #step(by) { const next = this.among[this.among.indexOf(this.shown) + by]; if (next) { cue('ui_hover'); this.look(next, this.among); } }
 
@@ -174,7 +183,7 @@ export class Album {
     const { survey } = this.surveyor, page = pages.find(({ key: k }) => k === this.world) ?? pages[0], list = el('nav', 'album-worlds');
     for (const one of pages) {
       const { got, all, done } = survey.page(one.key, one.sheet), b = el('button', one === page ? 'is-selected' : ''), name = el('span', '', localName(one.name)); if (one.here) name.append(el('small', '', t('album.here')));
-      b.append(name, el('b', done ? 'is-done' : '', all ? `${got} / ${all}` : '')); b.addEventListener('click', () => { cue('ui_click'); this.world = one.key; const top = list.scrollTop; this.#fill(); const now = this.body.querySelector('.album-worlds'); now.scrollTop = top; focusEl(now.querySelector('.is-selected')); }); list.append(b);
+      b.append(name, el('b', done ? 'is-done' : '', all ? `${got} / ${all}` : '')); b.addEventListener('click', () => { cue('ui_click'); this.world = one.key; const top = list.scrollTop; this.#fill(); const now = this.body.querySelector('.album-worlds'); now.scrollTop = top; this.#leafed(); focusEl(now.querySelector('.is-selected')); }); list.append(b);
     }
     return [list, this.#page(page)];
   }

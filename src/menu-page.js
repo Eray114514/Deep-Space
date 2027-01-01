@@ -2,6 +2,7 @@
 // title menu, takes the keys while it is open, and gives the row it was opened from the focus back.
 import { focusEl, initialFocus } from './gamepad.js';
 import { decorateStaticKeys } from './key-glyphs.js';
+import { closePanel, openPanel } from './panel-motion.js';
 import { onLanguageChange, t } from './i18n/index.js';
 
 export const el = (tag, name = '', text = null) => { const e = document.createElement(tag); if (name) e.className = name; if (text != null) e.textContent = text; if (tag === 'button') e.type = 'button'; return e; };
@@ -21,11 +22,11 @@ export class MenuPage {
   fill() { /* what is on the page: this.body, this.side */ }
   draw() { this.heading.textContent = t(this.title); this.backWord.textContent = t('menu.back'); this.fill(); decorateStaticKeys(); }
   open() {
-    if (this.isOpen) return; this.isOpen = true; this.from = document.activeElement; this.root.classList.remove('hidden'); document.body.classList.add('menu-page-open'); this.draw(); this.body.scrollTop = 0;
+    if (this.isOpen) return; this.isOpen = true; this.from = document.activeElement; document.body.classList.add('menu-page-open'); this.draw(); openPanel(this.root, { kind: 'page' }); this.body.scrollTop = 0;
     queueMicrotask(() => focusEl(this.first?.() ?? initialFocus(this.root)));
   }
   close() {
-    if (!this.isOpen) return; this.isOpen = false; this.root.classList.add('hidden'); document.body.classList.remove('menu-page-open'); this.closed?.();
+    if (!this.isOpen) return; this.isOpen = false; document.body.classList.remove('menu-page-open'); closePanel(this.root, { kind: 'page', done: () => this.body.replaceChildren() }); this.closed?.();
     if (this.from?.isConnected) this.from.focus({ preventScroll: true });
   }
   #key(e) {

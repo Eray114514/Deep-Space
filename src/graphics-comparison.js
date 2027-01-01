@@ -1,4 +1,5 @@
 import { QUALITY_PROFILES } from './graphics-settings.js';
+import { closePanel, openPanel } from './panel-motion.js';
 import { t, onLanguageChange } from './i18n/index.js';
 
 // One pair of registered captures. Swap the pair together, including labels,
@@ -60,14 +61,14 @@ export class GraphicsComparison {
     this.left = this.right === 'performance' ? 'ultra' : 'performance';
     this.slider.value = 50;
     this.slider.oninput();
-    this.dialog.showModal();
+    openPanel(this.dialog, { kind: 'compare' });
     this.slider.focus();
     this.paint();
   }
 
   close() {
     this.serial++;
-    this.dialog.close();
+    closePanel(this.dialog, { kind: 'compare' });
     this.sound('ui_click');
   }
 

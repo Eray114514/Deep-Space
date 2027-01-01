@@ -19,6 +19,7 @@ import { homeStay } from './station/home.js';
 import { HomeSounds } from './station/home-sounds.js';
 import { StationArrival, SHIFT_HOURS, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
+import { closePanel, openPanel } from './panel-motion.js';
 import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
@@ -3243,7 +3244,7 @@ function pageRaised() {
   if (paused) {
     paused = false;
     presentedFrames.setPaused(false, performance.now());
-    pauseOverlay.classList.add('hidden');
+    closePanel(pauseOverlay, { kind: 'pause' });
     ui.showGraphicsSettings?.(false);
     audio.setPaused(false);
     music.setPaused(false);
@@ -3355,7 +3356,7 @@ document.getElementById('pause-map-btn').addEventListener('click', async () => {
   if (paused) {
     paused = false;
     presentedFrames.setPaused(false,performance.now());
-    pauseOverlay.classList.add('hidden');
+    closePanel(pauseOverlay, { kind: 'pause' });
     audio.setPaused(true);
     // Opening the star map from the pause menu should restore BGM (which was
     // paused by pauseGame) and let the director switch to the starmap theme.
@@ -3793,7 +3794,7 @@ function enterPhotoMode() {
   if (farshore?.isOpen) farshore.close();
   if (paused) {
     ui.showGraphicsSettings?.(false);
-    pauseOverlay.classList.add('hidden');
+    closePanel(pauseOverlay, { kind: 'pause' });
     music.setPaused(false);
     radio.setGamePaused(false);
   } else {
@@ -3900,7 +3901,7 @@ function exitPhotoMode(then = null) {
   clearFlightInput();
   resumeGame().then((ok) => {
     if (!ok && paused) {
-      pauseOverlay.classList.remove('hidden');
+      openPanel(pauseOverlay, { kind: 'pause' });
       ui.pauseMenu?.reset({ focus: true });
     } else then?.();
   });
@@ -4000,7 +4001,6 @@ function pauseGame({ overlay = true } = {}) {
   spaceCtl.enabled = false;
   shipView.clearFreeLook();
   if (overlay) {
-    pauseOverlay.classList.remove('hidden');
     hoverButton.disabled = !canStartJumpHover();
     hoverButton.classList.toggle('hidden', hoverButton.disabled);
     if (radioButton) {
@@ -4015,6 +4015,7 @@ function pauseGame({ overlay = true } = {}) {
       photoButton.classList.toggle('hidden', photoButton.disabled);
     }
     describePause();
+    openPanel(pauseOverlay, { kind: 'pause' });
     ui.pauseMenu?.reset({ focus: true });
     pausePanel.classList.remove('is-acquiring');
     music.setPaused(true);
@@ -4074,7 +4075,7 @@ async function resumeGame() {
   paused = false;
   presentedFrames.setPaused(false,performance.now());
   spaceCtl.enabled = state === 'space';
-  pauseOverlay.classList.add('hidden');
+  closePanel(pauseOverlay, { kind: 'pause' });
   audio.setPaused(false);
   music.setPaused(false);
   radio.setGamePaused(false);
@@ -7611,7 +7612,7 @@ album = new Album({
     // (what opens in its place has the game go on)
     if (then) { then(); return; }
     if (albumFrom === 'pause') { ui.pauseMenu?.reset({ focus: true }); return; }
-    const on = () => resumeGame().then((ok) => { if (!ok && paused) { pauseOverlay.classList.remove('hidden'); ui.pauseMenu?.reset({ focus: true }); } });
+    const on = () => resumeGame().then((ok) => { if (!ok && paused) { openPanel(pauseOverlay, { kind: 'pause' }); ui.pauseMenu?.reset({ focus: true }); } });
     // (the mouse is not to be had again while Escape is down)
     if (!byEscape) on(); else window.addEventListener('keyup', on, { once: true });
   },

@@ -23,8 +23,6 @@
   user-select: none;
 }
 #starmap-overlay * { box-sizing: border-box; }
-#starmap-overlay.sm-opening { animation: sm-fade-in .24s var(--ease-out) both; }
-@keyframes sm-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---- stage & dual-layer zoom viewport ------------------------------------ */
 .sm-viewport, #sm-stage, #sm-canvas, #sm-sysview { position: absolute; inset: 0; }
@@ -226,10 +224,9 @@
 
 /* ---- galaxy tools (search / filter) ----------------------------------------- */
 #sm-galaxyTools { position: absolute; padding: 0 0 14px; display: none; }
-.mode-galaxy #sm-galaxyTools { display: block; animation: sm-panel-in .2s var(--ease-out) both; }
+.mode-galaxy #sm-galaxyTools { display: block; }
 .mode-galaxy #sm-planetLeft, .mode-galaxy #sm-planetRight, .mode-galaxy #sm-faction { display: none; }
 .mode-system #sm-galaxyMeta, .mode-system #sm-galaxyTools { display: none; }
-@keyframes sm-panel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
 .toolHead {
   height: 34px; padding: 0 14px; display: flex; justify-content: space-between; align-items: center;
@@ -288,7 +285,7 @@
 .toolReadout b { min-width: 0; color: var(--ink); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 /* ---- faction / navigation jurisdiction --------------------------------------- */
-#sm-faction { position: absolute; padding: 11px 16px 12px; overflow: hidden; animation: sm-panel-in .24s var(--ease-out) both; }
+#sm-faction { position: absolute; padding: 11px 16px 12px; overflow: hidden; }
 #sm-faction .small { color: var(--muted); font: 600 11px/1 var(--font-hud); letter-spacing: .18em; }
 #sm-faction .big { font-size: 21px; line-height: 1.2; font-weight: 500; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .factionSub {
@@ -575,6 +572,5 @@ button.sight:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .11); 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #starmap-overlay.sm-opening, .mode-galaxy #sm-galaxyTools, #sm-faction { animation: none; }
   .planetInfo, #starmap-overlay .bar::before, .modeTab::after, .searchField::after { transition: none; }
 }

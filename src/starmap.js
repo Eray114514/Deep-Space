@@ -20,6 +20,7 @@ import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { applyDom, formatNumber, isChinese, onLanguageChange, say, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 import { Places } from './atlas/places.js';
+import { closePanel, openPanel, turnPage } from './panel-motion.js';
 import { hourAt, placeName } from './atlas/wrist.js';
 
 const _padRight = new THREE.Vector3();
@@ -977,10 +978,7 @@ export class StarMap {
     if (!this.ensureRenderer()) return;
     this.isOpen = true;
     this._clearTransition({ suspendSysview: true });
-    this.root.classList.remove('hidden');
-    this.root.classList.add('sm-opening');
-    clearTimeout(this._openTimer);
-    this._openTimer = setTimeout(() => this.root.classList.remove('sm-opening'), 320);
+    openPanel(this.root, { kind: 'map' });
     document.body.classList.add('starmap-open');
     playMapSound('ui_click');
     this.previewCache.clear();
@@ -1012,23 +1010,21 @@ export class StarMap {
   close() {
     if (!this.isOpen) return;
     this.isOpen = false;
-    clearTimeout(this._openTimer);
-    this._clearTransition({ suspendSysview: this.mode === 'system' });
-    this.root.classList.remove('sm-opening');
-    this.root.classList.add('hidden');
+    this._clearTransition();
+    // (its worlds and their names are still in the picture while it goes)
+    const { mode } = this;
+    closePanel(this.root, { kind: 'map', done: () => { if (mode === 'system') this.sysview?.suspend(); } });
     document.body.classList.remove('starmap-open');
     this.els.hoverMark.hidden = true;
     this._lastHoverStar = null;
     this.els.loading.classList.add('done');
     cancelAnimationFrame(this.raf);
-    if (this.mode === 'system') this.sysview?.suspend();
   }
 
   // Full teardown for hot-reload / context-loss recovery. close() is the
   // in-game "hide and pause" path; dispose() actually releases GPU memory
   // so a stale map renderer does not linger across a session rebuild.
   dispose() {
-    clearTimeout(this._openTimer);
     cancelAnimationFrame(this.raf);
     if (this._resize) window.removeEventListener('resize', this._resize);
     // Tear down the embedded system viewer first — it owns its own WebGL
@@ -1084,6 +1080,7 @@ export class StarMap {
     this.selectStar(this.selectedStar, false);
     this.updateGalaxyOverview(true);
     this.updateMapLabels();
+    this._turnPanels(-1);
     const starPos = this.globalPositionById?.get(focusStar.id)?.clone() || new THREE.Vector3();
     if (!reduced && hadSystemScene) {
       this.controls.enabled = false;
@@ -1108,6 +1105,8 @@ export class StarMap {
       this.resetGalaxyView(starPos);
     }
   }
+
+  _turnPanels(by) { turnPage(this.root, { of: '#sm-sysPanel > *, #sm-galaxyTools, #sm-faction, #sm-ports', by }); }
 
   async enterSystem(at = null) {
     if (this.mode === 'system' || !this.selectedStar) return;
@@ -1142,6 +1141,7 @@ export class StarMap {
     this.updateRail();
     this.updateHints();
     this.resize();
+    this._turnPanels(1);
     // 让浏览器先渲染一帧潜入过渡，再构建 3D 星系场景，避免点击瞬间卡顿
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
     if (this.mode !== 'system' || this.selectedStar !== selectedStar) return;

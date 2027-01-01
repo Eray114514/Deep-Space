@@ -14,7 +14,7 @@ body:has(#album:not(.hidden)) #pause-overlay { visibility: hidden; }
 .album-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(190px, 17vw, 290px), 1fr)); gap: clamp(12px, 1.9vh, 20px) clamp(8px, .7vw, 12px); }
 
 /* 一张照片：图在上，拍到了什么在下 */
-.album .album-photo { display: block; min-width: 0; animation: gfx-content .2s var(--ease-out) backwards; }
+.album .album-photo { display: block; min-width: 0; }
 .album-photo img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 2px; background: rgba(0, 0, 0, .3); transition: filter .14s; }
 .album-photo span { display: block; padding-top: .5em; font-size: clamp(13px, .92vw, 16px); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
 .album .album-photo:focus-visible { outline: none; }
@@ -26,8 +26,10 @@ body:has(#album:not(.hidden)) #pause-overlay { visibility: hidden; }
 .album-empty p { margin: 0; color: var(--soft); font-size: clamp(14px, 1.05vw, 18px); }
 
 /* 单张大图 */
-.album-view { position: absolute; inset: var(--rim); z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 20vw, 340px); border-radius: 7px; overflow: hidden; background: var(--screen); }
-.album-view figure { position: relative; margin: 0; min-width: 0; min-height: 0; overflow: hidden; background: rgba(4, 6, 8, .5); }
+.album-view { position: absolute; inset: var(--rim); z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 20vw, 340px); border-radius: 7px; overflow: hidden; }
+.album-view::before, .album-view figure::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--screen); }
+.album-view figure { position: relative; margin: 0; min-width: 0; min-height: 0; overflow: hidden; }
+.album-view figure::before { background: rgba(4, 6, 8, .5); }
 .album-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .album .album-view :is(.album-before, .album-after) { position: absolute; top: 50%; width: clamp(44px, 3.3vw, 56px); aspect-ratio: 1; translate: 0 -50%; display: grid; place-items: center; border-radius: 12px; }
 .album-view .album-before { left: 16px; } .album-view .album-after { right: 16px; }

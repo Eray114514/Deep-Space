@@ -36,5 +36,5 @@ export class NewsPage extends MenuPage {
     const step = { ArrowDown: 120, ArrowUp: -120, PageDown: this.body.clientHeight * .85, PageUp: -this.body.clientHeight * .85, Home: -1e6, End: 1e6 }[e.key]; if (!step) return false;
     this.body.scrollBy({ top: step, behavior: e.repeat ? 'auto' : 'smooth' }); return true;
   }
-  closed() { this.was = null; this.body.replaceChildren(); }
+  closed() { this.was = null; }
 }

@@ -9,6 +9,7 @@ import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { BUTTON_INDEX as I, buttonLabel } from './pad-bindings.js';
 import { pad as padState, registerPadSurface } from './pad-state.js';
 import { applyDom, onLanguageChange, say, t } from './i18n/index.js';
+import { closePanel, openPanel, turnPage } from './panel-motion.js';
 
 // Controller buttons the drawer answers itself (src/gamepad.js hands it the
 // pad while it is the topmost menu). MENU stays with the generic layer, which
@@ -467,6 +468,7 @@ export class ShipRadioUI {
     }
     this._renderBodyHeader(this.radio.getState());
     this._renderLyrics(this.radio.getState());
+    turnPage(next ? this.els.lyrics : this.els.tracklist, { by: next ? 1 : -1 });
   }
 
   flashMiniDeck(durationMs = 4500) {
@@ -483,8 +485,8 @@ export class ShipRadioUI {
     if (this._disposed || this.isOpen || !this.available) return false;
     this.isOpen = true;
     document.body.classList.add('radio-open');
-    this.els.backdrop.classList.remove('hidden');
-    this.els.panel.classList.remove('hidden');
+    openPanel(this.els.backdrop, { kind: 'veil' });
+    openPanel(this.els.panel, { kind: 'radio' });
     const activeIdx = this.radio.tracks.findIndex((t) => t.id === this.radio.currentId);
     if (activeIdx >= 0) this.cursorIndex = activeIdx;
     this.radio.preloadAllCovers();
@@ -498,8 +500,8 @@ export class ShipRadioUI {
     if (!this.isOpen) return false;
     this.isOpen = false;
     document.body.classList.remove('radio-open');
-    this.els.backdrop.classList.add('hidden');
-    this.els.panel.classList.add('hidden');
+    closePanel(this.els.backdrop, { kind: 'veil' });
+    closePanel(this.els.panel, { kind: 'radio' });
     this._syncMiniVisibility(this.radio.getState());
     if (!this.radio.isAudible()) this._stopVisualizerLoop();
     this.onClose?.({ restoreInput });

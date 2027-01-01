@@ -400,14 +400,10 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 #route-choice {
   position: fixed; z-index: 24; left: 50%; top: 50%;
   width: min(640px, calc(100vw - 40px)); transform: translate(-50%, -50%);
-  padding: 24px 26px 18px;
-  color: var(--menu-ink); background: var(--menu-plate);
-  border: 0; border-top: 3px solid var(--menu-ink);
-  box-shadow: 0 30px 90px rgba(0, 0, 0, .62);
-  animation: route-choice-enter .24s var(--ease-out) both;
+  padding: 27px 26px 18px; color: var(--menu-ink); --lift: 0 30px 90px rgba(0, 0, 0, .62);
 }
 #route-choice::before {
-  content: ""; position: fixed; z-index: -1; inset: -60vh -60vw; pointer-events: none;
+  content: ""; position: fixed; z-index: -2; inset: -60vh -60vw; pointer-events: none;
   background: radial-gradient(circle at 50% 50%, rgba(6, 7, 8, .38) 0%, rgba(6, 7, 8, .74) 100%);
   backdrop-filter: blur(4px) saturate(.72);
 }
@@ -509,12 +505,7 @@ body.route-choice-active #dev-fps {
   opacity: 0 !important; visibility: hidden; pointer-events: none !important;
 }
 
-@keyframes route-choice-enter {
-  from { opacity: 0; transform: translate(-50%, calc(-50% + 10px)); }
-  to { opacity: 1; transform: translate(-50%, -50%); }
-}
 @media (prefers-reduced-motion: reduce) {
-  #route-choice { animation: none; }
   .route-card { transition: none; }
 }
 
@@ -901,12 +892,12 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
   position: fixed; inset: 0; width: 100%; height: 100%; z-index: 47;
   pointer-events: none; opacity: 0; background: #020304;
 }
-#hero-overlay {
-  position: fixed; z-index: 48; inset: 0; overflow: hidden;
+#hero-overlay { position: fixed; z-index: 48; inset: 0; overflow: hidden; transition: opacity .55s ease; }
+#hero-overlay::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
   background:
     linear-gradient(0deg, rgba(8, 9, 10, .55) 0%, rgba(8, 9, 10, 0) 38%),
     linear-gradient(90deg, rgba(8, 9, 10, .88) 0%, rgba(8, 9, 10, .55) 32%, rgba(8, 9, 10, 0) 58%);
-  transition: opacity .55s ease;
 }
 #hero-overlay.hero-leaving { opacity: 0; pointer-events: none; }
 #hero-overlay.hero-over-splash { z-index: 50; }
@@ -1009,7 +1000,7 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
 }
 .hero-dossier.orbital > small::before { content: ' / '; margin: 0 6px; }
 .hero-dossier.orbital > small::after { content: '　·　420 KM'; }
-#hero-overlay:has(.orbital) {
+#hero-overlay:has(.orbital)::before {
   background: linear-gradient(0deg, #040608ad, transparent 31%),
     linear-gradient(90deg, #05070ab5, #080a0c40 33%, transparent 58%);
 }
@@ -1017,7 +1008,7 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
   .hero-dossier.orbital { display: none; }
 }
 @media (max-aspect-ratio: 1/1) {
-  #hero-overlay:has(.orbital) { background: linear-gradient(0deg,#020305e6 0%, #04060985 28%,transparent 62%); }
+  #hero-overlay:has(.orbital)::before { background: linear-gradient(0deg,#020305e6 0%, #04060985 28%,transparent 62%); }
 }
 
 /* Entrance from the splash: the card glides from screen centre (FLIP in
@@ -1034,7 +1025,7 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
 .hero-menu .menu-item:nth-child(3) { transition-delay: .7s; }
 .hero-menu .menu-item:nth-child(4) { transition-delay: .78s; }
 .hero-menu .menu-item:nth-child(5) { transition-delay: .82s; }
-.hero-menu .menu-item:nth-child(6) { transition-delay: .86s; }
+.hero-menu .menu-item:nth-child(n + 6) { transition-delay: .86s; }
 .hero-card-foot { transition-delay: .86s; }
 .hero-dossier { transition-delay: .9s; }
 .hero-topline, .hero-bottomline { transition-delay: 1s; }
@@ -1053,11 +1044,22 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
   .hero-card, .hero-menu, .hero-menu .menu-item, .hero-card-foot, .hero-perf-hint, .hero-dossier, .hero-topline, .hero-bottomline { transition: none; }
 }
 
-/* ---- generic dialog plate (graphics settings, perf tutorial) ---------------- */
-.perf-tutorial-panel {
-  color: var(--menu-ink); background: var(--menu-plate);
-  border: 0; border-top: 3px solid var(--menu-ink); box-shadow: 0 30px 90px rgba(0, 0, 0, .6);
+/* ---- a plate of the menus -----------------------------------------------------
+   The line along its top and the ground under it are layers of their own, so that
+   src/panel-motion.js can draw the line, let the ground down from it, and only
+   then put something on it. A plate leaves 3px at its top for the line. */
+:is(.gfx-shell, .menu-page-shell, .pause-panel, .perf-tutorial-panel, .graphics-notice-panel, .pm-panel, #ship-radio-panel,
+  .route-choice-header, .gfx-compare > header, .fleet > header)::before {
+  content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: var(--rule, var(--menu-ink)); transform-origin: 0 0; pointer-events: none;
 }
+:is(.pause-panel, .perf-tutorial-panel, .graphics-notice-panel, .pm-panel, #ship-radio-panel, #route-choice, .gfx-compare, .fleet)::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ground, var(--menu-plate)); box-shadow: var(--lift, none); transform-origin: 50% 0; pointer-events: none;
+}
+:is(.perf-tutorial-panel, .graphics-notice-panel) { position: relative; isolation: isolate; display: flex; flex-direction: column; max-height: calc(100vh - 48px); padding-top: 3px; color: var(--menu-ink); --lift: 0 30px 90px rgba(0, 0, 0, .6); }
+.plate-roll { min-height: 0; overflow: auto; padding: 28px 30px; }
+/* (a panel that has been closed and is still folding up: nothing in it can be reached) */
+.is-leaving { pointer-events: none !important; }
+dialog.is-leaving { position: fixed; z-index: 2000; }
 #perf-tutorial-close {
   flex: 0 0 auto; width: 34px; height: 34px; cursor: inherit;
   color: var(--menu-dim); background: transparent; border: 1px solid var(--menu-line-strong); font: 400 20px/1 var(--font-latin);
@@ -1083,17 +1085,14 @@ html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em;
 /* Full-screen settings. Only the world canvas remains beneath the scrim. */
 body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overlay) { visibility: hidden; }
 .graphics-settings-panel {
-  position: fixed; inset: 0; z-index: 1000; color: var(--menu-ink);
-  background: linear-gradient(110deg, rgba(7,9,10,.94), rgba(11,13,16,.79));
-  backdrop-filter: blur(14px); font-family: var(--font-latin);
+  position: fixed; inset: 0; z-index: 1000; color: var(--menu-ink); font-family: var(--font-latin);
   display: grid; place-items: center; padding: 5vh 6vw;
-  animation: gfx-in .24s var(--ease-out) backwards;
 }
-@keyframes gfx-in { from { opacity: 0; } }
-@keyframes gfx-content { from { opacity: 0; transform: translateY(6px); } }
+.graphics-settings-panel::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, rgba(7,9,10,.94), rgba(11,13,16,.79)); backdrop-filter: blur(14px); }
 .gfx-shell {
+  position: relative; padding-top: 3px; box-sizing: border-box;
   width: min(100%, 1560px); height: min(100%, 1000px); min-height: 0; min-width: 0;
-  display: flex; flex-direction: column; border-top: 3px solid var(--menu-ink);
+  display: flex; flex-direction: column;
   --gfx-gap: clamp(30px, 4vw, 82px);
   --gfx-label: 600 clamp(11px, .87vw, 15px)/1.3 var(--font-hud);
 }
@@ -1132,7 +1131,6 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   height: clamp(46px,6.65vh,78px); text-align: left; letter-spacing: .058em;
   font: 500 clamp(14px,1.16vw,20px)/1.28 var(--font-latin);
   background: rgba(36,39,42,.9); transition: background .11s, color .11s;
-  animation: gfx-content .2s var(--ease-out) backwards;
 }
 .gfx-row[data-custom] span::after { content: ' ◆'; font-size: .58em; vertical-align: middle; }
 .gfx-row strong { text-align: center; font-weight: 500; }
@@ -1180,10 +1178,12 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 }
 .gfx-compare {
   margin: auto; width: min(91vw, 1440px, (100dvh - 180px) * 16 / 9); max-width: 100vw;
-  max-height: 100dvh; padding: 0; color: var(--menu-ink); background: #101214;
-  border: 0; border-top: 3px solid currentColor; --split: 50%;
+  max-height: 100dvh; padding: 3px 0 0; color: var(--menu-ink); background: none; --ground: #101214;
+  border: 0; --split: 50%;
 }
-.gfx-compare::backdrop { background: rgba(3,5,7,.94); }
+.gfx-compare::backdrop, .fleet::backdrop { background: none; }
+:is(.gfx-compare, .fleet)::before { content: ''; position: fixed; inset: 0; z-index: -2; background: var(--veil); }
+.gfx-compare { --veil: rgba(3,5,7,.94); }
 .gfx-compare header, .gfx-compare-controls { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
 .gfx-compare header { padding: 10px 1.6%; }
 .gfx-compare h3 { font: 500 clamp(18px,1.52vw,28px)/1.2 var(--font-latin); letter-spacing: .09em; }
@@ -1266,7 +1266,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   .gfx-shell footer { gap: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gfx-list .gfx-row { animation: none; transition: none; }
+  .gfx-list .gfx-row { transition: none; }
   .gfx-tabs button::after { transition: none; }
 }
 .graphics-restart-mask { position: fixed; inset: 0; z-index: 2200; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--menu-ink); background: #090a0b; }
@@ -1294,10 +1294,11 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 
 #perf-tutorial {
   position: fixed; inset: 0; z-index: 1100; padding: 24px;
-  display: grid; place-items: center; background: rgba(6, 7, 8, .74);
+  display: grid; place-items: center;
 }
+#perf-tutorial::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(6, 7, 8, .74); }
 #perf-tutorial.hidden { display: none; }
-.perf-tutorial-panel { width: min(640px, 92vw); max-height: calc(100vh - 48px); overflow: auto; padding: 28px 30px; border-top-color: var(--menu-warn); }
+.perf-tutorial-panel { width: min(640px, 92vw); --rule: var(--menu-warn); }
 .perf-tutorial-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .perf-tutorial-titleblock { display: flex; flex-direction: column; align-items: flex-start; }
 .perf-tutorial-eyebrow { color: var(--menu-warn); font: 600 11px/1 var(--font-hud); letter-spacing: .22em; }
@@ -1320,18 +1321,16 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 #fade { position: fixed; z-index: 30; inset: 0; opacity: 0; background: #000; pointer-events: none; transition: opacity .6s; }
 
 /* ---- full-page pause: solid charcoal plate over the dimmed, softened world -- */
-#pause-overlay {
-  position: fixed; z-index: 45; inset: 0;
+#pause-overlay { position: fixed; z-index: 45; inset: 0; }
+#pause-overlay::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
   background: linear-gradient(90deg, rgba(6, 7, 8, .8), rgba(6, 7, 8, .5) 46%, rgba(6, 7, 8, .3));
   backdrop-filter: blur(6px) saturate(.6);
 }
 .pause-panel {
   position: absolute; left: clamp(22px, 6vw, 96px); top: 50%; transform: translateY(-50%);
-  width: min(460px, 88vw); padding: 26px 24px 18px; color: var(--menu-ink);
-  background: var(--menu-plate); border-top: 3px solid var(--menu-ink); box-shadow: 0 30px 90px rgba(0, 0, 0, .55);
-  animation: menu-plate-in .22s var(--ease-out) both;
+  width: min(460px, 88vw); padding: 29px 24px 18px; color: var(--menu-ink); --lift: 0 30px 90px rgba(0, 0, 0, .55);
 }
-@keyframes menu-plate-in { from { opacity: 0; transform: translate(-14px, -50%); } to { opacity: 1; transform: translate(0, -50%); } }
 .pause-header { display: flex; justify-content: space-between; align-items: flex-end; padding: 0 2px 20px; border-bottom: 1px solid var(--menu-line); }
 .pause-titleblock { display: flex; flex-direction: column; align-items: flex-start; }
 .pause-eyebrow { display: flex; align-items: center; gap: 10px; color: var(--menu-dim); font: 600 11px/1 var(--font-hud); letter-spacing: .26em; }
@@ -1373,14 +1372,10 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 
 #graphics-notice {
   position: fixed; z-index: 95; inset: 0; display: grid; place-items: center; padding: 24px;
-  background: rgba(9, 10, 11, .92);
 }
+#graphics-notice::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(9, 10, 11, .92); }
 #graphics-notice.hidden, #graphics-notice .hidden { display: none; }
-.graphics-notice-panel {
-  width: min(600px, 92vw); max-height: calc(100vh - 48px); overflow: auto; padding: 28px 30px;
-  color: var(--menu-ink); background: var(--menu-plate);
-  border-top: 2px solid var(--menu-ink); box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
-}
+.graphics-notice-panel { width: min(600px, 92vw); }
 .graphics-notice-panel h2 { margin-top: 14px; font: 500 clamp(22px, 3vw, 30px)/1.2 var(--font-latin); letter-spacing: .04em; }
 #graphics-notice-summary { margin-top: 14px; color: var(--menu-muted); font: 400 14px/1.65 var(--font-latin); }
 #graphics-notice-steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 4px; }
@@ -1430,7 +1425,6 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .pause-panel.is-acquiring .pause-state i { animation: none; }
-  .pause-panel, .graphics-settings-panel { animation: none; }
   .menu-cursor { transition: none; }
 }
 

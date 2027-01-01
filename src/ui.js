@@ -4,6 +4,7 @@
 import { ShipHUD } from './ship-hud.js';
 import { NewsPage } from './news-page.js';
 import { bindMenuList } from './menu-nav.js';
+import { closePanel, openPanel } from './panel-motion.js';
 import { QUALITY_PROFILES, classifyGpuTier, gpuModel } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
@@ -583,7 +584,7 @@ export class UI {
     const dialog = this.els.perfTutorial;
     if (!dialog) return;
     if (show) this._perfTutorialOpener = opener || document.activeElement;
-    dialog.classList.toggle('hidden', !show);
+    (show ? openPanel : closePanel)(dialog, { kind: 'notice' });
     if (show) {
       queueMicrotask(() => this.els.perfTutorialClose?.focus());
     } else if (this._perfTutorialOpener?.isConnected && this._perfTutorialOpener.offsetParent !== null) {
@@ -615,7 +616,7 @@ export class UI {
   showGraphicsSettings(show = true) {
     const panel = this.els.graphicsPanel;
     if (!panel) return;
-    panel.classList.toggle('hidden', !show);
+    (show ? openPanel : closePanel)(panel, { kind: 'page' });
     this.els.heroSettings?.setAttribute('aria-expanded', String(show));
     this.els.pauseSettings?.setAttribute('aria-expanded', String(show));
     if (show) {
@@ -636,8 +637,8 @@ export class UI {
 
   showRouteChoice(show, name = '') {
     this.setWarpPreparing(false);
-    this.els.routeChoice.classList.toggle('hidden', !show);
     document.body.classList.toggle('route-choice-active', show);
+    (show ? openPanel : closePanel)(this.els.routeChoice, { kind: 'route' });
     if (show) {
       say(this.els.routeChoiceName, () => localName(name) || t('route.unnamed'));
       this._selectRouteCard(0, { sound: false });

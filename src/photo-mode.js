@@ -13,6 +13,7 @@ import {
   photoFileName,
 } from './photo-camera.js';
 import { onLanguageChange, say, t } from './i18n/index.js';
+import { closePanel, openPanel, turnPage } from './panel-motion.js';
 
 const TABS = [
   { id: 'lens', get label() { return t('photo.tab.lens'); }, key: '1' },
@@ -974,7 +975,8 @@ export class PhotoMode {
 
     this.active = true;
     this.uiHidden = false;
-    this.root.classList.remove('hidden', 'ui-hidden');
+    this.root.classList.remove('ui-hidden');
+    openPanel(this.root, { kind: 'photo' });
     this._els.peek.classList.remove('is-visible');
     this._refreshVisibility();
     this.selectTab('lens', { sound: false });
@@ -1004,11 +1006,12 @@ export class PhotoMode {
     clearTimeout(this._peekTimer);
     this._els.toast.classList.remove('is-visible');
     this._els.peek.classList.remove('is-visible');
-    this.root.classList.add('hidden');
+    closePanel(this.root, { kind: 'photo' });
   }
 
   selectTab(tabId, { sound = false } = {}) {
     if (!this._tabButtons.has(tabId)) return;
+    const order = [...this._tabButtons.keys()], by = Math.sign(order.indexOf(tabId) - order.indexOf(this.activeTab));
     this.activeTab = tabId;
     for (const [id, btn] of this._tabButtons) {
       const on = id === tabId;
@@ -1018,6 +1021,7 @@ export class PhotoMode {
     for (const [id, pane] of this._tabPanes) {
       pane.classList.toggle('hidden', id !== tabId);
     }
+    if (by) turnPage(this._tabPanes.get(tabId), { by });
     if (sound) playUi('ui_click');
   }
 
@@ -1634,14 +1638,14 @@ export class PhotoMode {
       });
     }
     this._els.lbName.textContent = `${entry.fileName} (${entry.width}×${entry.height})`;
-    this._els.lightbox.classList.remove('hidden');
+    openPanel(this._els.lightbox, { kind: 'print' });
   }
 
   _closeLightbox() {
     if (!this._lightboxOpen) return;
     this._lightboxOpen = false;
     this._lightboxEntry = null;
-    this._els.lightbox.classList.add('hidden');
+    closePanel(this._els.lightbox, { kind: 'print' });
   }
 
   debugState() {

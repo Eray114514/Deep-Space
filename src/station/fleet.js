@@ -4,6 +4,7 @@ import { BUTTON_INDEX as I } from '../pad-bindings.js';
 import { registerPadSurface } from '../pad-state.js';
 import { applyDom, onLanguageChange, say, t } from '../i18n/index.js';
 import { LIVERIES, coatOf, wear } from '../halcyon/ship/livery.js';
+import { closePanel, openPanel, turnPage } from '../panel-motion.js';
 
 const { clamp, degToRad } = THREE.MathUtils;
 const presets = [
@@ -411,7 +412,7 @@ export class FleetViewer {
         `${port.site.callsign || port.site.id}   /   ${port.bay.id}`;
     }
     clearTimeout(this.release);
-    this.dialog.showModal();
+    openPanel(this.dialog, { kind: 'terminal' });
     this.canvas.focus({ preventScroll: true });
     this.resize.observe(this.canvas);
     this.select(0);
@@ -423,7 +424,7 @@ export class FleetViewer {
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
     this.pointers.clear();
-    this.dialog.close();
+    closePanel(this.dialog, { kind: 'terminal' });
     // Allow rapid close/reopen without a second shader warmup.
     this.release = setTimeout(() => {
       this.stage?.dispose();
@@ -461,6 +462,7 @@ export class FleetViewer {
       console.error('Fleet preview unavailable', error);
       say(status, () => t('fleet.unavailable'));
     }
+    if (delta) { turnPage(this.find('.fleet-title'), { by: delta }); turnPage(this.canvas, { of: '&', by: delta }); turnPage(this.find('dl'), { by: delta }); }
   }
 
   preset(index, immediate = false) {

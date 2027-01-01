@@ -53,7 +53,7 @@ export function bindMenuList(list) {
   });
 
   const onKey = (event) => {
-    if (!visible() || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    if (!visible() || list.closest('[inert]') || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     if (event.target instanceof HTMLInputElement) return;
     // A modal opened on top of this list (graphics settings, GPU tutorial)
     // owns the arrow keys; never pull focus back behind it.
