@@ -1,7 +1,8 @@
 // A board on snow, and in the air: what it does under whoever rides it.
 // Metres and seconds, y up; the board's nose to -Z, its base at its origin.
 // Knows nothing of pictures: run.js has it in the game, tools/board-lab.html by itself.
-import * as THREE from 'three';
+// (by its place, so that a thread can load this too)
+import * as THREE from '../../../vendor/three.core.js';
 
 const { clamp, lerp, smoothstep, damp } = THREE.MathUtils;
 const { abs, atan2, cos, exp, hypot, max, min, sign, sin, tan, PI } = Math;
@@ -15,7 +16,7 @@ const TOP_LEAN = .80, BITE = 1.32;       // how far over the body goes; an edge 
 const ROUND = 8.6, OVER = 8.4, EASE = 1.6;
 // The pack: how long a charge lasts in the air and on the snow, how soon it is full again, the fall it slows one to,
 // what of it is kept back to come down on, and how hard it can brake for that
-const PACK = { aloft: 1.6, along: 4.4, fills: 3.2, sinks: 3.6, keeps: .15, brakes: 34 };
+export const PACK = { aloft: 1.6, along: 4.4, fills: 3.2, sinks: 3.6, keeps: .15, brakes: 34 };
 
 /** Something that follows with weight: it is late, and goes a little past. */
 export class Follow {
@@ -45,6 +46,7 @@ export class Ride {
     this.height = height; this.ahead = ahead; this.gravity = gravity;
     this.parked = false;              // nobody stands on it
     this.rough = 0;                   // how little of what is under it is snow
+    this.fills = PACK.fills; this.power = 1;      // seconds in which the pack fills by itself, and how hard its engines push: a race has its own
     this.hung = 0;                    // 1: it is off the ground on the feet of somebody on a line
     this.pos = new V(); this.vel = new V(); this.nose = new V(0, 0, -1); this.normal = new V(0, 1, 0);
     this.turn = new Q();              // of the board
@@ -99,7 +101,7 @@ export class Ride {
     this.burn = damp(this.burn, jet ? (aloft ? .55 : 1) : 0, jet ? 9 : 6, dt);
     const want = jet ? (aloft ? 1 : .6) : help; this.pack = damp(this.pack, want, want > this.pack ? 16 : 7, dt);
     this.rest = jet || aloft ? 0 : this.rest + dt;
-    this.fuel = clamp(this.fuel + dt * (jet ? -1 / (aloft ? PACK.aloft : PACK.along) : help ? -help / PACK.aloft : this.rest > .4 ? 1 / PACK.fills : 0), 0, 1); if (this.fuel <= PACK.keeps) this.spent = true;
+    this.fuel = clamp(this.fuel + dt * (jet ? -1 / (aloft ? PACK.aloft : PACK.along) : help ? -help / PACK.aloft : this.rest > .4 ? 1 / this.fills : 0), 0, 1); if (this.fuel <= PACK.keeps) this.spent = true;
     this.hit *= exp(-dt * 6); this.wobble = max(0, this.wobble - dt / .9);
     if (this.grounded) this.#ride(dt, input); else this.#fly(dt, input);
     this.speed = vel.length();
@@ -197,7 +199,7 @@ export class Ride {
     if (stop) vel.multiplyScalar(exp(-dt * 9));
     // on the flat a push is wanted: the engines in the tail, or a little of them to get away
     const nudge = input.tuck && speed < 3.2 && !this.down ? 2.6 * (1 - speed / 3.2) : 0;
-    vel.addScaledVector(speed > .4 ? travel : _b.copy(nose).multiplyScalar(this.way), ((this.burn * 5.6 + this.pack * 2.4) * (this.down ? 0 : 1) + nudge) * dt);
+    vel.addScaledVector(speed > .4 ? travel : _b.copy(nose).multiplyScalar(this.way), ((this.burn * 5.6 * this.power + this.pack * 2.4) * (this.down ? 0 : 1) + nudge) * dt);
 
     // crouched, and let go
     const held = !!input.crouch && !this.down;
@@ -263,6 +265,9 @@ export class Ride {
 
   /** What the pack gives, burning all it can, to one who climbs at v: a climb goes on longer, a fall is slowed to a glide. */
   #bears(v) { const G = this.gravity; return clamp(G - (PACK.sinks + v) * 2.2 * Math.sqrt(G / 9.8), .45 * G, 1.3 * G); }
+
+  /** The pack is given that much more to burn. */
+  feed(much) { this.fuel = clamp(this.fuel + much * (1 - PACK.keeps), 0, 1); if (this.fuel > PACK.keeps + .05) this.spent = false; }
 
   /** 0..1: what is left to ask for. */
   get charge() { return max(0, (this.fuel - PACK.keeps) / (1 - PACK.keeps)); }

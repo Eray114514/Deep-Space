@@ -413,7 +413,7 @@ function ask() {
   if (!air) stale.crouched = input.crouch;
   steer = fresh('steer', steer, air); if (air && stale.crouched && stale.steer) steer = stale.steer * (k('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft') || (p && abs(p.x) > .15) ? 1 : 0);
   pitch = fresh('pitch', pitch, air); input.steer = steer; input.flip = air ? pitch : 0;
-  input.tuck = air ? 0 : max(ahead, -(p?.y || 0), 0); input.brake = air ? 0 : max(back, p?.lt || 0); input.jet = !!k('ShiftLeft', 'ShiftRight');
+  input.tuck = air ? 0 : max(ahead, -(p?.y || 0), 0); input.brake = air ? 0 : max(back, p?.lt || 0); input.jet = !!k('ShiftLeft', 'ShiftRight', 'MouseRight');
   if (!p) return;
   input.jet ||= p.rt > .15;
 }
@@ -500,6 +500,8 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('mousedown', (e) => { if (e.button === 2) keys.MouseRight = true; }); addEventListener('mouseup', (e) => { if (e.button === 2) keys.MouseRight = false; });
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => { canvas.focus(); listen(); drag = [e.clientX, e.clientY]; if (!document.pointerLockElement) canvas.requestPointerLock?.()?.catch?.(() => {}); });
 addEventListener('pointerup', () => { drag = null; });

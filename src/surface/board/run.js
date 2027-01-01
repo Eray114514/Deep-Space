@@ -54,7 +54,8 @@ export class BoardRun {
     this.where = 'orbit';                       // orbit | slung | snow
     this.stage = null;                          // of who rides: null | 'walk' | 'on' | 'ride' | 'haul' | 'off'
     this.ground = new SnowGround(about); this.scout = new GroundPatch(about);
-    this.ride = new Ride({ height: (x, z) => (this.ground.planet ? this.ground.height(x, z) : 0), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) : 0) });
+    this.race = null;                           // a BoardRace (../race/race.js), if there is one: what it sets up stands on the snow
+    this.ride = new Ride({ height: (x, z) => this.#floor(x, z), ahead: (x, z) => (this.ground.planet ? this.ground.ahead(x, z) + this.#ramp(x, z) : 0) });
     this.ride.parked = true;
     this.rider = new Rider(); this.pose = new Pose(); this.eye = new BoardEye(); this.swing = new Swing(); this.sling = new Sling(); this.belt = new V();
     this.trail = new Trail(tracks); this.sound = new BoardSound(audio);
@@ -64,6 +65,9 @@ export class BoardRun {
     this.due = null; this.black = 0; this.stone = 0; this.heat = 0;
     this.offset = new V(); this.twist = new Q(); this.puff = 0;
   }
+
+  #ramp(x, z) { return this.race?.on ? this.race.over(x, z) : 0; }
+  #floor(x, z) { return this.ground.planet ? this.ground.height(x, z) + this.#ramp(x, z) : 0; }
 
   say(key, vars, lasts = 4.5) { this.words = { key, vars, until: this.time + lasts }; return true; }
   #no(why, vars) { this.say(why, vars); this.audio.cue('denied'); return true; }
@@ -229,9 +233,21 @@ export class BoardRun {
 
   /** Up the hill again, to where the run began, or to a height near by: whenever one likes. */
   haul() {
+    if (this.race?.on) return this.race.again();
     if (this.stage !== 'ride' || this.due === 'haul') return false;
     const to = this.#summit(); if (!to) return this.#no('board.atTop'); this.goes = to;
     this.due = 'haul'; this.say(this.pool.free ? 'board.hoist' : 'board.busy', null, 7); this.audio.cue('recall'); return true;
+  }
+
+  /** Up to a place somebody else has chosen: a planet-local direction. */
+  sendTo(dir) { if (this.stage !== 'ride' || this.due === 'haul') return false; this.goes = dir.clone(); this.due = 'haul'; this.audio.cue('recall'); if (!this.pool.free) this.say('board.busy', null, 7); return true; }
+  /** There at once, stood still, the nose along `way` (both planet-local). The picture jumps, and it is for whoever asks to hide that; or, with `glide`, it does not. */
+  put(at, way, { glide = false } = {}) {
+    if (this.stage !== 'ride') return false; const { ride, ground, eye, offset, twist } = this; this.due = null; this.goes = null; this.halting = false;
+    this.#lay(ground.toPatch(at, new V())); offset.copy(ride.at); twist.copy(ride.turn);
+    const to = _a.copy(way).applyQuaternion(ground.back); ride.parked = false; ride.reset(0, 0, atan2(-to.x, -to.z)); ride.update(1e-3, STILL); this.trail.end(); this.trick = null; this.stale = {}; this.stuck = 0; this.looks = null; this.rises = 0;
+    // (from close by they are drawn there, and nothing jumps)
+    if (glide) { offset.sub(ride.at); twist.multiply(_q.copy(ride.turn).invert()); } else { offset.setScalar(0); twist.identity(); eye.fresh = true; eye.yaw = eye.pitch = 0; this.cut(); } this.told = null; return true;
   }
 
   /** How far under the top of this run they are, in metres. */
@@ -422,7 +438,7 @@ export class BoardRun {
     steer = this.#anew('steer', steer, air); if (air && stale.crouched && stale.steer) steer = abs(px) > .15 || k('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft') ? stale.steer : 0;
     pitch = this.#anew('pitch', pitch, air); input.steer = steer; input.flip = air ? pitch : 0;
     input.tuck = air ? 0 : max(ahead, 0); input.brake = air ? 0 : back; input.jet = !!k('ShiftLeft', 'ShiftRight');
-    if (this.halting || !this.minded) Object.assign(input, { tuck: 0, jet: false, crouch: false, brake: 1, steer: 0 });
+    if (this.race?.holds || this.halting || !this.minded) Object.assign(input, { tuck: 0, jet: false, crouch: false, brake: 1, steer: 0 });
     // Once it stands it stands, whichever way the hill falls, till they set off
     if (ride.speed < .35 && !air && !ride.down && (input.brake > .5 || this.t < .1)) this.waits = true; if (input.tuck > .1 || input.crouch || input.jet || air || abs(input.steer) > .15) this.waits = false;
     if (this.waits) input.brake = 1;
@@ -437,11 +453,12 @@ export class BoardRun {
     ride.rough = wet > .02 ? AFLOAT : this.stone * 1.1;
     ride.update(dt, this.#asks());
     this.#strikes();
-    for (const e of ride.events.splice(0)) this.#happens(e);
+    for (const e of ride.events.splice(0)) { this.#happens(e); this.race?.heard(e); }
     // (stood on stone it does not go on by itself)
     this.stuck = (bare || wet > .02) && ride.speed < .8 && ride.grounded ? (this.stuck || 0) + dt : 0;
     if (hypot(ride.pos.x, ride.pos.z) > ground.relay) this.#lay(ride.pos);
-    this.trail.update(ride, ground);
+    // (what is made of light keeps no trace)
+    if (this.#ramp(ride.pos.x, ride.pos.z) > .02) this.trail.end(); else this.trail.update(ride, ground);
   }
 
   /** What stands in the way: stems, stones, the ship, the rover. */
@@ -555,7 +572,7 @@ export class BoardRun {
     const down = slow && this.stage !== 'haul' ? hypot(_a.x, _a.z) > .06 ? _b.set(_a.x, -hypot(_a.x, _a.z), _a.z) : _b.set(0, 0, -1).applyQuaternion(_q.copy(ride.turn).multiply(ACROSS)) : null;
     if (this.stage === 'haul') { ride.travel.set(-sin(this.yawed), 0, -cos(this.yawed)); }
     const flying = this.stage === 'haul' && hypot(ride.pos.x, ride.pos.z) > 40;
-    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => ground.height(x, z), down: down?.clone(), still: this.stage === 'haul' });
+    eye.update(dt, ride, pose, { floor: flying ? (x, z) => ground.ahead(x, z) : (x, z) => this.#floor(x, z), down: down?.clone(), still: this.stage === 'haul' });
     if (this.stage === 'on' && this.fromEye) { const k = smootherstep(this.t, 0, .7); if (k < 1) eye.quaternion.slerpQuaternions(this.fromEye.quat, _q.copy(eye.quaternion), k); }
     // (and by the time they have stepped off it is held level, as a walker's is)
     if (this.stage === 'off' && this.t > 1.1) {
@@ -595,7 +612,8 @@ export class BoardRun {
   }
 
   /** Once a frame, after the MotorPool. ctx: as for that. */
-  update(dt, ctx) {
+  update(dt, ctx) { this.#goes(dt, ctx); this.race?.update(dt, ctx); }
+  #goes(dt, ctx) {
     const live = ctx.paused ? 0 : dt; this.time += live; this.air = ctx.air;
     if (!this.ready || !this.pool.ready) return;
     if (this.wanted) { this.wanted = false; this.words = null; if (ctx.state === 'walk') this.call(); }
@@ -644,7 +662,7 @@ export class BoardRun {
   }
 
   #sprays(dt, ride, ctx) {
-    const { spray, ground } = this; if (!ground.planet) return; const on = ride && this.aboard && this.stage === 'ride' && ride.grounded && ground.kind === 'snow';
+    const { spray, ground } = this; if (!ground.planet) return; const on = ride && this.aboard && this.stage === 'ride' && ride.grounded && ground.kind === 'snow' && !(this.#ramp(ride.pos.x, ride.pos.z) > .02);
     // Snow leaves the edge that is in it, away from the turn; across the way it goes, and in a skid ahead of it
     this.puff = max(0, this.puff - dt * 5); const s = ride ? sign(ride.edge || 1) : 1, skid = ride ? abs(sin(ride.slip)) : 0;
     const press = on ? clamp(max(smoothstep(abs(ride.edge), .14, .80) * smoothstep(ride.speed, 4, 13) * .55 * clamp(ride.squeeze, .4, 1.8), skid * 1.05) + this.puff, 0, 1) : 0;
@@ -704,6 +722,7 @@ export class BoardRun {
   }
 
   prompt(t) {
+    if (this.race?.on && this.stage === 'ride') return this.race.prompt(t);
     if (this.stage === 'haul') return this.mayJump ? t('board.promptJump') : '';
     if (this.stage === 'ride') return this.stuck > .7 ? t('board.promptOff') : this.ride.speed < LET && (this.time - this.beganAt > 14 || this.below > 25) && this.ride.grounded && !this.due ? t('board.promptStill') : '';
     if (this.stage) return '';
@@ -711,12 +730,13 @@ export class BoardRun {
   }
   /** The key that calls the hoist, for the corner of the picture; it is there for as long as they ride. */
   lift(t) {
-    if (this.stage !== 'ride') return null;
+    if (this.stage !== 'ride') return null; if (this.race?.on) return this.race.lift(t);
     return this.due === 'haul' || this.work?.kind === 'haul' && this.work.t < this.work.when.done ? { say: t('board.liftComes'), coming: true } : { key: 'R', say: t('board.lift'), far: this.below };
   }
 
   /** null: nothing to say. */
   hint(t) {
+    if (this.race?.on && this.stage === 'ride') return '';
     if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
     if (this.stage === 'ride') {
       const { trick } = this; if (trick && this.time < trick.until) return trickWords(t, trick);
