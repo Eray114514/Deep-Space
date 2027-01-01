@@ -120,6 +120,7 @@ export const PAD_RIDES = {
     ['map', 'KeyM', 'VIEW', 'foot.map'],
     ['wheel', WHEEL, 'LB', 'foot.wheel'],
     ['top', 'KeyR', 'X'],
+    ['race', 'KeyG', 'UP'],
     ['jets', 'ShiftLeft', 'RT'],
     ['brake', 'KeyS', 'LT'],
   ],

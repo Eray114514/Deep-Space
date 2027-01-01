@@ -1376,6 +1376,7 @@ export default {
     'race.go': 'GO',
     'race.nearest': 'No slope here is long enough · the nearest is {far} km away, marked on your wrist',
     'race.nowhere': 'No slope here is long enough for a race',
+    'race.noWay': 'No way down around here that makes a race: try somewhere else',
     'race.left': 'Too far from the course. The race is over',
     'race.promptStart': 'Hold [Space] and let go on GO for a faster start',
     'race.promptLeave': 'Press [G] again to leave the race',

@@ -84,13 +84,13 @@ class Trails {
 }
 
 export class RaceShow {
-  /** scene; front: the layer drawn over the clouds. */
-  constructor(scene, { front = 0 } = {}) {
-    this.scene = scene; this.front = front; this.layer = 0; this.root = new THREE.Group(); this.root.name = 'race'; this.root.visible = false; scene.add(this.root); this.time = 0; this.sun = new THREE.Vector4(0, 1, 0, 1);
+  /** scene; front: the layer drawn over the clouds; kit: of another sport, with its form() and Ghost. */
+  constructor(scene, { front = 0, kit = null } = {}) {
+    this.scene = scene; this.kit = kit; this.front = front; this.layer = 0; this.root = new THREE.Group(); this.root.name = 'race'; this.root.visible = false; scene.add(this.root); this.time = 0; this.sun = new THREE.Vector4(0, 1, 0, 1);
     this.course = null; this.gates = []; this.ramps = []; this.ghosts = []; this.riding = 0; this.ready = false;
     this.light = lightMaterial(false); this.both = lightMaterial(true); this.ghostDepth = ghostMaterial(true); this.ghostLight = ghostMaterial(false); this.trails = new Trails(this, 5); this.root.add(this.trails.mesh); this.blades = null;
   }
-  load() { return this.loading ??= ghostForms().then((forms) => { this.forms = forms; this.blades = bladesForm(); this.ghosts = Array.from({ length: 5 }, () => new Ghost(this, forms)); this.#sample(); this.ready = true; }).catch((error) => { this.loading = null; console.warn('race:', error); }); }
+  load() { return this.loading ??= (this.kit?.form ?? ghostForms)().then((forms) => { this.forms = forms; this.blades = bladesForm(); this.ghosts = Array.from({ length: 5 }, () => new (this.kit?.Ghost ?? Ghost)(this, forms)); this.#sample(); this.ready = true; }).catch((error) => { this.loading = null; console.warn('race:', error); }); }
   /** What has to be made ready to be drawn, before it is. */
   get roots() { return this.ready ? [this.sample] : []; }
   // One of each kind, for the programs to be made from while nobody races

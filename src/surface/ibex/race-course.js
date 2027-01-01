@@ -152,15 +152,17 @@ function around(way, stones, most) {
   }
   return way;
 }
+/** Where little pulls, who leaves the ground comes down far from where the next one does: wider gates there, and not so many asked for. */
+const roomy = (g) => clamp(.7 * sqrt(9.8 / g), 1, 1.8), LIGHT = 5;
 const calm = (risk, seed) => ({ risk, flair: .5, steady: 1, sure: true, seed });
 
-function gatesOn(line, end, hard, stones, way) {
+function gatesOn(line, end, hard, stones, way, wide) {
   const gates = [], n = max(3, round((end - GATE.first) / GATE.every)), pace = (end - GATE.first) / n;
   for (let i = 0; i < n; i++) {
     // where it turns most and they are on the ground, so that a gate stands in the turn
-    const from = GATE.first + pace * i; let s = from, most = -1e9; for (let d = -pace * .3; d <= pace * .3; d += 6) { let near = 0, up = 0, all = 0; for (const q of stones) if (abs(q.off) < 7 && abs(from + d - q.s) < 6) near++; for (const w of way) if (w.s > from + d - 30 && w.s < from + d + 4) { all++; if (w.air) up++; } const good = line.bend(from + d) * 40 - abs(d) * .005 - near * .7 - 1.8 * up / max(1, all); if (good > most) { most = good; s = from + d; } } gates.push({ s, half: GATE.half[hard], ...line.at(s) });
+    const from = GATE.first + pace * i; let s = from, most = -1e9; for (let d = -pace * .3; d <= pace * .3; d += 6) { let near = 0, up = 0, all = 0; for (const q of stones) if (abs(q.off) < 7 && abs(from + d - q.s) < 6) near++; for (const w of way) if (w.s > from + d - 30 && w.s < from + d + 4) { all++; if (w.air) up++; } const good = line.bend(from + d) * 40 - abs(d) * .005 - near * .7 - 1.8 * up / max(1, all); if (good > most) { most = good; s = from + d; } } gates.push({ s, half: GATE.half[hard] * wide, ...line.at(s) });
   }
-  gates.push({ s: end, half: GATE.last, last: true, ...line.at(end) }); return gates;
+  gates.push({ s: end, half: GATE.last * wide, last: true, ...line.at(end) }); return gates;
 }
 
 /** Ramps of light where for long nothing throws one up: straight enough, fast enough, and with ground to come down on. */
@@ -188,17 +190,17 @@ export function planCourse(field, run, { rocks = null, trees = [] } = {}) {
   const course = { id, sport: 'bike', kind: kindOf(run), chart, line, lies, stones, gates: [], g, hard, start: { ...line.at(4), s: 4 } }, lay = (list) => { way = list; course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 }; };
   for (let n = 0; n < 2; n++) lay(straightened(line, flights(goes(course, calm(.75, `${id}:scout`)).way, .7), sharp));
   lay(around(way, stones, sharp)); stones = course.stones = beside(line, stones).filter((o) => abs(o.off) < 20).sort((a, b) => a.s - b.s);
-  const first = goes(course, calm(.5, `${id}:first`)), stop = first.way.find((w) => w.t > LASTS.best) ?? first.way.at(-1), end = min(stop.s, line.long - 40); if (first.one.unstuck > 1 || first.one.fell > 2 || end < 340 || (first.way.find((w) => w.s >= end)?.t ?? 0) < LASTS.least) return null;
-  course.gates = gatesOn(line, end, hard, stones, first.way); chart.ramps = rampsOn(course, first.way, end, course.gates, stones);
+  const first = goes(course, calm(.5, `${id}:first`)), stop = first.way.find((w) => w.t > LASTS.best) ?? first.way.at(-1), end = min(stop.s, line.long - 40); if (first.one.unstuck > 1 || first.one.fell > 2 || end < 340 || (first.way.find((w) => w.s >= end)?.t ?? 0) < LASTS.least * (g < LIGHT ? .75 : 1)) return null;
+  course.gates = gatesOn(line, end, hard, stones, first.way, roomy(g)); chart.ramps = rampsOn(course, first.way, end, course.gates, stones);
   // The gates to where they do come by, the careful and the bold; and none where no two of them do
   for (let n = 0; n < 3; n++) {
     const past = MEDALS.map(([, risk]) => goes(course, calm(risk, `${id}:gates`)).one.offs); let moved = false;
     course.gates = course.gates.filter((q, i) => { if (q.last) return true; const at = past.map((p) => p[i] ?? 0), wide = max(...at) - min(...at), mid = (max(...at) + min(...at)) / 2; if (wide > q.half * 1.5) { moved = true; return course.gates.length < 5; } if (max(...at.map(abs)) > q.half * .55) { moved = true; Object.assign(q, line.beside(q.s, clamp((q.off || 0) + mid, -9, 9)), { off: clamp((q.off || 0) + mid, -9, 9) }); } return true; }); if (!moved) break;
   }
   // (a gate is gone by where its plane is crossed: from the one before it the way must not have been behind it already)
-  { let from = 0; course.gates = course.gates.filter((q) => { for (let s = from + 6; s < q.s - 10; s += 6) { const p = line.at(s); if ((p.x - q.x) * sin(q.yaw) + (p.z - q.z) * cos(q.yaw) < 2) return false; } from = q.s; return true; }); if (!course.gates.at(-1)?.last || course.gates.length < 4) return null; }
+  { let from = 0; course.gates = course.gates.filter((q) => { for (let s = from + 6; s < q.s - 10; s += 6) { const p = line.at(s); if ((p.x - q.x) * sin(q.yaw) + (p.z - q.z) * cos(q.yaw) < 2) return false; } from = q.s; return true; }); if (!course.gates.at(-1)?.last || course.gates.length < (g < LIGHT ? 3 : 4)) return null; }
   // The better of two goes each, with nothing gone wrong; whoever dares more is not always faster, but the fastest is gold
-  const slow = (one) => (one.finished ?? 1e9) + (one.unstuck ? 1e6 : 0), pars = MEDALS.map(([, risk]) => [1, 2].map((n) => goes(course, calm(risk, `${id}:par${n}`)).one).sort((a, b) => slow(a) - slow(b))[0]).sort((a, b) => slow(a) - slow(b)); if (pars.some((one) => slow(one) > 1e5 || one.missed > 1 || one.fell > 1)) return null;
+  const slow = (one) => (one.finished ?? 1e9) + (one.unstuck ? 1e6 : 0), pars = MEDALS.map(([, risk]) => [1, 2].map((n) => goes(course, calm(risk, `${id}:par${n}`)).one).sort((a, b) => slow(a) - slow(b))[0]).sort((a, b) => slow(a) - slow(b)); if (pars.some((one) => slow(one) > 1e5 || one.missed > (g < LIGHT ? 2 : 1) || one.fell > 1)) return null;
   course.par = pars.map((one, i) => ({ name: MEDALS[i][0], risk: MEDALS[i][1], time: one.finished, splits: one.splits, airs: one.airs, longest: one.best, score: one.score, fell: one.fell, missed: one.missed })); course.medals = Object.fromEntries(course.par.map(({ name, time }) => [name, ceil(time * 10) / 10]));
   // (each a little harder than the one before it, whatever they rode)
   course.medals.silver = max(course.medals.silver, round(course.medals.gold * 10.4) / 10); course.medals.bronze = max(course.medals.bronze, round(course.medals.silver * 10.7) / 10);

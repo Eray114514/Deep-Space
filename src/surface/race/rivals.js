@@ -1,6 +1,6 @@
 // Who one rides against: how much each of them dares, next to how well the player rides, and
 // how that is trimmed a little on the way, so that nobody is alone on the hill for long.
-// Only what they dare is ever changed, never how fast they are: they have the same board.
+// Only what they dare is ever changed, never how fast they are: they have the same under them.
 import { Dummy } from './dummy.js';
 
 const { max, min } = Math;
@@ -23,10 +23,10 @@ export const SLOTS = [-2.6, 2.6, -5.2, 5.2, -7.8];
 export function slotOf(course, side, back = 0) { const p = course.line.at(course.start.s); return { x: p.x + side * Math.cos(p.yaw) + back * Math.sin(p.yaw), z: p.z - side * Math.sin(p.yaw) + back * Math.cos(p.yaw) }; }
 
 /** who: [{ id, name, kind?, dares? }], three to five of them; level: how well the player rides; seed: of this start, or it would be the same race each time. */
-export function cast(course, { who = NAMES, level = FIRST, seed = '0' } = {}) {
+export function cast(course, { who = NAMES, level = FIRST, seed = '0', make = (on, options) => new Dummy(on, options) } = {}) {
   return who.slice(0, 5).map((one, i) => {
     const kind = KINDS[one.kind] ?? KINDS[ORDER[i % ORDER.length]], dares = one.dares ?? kind.dares, base = clamp(level + dares * (.7 + .6 * level), .06, .97);
-    return Object.assign(new Dummy(course, { ...kind, id: one.id, name: one.name, risk: base, slot: slotOf(course, SLOTS[i]), seed: `${course.id}:${one.id}:${seed}` }), { base, kind: one.kind ?? ORDER[i % ORDER.length] });
+    return Object.assign(make(course, { ...kind, id: one.id, name: one.name, risk: base, slot: slotOf(course, SLOTS[i]), seed: `${course.id}:${one.id}:${seed}` }), { base, kind: one.kind ?? ORDER[i % ORDER.length] });
   });
 }
 

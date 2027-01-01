@@ -5,7 +5,6 @@ import * as THREE from 'three';
 import { onInputDevice, formatPrompt } from '../../key-glyphs.js';
 import { t } from '../../i18n/index.js';
 import { trickWords } from '../board/run.js';
-import { MISSED } from './dummy.js';
 
 const { abs, floor, hypot, max, min, round } = Math, clamp = (x, a, b) => min(b, max(a, x));
 const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _back = new THREE.Quaternion();
@@ -47,8 +46,8 @@ export class RaceHud {
     const { race } = this;
     if (e.kind === 'count' || e.kind === 'go') { const { count } = this; count.textContent = e.kind === 'go' ? t('race.go') : e.n; count.classList.remove('is-on', 'is-go'); void count.offsetWidth; count.classList.add('is-on'); count.classList.toggle('is-go', e.kind === 'go'); this.until.count = this.clock + (e.kind === 'go' ? .9 : 1.1); }
     else if (e.kind === 'gate') { if (e.than !== null) this.#says('split', than(e.than), t(`race.split.${race.against.by}`), e.than <= 0 ? 'good' : 'bad'); }
-    else if (e.kind === 'missed') this.#says('split', t('race.missed', { s: MISSED }), '', 'warn', 3);
-    else if (e.kind === 'trick') this.#says('trick', trickWords(t, e.e), `+${e.sum}`);
+    else if (e.kind === 'missed') this.#says('split', t('race.missed', { s: race.kit.MISSED }), '', 'warn', 3);
+    else if (e.kind === 'trick') this.#says('trick', (race.kit.trickWords ?? trickWords)(t, e.e), `+${e.sum}`);
     else if (e.kind === 'fall') this.#says('trick', t('race.fall'), '', 'warn', 1.6); else if (e.kind === 'kick') this.#says('trick', t('race.kick'), '', '', 1.4); else if (e.kind === 'early') this.#says('trick', t('race.early'), '', '', 1.4);
   }
 
@@ -58,7 +57,7 @@ export class RaceHud {
     this.clock += dt; if (this.cast !== race.rivals) this.#begins(); while (this.seen < race.told.length) this.#hears(race.told[this.seen++]);
     for (const name of ['split', 'trick', 'count']) if (this.clock > this.until[name]) this[name].classList.remove('is-on');
     const runs = state === 'run', done = state === 'done'; root.dataset.state = state;
-    put(this.time, clockOf(done ? me.finished : runs ? race.t + me.missed * MISSED : 0, 2)); this.bar.style.transform = `scaleX(${clamp(race.run.ride.charge, 0, 1).toFixed(3)})`; this.gas.classList.toggle('is-low', race.run.ride.charge < .08);
+    put(this.time, clockOf(done ? me.finished : runs ? race.t + me.missed * race.kit.MISSED : 0, 2)); this.bar.style.transform = `scaleX(${clamp(race.run.ride.charge, 0, 1).toFixed(3)})`; this.gas.classList.toggle('is-low', race.run.ride.charge < .08);
     if ((this.wait -= dt) <= 0) { this.wait = .1; this.#tells(); }
     this.#points(camera, nav);
   }
@@ -99,7 +98,7 @@ export class RaceHud {
     const { race, end } = this, { result, me, rivals, course } = race, sign = `${me.place}|${rivals.map((r) => r.finished ?? '').join()}|${result.settled}`; if (this.endOf === sign) return; const fresh = this.endOf === null; this.endOf = sign;
     const all = [...rivals.map((r) => ({ name: r.name, time: r.finished, colour: css(r.light ?? [.8, .8, .8]) })), { me: true, name: t('race.you'), time: result.time, colour: '#fff8e6' }].sort((a, b) => (a.time ?? 1e9) - (b.time ?? 1e9)), goal = result.next && course.medals[result.next];
     const record = result.first ? '' : result.best ? `<p class="is-good">${t('race.new', { s: (result.was - result.time).toFixed(2) })}</p>` : `<p>${t('race.best', { time: clockOf(result.was) })}</p>`;
-    const notes = [record, result.missed ? `<p class="is-warn">${t('race.fined', { n: result.missed, s: result.missed * MISSED })}</p>` : '', goal ? `<p>${t(`race.next.${result.next}`, { s: (result.time - goal).toFixed(2) })}</p>` : '', result.tricks ? `<p>${t('race.tricks', { n: result.tricks })}</p>` : ''].join('');
+    const notes = [record, result.missed ? `<p class="is-warn">${t('race.fined', { n: result.missed, s: result.missed * race.kit.MISSED })}</p>` : '', goal ? `<p>${t(`race.next.${result.next}`, { s: (result.time - goal).toFixed(2) })}</p>` : '', result.tricks ? `<p>${t('race.tricks', { n: result.tricks })}</p>` : ''].join('');
     // the way down, gate by gate, against one's own best or the line for bronze
     const against = result.against?.splits ?? [], gaps = result.splits.map((s, i) => against[i] === undefined ? null : s - against[i]), most = max(1, ...gaps.map((d) => abs(d ?? 0))), W = 392, step = W / gaps.length, bars = gaps.map((d, i) => { if (d === null) return ''; const h = max(1.5, abs(d) / most * 24); return `<rect x="${(i * step + step * .16).toFixed(1)}" y="${(d < 0 ? 27 - h : 29).toFixed(1)}" width="${(step * .68).toFixed(1)}" height="${h.toFixed(1)}" fill="${d < 0 ? '#9fe6ff' : '#ffb45c'}"/>`; }).join('');
     end.innerHTML = `<header>${result.medal ? medalMark(result.medal) : ''}<div><h2>${t('race.place', { n: me.place, of: rivals.length + 1 })}</h2><div class="rh-final">${clockOf(result.time)}</div></div></header><div class="rh-notes">${notes}</div>

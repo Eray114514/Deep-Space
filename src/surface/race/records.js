@@ -5,6 +5,8 @@ import { LAND } from './course.js';
 
 // What a hill is ridden on. The board came first, and its times are kept under the bare name of the hill.
 export const BOARD = 'board';
+/** The ground that the courses of each sport were read from: with another, other courses. */
+export const LANDS = { [BOARD]: LAND };
 const KEY = 'deepspace.races.v1', ORDER = ['bronze', 'silver', 'gold'];
 const short = (v) => Math.round(v * 100) / 100, fine = (v) => Math.round(v * 1e6) / 1e6;
 export const better = (a, b) => ORDER.indexOf(a) > ORDER.indexOf(b);
@@ -23,7 +25,7 @@ export class Records {
   #save() { try { this.store?.setItem(KEY, JSON.stringify({ levels: this.levels, courses: this.courses })); } catch { /* private mode */ } }
 
   // 'planet key|course id|land', and '|sport' where it is not the board: { name, dir, end, long, drop, time, splits, medal, place, runs, tricks, last }
-  static id(key, course, sport = BOARD, land = LAND) { return `${key}|${course}|${land}${sport === BOARD ? '' : '|' + sport}`; }
+  static id(key, course, sport = BOARD, land = LANDS[sport] ?? LAND) { return `${key}|${course}|${land}${sport === BOARD ? '' : '|' + sport}`; }
   of(key, course, sport) { return this.courses[Records.id(key, course, sport)] ?? null; }
 
   /** One race more. Returns { best (it is the best yet), was (the time to beat till now, or null), first }. */
@@ -41,7 +43,7 @@ export class Records {
 
   get count() { return Object.values(this.courses).reduce((n, r) => Math.max(n, r.last ?? 0), 0); }
   /** All of it, the last ridden first: [{ key (the planet's), course, land, sport, now (on the land as it is), name, dir, time, … }]. */
-  all() { return Object.entries(this.courses).map(([id, r]) => { const [key, course, land, sport = BOARD] = id.split('|'); return { key, course, land: +land, sport, now: +land === LAND, ...r }; }).sort((a, b) => b.last - a.last); }
+  all() { return Object.entries(this.courses).map(([id, r]) => { const [key, course, land, sport = BOARD] = id.split('|'); return { key, course, land: +land, sport, now: +land === (LANDS[sport] ?? LAND), ...r }; }).sort((a, b) => b.last - a.last); }
   /** Where races were ridden on a planet: directions. */
-  on(key) { return this.all().filter((r) => r.key === key && r.now).map(({ dir: [x, y, z] }) => ({ x, y, z })); }
+  on(key, sport = BOARD) { return this.all().filter((r) => r.key === key && r.now && r.sport === sport).map(({ dir: [x, y, z] }) => ({ x, y, z })); }
 }

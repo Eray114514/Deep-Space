@@ -1,16 +1,17 @@
-// A race down the hill: asked for from the board, wherever there is snow. The hoist takes
+// A race down the hill: asked for from the board wherever there is snow, or from whatever else is
+// ridden (kit: ../ibex/race-item.js is the bicycle's). The hoist takes
 // one to the start, the gates light up, those who ride along stand there, and off they go;
 // and whoever comes down stands at the top again a moment later, if they like.
 // It rides on BoardRun (../board/run.js), which asks it what stands on the snow, whether one
 // is held at the start, and what the keys say meanwhile. How it looks is show.js, what is
 // written over it race-hud.js.
 import { Vector3 } from 'three';
-import { PACK } from '../board/ride.js';
-import { MISSED } from './dummy.js';
+import { LAND } from './course.js';
+import { Dummy, MISSED } from './dummy.js';
 import { passes } from './gates.js';
 import { FIRST, Pace, cast, learned, levelOf, slotOf, urge } from './rivals.js';
 import { rampAt, rampUnder } from './ramps.js';
-import { BOARD, Records, medalOf } from './records.js';
+import { BOARD, LANDS, Records, medalOf } from './records.js';
 import { PACE, charge, points } from './tricks.js';
 
 const { abs, atan2, cos, hypot, max, min, sin, sign, PI } = Math;
@@ -22,6 +23,8 @@ const SURE = 2.6;                                 // seconds in which a second p
 const LOST = 170, CLOSES = 90;                    // metres off the way, and from the finish, where it is over
 const _a = new Vector3(), _b = new Vector3(), _p = new Vector3();
 
+/** What a race on the board is made of; another sport brings the same of its own. tank: what its ride calls the gas it has. */
+export const boardKit = { sport: BOARD, LAND, PACE, MISSED, points, charge, tank: 'fuel', none: 'race.nowhere', near: 'race.nearest', makeRival: (course, options) => new Dummy(course, options) };
 const KEY = 'G';                                     // begins one, and leaves it
 
 export class BoardRace {
@@ -29,8 +32,8 @@ export class BoardRace {
    * run: the BoardRun; planner: the Planner; records; keyOf(planet), nameOf(planet); cut(): the picture has jumped;
    * show: a RaceShow, or null where nothing is drawn; audio.
    */
-  constructor({ run, planner, records = new Records(), keyOf, nameOf = () => '', show = null, audio = null }) {
-    this.sport = BOARD; Object.assign(this, { run, planner, book: records, keyOf, nameOf, show, audio }); run.race = this;
+  constructor({ run, planner, records = new Records(), keyOf, nameOf = () => '', show = null, audio = null, kit = boardKit }) {
+    this.kit = kit; this.sport = kit.sport; LANDS[kit.sport] = kit.LAND; Object.assign(this, { run, planner, book: records, keyOf, nameOf, show, audio }); run.race = this;
     this.state = 'idle'; this.course = null; this.rivals = []; this.seeking = null; this.told = []; this.listeners = new Set(); this.time = 0; this.black = 0; this.tries = 0; this.who = null; this.on_ = null;
     this.me = { name: null, pace: null }; this.words = null;
   }
@@ -64,7 +67,7 @@ export class BoardRace {
   /** Nothing far and wide: where the nearest slope is that anybody knows, then. */
   #nowhere(planet) {
     const here = this.run.ground.toLocal(this.run.ride.pos, _a).normalize(); let least = Infinity; for (const d of this.planner.known(planet)) least = min(least, here.angleTo(_b.set(d.x, d.y, d.z).normalize()) * planet.R);
-    this.say(least < Infinity ? 'race.nearest' : 'race.nowhere', least < Infinity ? { far: least < 9950 ? (least / 1000).toFixed(1) : Math.round(least / 1000) } : null, 7); this.audio?.cue('denied');
+    this.say(least < Infinity ? this.kit.near : this.kit.none, least < Infinity ? { far: least < 9950 ? (least / 1000).toFixed(1) : Math.round(least / 1000) } : null, 7); this.audio?.cue('denied');
   }
   quit() { const was = this.state; this.seeking = null; if (was !== 'idle') { this.#clear(); this.sounds?.('leave'); } return was !== 'idle'; }
 
@@ -87,25 +90,25 @@ export class BoardRace {
   // ---- how it goes ------------------------------------------------------------------------
 
   #sets(course, planet) {
-    const { run } = this, { ride, ground } = run; this.course = course; this.planet = planet; this.key = this.keyOf(planet); this.mark = null; this.result = null; this.tries = this.book.of(this.key, course.id, this.sport)?.runs ?? 0; this.goes = 0;
+    const { run } = this, { ride, ground } = run; this.usual ??= { fills: ride.fills, power: ride.power }; this.course = course; this.planet = planet; this.key = this.keyOf(planet); this.mark = null; this.result = null; this.tries = this.book.of(this.key, course.id, this.sport)?.runs ?? 0; this.goes = 0;
     this.show?.sets(course, planet); const at = course.chart.fromLocal(ground.toLocal(ride.pos, _a), _p), far = hypot(at.x - course.start.x, at.z - course.start.z);
     if (far > NEAR && run.sendTo(course.dir)) { this.state = 'lift'; this.sent = false; this.mine = true; this.far = far; return; }
     this.state = 'lift'; this.sent = true;
   }
-  #clear() { const { ride } = this.run; this.state = 'idle'; this.course = null; this.rivals = []; this.on_ = null; this.blink = null; this.black = 0; this.leaves = 0; this.holds = false; this.show?.clear(); Object.assign(ride, { fills: PACK.fills, power: 1 }); ride.fuel = 1; if (this.mine) { this.run.due = null; this.mine = false; } }
+  #clear() { const { ride } = this.run; this.state = 'idle'; this.course = null; this.rivals = []; this.on_ = null; this.blink = null; this.black = 0; this.leaves = 0; this.holds = false; this.show?.clear(); if (this.usual) Object.assign(ride, this.usual); ride[this.kit.tank] = 1; if (this.mine) { this.run.due = null; this.mine = false; } }
 
   /** Everybody to their places. */
   #stands(again) {
     const { run, course, planet } = this, { chart, line, start } = course, { ride } = run, slot = slotOf(course, 0);
     if (run.stage !== 'ride') { this.#clear(); return; }
     const p = line.at(start.s), way = _b.set(-sin(p.yaw), 0, -cos(p.yaw)).applyQuaternion(chart.turnAt(slot.x, slot.z)).clone(), at = chart.toLocal({ x: slot.x, y: chart.snow(slot.x, slot.z), z: slot.z }, new Vector3());
-    run.put(at, way, { glide: !again && this.nearly }); Object.assign(ride, { fills: PACE.fills, power: PACE.power, fuel: PACE.first });
+    run.put(at, way, { glide: !again && this.nearly }); const { PACE } = this.kit; Object.assign(ride, { fills: PACE.fills, power: PACE.power, [this.kit.tank]: PACE.first });
     this.on_ = null; this.state = 'ready'; this.t = 0; this.first = !again && !this.goes; this.goes++; this.holds = true; this.leaves = 0; this.result = null; this.words = null; this.beat = null; this.let = null; this.mapped = null; this.mark = null; this.told.length = 0;
-    this.level = this.book.level(this.sport) ?? FIRST; this.rivals = cast(course, { ...(this.who ? { who: typeof this.who === 'function' ? this.who(course) : this.who } : {}), level: this.level, seed: `${this.tries + this.goes}` });
+    this.level = this.book.level(this.sport) ?? FIRST; this.rivals = cast(course, { ...(this.who ? { who: typeof this.who === 'function' ? this.who(course) : this.who } : {}), level: this.level, seed: `${this.tries + this.goes}`, make: this.kit.makeRival });
     for (const one of this.rivals) one.pace = new Pace(course.long + 80); const best = this.book.of(this.key, course.id, this.sport);
     this.me = { s: 0, i: 0, x: slot.x, z: slot.z, gate: 0, splits: [], missed: 0, score: 0, pace: new Pace(course.long + 80), place: this.rivals.length + 1, finished: null, tricks: [], off: 0, best };
     // what the splits are held against: one's own best, or else the medal that is next
-    this.against = best ? { splits: best.splits, by: 'best', time: best.time } : (() => { const par = course.par.find((q) => q.name === 'bronze'); return { splits: par.splits.map((s, i) => s + (i === par.splits.length - 1 ? par.missed * MISSED : 0)), by: 'bronze', time: course.medals.bronze }; })();
+    this.against = best ? { splits: best.splits, by: 'best', time: best.time } : (() => { const par = course.par.find((q) => q.name === 'bronze'); return { splits: par.splits.map((s, i) => s + (i === par.splits.length - 1 ? par.missed * this.kit.MISSED : 0)), by: 'bronze', time: course.medals.bronze }; })();
     this.show?.stands(this.rivals, { first: this.first }); this.#where(0);
   }
 
@@ -116,7 +119,7 @@ export class BoardRace {
     if (this.state !== 'run') return; me.pace.tell(me.s, this.t);
     while (me.gate < course.gates.length) {
       const g = course.gates[me.gate], by = me.s > g.s - 12 ? passes(g, x, z, p.x, p.z) : null; if (!by) break; const last = !!g.last, time = this.t - dt * (1 - by.k); if (!by.hit && !last) me.missed++;
-      me.splits.push(time); const total = time + me.missed * MISSED, than = this.against.splits[me.gate]; me.gate++;
+      me.splits.push(time); const total = time + me.missed * this.kit.MISSED, than = this.against.splits[me.gate]; me.gate++;
       if (last) { me.across = by.off; this.#comesIn(total); return; }
       this.told.push({ kind: by.hit ? 'gate' : 'missed', n: me.gate - 1, off: by.off, time: total, than: than === undefined ? null : total - than }); this.show?.passed(me.gate - 1, by.hit, by.off); this.sounds?.(by.hit ? 'gate' : 'missed');
     }
@@ -127,13 +130,13 @@ export class BoardRace {
     const { me, rivals, t } = this; let place = 1;
     for (const r of rivals) {
       const s = r.finished === null ? r.s : Infinity; let d; if (me.finished !== null) d = r.finished === null ? -max(.01, t - me.raw) : me.finished - r.finished;
-      else { d = s >= me.s ? t - r.pace.at(me.s) : me.pace.at(s) - t; if (!Number.isFinite(d)) d = (min(s, me.s + 60) - me.s) / 9; r.by = d; d -= (r.missed - me.missed) * MISSED; } r.ahead = d; if (d > 0) place++;
+      else { d = s >= me.s ? t - r.pace.at(me.s) : me.pace.at(s) - t; if (!Number.isFinite(d)) d = (min(s, me.s + 60) - me.s) / 9; r.by = d; d -= (r.missed - me.missed) * this.kit.MISSED; } r.ahead = d; if (d > 0) place++;
     }
     me.place = place; this.order = [...rivals].sort((a, b) => b.ahead - a.ahead); me.next = this.order[place - 2] ?? null; me.last = this.order[place - 1] ?? null;
   }
 
   #comesIn(total) {
-    const { course, me, run } = this; me.finished = total; me.raw = me.splits.at(-1); this.state = 'done'; this.since = 0; this.holds = true; this.free = false; const time = Math.round(total * 100) / 100; me.finished = time; me.splits[me.splits.length - 1] = total; run.ride.fuel = max(run.ride.fuel, .3); Object.assign(run.ride, { fills: PACK.fills, power: 1 });
+    const { course, me, run } = this; me.finished = total; me.raw = me.splits.at(-1); this.state = 'done'; this.since = 0; this.holds = true; this.free = false; const time = Math.round(total * 100) / 100; me.finished = time; me.splits[me.splits.length - 1] = total; const { tank } = this.kit; run.ride[tank] = max(run.ride[tank], .3); Object.assign(run.ride, this.usual);
     this.#gaps(); const medal = medalOf(course.medals, time), kept = this.book.enter(this.key, course, { time, splits: me.splits, medal, tricks: me.score, name: this.nameOf(this.planet), sport: this.sport });
     this.book.learn(learned(this.book.level(this.sport), levelOf(course, time)), this.sport); this.result = { time, medal, best: kept.best, was: kept.was, first: kept.first, splits: me.splits.slice(), missed: me.missed, tricks: me.score, next: medal === 'gold' ? null : medal === 'silver' ? 'gold' : medal === 'bronze' ? 'silver' : 'bronze', settled: false, against: this.against };
     this.show?.finished(medal, me.across ?? 0); this.sounds?.(medal ? 'medal' : 'finish');
@@ -152,7 +155,7 @@ export class BoardRace {
   /** Something the board has done: Ride's own events. */
   heard(e) {
     if (this.state !== 'run' || e.kind === 'leave') return; const { me, run } = this; if (e.kind === 'fall') { this.told.push({ kind: 'fall' }); return; }
-    const sum = points(e); if (!sum) return; me.score += sum; const gain = charge(sum); run.ride.feed(gain); this.told.push({ kind: 'trick', e, sum, gain }); this.sounds?.('gain', sum);
+    const sum = this.kit.points(e); if (!sum) return; me.score += sum; const gain = this.kit.charge(sum); run.ride.feed(gain); this.told.push({ kind: 'trick', e, sum, gain }); this.sounds?.('gain', sum);
   }
 
   /** What has to be made ready to be drawn, before it is. */

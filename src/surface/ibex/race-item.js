@@ -8,12 +8,14 @@ import { trickWords } from './run.js';
 
 export const bikeRace = {
   // (sport: what race.sport is to be, so that its times and levels are kept apart from the board's)
-  id: 'bike', sport: 'bike', LAND, PACE, MISSED,
+  id: 'bike', sport: 'bike', LAND, PACE, MISSED, tank: 'charge', none: 'race.noWay', near: 'race.noWay',
   /** options: { risk, flair, lane, steady, sure, seed, slot, name, id }, as the board's Dummy takes them. */
   makeRival: (course, options) => new BikeDummy(course, options),
   findCourse, planCourse, planned, revive,
   /** A worker that is asked as ../race/planner-worker.js is. */
   worker: () => new URL('./race-worker.js', import.meta.url),
+  // (every tree is in its way, not only those in the snow)
+  anyTree: true,
   points, charge, trickWords,
   /** form(): a promise of what a Ghost is made with; Ghost: in place of the one in ../race/show.js. */
   form: bikeForms, Ghost: BikeGhost,
