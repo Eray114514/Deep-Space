@@ -121,7 +121,7 @@ export class FieldCamera {
     this.phase = 'live'; const now = this.review = { canvas: shot, left: SHOWN, told: null, id: null }; this.#tell(now); this.#hang(shot); this.#frozen(false);
     if (!this.wanted) this.#putAway();
     this.last = this.surveyor.keep({ canvas: shot, fileName: this.g.fileName(), view: this.g.share(this.fov), seen }).then((told) => {
-      this.roll = (this.roll ?? 0) + 1; Object.assign(now, { told, id: told.id, record: { things: told.items } }); if (this.review === now) this.#tell(now); else this.#murmur(told);
+      this.roll = (this.roll ?? 0) + 1; Object.assign(now, { told, id: told.id, record: { things: told.items }, left: max(now.left, 2.5) }); if (this.review === now) this.#tell(now); else this.#murmur(told);
       return told;
     }, (error) => { console.error(error); this.#say(() => t('photo.failed')); });
   }
@@ -275,7 +275,8 @@ export class FieldCamera {
     if (on !== this.on) { this.on = on; at.classList.toggle('is-on', on); document.body.classList.toggle('field-camera-up', on); }
     if (full !== this.full) { this.full = full; at.classList.toggle('is-full', full); }
     if (!on) return;
-    if (review && (review.left -= dt) <= 0) this.#putAway();
+    // (on a busy computer it takes a while to be told what is on it: it stays up for that)
+    if (review && (review.left -= dt) <= (review.told || review.of ? 0 : -12)) this.#putAway();
     const mm = Math.round(this.lens), { ev } = this, widest = min(WIDEST, this.usual);
     if (mm !== this.mmShown) { this.mmShown = mm; this.mm.textContent = mm; this.mark.style.left = (log(this.lens / widest) / log(LONGEST / widest) * 100).toFixed(1) + '%'; }
     if (ev !== this.evShown) { this.evShown = ev; this.evText.textContent = ev ? `EV ${ev > 0 ? '+' : '−'}${Math.abs(ev).toFixed(1)}` : ''; }
