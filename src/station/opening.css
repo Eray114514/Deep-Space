@@ -1,0 +1,16 @@
+/* The name of the world and the hour, on the dark wall beside the window in the first picture of a
+   morning (the lens is upright, so what stands beside the middle does so by the height). */
+.opening-title { position: fixed; z-index: 38; left: min(calc(50vw + 44vh), calc(100vw - 33vh)); top: 19.5vh; display: grid; justify-items: start; gap: 0; pointer-events: none; color: #f4f7f6; text-shadow: 0 0 34px rgba(3, 8, 12, .5), 0 1px 3px rgba(3, 8, 12, .35); }
+.opening-title::before, .opening-title::after { content: ''; position: fixed; left: 0; right: 0; height: max(0px, calc(50vh - 50vw / 2.2)); background: #000; }
+.opening-title::before { top: 0; } .opening-title::after { bottom: 0; }
+.opening-title > * { margin: 0; opacity: 0; transition: opacity 1.1s ease, letter-spacing 4.6s cubic-bezier(.16, .7, .3, 1), filter 1.1s ease; filter: blur(7px); }
+.ot-name { font: 600 8.6vh/1.05 var(--font-latin); white-space: nowrap; letter-spacing: .22em; }
+.ot-latin { margin-top: .5em !important; font: 500 max(12px, 1.9vh)/1 var(--font-latin); letter-spacing: .58em; }
+.ot-where { margin-top: 2.6em !important; display: grid; gap: .8em; font: 500 max(12px, 1.75vh)/1 var(--font-latin); letter-spacing: .16em; white-space: nowrap; }
+.ot-where time { font: 600 1.22em/1 var(--font-hud); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.opening-title.is-shown > * { opacity: 1; filter: none; }
+.opening-title.is-shown .ot-name { letter-spacing: .28em; } .opening-title.is-shown .ot-latin { letter-spacing: .72em; }
+.opening-title.is-shown .ot-latin { transition-delay: .18s; } .opening-title.is-shown .ot-where { transition-delay: .9s; }
+.opening-title:not(.is-shown) > * { transition-duration: .55s; transition-delay: 0s; }
+.opening-title.is-cut { display: none; }
+@media (prefers-reduced-motion: reduce) { .opening-title > * { transition-property: opacity; filter: none; } }

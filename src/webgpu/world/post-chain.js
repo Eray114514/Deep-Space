@@ -18,6 +18,7 @@ import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
 import { VoyageShellPassWebGPU } from '../post/voyage-shell-pass.js';
 import { EntryPlasmaPassWebGPU } from '../post/entry-plasma-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
+import { EyesPass } from '../post/eyes-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 import { FilmPassWebGPU } from '../post/film/film-pass.js';
 import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
@@ -53,6 +54,7 @@ export class WebGPUPostChain {
     this.holo = new HoloPass(renderer.backend.device);
     this.hologram = null;   // a HoloScene while the wrist's map is up
     this.entry = new EntryPlasmaPassWebGPU(renderer);
+    this.eyes = new EyesPass(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.film = realisticGrade && LOOK.film ? new FilmPassWebGPU(renderer) : null;
     this.filmShare = 0;   // frame.js: how far the view is out of doors
@@ -209,6 +211,8 @@ export class WebGPUPostChain {
     if (this.glare?.enabled) this.glare.prepare(read, { meter: present && !(this.hologram?.veil.amount > 0), bloom: this.bloom });
     else this.bloom.render(read);
     if (!present) return read;
+    if (this.eyes.on) read = this.eyes.render(read);
+    else if (this.eyes.out) this.eyes.rest();
     this.toneSource.value = read.texture;
     this.chroma.value = outdoorChroma(this.atmosphere.lightingFrame);
     const renderer = this.renderer;
@@ -251,7 +255,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.voyage, this.entry, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.voyage, this.entry, this.eyes, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

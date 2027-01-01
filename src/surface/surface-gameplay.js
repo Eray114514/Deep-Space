@@ -1489,7 +1489,7 @@ export class SurfaceGameplay {
       const stay = onPad && departure.stay?.bodyFrame(navPos);
       if (stay) {
         this.fpBody.setLighting({ indoor: true, deckFill: 0, cabinLight: departure.stay.lit, daylight: 0, inCockpit: false, envMap, envMapRotation: _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(stay.quat).invert()), envMapIntensity: .6 * departure.stay.lit });
-        this.fpBody.update(paused ? 0 : dt, { state: 'shipwalk', external, frameQuat: stay.quat, frameSpace: stay.armsOnly ? 'bed' : 'home', frameOrigin: stay.origin, localPos: stay.local.toArray(), velocity: departure.stay.velocity, eyeHeight: SHIP_WALK_EYE_HEIGHT,
+        this.fpBody.update(paused ? 0 : dt, { state: 'shipwalk', external, frameQuat: stay.quat, frameSpace: stay.space, frameOrigin: stay.origin, localPos: stay.local.toArray(), velocity: departure.stay.velocity, eyeHeight: SHIP_WALK_EYE_HEIGHT,
           yaw: departure.yaw, pitch: departure.pitch, fov: this.camera.fov, wrist, onGround: true, grounded: true, groundHeight: () => 0 });
         const { fpBody } = this; fpBody.mesh.visible = !stay.armsOnly; if (stay.armsOnly) fpBody.pack.visible = fpBody.upper.visible = false; if (stay.hidden) fpBody.root.visible = false;
         this.fpBodyMode = fpBody.root.visible ? 'home' : 'hidden'; return;

@@ -15,8 +15,9 @@ import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/d
 import { berthCourse } from './voyage-berth.js';
 import { restBerth, wakeBerth } from './station/berth-buffers.js';
 import { portPulseRange } from './station/contact.js';
-import { homeStay } from './station/home.js';
+import { FILM, homeStay } from './station/home.js';
 import { HomeSounds } from './station/home-sounds.js';
+import { Opening, Waking } from './station/opening.js';
 import { StationArrival, SHIFT_HOURS, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
 import { closePanel, openPanel } from './panel-motion.js';
@@ -1971,7 +1972,8 @@ portalView = new PortalView({
 portalView.setSize(window.innerWidth, window.innerHeight, renderDpr);
 const weapons = new ShipWeapons(scene);
 const audio = new FlightAudio();
-const homeSounds = new HomeSounds(audio);
+const homeSounds = new HomeSounds(audio), waking = new Waking();
+nodePipeline.setWaking?.(waking);
 const shipAudio = new ShipAudio(audio);
 const music = new BackgroundMusic();
 const radio = new ShipRadio();
@@ -7475,7 +7477,7 @@ function emptyHands() {
 /** Where whoever wears it stands: on the ground, in port, in the cabin or in the seat; null with no arm to raise. */
 function wristPlace() {
   if (state === 'walk') return walkCtl.planet ? 'ground' : null;
-  if (state === 'hangar') return departure ? 'port' : null;
+  if (state === 'hangar') return departure && (!departure.stay?.lying || departure.stay.seated) ? 'port' : null;      // (not flat on one's back)
   if (state === 'shipwalk') return shipView.shipwalk && shipView.seatT >= 1 && !sleeping ? 'cabin' : null;
   return (state === 'space' || state === 'landed') && shipView.isCockpit() && shipView.seatT >= 1 ? 'seat' : null;
 }
@@ -8551,11 +8553,19 @@ function quitPort() {
 }
 
 // ---- the cabin in the ring, and the lift between it and A01 (src/station/home.js) ----------
-let homeNight = null, homeRang = false, homeCame = false;
+let homeNight = null, homeCame = false;
+const opening = new Opening({
+  waking, sounds: homeSounds, ready: () => loadingCleared && !arrival && !paused, cut: () => nodePipeline.invalidateTemporalHistory('woken'),
+  cloak(hidden) { if (hidden) ui.beginTravel(); else if (document.body.classList.contains('travel-cinematic')) ui.endTravel(); },
+  lines: () => { const { name } = departure.port.planet; return { name: localName(name).replace(/(?<=..)星$/, ''), latin: latinName(name).toUpperCase(), place: t('home.where') }; },
+});
+/** In bed, at the start of a game. The first morning is that of somebody who has no name yet. */
+function wakeUp(stay, first = farshore.forum.name === '2291' && farshore.forum.hours < .5) { stay.first = first; homeCame = false; opening.start(stay, departure, first); }
 function openHome(port) {
   // (&home=0: straight to the stores, for whoever tests the deck)
   return port.homeReady ??= (port.rooms && port.bay.id === 'A01' && qs.get('home') !== '0' ? homeStay(port, {
-    sound(kind) { homeSounds.play(kind); if (kind === 'cabin-open') farshore.forum.hasten('hello-survey'); },
+    sound(kind) { homeSounds.play(kind); if (kind === 'cabin-open') farshore.forum.hasten('hello-survey', 'hello-name'); },
+    seated: () => farshore.forum.hasten('hello-name'), busy: () => wristMap.map.awake || screenUp(),
     awake: () => loadingCleared, changed: () => nodePipeline.invalidateTemporalHistory('lift'), sleep: sleepAtHome, photos: () => surveyor.film.list(), plate: () => ({ name: farshore.forum.name === '2291' ? '' : farshore.forum.name, english: !isChinese() }),
     left() { nodePipeline.invalidateTemporalHistory('lift'); if (!homeCame) { homeCame = true; showBerth(departure.port); } },
   }) : Promise.resolve(null)).then((stay) => { if (stay) prewarmHome(stay); return stay; }, (error) => { console.warn('The living ring is not to be had', error); return null; }).then((stay) => { port.homeCame = true; return stay; });
@@ -8574,7 +8584,7 @@ function sleepAtHome() {
 function updateHome(dt) {
   const stay = departure?.port.stay ?? null, inside = state === 'hangar' && !!stay?.inside;
   if (ship.homeHidden !== !!stay?.away) { ship.homeHidden = !!stay?.away; ship.debugHidden = ship.homeHidden; }
-  homeSounds.update(paused || !inside ? 0 : stay.bed ? .8 : 1, { shut: inside ? 1 - stay.doors.cabin * .7 : 1, speed: inside ? stay.speed : 0 });
+  homeSounds.update(paused || !inside ? 0 : stay.bed ? .8 : 1, { shut: inside ? 1 - stay.doors.cabin * .7 : 1, speed: inside ? stay.speed : 0 }); opening.update(dt);
   if (!homeNight) return; const over = performance.now() - homeNight.at;
   if (homeNight.stage === 'dark' && over > 1250) {
     if (stay?.inside) { celestialClock.set(celestialClock.hours + 8); stay.liedown(departure, { night: .8, slept: 8 }); nodePipeline.invalidateTemporalHistory('slept'); }
@@ -8608,8 +8618,7 @@ function frameArrival() {
       universe.system.updateCelestial(SHIFT_HOURS);
     }
     startDeparture(arrival.port);
-    const { stay } = arrival.port, new_ = farshore.record.hours < .02;
-    if (stay) { stay.first = new_; stay.liedown(departure, { night: new_ ? 2.6 : .7 }); homeRang = !new_; homeCame = false; }
+    if (arrival.port.stay) wakeUp(arrival.port.stay);
     arrival.enter(departure);
   }
   if (arrival.shot === 'stores') {
@@ -10339,12 +10348,13 @@ function updateFrame(rafTs) {
       + highSpeed * (cockpitView ? 3 : 4.2);
     const boostFov = boostVisual * (cockpitView ? 1.25 : 2.6)
       + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? .8 : 1.9) : 0);
-    const rawTargetFov = state === 'hangar' ? BASE_FOV
+    const rawTargetFov = state === 'hangar' ? (opening.film ? FILM.fov : BASE_FOV)
       : BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
     const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) * wristMap.map.lens() : rawTargetFov;
     if (fpLens && (shipView.isFirstPersonZoomed() || (state !== 'space' && Math.abs(targetFov - camera.fov) > .35))) {
       fovResponse = Math.max(fovResponse, 16);
     }
+    if (opening.sudden) fovResponse = 1e4;
     // just out of a hangar, under power already: the lens has a second or two to open
     if (state === 'space' && ship.formationTime > 1 && ship.flightFormationBlend < 1) fovResponse = Math.min(fovResponse, 1.7);
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * fovResponse));
@@ -11160,7 +11170,7 @@ function updateFrame(rafTs) {
   updateWrist(paused ? 0 : dt);
   updateWalkHud(dt);
   const interactText = paused ? ''
-    : state === 'hangar' ? homeNight ? '' : [departure.stay?.lying && farshore.rung && !wristMap.map.awake ? t('home.wrist') : '', departure.prompt()].filter(Boolean).join('     ')
+    : state === 'hangar' ? homeNight ? '' : [departure.stay?.seated && farshore.rung && !wristMap.map.awake ? t('home.wrist') : '', departure.prompt()].filter(Boolean).join('     ')
     : departure && state==='takeoff' ? departure.flightPrompt()
     : berthAction ? '[L] '+framePort.bay.id+'  ·  '+berthAction
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
@@ -14037,6 +14047,7 @@ window.NMS = {
       fieldCamera,
       surveyor,
       departure,
+      opening,
       glassRain,
       universe,
       nodePipeline,
@@ -14082,7 +14093,7 @@ if (DEV_SERVER && qs.get('scene') === 'hangar') {
 if (DEV_SERVER && qs.get('scene') === 'home') {
   const port = universe.system.homePort, first = qs.get('fresh') === '1';
   await port.prepare(); const stay = await openHome(port); startDeparture(port);
-  if (stay) { stay.first = first; homeRang = !first; stay.liedown(departure, { night: first ? 2.6 : .7 }); }
+  if (stay) wakeUp(stay, first);
 }
 if (DEV_SERVER && qs.get('scene') === 'station') {
   const id=qs.get('port');

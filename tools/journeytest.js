@@ -1,16 +1,16 @@
 // The first hour, from the bed to the picture on the wall, with the keys and then with a
-// controller: one wakes, is asked for a name, goes down in the lift, takes a job, boards, leaves,
+// controller: one wakes, signs one's own card, goes down in the lift, takes a job, boards, leaves,
 // looks at the wrist wherever one is, lands, does what was asked, is asked for something on the
 // way, names a place, and finds it all written up on coming back. Pictures of every step go to
 // test-results/journey.
-//   node tools/journeytest.js [--only wake,port,leave,ground,moon,back,paint,pad] [--query quality=high]
+//   node tools/journeytest.js [--only wake,port,leave,ground,moon,back,paint,pad,padout] [--query quality=high]
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame, patience } from './test-renderer.js';
 
-const { values: a } = parseArgs({ options: { only: { type: 'string', default: 'wake,port,leave,ground,moon,back,paint,pad' }, query: { type: 'string', default: 'quality=performance' }, dir: { type: 'string', default: 'test-results/journey' } } });
+const { values: a } = parseArgs({ options: { only: { type: 'string', default: 'wake,port,leave,ground,moon,back,paint,pad,padout' }, query: { type: 'string', default: 'quality=performance' }, dir: { type: 'string', default: 'test-results/journey' } } });
 const stages = a.only.split(','), B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 await mkdir(a.dir, { recursive: true });
 const { server, port } = await startServer(0), browser = await launchTestBrowser(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), errors = [];
@@ -25,12 +25,13 @@ await page.addInitScript(() => {
   window.__padAxes = (v) => { v.forEach((x, i) => { if (x != null) pad.axes[i] = x; }); pad.timestamp++; };
 });
 const picture = (name) => page.screenshot({ path: `${a.dir}/${name}.jpg`, quality: 90, type: 'jpeg', timeout: 60000 }).catch(() => console.log('no picture', name));
-const facts = () => page.evaluate(() => ({ state: NMS.state, mice: window.__mice, yaw: NMS._internals.departure?.yaw, lock: document.pointerLockElement?.id ?? null, paused: NMS.paused, name: NMS._internals.farshore.forum.name, taken: NMS._internals.farshore.forum.taken.map(({ id, got }) => [id, got]), prompt: document.querySelector('#interact-prompt')?.textContent, wrist: NMS.wrist.map.open }));
+const facts = () => page.evaluate(() => ({ state: NMS.state, mice: window.__mice, yaw: NMS._internals.departure?.yaw, lock: document.pointerLockElement?.id ?? null, focus: document.hasFocus(), arm: (({ wanted, open, awake, model }) => ({ wanted, open, awake, model: !!model, ready: NMS.wrist.ready, holds: NMS.wrist.g?.wrist.holds(), can: NMS.wrist.g?.wrist.ready() }))(NMS.wrist.map), paused: NMS.paused, name: NMS._internals.farshore.forum.name, taken: NMS._internals.farshore.forum.taken.map(({ id, got }) => [id, got]), prompt: document.querySelector('#interact-prompt')?.textContent, wrist: NMS.wrist.map.open }));
 const until = async (what, fn, arg, ms = 20000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * patience }); } catch { await picture('failed'); throw new Error(`waited in vain: ${what}; ${JSON.stringify(await facts())}`); } };
 // (held for two pictures at the least: on a busy machine one of them takes longer than a finger does)
 const seen = async (ms) => { const from = await page.evaluate(() => NMS.frame()); await wait(ms); await page.waitForFunction((n) => NMS.frame() >= n + 2, from, { timeout: 4000 }).catch(() => {}); };
 const press = async (key, ms = 70) => { await page.keyboard.down(key); await seen(ms); await page.keyboard.up(key); await wait(90); };
 const tap = async (i, ms = 110) => { await page.evaluate((b) => __padSet(b, true), i); await seen(ms); await page.evaluate((b) => __padSet(b, false), i); await wait(180); };
+const takePad = async () => { await page.evaluate(() => { window.__padOn = true; __padAxes([0, 0, .6, 0]); }); await wait(400); await page.evaluate(() => __padAxes([0, 0, 0, 0])); };
 const open = async (query) => {
   await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&${a.query}&${query}`).catch(() => {}); await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().loadingCleared, null, { timeout: 240000 * patience });
 };
@@ -54,6 +55,12 @@ const KEYS = { go: () => page.keyboard.down('w'), halt: () => page.keyboard.up('
 const prompt = (word) => until(`"${word}" is offered`, (w) => document.querySelector('#interact-prompt')?.textContent.includes(w), word);
 const stay = (what) => page.evaluate((s) => (0, eval)(`((s) => (${s}))(NMS._internals.departure.port.stay)`), what);
 const wake = async (first) => { if (first) { await page.goto(`http://127.0.0.1:${port}/assets/`).catch(() => {}); await page.evaluate(() => localStorage.clear()).catch(() => {}); } await open(`scene=home&fresh=${first ? 1 : 0}&time=1.5`); await until('in bed', () => NMS._internals.departure?.stay?.lying, null, 90000); };
+// The first picture of the day, passed over with a key; the eyes, opened; and up, to sit on the edge of the bed until somebody writes
+const morning = async (name, skip, use) => {
+  await until('the picture at the window', () => NMS._internals.opening.film && NMS._internals.opening.t > .6, null, 60000); await picture(`${name}1-window`); await skip(); await until('asleep', () => !NMS._internals.opening.film);
+  await until('the eyes open', () => NMS._internals.opening.g.waking.lids > .5, null, 30000); await picture(`${name}1-waking`); await prompt('起身'); await use(); await until('on the edge of the bed', () => NMS._internals.departure.stay.seated); await picture(`${name}2-seated`);
+  await until('the office writes', () => NMS._internals.farshore.rung && !!NMS._internals.farshore.forum.chat('survey', { read: false }).says?.names, null, 40000); await wait(400); await picture(`${name}3-asked`);
+};
 // Out of the cabin, along the corridor and down, all of it walked
 const down = async (how, use, name) => {
   await steer(how, [4.4, -4.2], [4.4, -1.35]); await picture(`${name}-corridor`); await steer(how, [0, -1.25]); await prompt('电梯'); await use(); await until('the lift is open', () => NMS._internals.departure.port.stay.doors.landing === 1); await wait(300); await picture(`${name}-lift`);
@@ -73,10 +80,10 @@ const shoot = async (name, by = () => press('Enter')) => { await by(); await unt
 const run = {
   // ---- a morning -----------------------------------------------------------------------------------
   async wake() {
-    await wake(true); assert.equal(await read('f.forum.name'), '2291'); await picture('01-dark'); await until('somebody writes', () => !!document.querySelector('.sn-note')); await wait(500); await picture('02-message');
-    await until('she asks', () => !!NMS._internals.farshore.forum.chat('bantang', { read: false }).says?.names, null, 40000); await wait(500); await picture('03-asked'); const on = await raise('04-wrist-bed'); assert.equal(on.card.title, '半颗糖'); assert.ok(on.card.rows.some(({ id }) => id.startsWith('call:')), 'one can say it from the bed'); assert.ok(await stay('s.wants.lamps > 0'), 'the lamp by the bed is on');
-    await touch('act:shore'); await until('the talk', () => !!document.querySelector('.fs-write input')); await wait(500); await picture('05-chat'); await page.locator('.fs-write input').click(); await page.keyboard.type('山雀'); await wait(150); assert.equal(await page.evaluate(() => document.querySelector('.fs-write input').value), '山雀'); await picture('06-written'); await press('Enter'); assert.equal(await read('f.forum.name'), '山雀'); await wait(6000); await picture('07-answered'); await press('Escape'); await until('put away', () => !NMS._internals.farshore.isOpen && !NMS.paused);
-    if (await page.evaluate(() => NMS.wrist.map.open > 0)) await lower(); await prompt('起身'); await picture('08-in-bed'); await press('KeyF'); await wait(900); await picture('09-sitting-up'); await until('up', () => !NMS._internals.departure.stay.lying); await wait(1500); await picture('10-cabin');
+    await wake(true); assert.equal(await read('f.forum.name'), '2291'); await morning('0', () => press('Space'), () => press('KeyF')); assert.ok(await stay('s.wants.lamps > 0'), 'the lamp by the bed is on');
+    const on = await raise('04-wrist-bed'); assert.equal(on.card.title, '踏勘处'); assert.ok(!on.card.rows.length, 'a name is not written on the wrist');
+    await touch('act:shore'); await until('the card', () => !!document.querySelector('.fl-name input')); await wait(900); await picture('05-card'); await page.locator('.fl-name input').click(); await page.keyboard.type('山雀'); await wait(150); assert.equal(await page.evaluate(() => document.querySelector('.fl-name input').value), '山雀'); await picture('06-written'); await press('Enter'); await until('signed', () => NMS._internals.farshore.forum.name === '山雀'); await wait(900); await picture('07-stamped'); await wait(5000); await picture('07-answered'); await press('Escape'); await until('put away', () => !NMS._internals.farshore.isOpen && !NMS.paused);
+    if (await page.evaluate(() => NMS.wrist.map.open > 0)) await lower(); await prompt('站起来'); await press('KeyF'); await until('up', () => !NMS._internals.departure.stay.lying); await wait(1500); await picture('10-cabin');
     await down(KEYS, () => press('KeyF'), '11'); assert.equal(await read('i.departure.port.away'), false);
   },
   // ---- in the port ---------------------------------------------------------------------------------
@@ -147,18 +154,25 @@ const run = {
   },
   // ---- all of it with a controller ------------------------------------------------------------------------
   async pad() {
-    await wake(true); await page.evaluate(() => { window.__padOn = true; __padAxes([0, 0, .6, 0]); }); await wait(400); await page.evaluate(() => __padAxes([0, 0, 0, 0]));
-    await until('she asks', () => !!NMS._internals.farshore.forum.chat('bantang', { read: false }).says?.names, null, 40000); await picture('70-pad-bed'); let on = await raise('71-pad-wrist-bed', () => tap(B.VIEW)); const name = on.card.rows.find(({ id }) => id.startsWith('call:')); await touch(`row:${name.id}`); assert.equal(await read('f.forum.name'), name.label, 'one can be named without a keyboard'); await wait(2500); await picture('72-pad-named'); await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0);
-    await prompt('起身'); await tap(B.A); await until('up', () => !NMS._internals.departure.stay.lying); await down(STICK, () => tap(B.A), '73-pad');
+    await wake(true); await takePad();
+    await morning('70-pad-', () => tap(B.A), () => tap(B.A)); await raise('71-pad-wrist-bed', () => tap(B.VIEW)); await touch('act:shore'); await until('the card', () => !!document.querySelector('.fl-name input')); await wait(900); await picture('72-pad-card');
+    // (somebody is thought of for her, and it is signed: no keys at all)
+    for (let n = 0; n < 4 && !(await page.evaluate(() => document.querySelector('.fl-name input').value)); n++) { await tap(B.A); if (!(await page.evaluate(() => document.querySelector('.fl-name input')?.value))) await tap(B.RIGHT); } const name = await page.evaluate(() => document.querySelector('.fl-name input').value); assert.ok(name, 'one can be named without a keyboard'); await picture('72-pad-thought');
+    for (let n = 0; n < 4 && (await read('f.forum.name')) !== name; n++) { await tap(B.LEFT); await tap(B.A); await wait(300); } assert.ok((await read('f.forum.name')) !== '2291' && await read('!f.forum.chat("survey", { read: false }).says?.names'), 'and it is signed'); await wait(2500); await picture('72-pad-named'); await tap(B.B); await until('put away', () => !NMS._internals.farshore.isOpen && !NMS.paused); if (await page.evaluate(() => NMS.wrist.map.open > 0)) await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0);
+    await prompt('站起来'); await tap(B.A); await until('up', () => !NMS._internals.departure.stay.lying); await down(STICK, () => tap(B.A), '73-pad');
     await atDesk(); await wait(400); await tap(B.A); await until('the board', () => !!document.querySelector('.fs-list')); await wait(400); await picture('74-pad-board');
     await tap(B.RIGHT); for (let n = 0; n < 5 && !(await read('f.forum.taken.length')); n++) { await tap(B.A); await wait(250); if (!(await read('f.forum.taken.length'))) await tap(B.DOWN); } assert.ok(await read('f.forum.taken.length'), 'a job can be taken'); await tap(B.LB); await wait(300); await picture('72-pad-tab'); await tap(B.B); await until('put away', () => !NMS._internals.farshore.isOpen && !NMS.paused);
-    await raise('73-pad-wrist-port', () => tap(B.VIEW)); await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0); await atFalls(); await raise('74-pad-wrist-ground', () => tap(B.VIEW)); await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0);
+    await raise('73-pad-wrist-port', () => tap(B.VIEW)); await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0);
+  },
+  // (and what was taken is done: a part of its own, so that it can be walked again by itself)
+  async padout() {
+    await inPort(''); await takePad(); await page.evaluate(() => NMS._internals.farshore.forum.take('first-wall')); await atFalls(); await raise('74-pad-wrist-ground', () => tap(B.VIEW)); await tap(B.B); await until('down', () => NMS.wrist.map.open <= 0);
     await page.keyboard.press('KeyP'); await until('the camera', () => NMS._internals.fieldCamera.risen >= 1); await wait(300); await shoot('75-pad-sent', () => tap(B.RT)); if (await read('!!i.fieldCamera.review')) await tap(B.RB); /* (the picture first: with one up, the button that lowers the camera keeps it) */ await tap(B.A); await until('put away', () => !NMS._internals.fieldCamera.up); await wait(1500);
     await raise('76-pad-wrist-done', () => tap(B.VIEW)); await tap(B.A); await wait(900); await picture('77-pad-read'); console.log('after A on the wrist', JSON.stringify(await facts()));
   },
 };
 try {
-  if (!['wake', 'port', 'pad'].includes(stages[0])) await inPort('');
+  if (!['wake', 'port', 'pad', 'padout'].includes(stages[0])) await inPort('');
   const broken = [];      // (one part that fails says so, and the rest are walked all the same)
   for (const name of stages) {
     const t0 = Date.now(), took = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;

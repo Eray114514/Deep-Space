@@ -515,6 +515,11 @@ export class WebGPUFramePipeline {
     if (this.post) this.post.entry.plasma = plasma;
   }
 
+  /** Eyes that open (src/waking.js). */
+  setWaking(waking) {
+    if (this.post) this.post.eyes.waking = waking;
+  }
+
   async prewarmPostPasses() {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
@@ -522,7 +527,7 @@ export class WebGPUFramePipeline {
     await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
       this.post?.voyage.shell && this.post.voyage.prewarm(), this.post?.holo.prewarm(),
-      this.post?.entry.plasma && this.post.entry.prewarm(),
+      this.post?.entry.plasma && this.post.entry.prewarm(), this.post?.eyes.waking && this.post.eyes.prewarm(),
       (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device),
       LOOK.sea && prewarmSeaWaves(this.renderer.backend.device)]);
   }
