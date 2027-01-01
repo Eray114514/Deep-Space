@@ -7522,7 +7522,7 @@ const wristMap = new WristInGame({
     stopped: () => paused,
     key: (planet) => Places.key(universe.system?.star?.id, planet.bodyId),
     place: wristPlace,
-    planet: wristWorld,
+    planet: wristWorld, portHour: () => (state === 'hangar' && departure?.port.stay ? departure.port.stay.clock / 60 % 24 : null),
     here: () => (state === 'walk' ? wristHere.copy(walkCtl.posLocal) : wristWorld()?.worldPositionToLocal(nav.pos, wristHere) ?? wristHere.set(1, 0, 0)).normalize(),
     high: () => { const planet = wristWorld(); return planet ? Math.max(0, nav.pos.distanceTo(planet.posUniv) - planet.R) : 0; },
     facing() {
@@ -7671,8 +7671,7 @@ farshore = new Farshore({
   calm: () => !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !astride()?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
     && ['hangar', 'walk', 'shipwalk', 'landed', 'space'].includes(state) && !(state === 'space' && nearestAlt < 400),
   say: (words) => ui.setHint(words, false), wristUp: () => wristMap.map.awake,
-  // (in the dark, against the shelf, it is louder than it means to be)
-  cue: (kind) => (kind === 'dm' ? homeSounds.play(departure?.stay?.lying && !homeRang ? (homeRang = true, 'ring') : 'message') : audio.playUi?.(kind === 'done' ? 'ui_click' : 'ui_hover')),
+  cue: (kind) => (kind === 'pen' || kind === 'stamp' ? homeSounds.play(kind) : kind === 'dm' ? homeSounds.play('message') : audio.playUi?.(kind === 'done' ? 'ui_click' : 'ui_hover')),
   key: () => bodyKey(whereabout()), near: whereabout, foot: () => state === 'walk' && !!walkCtl.planet && !outings.aboard,
   standing() {
     const planet = walkCtl.planet; if (!planet || state !== 'walk') return NEVER;

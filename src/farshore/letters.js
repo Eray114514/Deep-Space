@@ -8,7 +8,14 @@
 //   after   who answers when the job is done, for the ones with nothing to tell
 //   dm      written to the reader alone: a chat with that person, and not on the board
 //   reply   what the reader may say to it, and what is said back
-//   names   the reader may answer with what they are to be called (what comes of that is the first of `reply`)
+//   names   it comes with a licence that has no name on it: the reader writes one (what comes of that is the first of `reply`), or leaves it at the number
+//   a line may have a place to go to behind it, { star, body, ... }, or a job that can be taken there and then, { job: id }
+// Needs may also be { said: id }: once that has been answered.
+const LICENSED = [
+  ['survey', .02, ['{name}，证件生效了。', '{name}: the licence is good from this minute.']],
+  ['survey', .024, ['你的船是 HX-2291，停在 A01。出门右转，坐电梯下去就到。', 'Your ship is HX-2291, in A01. Turn right outside your door and take the lift down.']],
+  ['survey', .034, ['第一份活不远，就是窗外那颗：去瑞亚，找一道瀑布，走到跟前拍一张。', 'Your first job is not far. It is the world outside your window: go down to Rhea, find a waterfall, walk right up to it and take a picture.'], { job: 'first-wall' }],
+];
 const RAN = 'MW-0925', VESTA = 'planet-2', PROXIMA = 'MW-0903';
 
 export const LETTERS = [
@@ -117,22 +124,28 @@ export const LETTERS = [
   ] },
 
   // ---- to the reader, and nobody else --------------------------------------------------------
-  { id: 'hello-name', by: 'bantang', tag: 'talk', dm: 1, names: 1, needs: { signed: 1 }, wait: .006, title: ['半颗糖', 'half a sugar'], posts: [
-    ['bantang', 0, ['醒了没！！', 'are you up!!']],
-    ['bantang', .017, ['老周说船批给你了！！真的吗！！！', 'Zhou says they gave you the ship!! is it TRUE!!!']],
-    ['bantang', .022, ['等一下，你论坛上怎么还叫 2291', 'hang on. why are you still 2291 on the board']],
-    ['bantang', .012, ['那是船的编号啊', 'that is the number of the SHIP']],
+  // (who one is, what that is for, and what to do first: nothing else in the game says so)
+  { id: 'hello-name', by: 'survey', tag: 'talk', dm: 1, names: 1, needs: { signed: 1 }, wait: .3, title: ['踏勘处', 'Survey Office'], posts: [
+    ['survey', 0, ['早。今天起，你就是踏勘员了。', 'Good morning. As of today, you are a surveyor.']],
+    ['survey', .036, ['轨道上测过的星球有几千颗，真有人站上去看过的没几颗。踏勘员就是先到的那个人：落地，走走，拍下来。后面的人看着你的照片，决定去不去。', 'Thousands of worlds have been measured from orbit. Hardly any have been stood on. A surveyor is the one who gets there first: land, walk about, take pictures. Everybody after you decides by those whether to go.']],
+    ['survey', .022, ['证件印好了，就差名字。你自己填。', 'Your licence is printed, all but the name. That part is for you to write.']],
+  ], reply: [{ say: null, then: LICENSED }, { say: ['就用编号 2291', 'Just the number, 2291'], then: LICENSED }] },
+  { id: 'hello-first', by: 'bantang', tag: 'talk', dm: 1, needs: { said: 'hello-name' }, wait: .12, title: ['半颗糖', 'half a sugar'], posts: [
+    ['bantang', 0, ['{name}！！！第一天！！！', '{name}!!! FIRST DAY!!!']],
+    ['bantang', .016, ['我第一天太紧张，坡道还没放到底就往下走，摔了。老周到现在还在笑我', 'I was so nervous on mine I walked down the ramp before it was all the way down. I fell. Zhou still laughs about it']],
+    ['bantang', .018, ['你第一站去哪儿啊', 'where are you going first']],
   ], reply: [
-    { say: null, then: [['bantang', .012, ['{name}', '{name}']], ['bantang', .008, ['好！！我改备注了！！', 'good!! I have changed it in my contacts!!']], ['bantang', .014, ['第一站去哪儿啊', 'where are you going first']]] },
-    { say: ['就叫 2291。', '2291 is fine.'], then: [['bantang', .012, ['行吧', 'ok I guess']], ['bantang', .008, ['像个机器人', 'you sound like a robot']], ['bantang', .014, ['第一站去哪儿啊', 'where are you going first']]] },
+    { say: ['瑞亚，拍瀑布。', 'Rhea, for a waterfall.'], then: [['bantang', .014, ['瑞亚超好落的！！', 'Rhea is SO easy to land on!!']], ['bantang', .014, ['快到的时候先听！！还没看见水就能听见了', 'listen when you get near!! you hear it before you see any water']]] },
+    { say: ['还没想好。', 'I have not decided.'], then: [['bantang', .014, ['那就先下去！！', 'then just go down!!']], ['bantang', .01, ['我每次都是落了地才想好的', 'I only ever decide once I have landed']]] },
+    { say: ['越远越好。', 'As far as it goes.'], then: [['bantang', .014, ['……你第一天就这样', '...on your FIRST DAY']], ['bantang', .016, ['那你到了给我发照片！！！', 'then send me a picture when you get there!!!']]] },
   ] },
-  { id: 'hello-survey', by: 'survey', tag: 'talk', dm: 1, needs: { signed: 1 }, wait: .5, title: ['踏勘处', 'Survey Office'], posts: [
-    ['survey', 0, ['2291 号，早。船在 A01，坡道已经放下了。', 'Good morning, 2291. The ship is in A01 and her ramp is down.']],
-    ['survey', .02, ['去哪儿、哪天回来，都由你定。委托板上有三份是留给刚拿到船的人的，顺路就看看。', 'Where you go and when you come back is up to you. Three jobs on the board are kept for whoever has just been given a ship. Have a look if they are on your way.']],
+  { id: 'hello-survey', by: 'survey', tag: 'talk', dm: 1, needs: { signed: 1 }, wait: .9, title: ['踏勘处', 'Survey Office'], posts: [
+    ['survey', 0, ['坡道已经放下了，什么时候走都行。去哪儿、哪天回来，也都由你定。', 'The ramp is down. Leave whenever you like. Where you go and when you come back is up to you too.']],
+    ['survey', .03, ['委托板上还有两份是留给新人的，顺路就看看。', 'There are two more jobs on the board kept for newcomers. Have a look if they are on your way.']],
   ], reply: [
-    { say: ['收到。', 'Understood.'], then: [['survey', .03, ['一路顺风。', 'Safe travels.']]] },
-    { say: ['要是迷路了怎么办？', 'What if I get lost?'], then: [['survey', .04, ['星图上找得到法拉第，就不算迷路。', 'If you can find Faraday on the star map, you are not lost.']]] },
-    { say: ['可以只到处看看吗？', 'May I just look around?'], then: [['survey', .04, ['可以。到处看看就是踏勘。', 'You may. That is what a survey is.']]] },
+    { say: ['收到。', 'Understood.'], then: [['survey', .02, ['一路顺风。', 'Safe travels.']]] },
+    { say: ['要是迷路了怎么办？', 'What if I get lost?'], then: [['survey', .022, ['星图上找得到法拉第，就不算迷路。', 'If you can find Faraday on the star map, you are not lost.']]] },
+    { say: ['可以只到处看看吗？', 'May I just look around?'], then: [['survey', .022, ['可以。到处看看就是踏勘。', 'You may. That is what a survey is.']]] },
   ] },
   { id: 'hello-bantang', by: 'bantang', tag: 'talk', dm: 1, needs: { job: 'first-race' }, wait: 1.2, title: ['半颗糖', 'half a sugar'], posts: [
     ['bantang', 0, ['我看到你的成绩了！！！', 'I SAW YOUR TIME!!!']],

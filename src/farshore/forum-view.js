@@ -2,7 +2,7 @@
 // thrown up by the wrist. Talk, what is written to oneself alone, work, and what one has taken
 // on are four leaves of it, each a list on the left and what is chosen on the right. The world goes on behind it.
 // Where one stands is given its name here as well.
-import { PEOPLE } from './people.js';
+import { PEOPLE, faceOf } from './people.js';
 import { TAGS } from './threads.js';
 import { MOTTOS, personOf } from './forum.js';
 import { focusEl, initialFocus, spatialTarget } from '../gamepad.js';
@@ -11,6 +11,9 @@ import { glaze, slab } from '../liquid-glass.js';
 import { isChinese, onLanguageChange, t } from '../i18n/index.js';
 import { localName } from '../i18n/names.js';
 import { subjectName } from '../survey/surveyor.js';
+import { closePanel, openPanel, turnPage } from '../panel-motion.js';
+import { licence } from './licence.js';
+import { begin, dots, sent, unfold } from './bubbles.js';
 
 const el = (tag, name = '', text = null) => { const e = document.createElement(tag); if (name) e.className = name; if (text != null) e.textContent = text; if (tag === 'button') e.type = 'button'; return e; };
 const key = (name) => el('kbd', '', name);
@@ -18,12 +21,10 @@ const cue = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail:
 const i = () => (isChinese() ? 0 : 1);
 const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8.6 6.3 12.2 13.4 4.2"/></svg>';
 export const LEAVES = ['talk', 'dm', 'work', 'mine'];
-const draw = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-// The lamp on the other shore; and off it goes
-const SIGNS = {
-  app: 'M2.400 19.600C5.400 17.400 8.200 21.200 11.600 19.400S18 21 21.600 19M3 14.200h18M14.400 14.200l1-6.800h2.200l1 6.800M16.500 7.400v-2M13.400 5.200 9.600 3.600M13.200 7.400 5.400 8.800M19.600 5.200l1.800-.8', send: 'M5 12h13.500M12.500 5.500 19 12l-6.500 6.500',
-};
-export const NAMES = [['山雀', '北边', '不着急', '小满', '远水', '第七码头', '阿树'], ['Wren', 'Northward', 'No Hurry', 'Juniper', 'Farwater', 'Pier Seven', 'Ash']];
+// The light on the other shore, as the wrist draws it: what is pale in it, its lines, and what is solid
+const SIGN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="is-pale" d="M11.800 5.600 1.800 2.400v7.200zM14.200 5.600l8-2.400v5.400z"/><path d="M2.200 20.800C5 19 7.600 22.200 10.800 20.800 14.400 19.200 18 22.200 21.800 20.400M6.600 17.600h12.800"/><path class="is-full" d="M11.300 8.900h3.400l1 7.900h-5.400zM11.500 4.200h3v3h-3zM10.900 3.400l2.100-2 2.100 2z"/></svg>';
+// What one may be called, for whoever cannot think of anything or has no keys under the hand. Each has to be plainly a name.
+export const NAMES = [['山雀', '阿树', '小满', '远水', '林舟', '青禾', '石头', '晚潮'], ['Wren', 'Ash', 'Juniper', 'Rowan', 'Marlow', 'Piper', 'Flint', 'Tamsin']];
 // Whoever brought the copy that is being read. A new one is in every hour and a half or so.
 const SHIPS = [['货船十一月号', 'the freighter November'], ['镇海的一艘拖船', 'a tug from Zhenhai'], ['老地方号', 'the Usual Place'], ['一艘没报名字的船', 'a ship that gave no name'], ['邮船晚安号', 'the mail boat Good Night'], ['慢车号', 'the Stopping Train'], ['踏勘处的补给船', 'the Survey Office tender']];
 const COPY = 1.6;
@@ -50,7 +51,7 @@ const gist = (text) => { const lines = text.split('\n').filter(Boolean); return 
 
 export function face(id, name = '') {
   const who = PEOPLE[id], e = el('i', 'fs-face'); e.setAttribute('aria-hidden', 'true');
-  if (who) { e.style.setProperty('--tint', who.tint); e.innerHTML = draw(who.mark); } else { e.classList.add('is-me'); e.textContent = [...name][0] ?? ''; }
+  if (who) { e.style.backgroundColor = who.tint; e.style.backgroundImage = `url(${faceOf(id)})`; } else { e.classList.add('is-me'); e.textContent = [...name][0] ?? ''; }
   return e;
 }
 
@@ -63,7 +64,7 @@ export class ForumView {
     this.g = g; this.forum = forum; this.isOpen = false; this.leaf = 'talk'; this.urls = new Map(); this.roll = []; this.at = {}; this.down = new Set();
     const root = this.root = el('section', 'farshore device hidden'); root.id = 'farshore'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'fs-title');
     this.shell = el('div', 'fs-shell device-shell'); this.slab = slab(); root.append(this.shell); document.body.append(root);
-    onLanguageChange(() => { if (this.isOpen) { this.sheet ? this.#naming() : this.#frame(); } });
+    onLanguageChange(() => { if (this.isOpen) { this.sheet === 'card' ? this.#card() : this.sheet ? this.#naming() : this.#frame(); } });
     window.addEventListener('keydown', (e) => { if (this.isOpen && this.#key(e) !== false) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     window.addEventListener('keyup', (e) => { this.down.delete(e.code); if (this.isOpen) e.stopImmediatePropagation(); }, true);
     forum.onNews(() => { if (this.isOpen && !this.sheet) this.#list(); });
@@ -72,29 +73,38 @@ export class ForumView {
   /** Now and then while it is open: what has come in meanwhile turns up. */
   pulse() {
     if (!this.isOpen || this.sheet || this.leaf !== 'dm' || !this.at.dm || this.field?.value) return; const { items, typing } = this.forum.chat(this.at.dm, { read: false });
-    if (this.shown === items.length + (typing ? .5 : 0)) return; const own = this.page.contains(document.activeElement); this.#list(); this.#read(); if (own) focusEl(this.says?.[0] ?? this.list.querySelector('.is-selected'));
+    if (this.shown === items.length + (typing ? .5 : 0)) return; const own = this.page.contains(document.activeElement); this.#list(); this.#read(); if (own || this.field) this.#toAnswer();
   }
 
-  #show() { if (this.isOpen) return; this.isOpen = true; this.root.classList.remove('hidden'); document.body.classList.add('farshore-open'); cue('ui_click'); }
+  // Where the answer is given: on the line that wants a name, or the first thing there is to say
+  #toAnswer() { if (this.field && !document.body.classList.contains('input-gamepad')) this.field.focus({ preventScroll: true }); else focusEl(this.says?.[0] ?? this.list.querySelector('.is-selected')); }
+
+  #show() { if (this.isOpen) return; this.isOpen = this.coming = true; this.root.classList.remove('hidden'); document.body.classList.add('farshore-open'); cue('ui_click'); }
+  // With what belongs on it in its place, it opens (nothing of it has been drawn before this)
+  #up() {
+    if (!this.coming) return; this.coming = false; const { root } = this, on = root.contains(document.activeElement) ? document.activeElement : null; root.classList.add('hidden'); openPanel(root, { kind: 'device' });
+    if (this.sheet === true) this.field.focus(); else if (this.field) this.#toAnswer(); else focusEl(on ?? this.list.querySelector('.is-selected') ?? initialFocus(this.shell));
+  }
 
   /** leaf: 'talk' | 'dm' | 'work' | 'mine'; id: what to have open on it, a person for 'dm'. */
   async open(leaf = this.leaf, id = null) {
-    this.#show(); this.sheet = false; this.leaf = leaf; this.shownOf = null; if (id) this.at[leaf] = id; this.#frame();
-    this.roll = await this.g.film.list().catch(() => []); if (this.isOpen && !this.sheet && this.roll.length) this.#read();
+    this.#show(); this.sheet = false; this.leaf = leaf; this.shownOf = null; if (id) this.at[leaf] = id; this.#frame(); this.#up();
+    this.roll = await this.g.film.list().catch(() => []); if (this.isOpen && !this.sheet && this.roll.length && !this.field?.value) { this.#read(); if (this.field) this.#toAnswer(); }
   }
 
   /** then: what is opened in its place. */
   close(byEscape = false, then = null) {
     if (!this.isOpen) return;
-    this.isOpen = false; this.root.classList.add('hidden'); document.body.classList.remove('farshore-open'); this.shell.replaceChildren(); this.sheet = false; this.ask = this.field = null;
-    for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); this.roll = []; cue('ui_click'); this.g.closed(byEscape, then);
+    this.isOpen = this.coming = this.sheet = false; this.ask = this.field = null; document.body.classList.remove('farshore-open'); cue('ui_click');
+    // (the words stay on it until it has folded up)
+    closePanel(this.root, { kind: 'device', done: () => { this.shell.replaceChildren(); for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); this.roll = []; } }); this.g.closed(byEscape, then);
   }
 
   /** Something that bears on the page has changed elsewhere. */
   redraw() { if (!this.isOpen || this.sheet) return; const own = this.page.contains(document.activeElement); this.#list(); this.#read(); if (own) focusEl(this.act ?? this.list.querySelector('.is-selected')); }
 
   /** ask: { was, where, named(name) }: a place is given a name. */
-  openName(ask) { this.#show(); this.sheet = true; this.ask = ask; this.#naming(); this.#late(); }
+  openName(ask) { this.#show(); this.sheet = true; this.ask = ask; this.#naming(); this.#up(); this.#late(); }
   // The key that brought up the sheet is not the first letter on it
   // (nor, held on to, the ones after: #key lets only those repeat that were pressed on it)
   #late() { const { field } = this; field.readOnly = true; setTimeout(() => { this.down.clear(); field.readOnly = false; }, 120); }
@@ -115,18 +125,23 @@ export class ForumView {
 
   // ---- the frame of it --------------------------------------------------------------------------
   #frame() {
-    const { forum } = this, head = el('header', 'device-head'), name = el('div', 'device-app'), title = el('h2', '', t('farshore.name')); title.id = 'fs-title'; name.innerHTML = draw(SIGNS.app); name.append(title);
+    const { forum } = this, head = el('header', 'device-head'), name = el('div', 'device-app'), title = el('h2', '', t('farshore.name')); title.id = 'fs-title'; name.innerHTML = SIGN; name.append(title);
     const copy = Math.floor(forum.hours / COPY), brought = el('p', 'fs-copy', t('farshore.copy', { ship: SHIPS[(copy * 5 + 2) % SHIPS.length][i()], when: agoText(forum.hours - copy * COPY) }));
-    const me = el('div', 'fs-me'), who = el('span'); who.append(el('strong', '', forum.name), el('small', '', `${t('album.standing')} ${this.g.standing()}`)); me.append(who, face(null, forum.name));
+    const me = el('button', 'fs-me'), who = el('span'); me.setAttribute('aria-label', `${t('farshore.licence')} · ${forum.name}`); me.addEventListener('click', () => { cue('ui_click'); this.#card(); }); who.append(el('strong', '', forum.name), el('small', '', `${t('album.standing')} ${this.g.standing()}`)); me.append(who, face(null, forum.name));
     const tabs = el('nav', 'device-tabs'), row = el('div'); this.tabs = {}; tabs.append(key('Q'), row, key('E')); head.append(name, tabs, me);
     for (const leaf of LEAVES) { const b = this.tabs[leaf] = el('button'); b.append(el('span', '', t('farshore.' + leaf)), el('b')); b.addEventListener('click', () => { cue('ui_click'); this.#turn(leaf); }); row.append(b); }
     this.list = el('nav', 'fs-list'); this.page = el('article', 'fs-page'); const body = el('div', 'fs-body'); body.append(this.list, this.page);
     const foot = el('footer', 'fs-foot device-foot'), back = el('button'); back.append(key('Esc'), t('menu.back')); back.addEventListener('click', () => this.close()); foot.append(back);
     this.file = null; const file = this.g.file?.(); if (file) { const b = this.file = el('button'); b.append(key('R'), file.label); b.addEventListener('click', () => { cue('ui_click'); file.run(); }); foot.append(b); }
     foot.append(brought);
-    this.shell.className = 'fs-shell device-shell'; this.shell.replaceChildren(...this.slab, head, body, foot); decorateStaticKeys(this.shell); this.#list(); this.#read(); focusEl(this.list.querySelector('.is-selected') ?? initialFocus(this.shell));
+    this.shell.className = 'fs-shell device-shell'; this.shell.replaceChildren(...this.slab, head, body, foot); decorateStaticKeys(this.shell); this.#list(); this.#read(); if (this.field) this.#toAnswer(); else focusEl(this.list.querySelector('.is-selected') ?? initialFocus(this.shell));
   }
-  #turn(leaf) { if (leaf === this.leaf) return; this.leaf = leaf; this.#list(); this.#read(); this.list.scrollTop = 0; focusEl(this.list.querySelector('.is-selected') ?? this.tabs[leaf]); }
+  #turn(leaf) {
+    if (leaf === this.leaf) return; const by = Math.sign(LEAVES.indexOf(leaf) - LEAVES.indexOf(this.leaf)); this.leaf = leaf; this.#list(); this.#read(); this.list.scrollTop = 0; turnPage(this.list, { by, each: 10 }); this.#turned(by);
+    if (this.field) this.#toAnswer(); else focusEl(this.list.querySelector('.is-selected') ?? this.tabs[leaf]);
+  }
+  // (what floats over a talk is glass, and may not fade)
+  #turned(by = 0) { turnPage(this.page, { of: this.page.classList.contains('is-chat') ? '.fs-chat > *' : '& > *', by, each: 8, most: 6 }); }
 
   #rows() {
     const { forum } = this, now = forum.hours;
@@ -154,14 +169,14 @@ export class ForumView {
   #dots() { this.tabs.talk.classList.toggle('is-new', this.forum.waitingTalk() > 0); this.tabs.dm.classList.toggle('is-new', this.forum.waitingChats() > 0); }
   #choose(id) {
     if (this.at[this.leaf] === id) return; this.at[this.leaf] = id; for (const b of this.list.querySelectorAll('.fs-row')) { const on = b.dataset.id === id; b.classList.toggle('is-selected', on); if (on) b.classList.remove('is-new'); }
-    this.#read(); if (this.leaf !== 'dm') this.page.scrollTop = 0;
+    this.#read(); if (this.leaf !== 'dm') this.page.scrollTop = 0; this.#turned();
   }
 
   // ---- what is chosen --------------------------------------------------------------------------------
   #read() {
     const id = this.at[this.leaf], { page, forum } = this; this.act = null; this.says = this.field = null; page.classList.remove('is-chat'); this.roller = page; page.style.setProperty('--tint', PEOPLE[this.rows.find((row) => row.id === id)?.by]?.tint ?? ''); if (!id) { page.replaceChildren(); return; } this.g.read?.(id);
     const alone = this.leaf === 'dm' ? id : this.leaf === 'mine' && forum.about(id)?.letter?.dm ? forum.about(id).by : null;
-    if (alone) { page.classList.add('is-chat'); page.replaceChildren(...this.#chat(alone)); decorateStaticKeys(page); this.#float(); this.roller = page.querySelector('.fs-chat'); this.#toLast(); this.#dots(); this.list.querySelector('.is-selected')?.classList.remove('is-new'); return; }
+    if (alone) { const was = page.querySelector('.is-typing'), size = was && this.shownOf === alone ? { width: was.offsetWidth, height: was.offsetHeight } : null; page.classList.add('is-chat'); page.replaceChildren(...this.#chat(alone)); decorateStaticKeys(page); this.#float(); this.roller = page.querySelector('.fs-chat'); this.#toLast(); this.#rises(size); this.#dots(); this.list.querySelector('.is-selected')?.classList.remove('is-new'); return; }
     const top = page.scrollTop; page.replaceChildren(...(this.leaf === 'talk' || forum.about(id)?.letter && (this.leaf === 'mine' || forum.state(id) === 'seen') ? this.#thread(forum.open(id)) : this.#job(id))); page.scrollTop = top; decorateStaticKeys(page);
     if (this.leaf === 'talk') { this.#dots(); if (forum.state(id) !== 'seen') this.list.querySelector('.is-selected')?.classList.remove('is-new'); }
   }
@@ -182,16 +197,23 @@ export class ForumView {
     }
     return out;
   }
-  #answer(id, n) { if (!this.forum.answer(id, n)) return; cue('ui_click'); this.#list(); this.#read(); if (this.leaf === 'talk') this.roller.scrollTop = this.roller.scrollHeight; focusEl(this.list.querySelector('.is-selected')); }
+  #answer(id, n) { this.from = this.says?.[n]?.getBoundingClientRect() ?? null; if (!this.forum.answer(id, n)) return; cue('ui_click'); this.#list(); this.#read(); if (this.leaf === 'talk') this.roller.scrollTop = this.roller.scrollHeight; focusEl(this.list.querySelector('.is-selected')); }
 
   // The head of it and what there is to say lie over the talk, on glass; it scrolls through under them
   #float() {
-    const { page } = this, over = page.querySelector('.fs-with'), under = page.querySelector('.fs-says'); for (const pane of [over, ...page.querySelectorAll('.fs-say, .fs-write')]) { pane.classList.add('device-glass'); glaze(pane, { band: 14, reach: 42, split: .12 }); }
+    const { page } = this, over = page.querySelector('.fs-with'), under = page.querySelector('.fs-says'); for (const pane of [over, ...page.querySelectorAll('.fs-say')]) { pane.classList.add('device-glass'); glaze(pane, { band: 14, reach: 42, split: .12 }); }
     page.style.setProperty('--over', `${over.offsetTop + over.offsetHeight + 18}px`); page.style.setProperty('--under', `${under ? under.offsetHeight + 36 : 24}px`);
   }
 
+  // What is new in the talk comes up: one's own from the button it was said with, theirs out of the three dots
+  #rises(was) {
+    const { page } = this, fresh = [...page.querySelectorAll('.fs-said.is-fresh')], from = this.from; this.from = null;
+    for (const said of fresh) { if (said.closest('.is-mine')) sent(said, from); else unfold(said, said === fresh[0] ? was : null, () => this.#toLast()); } const typing = page.querySelector('.is-typing'); if (typing && !was) begin(typing);
+    if (page.querySelector('.fs-licence.is-name')) this.g.sound?.('pen'); if (page.querySelector('.fs-licence.is-stamp')) setTimeout(() => { if (this.isOpen) this.g.sound?.('stamp'); }, 430);
+  }
   // Down to what was said last, but not past the beginning of it
-  #toLast() { const { roller } = this, last = [...roller.querySelectorAll('.fs-said:not(.is-more)')].at(-1); roller.scrollTop = roller.scrollHeight; if (last) roller.scrollTop = Math.min(roller.scrollTop, last.offsetTop - parseFloat(getComputedStyle(roller).paddingTop) - 24); }
+  #toLast() { const { roller } = this, last = [...roller.querySelectorAll('.fs-said')].at(-1), blank = roller.querySelector('.fs-sign-on'); roller.scrollTop = roller.scrollHeight; if (!last || blank) return;
+    const over = last.getBoundingClientRect().top - roller.getBoundingClientRect().top - parseFloat(getComputedStyle(roller).paddingTop); if (over < 0) roller.scrollTop += over; }
   /** What has passed between the two of them, and what there is to say to it. */
   #chat(by) {
     const { forum } = this, now = forum.hours, who = personOf(by, i()), { items, says, typing } = forum.chat(by), head = el('header', 'fs-with'), name = el('span'), talk = el('div', 'fs-chat'), fresh = this.shownOf === by ? Math.floor(this.shown) : Infinity; this.shownOf = by; this.shown = items.length + (typing ? .5 : 0);
@@ -199,29 +221,40 @@ export class ForumView {
     // (what one of them says without a pause hangs together, with the face beside the last of it)
     const say = (who, name, mark = '') => { if (from !== who) { const mine = who === 'me', whole = el('div', 'fs-turn' + (mine ? ' is-mine' : '')); turn = el('div'); if (!mine) whole.append(face(who)); whole.append(turn); talk.append(whole); } const said = el('div', `fs-said${from === who ? ' is-more' : ''}${name}`); from = who; turn.append(said); return said; };
     for (const [n, item] of items.entries()) {
+      // (a name is not said: it is on the card that was sent for it, and the office puts its stamp on that)
+      if (item.card) { const ok = items.findIndex((one, k) => k > n && one.letter === item.letter && one.by === by); turn.append(licence({ name: item.text, good: ok > 0, fresh: n >= fresh ? 'name' : ok > 0 && ok >= fresh ? 'stamp' : '' })); last = item.at; continue; }
       if (item.at - last > .75) { talk.append(el('time', '', agoText(now - item.at))); from = null; }
       const said = say(item.by, n >= fresh ? ' is-fresh' : ''); if (item.text) said.append(this.#words(item.text)); if (item.photo) said.append(this.#hang(item.photo));
       if (item.job) turn.append(this.#errand(item.job.id, item.job)); last = item.at;
     }
-    if (typing && by !== 'thirdwatch') { const dots = say(by, ' is-typing'); dots.append(el('i'), el('i'), el('i')); dots.setAttribute('aria-label', t('farshore.typing')); }
+    if (typing && by !== 'thirdwatch') { const three = dots(say(by, ' is-typing')); three.setAttribute('aria-label', t('farshore.typing')); }
     // (nothing goes straight to her: it waits for a ship)
     else if (from === 'me' && by === 'thirdwatch') talk.append(el('small', 'fs-sent', t('farshore.carried')));
     if (!says) return [head, talk];
-    if (says.names) return [head, talk, this.#called(says)];
+    if (says.names) { turn.append(...this.#unnamed(says)); return [head, talk]; }
     const box = el('section', 'fs-says'); if (says.tell) box.append(el('h3', '', t('farshore.tell')));
     this.says = says.list.map((say, n) => { const b = el('button', 'fs-say'); b.append(key(String(n + 1)), el('span', '', say)); b.addEventListener('click', () => this.#answer(says.id, n)); box.append(b); return b; }); return [head, talk, box];
   }
 
-  // Asked what one is called: one of a few, or whatever is written
-  #called({ id, list }) {
-    const box = el('section', 'fs-says is-names'), row = el('div'), pool = NAMES[i()], from = this.pick ?? 0, said = (name) => { if (!this.forum.call(id, name)) return; cue('ui_click'); this.g.signed?.(this.forum.name); this.#frame(); };
-    const some = [0, 1, 2].map((n) => pool[(from + n) % pool.length]).map((name) => { const b = el('button', 'fs-say'); b.append(el('span', '', name)); b.addEventListener('click', () => said(name)); return b; });
-    const more = el('button', 'fs-say is-other'); more.append(el('span', '', '…')); more.setAttribute('aria-label', t('farshore.otherNames')); more.addEventListener('click', () => { this.pick = (from + 3) % pool.length; cue('ui_hover'); const next = this.#called({ id, list }); box.replaceWith(next); decorateStaticKeys(next); this.#float(); focusEl(this.says[0]); });
-    const keep = list.map((say) => { const b = el('button', 'fs-say'); b.append(el('span', '', say)); b.addEventListener('click', () => { if (!this.forum.answer(id, 1)) return; cue('ui_click'); this.#frame(); }); return b; });
-    this.says = [...some, more, ...keep]; row.append(...this.says); this.says.forEach((b, n) => b.prepend(key(String(n + 1))));
-    const line = el('label', 'fs-write'), field = this.field = el('input'); field.maxLength = 16; field.autocomplete = 'off'; field.spellcheck = false; field.setAttribute('aria-label', t('farshore.write')); field.placeholder = t('farshore.write');
-    const send = el('button', 'fs-send'); send.innerHTML = draw(SIGNS.send); send.setAttribute('aria-label', t('farshore.send')); send.addEventListener('click', () => { if (field.value.trim()) said(field.value.trim()); else field.focus(); }); this.send = send; line.append(field, send); box.append(row, line); return box;
+  // ---- the licence ---------------------------------------------------------------------------
+  // The card as it came, with the line for the name open, and what can be done with it
+  #unnamed({ id, list }) {
+    const { card, acts, sign } = this.#toSign('', (name) => { if (!this.forum.call(id, name)) return; this.g.signed?.(this.forum.name); this.#frame(); });
+    const number = el('button', 'fs-act device-act is-quiet'); number.append(el('span', '', list[0])); number.addEventListener('click', () => { if (!this.forum.answer(id, 1)) return; cue('ui_click'); this.#frame(); }); acts.append(number); this.says = [...acts.children]; this.says.unshift(...this.says.splice(1, 1)); this.send = sign; return [card, acts];
   }
+  #toSign(was, done) {
+    const field = this.field = el('input'); field.maxLength = 16; field.autocomplete = 'off'; field.spellcheck = false; field.value = was; field.placeholder = t('farshore.write'); field.setAttribute('aria-label', t('farshore.write'));
+    const sign = el('button', 'fs-act device-act is-main'), other = el('button', 'fs-act device-act'), acts = el('div', 'fs-acts fs-sign-on'), ready = () => sign.classList.toggle('is-idle', !field.value.trim()); sign.append(el('span', '', t('farshore.sign')), key('Enter')); other.append(el('span', '', t('farshore.suggest')));
+    sign.addEventListener('click', () => { const name = field.value.trim(); if (name) { cue('ui_click'); done(name); } else field.focus(); }); other.addEventListener('click', () => { const pool = NAMES[i()]; this.pick = ((this.pick ?? Math.floor(performance.now()) % pool.length) + 1) % pool.length; field.value = pool[this.pick]; ready(); cue('ui_hover'); });
+    field.addEventListener('input', ready); ready(); acts.append(sign, other); return { card: licence({ field }), acts, field, sign };
+  }
+  // The card by itself, from one's own name at the top: whoever was called something in a hurry can be called something else
+  #card() {
+    this.sheet = 'card'; const box = el('div', 'fs-sheet is-card'), { card, acts, field, sign } = this.#toSign(this.forum.name, (name) => { this.forum.rename(name); this.g.signed?.(this.forum.name); this.sheet = false; this.#frame(); });
+    const back = el('button', 'fs-act device-act is-quiet'); back.append(el('span', '', t('menu.back')), key('Esc')); back.addEventListener('click', () => this.#backFrom()); acts.append(back); this.send = sign; acts.classList.remove('fs-sign-on');
+    card.id = 'fs-title'; box.append(card, acts); this.shell.className = 'fs-shell device-shell is-sheet'; this.shell.replaceChildren(...this.slab, box); decorateStaticKeys(this.shell); turnPage(box, { each: 24 }); if (document.body.classList.contains('input-gamepad')) focusEl(acts.children[1]); else { field.focus(); field.select(); }
+  }
+  #backFrom() { cue('ui_click'); this.sheet = false; this.field = null; this.#frame(); }
 
   #where(at) {
     const { text, away } = this.g.place(at), box = el('div', 'fs-where'), words = el('span'); words.append(el('strong', '', text), el('small', '', away)); box.append(words);
@@ -259,7 +292,7 @@ export class ForumView {
   // ---- putting up a picture -----------------------------------------------------------------------------
   /** From the album: which of the few lines goes with it. -> the thread, once it is up. */
   async post(photo) {
-    this.#show(); this.sheet = false; this.leaf = 'talk'; this.#frame(); this.roll = await this.g.film.list().catch(() => []); if (!this.isOpen) return;
+    this.#show(); this.sheet = false; this.leaf = 'talk'; this.#frame(); this.#up(); this.roll = await this.g.film.list().catch(() => []); if (!this.isOpen) return;
     this.act = null; this.page.classList.remove('is-chat'); this.roller = this.page; const box = el('section', 'fs-says'); box.append(el('h3', '', t('farshore.withIt')));
     const put = (n) => { const id = this.forum.post(photo, n); cue('ui_click'); this.at.talk = id; this.#list(); this.#read(); focusEl(this.list.querySelector('.is-selected')); };
     this.says = MOTTOS.map((words, n) => { const b = el('button', 'fs-say'); b.append(key(String(n + 1)), el('span', '', words[i()])); b.addEventListener('click', () => put(n)); box.append(b); return b; });
@@ -267,10 +300,10 @@ export class ForumView {
   }
 
   #key(e) {
-    const { code } = e, writing = !this.sheet && e.target === this.field; if (writing && code !== 'Escape' && !/^Arrow(Up|Down)$/.test(code)) { if (/Enter$/.test(code) && !e.isComposing) { if (!e.repeat) this.send.click(); return true; } e.stopImmediatePropagation(); return false; }
+    const { code } = e, card = this.sheet === 'card', writing = (!this.sheet || card) && e.target === this.field; if (writing && code !== 'Escape' && !/^Arrow(Up|Down)$/.test(code)) { if (/Enter$/.test(code) && !e.isComposing) { if (!e.repeat) this.send.click(); return true; } e.stopImmediatePropagation(); return false; }
     const typing = e.target === this.field && this.sheet; if (!e.repeat) this.down.add(code); else if (typing && !this.down.has(code)) return true;
-    if (code === 'Escape') { if (!e.repeat) this.close(true); return true; }
-    if (this.sheet) { if ((code === 'Enter' || code === 'NumpadEnter') && (typing || document.activeElement === document.body)) { if (!e.repeat && !e.isComposing) this.#signed(); return true; } if (typing && !/^Arrow(Up|Down)$/.test(code)) { e.stopImmediatePropagation(); return false; } }
+    if (code === 'Escape') { if (!e.repeat) { if (card) this.#backFrom(); else this.close(true); } return true; }
+    if (this.sheet && !card) { if ((code === 'Enter' || code === 'NumpadEnter') && (typing || document.activeElement === document.body)) { if (!e.repeat && !e.isComposing) this.#signed(); return true; } if (typing && !/^Arrow(Up|Down)$/.test(code)) { e.stopImmediatePropagation(); return false; } }
     if (!this.sheet && !e.repeat) {
       if (code === 'KeyQ' || code === 'KeyE') { cue('ui_click'); const n = LEAVES.length; this.#turn(LEAVES[(LEAVES.indexOf(this.leaf) + (code === 'KeyE' ? 1 : n - 1)) % n]); return true; }
       if (code === 'KeyF') { this.act?.click(); return true; }

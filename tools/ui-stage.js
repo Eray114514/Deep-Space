@@ -20,6 +20,7 @@ import { PhotoMode } from '../src/photo-mode.js';
 import { Album } from '../src/album.js';
 import { AccountPage } from '../src/account/page.js';
 import { Account } from '../src/account/sync.js';
+import { OpeningHint, SavesPage } from '../src/saves-page.js';
 import { Surveyor } from '../src/survey/surveyor.js';
 import { Forum } from '../src/farshore/forum.js';
 import { Record as Farshore } from '../src/farshore/record.js';
@@ -32,6 +33,8 @@ import { FleetViewer } from '../src/station/fleet.js';
 import { HALCYON } from '../src/halcyon/ship/ships/halcyon.js';
 
 const $ = id => document.getElementById(id);
+// What has been put up, for a tool that opens and closes it itself (motion-shots.js, panelmotiontest.js).
+const made = {};
 // The made-up readings are written here rather than in the language files.
 const said = (zh, en) => (isChinese() ? zh : en);
 $('version').textContent = 'v' + VERSION;
@@ -228,9 +231,15 @@ const BY = { mail: 'no***@example.com', github: 'nova-reed' };
 async function cloud({ on = false, sent = false, trouble = null, shut = false } = {}) {
   hero(); const ways = { mail: true, github: true }, answer = (path) => (path === '/api/me' ? { in: on, id: 'x', ways, by: BY } : path === '/api/code' ? { wait: 50 } : { error: trouble ?? 'broken' });
   const account = new Account({ store: null, fetch: async (path) => { if (shut) throw new TypeError(); const a = answer(path); return new Response(JSON.stringify(a), { status: a.error ? 400 : 200 }); } });
-  const page = new AccountPage($('hero-cloud-btn'), account); page.open(); await new Promise((r) => setTimeout(r, 120));
+  const page = made.cloud = new AccountPage($('hero-cloud-btn'), account); page.open(); await new Promise((r) => setTimeout(r, 120));
   if (on) { account.kept.at = Date.UTC(2027, 0, 1, 5, 20); account.kept.by = BY; account.state = trouble ? 'trouble' : 'idle'; account.trouble = trouble; account.changed(); }
   if (sent) { page.body.querySelector('input').value = 'nova.reed@example.com'; page.body.querySelector('.cloud-act.is-main').click(); await new Promise((r) => setTimeout(r, 120)); page.body.querySelector('input').value = '4071'; if (trouble) { const input = page.body.querySelector('input'); input.value = '407136'; input.dispatchEvent(new Event('input')); } }
+}
+// Two games that have been played and room for a third.
+function kept({ full = false, sure = false } = {}) {
+  hero(); const about = { 1: { name: isChinese() ? '小满' : 'Rowan', hours: 58, standing: 340, worlds: 9, medals: 4 }, 2: { name: '', hours: 2.4, standing: 20, worlds: 1, medals: 0 }, ...(full && { 3: { name: 'A name of sixteen', hours: 400, standing: 2210, worlds: 61, medals: 22 } }) };
+  const g = { saves: { active: 1 }, about: (n) => about[n] ?? null, picture: async (n) => (n === 2 ? null : (await fetch(`/assets/news/${n === 1 ? 'wake' : 'bike'}.webp`)).blob()), begin() {}, drop(n) { delete about[n]; }, synced: () => false, full() {} };
+  const page = made.saves = new SavesPage($('hero-saves-btn'), g); new OpeningHint($('hero-opening-hint'), g, { getItem: () => null, setItem() {} }); if (sure) { page.open(); page.body.querySelectorAll('.is-quiet')[1].click(); } return page;
 }
 function news() { hero(); ui.news.read.read = '0.119.0'; ui.news.tell(); }
 
@@ -252,7 +261,7 @@ function starMap(systemView) {
   const star = { id: '0,0,0', pos: new Vector3(3, 0, 0), color: new Color(0xfff2d0) };
   const universe = { galaxyId: 'milky-way', specialDestinations: [], civilizationSites: [],
     system: { star: { id: 'elsewhere' }, ports: [], spec: { properName: '' } } };
-  const map = new StarMap({ getUniverse: () => universe, getNav: () => ({ pos: new Vector3() }),
+  const map = made.map = new StarMap({ getUniverse: () => universe, getNav: () => ({ pos: new Vector3() }),
     getSeed: () => 'MILKY-038', getState: () => 'space' });
   map.isOpen = true;
   map.world = new Group();
@@ -271,11 +280,12 @@ function starMap(systemView) {
 }
 
 function photo(tab) {
-  const mode = new PhotoMode({ host: {
+  const mode = made.photo = new PhotoMode({ host: {
     context: () => ({ system: localName('法拉第星系'), body: localName('瑞亚星'), timeLabel: said('当地 10:24', 'Local 10:24') }),
     timeAvailable: () => true, hasPlayer: () => true, hasShip: () => true,
   } });
-  mode.open({ position: new Vector3(), quaternion: new Quaternion(), up: new Vector3(0, 1, 0) });
+  made.photoFrom = { position: new Vector3(), quaternion: new Quaternion(), up: new Vector3(0, 1, 0) };
+  mode.open(made.photoFrom);
   mode.selectTab(tab);
 }
 
@@ -291,7 +301,7 @@ async function album(tab, { empty = false, one = false } = {}) {
     if (far) survey.enter('b', seen([shots[i - 4]]), sheet.slice(0, 8), '居里星'); else survey.enter('a', things, sheet, '瑞亚星');
     roll.push({ id: i + 1, blob, thumb: blob, width: map.width, height: map.height, key: far ? 'b' : 'a', world: far ? '居里星' : '瑞亚星', place: '河岸', hours: 9 + i, at: 1.79e12 + i * 4e6, things, gained: i % 3 ? 0 : 20, fileName: 'x.png' });
   }
-  const book = new Album({ closed() {}, canGo: () => true, go() {}, canPost: () => true, posted: () => false, post() {} }, { surveyor: Object.assign(new Surveyor({ world: () => null }, { survey, roll: { list: async () => [...roll].reverse(), original: async id => roll.find(p => p.id === id)?.blob, remove: async () => {} } }),
+  const book = made.album = new Album({ closed() {}, canGo: () => true, go() {}, canPost: () => true, posted: () => false, post() {} }, { surveyor: Object.assign(new Surveyor({ world: () => null }, { survey, roll: { list: async () => [...roll].reverse(), original: async id => roll.find(p => p.id === id)?.blob, remove: async () => {} } }),
     { page: () => ({ key: 'a', name: '瑞亚星', sheet }) }) });
   await book.open(tab); if (one) book.look(book.roll[3]);
 }
@@ -306,16 +316,18 @@ async function farshore(leaf, { id = null, name = said('阿树', 'Ash'), done = 
   const live = (n) => { for (let t = 0; t < n; t += .05) forum.tick(.05); };
   for (const job of done) { forum.take(job); const about = forum.about(job); for (let n = 0; n < 3 && forum.state(job) === 'taken'; n++) { const key = `${about.star}/${about.body}`; for (const want of about.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] ?? 'falls' }], { photo: 1 }); if (want.land) forum.jobs.land(key); if (want.name) forum.jobs.named(key, { name: said('第一个', 'The First One') }); if (want.race) forum.jobs.raced(key, { place: 2 }); if (want.stay) forum.jobs.stay(200, key, { grass: 1, falling: 'rain', night: 1, low: 1, still: 1, up: 1, homeward: 1, lamp: want.lamp }); } } if (forum.state(job) === 'seen') forum.answer(job, 0); live(9); }
   live(hours);
-  const view = new ForumView({ closed() {}, standing: () => 340, film: { list: async () => roll }, place: (at) => ({ text: [at.named ? said(...at.named) : said({ falls: '瀑布', slope: '雪坡' }[at.kind], { falls: 'Falls', slope: 'Snow run' }[at.kind]), localName(at.world ?? (at.star === '0,0,0' ? null : { 'planet-1': '坚忍星', 'planet-2-moon-0': '基维乌克', 'planet-2-moon-1': '阿南刻', 'planet-6-moon-1': '德斯庇娜' }[at.body]) ?? { 'planet-4': '安培星', 'planet-3-moon-0': '焦耳', 'planet-0': '瑞亚星', 'planet-2': '维斯塔星', 'planet-0-moon-0': '萨莫斯' }[at.body] ?? at.body)].filter(Boolean).join(' · '), away: at.star === '0,0,0' ? t('farshore.sameStar') : t('farshore.lightYears', { n: 11 }) }), canGo: () => true, go() {} }, { forum });
+  const view = made.farshore = new ForumView({ closed() {}, standing: () => 340, film: { list: async () => roll }, place: (at) => ({ text: [at.named ? said(...at.named) : said({ falls: '瀑布', slope: '雪坡' }[at.kind], { falls: 'Falls', slope: 'Snow run' }[at.kind]), localName(at.world ?? (at.star === '0,0,0' ? null : { 'planet-1': '坚忍星', 'planet-2-moon-0': '基维乌克', 'planet-2-moon-1': '阿南刻', 'planet-6-moon-1': '德斯庇娜' }[at.body]) ?? { 'planet-4': '安培星', 'planet-3-moon-0': '焦耳', 'planet-0': '瑞亚星', 'planet-2': '维斯塔星', 'planet-0-moon-0': '萨莫斯' }[at.body] ?? at.body)].filter(Boolean).join(' · '), away: at.star === '0,0,0' ? t('farshore.sameStar') : t('farshore.lightYears', { n: 11 }) }), canGo: () => true, go() {} }, { forum });
   if (pressed === 'take') forum.take(id); if (pressed === 'stay') { forum.take(id); forum.jobs.stay(200, 'x', { grass: 1, falling: 'rain', night: 1, low: 1, still: 1, up: 1, homeward: 1, lamp: false }); }
   if (pressed === 'place') { view.openName({ was: '', where: localName('萨莫斯'), named() {} }); return; }
-  if (pressed === 'notes') { const { Notes } = await import('/src/farshore/notes.js'), notes = new Notes(); for (const text of isChinese() ? ['醒了没！！', '老周说船批给你了！！真的吗！！！', '等一下，你论坛上怎么还叫 2291'] : ['are you up', 'Zhou says they gave you the ship!! really?', 'wait why are you still 2291 on the forum']) notes.push({ by: 'bantang', text }); return; }
+  if (pressed === 'notes') { const { Notes } = await import('/src/farshore/notes.js'), notes = window.stageNotes = new Notes(); for (const text of isChinese() ? ['早。今天起，你就是踏勘员了。', '轨道上测过的星球有几千颗，真有人站上去看过的没几颗。踏勘员就是先到的那个人。'] : ['Good morning. As of today, you are a surveyor.', 'Thousands of worlds have been measured from orbit. Hardly any have been stood on.']) notes.push({ by: 'survey', text }); notes.push({ by: 'bantang', text: said('{name}！！！第一天！！！', '{name}!!! FIRST DAY!!!').replace('{name}', name) }); const go = () => { notes.update(1 / 60); requestAnimationFrame(go); }; if (!window.stageHeld) go(); await new Promise((done) => setTimeout(done, 5200)); return; }
+  if (pressed === 'name' || pressed === 'licence') { await view.open(leaf, id); view.field.value = name === '2291' ? said('山雀', 'Wren') : name; view.send.click(); if (pressed === 'name') { for (let n = 0; n < 9; n++) { forum.tick(.01); view.pulse(); } } else view.shell.querySelector('.fs-me').click(); return; }
+  if (pressed === 'watch') { await view.open(leaf, id); window.stageForum = forum; window.stageView = view; return; }
   if (pressed === 'say') { await view.open(leaf, id); await new Promise((done) => setTimeout(done, 300)); view.says?.[0]?.click(); live(.06); view.pulse(); return; }
   if (pressed === 'post') { view.post(roll[0]); return; } await view.open(leaf, id);
 }
 
 function radio() {
-  const radioUI = new ShipRadioUI({ radio: new ShipRadio() });
+  const radioUI = made.radio = new ShipRadioUI({ radio: new ShipRadio() });
   radioUI.setAvailable(true);
   radioUI.open();
 }
@@ -343,6 +355,7 @@ const states = {
   hero,
   'hero-slow-gpu': () => { hero(); ui.setHeroPerfHint(true, said('示例核显', 'Sample iGPU')); },
   news: () => { news(); ui.news.open(); }, 'hero-news': news,
+  'hero-saves': () => kept(), saves: () => kept().open(), 'saves-full': () => kept({ full: true }).open(), 'saves-sure': () => kept({ sure: true }),
   'hero-cloud': async () => { await cloud({ on: true }); document.querySelector('#cloud footer button').click(); },
   cloud: () => cloud(), 'cloud-code': () => cloud({ sent: true }), 'cloud-wrong': () => cloud({ sent: true, trouble: 'code' }), 'cloud-on': () => cloud({ on: true }), 'cloud-trouble': () => cloud({ on: true, trouble: 'offline' }), 'cloud-shut': () => cloud({ shut: true }),
   'perf-tutorial': () => { hero(); ui.showPerfTutorial(true); },
@@ -374,20 +387,21 @@ const states = {
   starmap: () => starMap(false),
   'starmap-body': () => starMap(true),
   ...Object.fromEntries(['lens', 'color', 'frame', 'director'].map(tab => ['photo-' + tab, () => photo(tab)])),
-  'farshore-name': () => farshore('dm', { id: 'bantang', name: '2291', hours: .1 }), 'farshore-talk': () => farshore('talk', { id: 'marsh-dawn' }), 'farshore-hills': () => farshore('talk', { id: 'hills' }), 'farshore-trails': () => farshore('talk', { id: 'trails' }), 'farshore-work': () => farshore('work'), 'farshore-taken': () => farshore('work', { id: 'first-wall', pressed: 'take' }),
+  'farshore-name': () => farshore('dm', { id: 'survey', name: '2291', hours: .5 }), 'farshore-named': () => farshore('dm', { id: 'survey', name: '2291', hours: .5, pressed: 'name' }), 'farshore-watching': () => farshore('dm', { id: 'survey', name: '2291', hours: .3, pressed: 'watch' }), 'farshore-licence': () => farshore('dm', { id: 'survey', name: '2291', hours: .5, pressed: 'licence' }), 'farshore-talk': () => farshore('talk', { id: 'marsh-dawn' }), 'farshore-hills': () => farshore('talk', { id: 'hills' }), 'farshore-trails': () => farshore('talk', { id: 'trails' }), 'farshore-work': () => farshore('work'), 'farshore-taken': () => farshore('work', { id: 'first-wall', pressed: 'take' }),
   'farshore-letter': () => farshore('dm', { id: 'thirdwatch', done: ['first-wall', 'watch-1'], hours: 30 }), 'farshore-chat': () => farshore('dm', { id: 'bantang', done: ['first-race', 'watch-1'], hours: 12 }), 'farshore-said': () => farshore('dm', { id: 'bantang', done: ['first-race', 'watch-1'], hours: 12, pressed: 'say' }), 'farshore-place': () => farshore('talk', { pressed: 'place' }), 'farshore-notes': () => farshore('dm', { pressed: 'notes' }), 'farshore-watch': () => farshore('dm', { id: 'thirdwatch', done: ['first-wall', 'watch-1', 'watch-2'], hours: 30 }), 'farshore-tell': () => farshore('talk', { id: 'watch-1', done: ['first-wall'], pressed: 'stay' }), 'farshore-mine': () => farshore('mine', { done: ['first-wall', 'first-name', 'watch-1'], hours: 3 }), 'farshore-post': () => farshore('talk', { pressed: 'post' }),
   'album-photos': () => album('photos'), 'album-photo': () => album('photos', { one: true }), 'album-survey': () => album('survey'), 'album-empty': () => album('photos', { empty: true }),
   radio,
-  'ship-file': () => new FleetViewer({ ship: { def: HALCYON } }).open(),
+  'ship-file': () => (made.fleet = new FleetViewer({ ship: { def: HALCYON } })).open(),
   'mobile-gate': () => $('mobile-gate').classList.remove('hidden'),
 };
 
 window.deepSpaceBoot?.done();   // (nothing is loading: a state says for itself how full the bar is)
 window.uiStage = {
-  states: Object.keys(states),
+  states: Object.keys(states), made, ui,
   show(name, { pad = false } = {}) {
     if (pad) setInputDevice('pad', 'xbox');
     if (!name.startsWith('loading')) ui.setLoading(false);
-    states[name]();
+    const ready = states[name]();
+    return name.startsWith('notice') ? null : ready;   // (a notice is there until it is answered)
   },
 };

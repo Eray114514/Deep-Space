@@ -235,6 +235,9 @@ export class WristMap {
     return { title: t('map.sights'), rows: rows.slice(0, LISTED).map((r) => ({ ...r, note: inWords(r.far) })) };
   }
 
+  // In port it keeps the hours of the port, as every other clock there does
+  #clock(hour) { const port = this.game.portHour?.() ?? null; return { clock: clock(port ?? hour), clockName: t(port === null ? 'wrist.localTime' : 'wrist.portTime') }; }
+
   #compose(here) {
     const at = this.game.place(), foot = at === 'ground', { game, planet, places, key } = this, sun = planet.sunDirLocal, hour = hourAt(here, sun), ship = game.ship(), gear = game.gear(false), radio = game.radio(), book = game.book(), out = gear.find((one) => one.dir) ?? null;
     const { rise, set } = daylight(new Vector3(here.x, here.y, here.z), sun), day = hour > rise && hour < set, height = (d) => planet.height(d, 512), marks = [];
@@ -248,7 +251,7 @@ export class WristMap {
     for (const at of [{ id: 'ship', name: t('wrist.ship'), dir: ship?.dir }, ...gear]) if (at.dir) marks.push({ id: at.id, kind: 'craft', dir: at.dir, height: max(0, height(at.dir)), label: at.name, chosen: this.chosen === at.id });
     marks.push({ id: 'self', kind: 'self', dir: here, height: max(0, height(here)), label: t(foot ? 'wrist.youAreHere' : 'wrist.below'), always: true, way: null });
     return {
-      name: game.name(planet), kind: game.kind(planet), clock: clock(hour), clockName: t('wrist.localTime'), where: foot ? whereabouts(here) : t('wrist.over', { far: inWords(game.high()) }), marks, card: this.#card(here), list: this.#list(here, marks),
+      name: game.name(planet), kind: game.kind(planet), ...this.#clock(hour), where: foot ? whereabouts(here) : t('wrist.over', { far: inWords(game.high()) }), marks, card: this.#card(here), list: this.#list(here, marks),
       day: this.mode === 'wait' ? { hour, rise, set, to: this.hot === 'row:sunrise' ? rise : this.hot === 'row:sunset' ? set : null } : null,
       tiles: [
         { id: 'map', icon: 'map', label: t('wrist.starMap') }, { id: 'shore', icon: 'shore', label: t('farshore.name'), note: game.shore.tile(), on: this.mode === 'shore' }, ...(foot ? [{ id: 'photo', icon: 'photo', label: t('wrist.photo') }] : []),

@@ -2,12 +2,12 @@
 // it, and what comes of that is told to them, on the wrist and in a line of the picture.
 // `g` is what the game shows of itself (main.js).
 import { Forum, personOf } from './forum.js';
-import { ForumView, NAMES, agoText, lacksText, wantText } from './forum-view.js';
+import { ForumView, agoText, lacksText, wantText } from './forum-view.js';
 import { Record } from './record.js';
 import { Worlds, boardOf } from './worlds.js';
 import { Wall } from './wall.js';
 import { CHANCE, chanceFor } from './chance.js';
-import { PEOPLE } from './people.js';
+import { PEOPLE, faceOf } from './people.js';
 import { Notes } from './notes.js';
 import { LIVERIES, mayWear } from '../halcyon/ship/livery.js';
 import { keyOf } from './jobs.js';
@@ -40,6 +40,7 @@ export class Farshore {
     this.view = new ForumView({
       closed: (byEscape, then) => g.closed(byEscape, then), signed: () => this.boards(), standing: () => surveyor.survey.standing, film: surveyor.film,
       place: (at) => this.place(at), canGo: (at) => g.canGo(at), go: (at) => { g.go(at); this.redraw(); }, file: () => g.file?.() ?? null, isBound: (at) => g.bound(at),
+      sound: (kind) => g.cue(kind),
       // (what is taken on is made for, unless one is on the way to something else)
       taken: (id, job) => { if (job.star && !g.bound(null)) g.go(job); },
       read: (id) => { this.fresh = this.fresh.filter(({ thread, chat }) => thread !== id && chat !== id); },
@@ -52,7 +53,8 @@ export class Farshore {
     this.line = document.createElement('div'); this.line.id = 'errand-line'; this.line.innerHTML = '<small></small><span></span><i><b></b></i>'; document.body.append(this.line);
   }
 
-  reload() { this.forum.reload(); if (!this.signed) this.forum.sign('2291'); this.boards(); }
+  /** another: it is somebody else's now, and what was waiting to be said was not for them. */
+  reload(another = false) { this.forum.reload(); if (another) { this.wall.reload(); this.fresh = []; this.queue = []; } if (!this.signed) this.forum.sign('2291'); this.boards(); }
 
   get signed() { return this.forum.signed; }
   get isOpen() { return this.view.isOpen; }
@@ -159,7 +161,7 @@ export class Farshore {
     // (what is written to oneself comes in as it is written)
     const dm = this.queue.findIndex(({ kind, text }) => kind === 'dm' && text);
     if (this.queue.length && (dm >= 0 || this.wait <= 0) && g.calm()) {
-      const [news] = this.queue.splice(Math.max(dm, 0), 1); if (dm >= 0) this.notes.push(news); else { this.wait = GAP; g.say(() => this.#words(news)); } g.cue(news.kind); if (news.kind !== 'part') this.#fresh(news);
+      const [news] = this.queue.splice(Math.max(dm, 0), 1); if (dm >= 0) this.notes.push(news, () => g.cue('dm')); else { this.wait = GAP; g.say(() => this.#words(news)); g.cue(news.kind); } if (news.kind !== 'part') this.#fresh(news);
     }
   }
 
@@ -216,17 +218,15 @@ export class Farshore {
   // What somebody has written, and what may be said to it there and then
   #chatCard(by, open) {
     const { items, says, typing } = this.forum.chat(by), mine = (one) => (one.by === 'me' ? `${t('farshore.you')}${i() ? ': ' : '：'}` : ''), some = items.filter(({ text }) => text).slice(-4), last = items.at(-1); this.queue = this.queue.filter(({ chat }) => chat !== by); this.saying = says && { ...says, by };
-    const pool = NAMES[i()], from = this.view.pick ?? 0, names = says?.names ? [0, 1, 2].map((n) => pool[(from + n) % pool.length]) : null, lines = says?.names ? says.list : says?.list ?? [], fit = lines.every((line) => [...line].length <= SHORT[i()]);
+    // (a name is written on the card itself, and there is no room for that here)
+    const lines = says?.names ? [] : says?.list ?? [], fit = lines.every((line) => [...line].length <= SHORT[i()]);
     return { eyebrow: `${t('farshore.dm')}  ·  ${agoText(this.forum.hours - last.at)}`, title: personOf(by, i()).name, text: some.map((one) => mine(one) + one.text.split('\n')[0]).join('\n') + (typing ? '\n…' : ''),
-      chat: { by, tint: PEOPLE[by].tint, mark: PEOPLE[by].mark, said: [...some.map((one) => ({ own: one.by === 'me', text: one.text.replace(/\n+/g, '\n') })), ...(typing ? [{ own: false, text: '…' }] : [])] },
-      rows: names ? [...names.map((name) => ({ id: 'call:' + name, label: name })), ...lines.map((label) => ({ id: 'say:1', label }))] : fit ? lines.map((label, n) => ({ id: 'say:' + n, label })) : [],
-      actions: names ? [{ id: 'others', label: t('farshore.otherNames') }, { id: 'shore', label: t('farshore.write') }] : [open] };
+      chat: { by, tint: PEOPLE[by].tint, face: faceOf(by), said: [...some.map((one) => ({ own: one.by === 'me', text: one.text.replace(/\n+/g, '\n') })), ...(typing ? [{ own: false, text: '…' }] : [])] },
+      rows: fit ? lines.map((label, n) => ({ id: 'say:' + n, label })) : [], actions: [says && (says.names || !fit) ? { ...open, label: t('farshore.answer') } : open] };
   }
   /** One of its buttons was pressed. True when the arm goes down for it. */
   press(id) {
     const { saying } = this;
-    if (id === 'others') { this.view.pick = ((this.view.pick ?? 0) + 3) % NAMES[0].length; return false; }
-    if (id.startsWith('call:')) { if (saying && this.forum.call(saying.id, id.slice(5))) this.boards(); return false; }
     if (id.startsWith('say:')) { if (saying) this.forum.answer(saying.id, +id.slice(4)); return false; }
     if (id === 'shore') { this.read(); return true; }
     if (id === 'chance' || id === 'leave') {

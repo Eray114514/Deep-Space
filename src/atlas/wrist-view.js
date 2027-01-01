@@ -15,29 +15,35 @@ const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGH
 // The sheet: how it bends, half its width, and from the middle of the globe the lines
 // it hangs between and the row at its foot, in metres.
 export const BEND = 1.9, SHEET = { half: 0.31, top: 0.122, foot: -0.124, row: -0.1455 };
-const SIDE = 185, INNER = 125, MOST_FACTS = 5, TILES = 8, TALK = 36, CHAT = 88;    // a column at the side, and where it begins
+// A column at the side is a pane of its own: from the end of the upper line inward, hung a little under it, and what is
+// written on it keeps clear of its edges. SIDE and INNER are of the writing: how wide, and how far from the middle.
+const PAD = 12, HUNG = 7, SIDE = 166, INNER = SHEET.half * 1e3 - PAD - SIDE, HEAD = SHEET.top * 1e3 - HUNG - PAD, MOST_FACTS = 5, TILES = 8, TALK = 36, CHAT = 88;
 const hud = (weight, size) => `${weight} ${size}px "Barlow Semi Condensed", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif`;
 const { min, max, PI, round } = Math;
 const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
 
 // Line drawings in a box of 24, for what the tiles do.
+// Drawn in a box of 24, in three layers: `pale`, the body of the thing; `line`, its edges; `full`,
+// what is solid in it. So they stand beside the real outlines of the ship and the rover.
+const poly = (c, ...at) => { c.moveTo(at[0], at[1]); for (let i = 2; i < at.length; i += 2) c.lineTo(at[i], at[i + 1]); c.closePath(); };
+const way = (c, ...at) => { c.moveTo(at[0], at[1]); for (let i = 2; i < at.length; i += 2) c.lineTo(at[i], at[i + 1]); };
+const ring = (c, x, y, r, from = 0, to = 2 * PI) => { c.moveTo(x + r * Math.cos(from), y + r * Math.sin(from)); c.arc(x, y, r, from, to); };
+const star = (c, x, y, r, thin = 0.2) => { poly(c, ...Array.from({ length: 8 }, (_, i) => { const a = (i - 2) * PI / 4, k = i % 2 ? r * thin * 1.414 : r; return [x + k * Math.cos(a), y + k * Math.sin(a)]; }).flat()); };
 const ICONS = {
-  // stars, and the lines a chart draws from one to the next
-  map(c) {
-    const at = [[3.6, 18.6], [8.4, 11.6], [14.2, 16.4], [20.6, 13.2]], star = (x, y, r) => { c.moveTo(x, y - r); for (let i = 1; i <= 8; i++) { const a = -PI / 2 + i * PI / 4, k = i % 2 ? r * 0.3 : r; c.lineTo(x + k * Math.cos(a), y + k * Math.sin(a)); } };
-    for (let i = 1; i < 4; i++) { const [x, y] = at[i - 1], [X, Y] = at[i], l = Math.hypot(X - x, Y - y), u = (X - x) / l * 2.6, v = (Y - y) / l * 2.6; c.moveTo(x + u, y + v); c.lineTo(X - u, Y - v); }
-    for (const [x, y] of at) { c.moveTo(x + 0.7, y); c.arc(x, y, 0.7, 0, 7); }
-    star(15.6, 6, 4.4); c.moveTo(16.1, 6); c.arc(15.6, 6, 0.5, 0, 7);
-  },
-  photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
-  radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
-  wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },
-  // two shores, and the light of one seen from the other
-  shore(c) { c.moveTo(2.4, 19.6); c.bezierCurveTo(5.4, 17.4, 8.2, 21.2, 11.6, 19.4); c.bezierCurveTo(15, 17.6, 18, 21, 21.6, 19); c.moveTo(3, 14.2); c.lineTo(21, 14.2); c.moveTo(14.4, 14.2); c.lineTo(15.4, 7.4); c.lineTo(17.6, 7.4); c.lineTo(18.6, 14.2); c.moveTo(16.5, 7.4); c.lineTo(16.5, 5.4); c.moveTo(13.4, 5.2); c.lineTo(9.6, 3.6); c.moveTo(13.2, 7.4); c.lineTo(5.4, 8.8); c.moveTo(19.6, 5.2); c.lineTo(21.4, 4.4); },
-  // a field book: its spine, its strap, and a line of hills on the cover
-  book(c) { c.rect(4.6, 3, 15.4, 18); c.moveTo(8, 3); c.lineTo(8, 21); c.moveTo(16.8, 3); c.lineTo(16.8, 21); c.moveTo(9.4, 14.6); c.lineTo(11.4, 11); c.lineTo(12.7, 13); c.lineTo(13.7, 11.8); c.lineTo(15.4, 14.6); },
+  // stars, the lines a chart draws from one to the next, and the one it is about
+  map: { pale(c) { ring(c, 15.4, 7.6, 5.6); }, line(c) { way(c, 4.7, 17.4, 7.5, 13.2); way(c, 10, 12.700, 13, 15.400); way(c, 15.700, 15.800, 19.300, 14.500); way(c, 8.800, 10.700, 13, 8.600); }, full(c) { ring(c, 3.700, 18.900, 1.250); ring(c, 8.500, 11.800, 1.450); ring(c, 14.300, 16.400, 1.250); ring(c, 20.700, 14, 1.250); star(c, 15.400, 7.600, 5.200); } },
+  // a finder: its corners, and what is in focus
+  photo: { pale(c) { c.rect(4.600, 6.600, 14.800, 10.800); }, line(c) { way(c, 2.600, 8, 2.600, 4.600, 6.400, 4.600); way(c, 17.600, 4.600, 21.400, 4.600, 21.400, 8); way(c, 21.400, 16, 21.400, 19.400, 17.600, 19.400); way(c, 6.400, 19.400, 2.600, 19.400, 2.600, 16); ring(c, 12, 12, 3.500); }, full(c) { ring(c, 12, 12, 1.350); } },
+  // a mast, and what goes out from it
+  radio: { pale(c) { poly(c, 12, 9.600, 15.600, 21, 8.400, 21); }, line(c) { way(c, 8.400, 21.400, 12, 9.800, 15.600, 21.400); way(c, 9.700, 17.200, 14.900, 19.400); way(c, 14.300, 17.200, 10.700, 13.800); for (const r of [4.700, 8]) { ring(c, 12, 7.600, r, -PI * 0.27, PI * 0.27); ring(c, 12, 7.600, r, PI * 0.73, PI * 1.27); } }, full(c) { ring(c, 12, 7.600, 1.700); } },
+  // the sun half over the edge of the world
+  wait: { pale(c) { poly(c, 2.400, 17.800, 21.600, 17.800, 18.400, 21.200, 5.600, 21.200); }, line(c) { way(c, 2, 17.400, 22, 17.400); for (let i = 0; i < 5; i++) { const a = PI * (1.1 + i * 0.2); way(c, 12 + 7.200 * Math.cos(a), 17.400 + 7.200 * Math.sin(a), 12 + 10.200 * Math.cos(a), 17.400 + 10.200 * Math.sin(a)); } }, full(c) { c.moveTo(7.200, 17.400); c.arc(12, 17.400, 4.800, PI, 0); } },
+  // a light on the other shore
+  shore: { pale(c) { poly(c, 11.800, 5.600, 1.800, 2.400, 1.800, 9.600); poly(c, 14.200, 5.600, 22.200, 3.200, 22.200, 8.600); }, line(c) { c.moveTo(2.200, 20.800); c.bezierCurveTo(5, 19, 7.600, 22.200, 10.800, 20.800); c.bezierCurveTo(14.400, 19.200, 18, 22.200, 21.800, 20.400); way(c, 6.600, 17.600, 19.400, 17.600); }, full(c) { poly(c, 11.300, 8.900, 14.700, 8.900, 15.700, 16.800, 10.300, 16.800); c.rect(11.500, 4.200, 3, 3); poly(c, 10.900, 3.400, 13, 1.400, 15.100, 3.400); } },
+  // a field book with a strap round it
+  book: { pale(c) { c.rect(4.600, 3, 14.800, 18); }, line(c) { c.rect(4.600, 3, 14.800, 18); way(c, 9.300, 15.600, 11.700, 11, 13.200, 13.400, 14.200, 12, 15.900, 15.600); }, full(c) { c.rect(4.600, 3, 2.700, 18); c.rect(17.200, 2.200, 1.300, 19.600); } },
   // a crate on two slings under a hook
-  gear(c) { c.rect(4, 13.4, 16, 7.6); c.moveTo(4, 13.4); c.lineTo(12, 6.4); c.lineTo(20, 13.4); c.moveTo(12, 6.4); c.lineTo(12, 5.2); c.arc(12, 3.6, 1.6, PI / 2, -PI * 0.9, true); c.moveTo(9.4, 17.2); c.lineTo(14.6, 17.2); },
+  gear: { pale(c) { c.rect(3.800, 12.600, 16.400, 8.600); }, line(c) { c.rect(3.800, 12.600, 16.400, 8.600); way(c, 4.400, 12.400, 12, 6.200, 19.600, 12.400); way(c, 12, 6.200, 12, 5); ring(c, 12, 3.300, 1.700, PI / 2, -PI * 0.85); way(c, 9, 15.300, 15, 15.300); }, full(c) { c.rect(3.800, 12.600, 2.500, 2.500); c.rect(17.700, 12.600, 2.500, 2.500); c.rect(3.800, 18.700, 2.500, 2.500); c.rect(17.700, 18.700, 2.500, 2.500); } },
 };
 
 export class WristView {
@@ -48,9 +54,9 @@ export class WristView {
     document.fonts?.load(hud(600, 40)).then(() => { for (const p of this.pieces.values()) p.key = null; });
   }
 
-  // A piece of the sheet, w by h millimetres, drawn again when `key` is another.
-  #piece(id, w, h, key, draw) {
-    let p = this.pieces.get(id); const pw = Math.ceil(w * PX), ph = Math.ceil(h * PX);
+  // A piece of the sheet, w by h millimetres, drawn again when `key` is another. fine: pixels to a millimetre.
+  #piece(id, w, h, key, draw, fine = PX) {
+    let p = this.pieces.get(id); const pw = Math.ceil(w * fine), ph = Math.ceil(h * fine);
     if (!p || p.pw !== pw || p.ph !== ph) {
       let place = p?.place; if (place && (place.w < pw || place.h < ph)) { this.shelves.give(place); place = null; }
       place ??= this.shelves.take(pw, ph); if (!place) { this.pieces.delete(id); return [1, 1, 1, 1]; }       // (nothing, for one picture)
@@ -61,7 +67,7 @@ export class WristView {
     else if (p.key !== key) {
       this.allow--;
       const c = this.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(p.x, p.y, p.place.w, p.place.h); c.beginPath(); c.rect(p.x, p.y, pw, ph); c.clip();
-      c.setTransform(PX, 0, 0, PX, p.x, p.y); c.textBaseline = 'alphabetic'; draw(c, w, h); c.restore(); p.key = key; this.serial++; this.scene.fresh.push([p.x, p.y, p.place.w, p.place.h]);
+      c.setTransform(fine, 0, 0, fine, p.x, p.y); c.textBaseline = 'alphabetic'; draw(c, w, h); c.restore(); p.key = key; this.serial++; this.scene.fresh.push([p.x, p.y, p.place.w, p.place.h]);
     }
     return p.uv;
   }
@@ -96,7 +102,10 @@ export class WristView {
     const shape = this.shapes[name];
     if (name === 'ship' || name === 'rover') {
       if (shape) { const k = 24 / shape.width * (name === 'ship' ? 1.12 : 0.9), w = shape.width * k, h = shape.height * k; c.drawImage(this.#tinted(name, colour), 12 - w / 2, 12 - h / 2, w, h); }
-    } else { c.beginPath(); ICONS[name]?.(c); c.strokeStyle = colour; c.lineWidth = 1.5; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke(); }
+    } else if (ICONS[name]) {
+      const { pale, line, full } = ICONS[name], lit = c.globalAlpha; c.fillStyle = c.strokeStyle = colour; c.lineWidth = 1.3; c.lineCap = 'butt'; c.lineJoin = 'miter';
+      c.globalAlpha = lit * 0.26; c.beginPath(); pale(c); c.fill(); c.globalAlpha = lit; c.beginPath(); line(c); c.stroke(); c.beginPath(); full(c); c.fill();
+    }
     c.restore();
   }
 
@@ -117,19 +126,29 @@ export class WristView {
     for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0014 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62 + lit * Math.exp(-11.6 * ((i + 0.5) / n * 2 - 1) ** 2))]);
   }
 
-  // The frame it all hangs in: the corners bright, the sides fine between them, and a cold
-  // outline of each part a little way behind, that slides against it as the arm moves
-  #rig(parts) {
+  // The frame it all hangs in: the corners bright, the sides fine between them
+  #rig() {
     const { scene } = this, shown = min(1, max(0, this.open * 2 - 0.7)), to = (x, y, z = 0) => { const p = this.#on(x, y, z); return scene.at(p.x, p.y, p.z); }; if (!shown) return;
     const line = (a, b, wide, light, tint = LINE_LIGHT) => scene.line(a, b, wide, [...tint, light * shown]), X = SHEET.half * 1e3 + 13, top = SHEET.top * 1e3 + 50, foot = SHEET.row * 1e3 - 27, notch = 9, arm = 34, tall = 20;
     for (const s of [-1, 1]) for (const [y, v] of [[top, -1], [foot, 1]]) { // (each corner is cut)
       line(to(s * (X - notch), y), to(s * X, y + v * notch), 0.0012, 1.5); line(to(s * (X - notch), y), to(s * (X - notch - arm), y), 0.0012, 1.5); line(to(s * X, y + v * notch), to(s * X, y + v * (notch + tall)), 0.0012, 1.5);
     }
     for (const s of [-1, 1]) { line(to(s * X, top - notch - tall), to(s * X, foot + notch + tall), 0.0005, 0.5); for (let i = -2; i <= 2; i++) line(to(s * X, i * 24 - 6), to(s * (X - (i ? 2.6 : 5)), i * 24 - 6), 0.0006, 0.8); }
-    for (const [x, w, y, h] of parts) {
-      const L = x - 4, R = x + w + 4, T = y + 4, B = y - h - 4, back = -9, k = 6, blue = [0.34, 0.66, 1.0];
-      for (const [a, b] of [[[L, T], [R, T]], [[R, T], [R, B + k]], [[R, B + k], [R - k, B]], [[R - k, B], [L, B]], [[L, B], [L, T]]]) line(to(...a, back), to(...b, back), 0.0007, 1.5, blue);
-    }
+  }
+
+  // What a column is written on: dark glass a little way behind it, its outer corner cut as those of the frame are.
+  // side: -1 on the left; deep: of what is written.
+  #pane(side, deep) {
+    const { scene } = this, w = SIDE + 2 * PAD, h = Math.round(deep + 2 * PAD), tall = Math.ceil(h / 30) * 30, cut = 9, back = -5, top = HEAD + PAD, x = side * (INNER + SIDE / 2), shown = min(1, max(0, this.open * 2 - 0.7)); if (!shown) return;
+    const uv = this.#piece('pane' + side, w, tall, String(h), (c) => {
+      if (side < 0) { c.translate(w, 0); c.scale(-1, 1); } const dusk = c.createLinearGradient(0, 0, 0, h); dusk.addColorStop(0, 'rgba(9,16,23,.60)'); dusk.addColorStop(1, 'rgba(9,16,23,.42)');
+      c.fillStyle = dusk; c.beginPath(); c.moveTo(0, 0); c.lineTo(w, 0); c.lineTo(w, h - cut); c.lineTo(w - cut, h); c.lineTo(0, h); c.closePath(); c.fill();
+    }, 2);
+    scene.plate({ ...this.#on(x, top - tall / 2, back), w: w / 1e3, h: tall / 1e3, uv, tint: this.#fade(this.open * 2 - 0.8, 1.15) });
+    // (along the plate itself, which is flat where the sheet bends)
+    const mid = this.#on(x, 0, back + 0.4), to = (u, v) => { const s = side * (u - w / 2) / 1e3; return scene.at(mid.x + s * Math.cos(mid.turn), (top - v) / 1e3, mid.z + s * Math.sin(mid.turn)); }, line = (u, v, U, V, wide, light) => scene.line(to(u, v), to(U, V), wide, [...LINE_LIGHT, light * shown]);      // (u: from the inner edge out)
+    line(0, 0, w, 0, 0.0005, 0.42); line(0, 0, 0, h, 0.0005, 0.42); line(w, 0, w, h - cut - 13, 0.0005, 0.42); line(0, h, w - cut - 22, h, 0.0005, 0.42);
+    line(w, h - cut - 13, w, h - cut, 0.001, 1.3); line(w, h - cut, w - cut, h, 0.001, 1.3); line(w - cut, h, w - cut - 22, h, 0.001, 1.3);
   }
 
   #tile(tile, i, n, hot, dt) {
@@ -157,15 +176,15 @@ export class WristView {
 
   // The places one may go to, down the left
   #list({ title, rows }, hot, dt) {
-    const w = SIDE, x = -INNER - w / 2, h = 21, each = 21.4, first = SHEET.top * 1e3 - 9;
+    const w = SIDE, x = -INNER - w / 2, h = 21, each = 21.4, first = HEAD + 3;
     const uv = this.#piece('list', w, 14, title, (c) => { this.#text(c, title, 0, 8.6, 7, { weight: 600, colour: COOL, space: 0.3, most: w }); this.#under(c, 12.6, w); });
     this.scene.plate({ ...this.#on(x, first - 7), w: w / 1e3, h: 0.014, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9) });
     rows.forEach((row, i) => {
       const id = 'mark:' + row.id, over = hot === id, heat = this.#heat('list:' + row.id, over, dt), chosen = over || row.on;
-      const face = this.#piece('list' + i, w, h, [row.label, row.note, row.sort, chosen].join('|'), (c) => {
-        if (chosen) this.#glass(c, w, h, { chosen }); else { c.fillStyle = `rgba(7,13,19,${i % 2 ? 0.2 : 0.36})`; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(206,230,246,.2)'; c.fillRect(0, h - 0.4, w, 0.4); c.fillStyle = 'rgba(226,241,250,.55)'; c.fillRect(0, 0, 0.9, h - 0.4); } const ink = chosen ? INK : row.warm ? CREAM : WHITE; c.save(); c.translate(11, h / 2); c.rotate(PI / 4);
+      const face = this.#piece('list' + i, w, h, [row.label, row.note, row.sort, chosen, i === rows.length - 1].join('|'), (c) => {
+        if (chosen) this.#glass(c, w, h, { chosen }); else if (i < rows.length - 1) { c.fillStyle = 'rgba(206,230,246,.16)'; c.fillRect(0, h - 0.4, w, 0.4); } const ink = chosen ? INK : row.warm ? CREAM : WHITE; c.save(); c.translate(7, h / 2); c.rotate(PI / 4);
         c.strokeStyle = c.fillStyle = ink; c.lineWidth = 0.7; if (row.sort === 'first') c.strokeRect(-2.4, -2.4, 4.8, 4.8); else c.fillRect(-2.4, -2.4, 4.8, 4.8); c.restore();
-        const wide = this.#text(c, row.note ?? '', w - 6, 13.4, 6.8, { align: 'right', colour: chosen ? 'rgba(11,17,22,.78)' : DIM }); this.#text(c, row.label, 21, 13.7, 8.4, { weight: 600, colour: ink, most: w - 32 - wide });
+        const wide = this.#text(c, row.note ?? '', w - 6, 13.4, 6.8, { align: 'right', colour: chosen ? 'rgba(11,17,22,.78)' : DIM }); this.#text(c, row.label, 17, 13.7, 8.4, { weight: 600, colour: ink, most: w - 28 - wide });
       });
       const late = max(0, min(1, 1.4 - this.open * 2.2 + i * 0.06));
       this.scene.plate({ ...this.#on(x - 10 * late, first - 14 - h / 2 - i * each, 4 * heat), w: w / 1e3, h: h / 1e3, uv: face, tint: this.#fade(1 - late, chosen ? 1.0 : 1.9), hit: id });
@@ -198,17 +217,23 @@ export class WristView {
     if (line) out.push(line); if (out.length > most) { out.length = most; out[most - 1] = out[most - 1].slice(0, -1) + '…'; } return out;
   }
 
+  // Somebody's picture, once it is here
+  #face(at) {
+    this.faces ??= {}; if (!at) return null; const got = this.faces[at]; if (got) return got.width ? got : null;
+    const image = new Image(); this.faces[at] = {}; image.onload = () => { this.faces[at] = image; }; image.src = at; return null;
+  }
+
   // What has been said between two, as it stands on the page of it: each in a bubble of its
   // own, the reader's in cream on the right. As many of the last as there is room for.
   #chat(card) {
-    const { by, tint, mark, said } = card.chat, w = SIDE, size = 7.6, each = 10.6, from = 21, c = this.ruler ??= document.createElement('canvas').getContext('2d'), list = []; let low = 0;
+    const { by, tint, face: at, said } = card.chat, seen = this.#face(at), w = SIDE, size = 7.6, each = 10.6, from = 21, c = this.ruler ??= document.createElement('canvas').getContext('2d'), list = []; let low = 0;
     for (let n = said.length - 1; n >= 0; n--) {
       const { own, text } = said[n], lines = this.#lines(text, w - from - 30, size, said.length > 1 ? 3 : 6); c.font = hud(500, size);
       const wide = Math.ceil(max(...lines.map((line) => c.measureText(line).width))) + 15, high = lines.length * each + 6.4, gap = !list.length ? 0 : list[0].own === own ? 1.6 : 5; if (low + high + gap > CHAT) break;
       low += high + gap; list.unshift({ own, lines, wide, high, gap });
     }
-    const all = TALK + CHAT, uv = this.#piece('chat', w, all, JSON.stringify([by, card.eyebrow, card.title, said]), (c) => {
-      const face = (x, y, r) => { const k = r * 0.5; c.fillStyle = tint; c.beginPath(); c.moveTo(x - r, y - r); c.lineTo(x + r, y - r); c.lineTo(x + r, y + r - k); c.lineTo(x + r - k, y + r); c.lineTo(x - r, y + r); c.closePath(); c.fill(); c.strokeStyle = LINE; c.lineWidth = 0.5; c.stroke(); c.save(); c.translate(x - r * 0.6, y - r * 0.6); c.scale(r / 20, r / 20); c.strokeStyle = WHITE; c.lineWidth = 1.7; c.lineCap = c.lineJoin = 'round'; c.stroke(new Path2D(mark)); c.restore(); };
+    const all = TALK + CHAT, uv = this.#piece('chat', w, all, JSON.stringify([by, !!seen, card.eyebrow, card.title, said]), (c) => {
+      const face = (x, y, r) => { const k = r * 0.5; c.fillStyle = tint; c.beginPath(); c.moveTo(x - r, y - r); c.lineTo(x + r, y - r); c.lineTo(x + r, y + r - k); c.lineTo(x + r - k, y + r); c.lineTo(x - r, y + r); c.closePath(); c.fill(); if (seen) { c.save(); c.clip(); c.drawImage(seen, x - r, y - r, r * 2, r * 2); c.restore(); } c.strokeStyle = LINE; c.lineWidth = 0.5; c.stroke(); };
       face(11.6, 16, 11.2); this.#text(c, card.title, 31, 16.4, 12.6, { weight: 600, most: w - 31 }); this.#text(c, card.eyebrow, 31.4, 26.4, 6.8, { colour: DIM, most: w - 31 });
       this.#under(c, TALK - 5, w); let y = TALK;
       list.forEach(({ own, lines, wide, high, gap }, n) => {
@@ -224,7 +249,7 @@ export class WristView {
   // On the right: what is chosen, or what may be chosen from
   #card(card, hot, dt) {
     if (card.chat) {
-      const { uv, all, h } = this.#chat(card), w = SIDE, x = INNER + w / 2, top = SHEET.top * 1e3 - 5, rows = card.rows ?? [], list = card.actions ?? [], half = (w - 4) / 2, c = this.ruler;
+      const { uv, all, h } = this.#chat(card), w = SIDE, x = INNER + w / 2, top = HEAD + 4, rows = card.rows ?? [], list = card.actions ?? [], half = (w - 4) / 2, c = this.ruler;
       this.scene.plate({ ...this.#on(x, top - all / 2), w: w / 1e3, h: all / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9), hit: 'card' });
       // what there is to say, two side by side where they are short; and the page itself under them
       c.font = hud(600, 8.2); const pair = rows.length > 1 && rows.every(({ label }) => c.measureText(label).width < half - 10), lines = (pair ? Math.ceil(rows.length / 2) : rows.length) + (list.length ? 1 : 0), lie = (i, n) => ({ x: INNER + half / 2 + (i % 2) * (half + 4), y: top - h - 17 - (n + (i >> 1)) * 22, w: half });
@@ -232,7 +257,7 @@ export class WristView {
       rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: (pair ? 'half' : 'row') + i, ...(pair ? lie(i, 0) : { x, y: top - h - 17 - i * 22, w }), dt, main: true, hot: hot === 'row:' + row.id, on: row.on }));
       const under = pair ? Math.ceil(rows.length / 2) : rows.length; list.forEach((a, i) => this.#button('act:' + a.id, a.label, { slot: 'act' + i + (list.length > 1 ? '' : 'wide'), ...(list.length > 1 ? lie(i, under) : { x, y: top - h - 17 - under * 22, w }), dt, main: a.main && !rows.length, hot: hot === 'act:' + a.id, on: a.on })); return;
     }
-    const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, said = card.text ? 5 : 0, told = said ? this.#lines(card.text, w, 7.6, said) : [], low = told.length ? told.length * 11.2 + 3 : 0, h = head + low + (facts.length ? facts.length * 13.6 + 6 : 2), top = SHEET.top * 1e3 - 9;
+    const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, said = card.text ? 5 : 0, told = said ? this.#lines(card.text, w, 7.6, said) : [], low = told.length ? told.length * 11.2 + 3 : 0, h = head + low + (facts.length ? facts.length * 13.6 + 6 : 2), top = HEAD + 3;
     const all = head + MOST_FACTS * 13.6 + 6, uv = this.#piece('card', w, all, JSON.stringify([card.eyebrow, card.title, card.figure, card.unit, card.text, facts]), (c) => {
       this.#text(c, card.eyebrow, 0.5, 9.4, 7, { weight: 600, colour: COOL, space: 0.3, most: w });
       const unit = card.unit ? this.#text(c, card.unit, w, 31, 8, { align: 'right', colour: DIM }) + 2 : 0;
@@ -305,7 +330,7 @@ export class WristView {
     scene.beam([0.56, 0.70, 0.82, open]);
     // (the lower one runs across over the glass, and takes light from it)
     this.#rule(SHEET.top, 1.9); this.#rule(SHEET.foot, 1.6, 1.7);
-    const { list } = model, high = SHEET.top * 1e3 - 9, parts = []; if (list?.rows.length) parts.push([-INNER - SIDE, SIDE, high, 14 + list.rows.length * 21.4]); if (model.card && this.deep) parts.push([INNER, SIDE, high, this.deep]); this.#rig(parts);
+    const { list } = model; this.#rig(); if (list?.rows.length) this.#pane(-1, 11 + list.rows.length * 21.4); if (model.card && this.deep) this.#pane(1, this.deep - (model.card.chat ? 4 : 3));
     scene.behind();
     this.days = ease(this.days ?? 0, model.day ? 1 : 0, 9, dt); if (model.day) this.lastDay = model.day;
     if (this.days > 0.02 && this.lastDay) this.#day(this.lastDay, this.days * open);

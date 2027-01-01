@@ -18,6 +18,8 @@ import { strHash32 } from '../rng.js';
 const FIRST_AGO = [52, 20, 9], ANSWER = 2, DAY_ONE = 5497, LIGHT = 2009;     // hours, hours, her days, days
 export const MOTTOS = [['路过，拍了一张。', 'Passing by. Took one.'], ['没什么说的，看图。', 'Nothing to say. Have a look.'], ['给没去过的人看看。', 'For those who have not been.'], ['有人认得这是哪儿吗？', 'Does anyone know this place?']];
 const LETTERS = [...WRITTEN, ...HILL_JOBS], THREADS = [...TALK, ...HILLS];
+// Hours of the sky somebody is at it for, before it is sent: a second or so for a word, half a dozen for a long one
+const writingFor = (text) => Math.min(.032, .0045 + (/[\u4e00-\u9fff]/.test(text) ? 1 : .4) * text.length * .0006);
 const letterOf = Object.fromEntries(LETTERS.map((letter) => [letter.id, letter]));
 const threadOf = Object.fromEntries(THREADS.map((thread) => [thread.id, thread]));
 
@@ -41,8 +43,11 @@ export class Forum {
   /** Everybody is somebody here from the first day, under the number of their ship until they say otherwise. */
   sign(name) { this.record.name = name.trim().slice(0, 24); this.record.signed = this.record.hours; this.#birth(); this.record.save(); }
   rename(name) { const { record } = this; record.name = name.trim().slice(0, 16) || record.name; record.save(); }
-  /** What was going to be written later is written now. */
-  hasten(id) { const { born } = this.record; if (born[id] > this.hours) { born[id] = this.hours; this.record.save(); } }
+  /** What was going to be written later is written now, or as soon as `after` has been said to the end. */
+  hasten(id, after = null) {
+    const { born } = this.record, last = after && this.record.said[after] ? Math.max(...this.#posts(after).map(({ at }) => at)) + .03 : 0, at = Math.max(this.hours, last);
+    if (after && !this.record.said[after]) return; if (born[id] > at) { born[id] = at; this.record.save(); }
+  }
 
   /** dt: hours of the sky that have gone by. */
   tick(dt) {
@@ -146,7 +151,9 @@ export class Forum {
   #birth() {
     const { born, jobs, hours } = this.record, done = this.count();
     for (const { id, needs, wait = 0 } of LETTERS) if (needs && born[id] === undefined) {
-      if (needs.signed) { if (this.signed) born[id] = this.record.signed + wait; } else if (needs.job ? jobs[needs.job]?.state === 'done' : done >= needs.jobs) born[id] = (needs.job ? jobs[needs.job].done : hours) + wait;
+      if (needs.signed) { if (this.signed) born[id] = this.record.signed + wait; }
+      // (to those who have been about for long it is not said any more)
+      else if (needs.said) { const said = this.record.said[needs.said]; if (said) born[id] = said.at + wait > hours - 1 ? said.at + wait : null; } else if (needs.job ? jobs[needs.job]?.state === 'done' : done >= needs.jobs) born[id] = (needs.job ? jobs[needs.job].done : hours) + wait;
     }
     for (const { id, after } of THREADS) if (after && born[id] === undefined) { if (after.hours) born[id] = after.hours; else if (done >= after.jobs) born[id] = hours + .6; }
   }
@@ -158,7 +165,7 @@ export class Forum {
 
   /** Every post of a thread, whenever it comes: [{ by, at, text, photo, place, mine }]. */
   #posts(id) {
-    const { record } = this, own = record.mine.find((one) => one.id === id), out = [], run = (list, from) => { let at = from; for (const [by, wait, words, place = null] of list) { at += wait; out.push({ by, at, text: this.#text(words, at), ...(place && { place }) }); } return at; };
+    const { record } = this, own = record.mine.find((one) => one.id === id), out = [], run = (list, from) => { let at = from; for (const [by, wait, words, place = null] of list) { at += wait; out.push({ by, at, text: this.#text(words, at), ...(place?.job ? { job: place.job } : place && { place }) }); } return at; };
     if (own) {
       out.push({ by: 'me', at: own.at, text: this.#say(MOTTOS[own.say] ?? MOTTOS[0]), photo: own.photo });
       const seed = strHash32(own.id + own.photo), apt = own.kinds.flatMap((kind) => REMARKS[kind] ?? []), said = new Set(); let at = own.at, n = 0;
@@ -169,7 +176,7 @@ export class Forum {
     const piece = letterOf[id] ?? threadOf[id]; if (!piece) return out;
     run(piece.posts, this.#bornAt(piece));
     const said = record.said[id], kept = record.jobs[id];
-    if (said) { const one = (piece.tell ?? piece.reply)[said.i]; out.push({ by: 'me', at: said.at, text: said.words ?? this.#say(one.say) }); if (piece.tell) { out.push({ by: piece.by, at: said.at + ANSWER, text: this.#text(one.then, said.at + ANSWER) }); if (piece.later) run(piece.later, said.at + ANSWER); } else run(one.then, said.at); }
+    if (said) { const one = (piece.tell ?? piece.reply)[said.i]; out.push({ by: 'me', at: said.at, text: piece.names ? this.name : said.words ?? this.#say(one.say), ...(piece.names && { card: true }) }); if (piece.tell) { out.push({ by: piece.by, at: said.at + ANSWER, text: this.#text(one.then, said.at + ANSWER) }); if (piece.later) run(piece.later, said.at + ANSWER); } else run(one.then, said.at); }
     if (kept?.state === 'done' && piece.after) { if (kept.photo || kept.name) out.push({ by: 'me', at: kept.done, text: kept.name ?? '', photo: kept.photo ?? null, sent: true }); run(piece.after, kept.done); }
     return out.sort((a, b) => a.at - b.at);
   }
@@ -208,14 +215,15 @@ export class Forum {
   }
   /** What has passed between the two: { by, items: [a post, with the job that comes with it], says: { id, tell, list } or null, typing }. */
   chat(by, { read = true } = {}) {
-    const { record, hours } = this, items = []; let says = null, next = Infinity;
+    const { record, hours } = this, items = []; let says = null, writing = false;
     for (const letter of this.#chats(by)) {
       const { id } = letter, all = this.#posts(id), posts = all.filter(({ at }) => at <= hours), state = letter.job ? this.state(id) : null, tell = state === 'seen', lines = tell ? letter.tell : letter.reply, whole = letter.posts.length;
-      posts.forEach((post, n) => items.push({ ...post, ...(letter.job && n === whole - 1 && { job: { id, state, ...letter.job } }) }));
-      next = Math.min(next, ...all.filter((post) => post.at > hours && post.by === by).map(({ at }) => at)); if (read) record.read[id] = posts.length;
-      if (lines && !record.said[id] && posts.length >= whole) says = { id, tell, names: !!letter.names, list: lines.map(({ say }) => say && this.#say(say)).filter(Boolean) };
+      posts.forEach((post, n) => { const job = post.job ?? (letter.job && n === whole - 1 ? id : null); items.push({ ...post, letter: id, job: job && { id: job, state: this.state(job), ...letterOf[job].job } }); });
+      const then = all.find((post) => post.at > hours && post.by === by); if (then) writing ||= then.at - hours < writingFor(then.text); if (read) record.read[id] = posts.length;
+      // (the licence comes before anything else that may be said)
+      if (lines && !record.said[id] && posts.length >= whole && !says?.names) says = { id, tell, names: !!letter.names, list: lines.map(({ say }) => say && this.#say(say)).filter(Boolean) };
     }
-    if (read) record.save(); return { by, items: items.sort((a, b) => a.at - b.at), says, typing: next - hours < .1 };
+    if (read) record.save(); return { by, items: items.sort((a, b) => a.at - b.at), says, typing: writing };
   }
 
   /** What the reader is to be called from now on, said in answer to somebody who asked. */
@@ -255,5 +263,5 @@ export class Forum {
 }
 
 /** "三号泊位的猫" and what is written small under it. */
-export const personOf = (id, i) => { const who = PEOPLE[id]; return who ? { name: who.name[i], about: who.about[i], tint: who.tint, mark: who.mark, office: !!who.office } : null; };
+export const personOf = (id, i) => { const who = PEOPLE[id]; return who ? { name: who.name[i], about: who.about[i], tint: who.tint, office: !!who.office } : null; };
 export { keyOf };
