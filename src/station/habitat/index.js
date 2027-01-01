@@ -16,20 +16,20 @@ import { code, layout } from './finish-wgsl.js';
 import { SIZE, drawPage } from './page.js';
 import { prints } from './prints.js';
 import { jackets } from './jacket.js';
-import { daylight, rings, shaftAt } from './ride.js';
+import { ABOVE, BELOW, daylight, rings, shaftAt } from './ride.js';
 
 const ASSETS = '/assets/station/', SHEETS = '/assets/halcyon/surfacing/';
 // layers of the detail maps, by the number in finish-wgsl.js
 const LAYERS = ['walnut', 'linen-weave', 'wall-weave', 'leather-pad', 'carpet-loop', 'deck-coating', 'panel-satin'];
 const V3 = THREE.Vector3, V4 = THREE.Vector4, vec = (n) => Array.from({ length: n }, () => new V4());
 const ZONE = { Cabin: 0, Hall: 1, Car: 2, Shaft: 3 };
-const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingL: 'Hall', LandingR: 'Hall', Car: 'Car', CarDoorL: 'Car', CarDoorR: 'Car', ShaftShut: 'Shaft', ShaftOpen: 'Shaft' };
+const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingUp: 'Hall', LandingLow: 'Hall', Car: 'Car', CarDoorUp: 'Car', CarDoorLow: 'Car', ShaftShut: 'Shaft', ShaftOpen: 'Shaft' };
 // a room's exposure and contrast; the strength of every group that makes the picture with all of them on
 export const LOOK = {
   exposure: 1, contrast: { Cabin: .20, Hall: .26, Car: .22, Shaft: .25 },
   Cabin: { ceiling: [3.5, 3.5, 3.5], bed: [3.2, 3.2, 3.2], desk: [2.1, 2.1, 2.1], window: [26, 26, 26] }, Hall: { lamps: [2.0, 2.0, 2.0], window: [15, 15, 15] },
-  Car: { lamp: [1.35, 1.35, 1.35], glass: [1, 1, 1] }, Shaft: { ring: [4, 4, 4], space: [14, 14, 14] },
-  lens: { Cabin: [1.35, 3.6, 3.0, 0], Hall: [1.9, 0], Car: [1.5, 0], Shaft: [4, 0] },
+  Car: { lamp: [1.9, 1.9, 1.9], glass: [1, 1, 1] }, Shaft: { ring: [.95, .95, .95], space: [7, 7, 7] },
+  lens: { Cabin: [1.35, 3.6, 3.0, 0], Hall: [1.9, 0], Car: [1.5, 0], Shaft: [2.6, 0] },
 };
 const names = { Cabin: ['ceiling', 'bed', 'desk', 'window'], Hall: ['lamps', 'window'], Car: ['lamp', 'glass'], Shaft: ['ring', 'space'] };
 const FIRST_LENS = { Cabin: 0, Hall: 4, Car: 6, Shaft: 8 };
@@ -92,12 +92,12 @@ export async function loadHabitat(options = {}) {
     }];
   }));
   zones.Cabin.pane.value[1].w = -6.74; zones.Cabin.pane.value[2].set(W.gap, 1 / (W.cabin[3] - W.cabin[1]), 1, 0);
-  const SOURCES = { Cabin: [[5.72, 2.42, -4.17], [3.05, 1.24, -5.72], [7.42, 1.12, -6.28], [5.2, 1.75, -7.4]], Hall: [[0, 6, -1.4], [0, 1.6, -7.6]], Car: [[0, 3.4, 1.45], [0, 1.3, 3.6]], Shaft: [[0, 3, 1.9], [0, 3, 8]] };
+  const SOURCES = { Cabin: [[5.72, 2.42, -4.17], [3.05, 1.24, -5.72], [7.42, 1.12, -6.28], [5.2, 1.75, -7.4]], Hall: [[0, 6, -1.4], [0, 1.6, -7.6]], Car: [[0, 3.4, 1.45], [0, 1.3, 3.6]], Shaft: [[0, 5.2, 6], [0, 3, 14]] };
   const TRUST = { Cabin: [.8, .9, .9, .85], Hall: [.55, .8], Car: [.7, .8], Shaft: [.4, .6] };
   for (const [name, rows] of Object.entries(SOURCES)) rows.forEach((p, i) => zones[name].source.value[i].set(...p, TRUST[name][i]));
 
   // ---- meshes
-  const root = new THREE.Group(), carRoot = new THREE.Group(), shaft = new THREE.Group(), meshes = [], nodes = {}, materials = []; root.name = 'Tianque / living ring'; carRoot.name = 'Tianque / lift'; shaft.name = 'Tianque / shaft'; carRoot.add(shaft);
+  const root = new THREE.Group(), carRoot = new THREE.Group(), shaft = new THREE.Group(), blind = new THREE.Group(), meshes = [], nodes = {}, materials = []; root.name = 'Tianque / living ring'; carRoot.name = 'Tianque / lift'; shaft.name = 'Tianque / shaft'; carRoot.add(shaft);
   const moves = { ...plan.moves, ...car.moves }, ranges = { ...plan.ranges, ...car.ranges }, models = {};
   for (const file of [room, lift]) for (const mesh of [...file.scene.children].filter((o) => o.isMesh)) {
     const { name, geometry } = mesh, glazing = name.endsWith('Glass'), node = glazing ? name.slice(0, -5) : name, zone = OF[node], groups = names[zone].length;
@@ -112,14 +112,15 @@ export async function loadHabitat(options = {}) {
     if (!holder.parent) parent.add(holder);
     mesh.position.sub(holder.userData.home); mesh.name = 'Tianque / ' + name.toLowerCase(); holder.add(mesh); mesh.userData.place = place.value; mesh.userData.under = parent; meshes.push(mesh);
   }
-  // five modules of the shaft are enough for all the glass shows; each is either of the two kinds
-  const stack = Array.from({ length: 5 }, () => { const module = new THREE.Group(); for (const [name, model] of Object.entries(models)) { const mesh = new THREE.Mesh(model.geometry, model.material); mesh.position.copy(model.position); mesh.scale.copy(model.scale); mesh.renderOrder = model.renderOrder; mesh.userData.hall = true; mesh.userData.open = name.startsWith('ShaftOpen'); mesh.name = 'Tianque / ' + name.toLowerCase(); module.add(mesh); meshes.push(mesh); } shaft.add(module); return module; });
+  // as many modules of the shaft as the glass shows, and a lid where they end; each is either of the two kinds
+  const stack = Array.from({ length: ABOVE + 1 + BELOW }, () => { const module = new THREE.Group(); for (const [name, model] of Object.entries(models)) { const mesh = new THREE.Mesh(model.geometry, model.material); mesh.position.copy(model.position); mesh.scale.copy(model.scale); mesh.renderOrder = model.renderOrder; mesh.userData.hall = true; mesh.userData.open = name.startsWith('ShaftOpen'); mesh.name = 'Tianque / ' + name.toLowerCase(); module.add(mesh); meshes.push(mesh); } shaft.add(module); return module; });
 
   // the mean of every group, by which a surface knows whether a lamp reaches it
   const mean = {}; for (const mesh of meshes) { const { node } = mesh.userData, zone = OF[node]; if (!node || node !== zone) continue; const G = mesh.geometry; mean[zone] = names[zone].map((_, i) => { const a = G.getAttribute('aLight' + i); let s = 0, n = 0; for (let k = 0; k < a.count; k += 7) { const v = (a.getX(k) * 65280 + a.getY(k) * 255) / 65520; s += v * v; n++; } return s / n * ranges[zone][i]; }); }
 
   // ---- state
-  const state = { shade: 0, cabinDoor: 0, landing: 0, carDoor: 0, locker: 0, chair: { slide: 0, turn: 0 }, metres: 0, exposure: LOOK.exposure,
+  // trunk: whether there is room behind the glass for the shaft to be drawn
+  const state = { trunk: true, shade: 0, cabinDoor: 0, landing: 0, carDoor: 0, locker: 0, chair: { slide: 0, turn: 0 }, metres: 0, exposure: LOOK.exposure,
     lights: { cabin: { ceiling: 1, bed: 1, desk: 1, window: 1 }, hall: { lamps: 1, window: 1 }, car: { lamp: 1, glass: 1 }, shaft: { ring: 1, space: 1 } },
     sun: { direction: new V3(-.59, .29, -.75).normalize(), colour: new THREE.Color(1, .93, .84), strength: 0, haze: .016 } };
   // what stands in the sun: low and high corners in the plan's frame
@@ -132,7 +133,7 @@ export async function loadHabitat(options = {}) {
 
   function apply() {
     const { lights, sun } = state;
-    slide('Shade', state.shade); slide('CabinDoor', state.cabinDoor); slide('CabinDoorOut', state.cabinDoor); slide('LandingL', state.landing); slide('LandingR', state.landing); slide('CarDoorL', state.carDoor); slide('CarDoorR', state.carDoor);
+    slide('Shade', state.shade); slide('CabinDoor', state.cabinDoor); slide('CabinDoorOut', state.cabinDoor); slide('LandingUp', state.landing); slide('LandingLow', state.landing); slide('CarDoorUp', state.carDoor); slide('CarDoorLow', state.carDoor);
     turn('LockerDoor', state.locker); slide('Chair', state.chair.slide); turn('Chair', state.chair.turn);
     for (const [zone, U] of Object.entries(zones)) {
       const dial = lights[zone.toLowerCase()], base = LOOK[zone];
@@ -151,23 +152,25 @@ export async function loadHabitat(options = {}) {
     const doorway = (U, slot, at, z, side, colour, open) => { const d = U[slot].value; d[0].set(...at); d[1].set(z, side, 0, 0); d[2].set(...colour, open > .001 ? 1 : 0); };
     const hall = [.62, .66, .70].map((v) => v * .42 * lights.hall.lamps), cabin = [.70, .60, .47].map((v) => v * (.40 * lights.cabin.ceiling + .10 * lights.cabin.bed + .08 * lights.cabin.desk)), box_ = [.70, .72, .72].map((v) => v * .5 * lights.car.lamp);
     const [u0, u1] = [3.925, 4.875], left = u0 + .95 * (1 - state.cabinDoor);
-    const free = 1.25 * Math.min(state.landing, 1) / 2, o = .65 * state.landing;
-    doorway(zones.Cabin, 'doorA', [u0, 0, u0 + .95 * state.cabinDoor, 2.08], -2.72, -1, hall, state.cabinDoor); void left; void u1; void free;
+    // (those of the lift part up and down from the height of the handrail)
+    const gap = (open) => [-.65, .9525 * (1 - open), .65, .9525 + 1.2475 * open];
+    doorway(zones.Cabin, 'doorA', [u0, 0, u0 + .95 * state.cabinDoor, 2.08], -2.72, -1, hall, state.cabinDoor); void left; void u1;
     doorway(zones.Hall, 'doorA', [u0, 0, u0 + .95 * state.cabinDoor, 2.08], -2.38, 1, cabin, state.cabinDoor);
-    doorway(zones.Hall, 'doorB', [-o, 0, o, 2.2], .02, -1, state.away ? [0, 0, 0] : box_, state.landing);
-    doorway(zones.Car, 'doorA', [-.65 * state.carDoor, 0, .65 * state.carDoor, 2.2], .30, 1, state.facing ?? hall, state.carDoor);
+    doorway(zones.Hall, 'doorB', gap(state.landing), .02, -1, state.away ? [0, 0, 0] : box_, state.landing);
+    doorway(zones.Car, 'doorA', gap(state.carDoor), .30, 1, state.facing ?? hall, state.carDoor);
     // the shaft behind the glass
-    const rows = shaftAt(state.metres); stack.forEach((module, i) => { module.position.y = rows[i].y; for (const mesh of module.children) mesh.visible = mesh.userData.open === rows[i].open; });
+    const rows = shaftAt(state.metres); stack.forEach((module, i) => { module.position.y = rows[i].y; for (const mesh of module.children) mesh.visible = mesh.userData.open === undefined || mesh.userData.open === rows[i].open; });
+    shaft.visible = state.trunk; blind.visible = !state.trunk;
     const [a, b] = rings(state.metres), day = daylight(state.metres); zones.Car.passing.value.set(a, b, .55 * lights.shaft.ring * (1 - .7 * day), .18 * lights.shaft.ring + 2.4 * day * lights.shaft.space);
     zones.Shaft.passing.value.set(9, -9, 0, 1);
     for (const mesh of meshes) { const { place, under } = mesh.userData; if (!place) continue; mesh.parent.updateMatrix(); mesh.updateMatrix(); place.multiplyMatrices(mesh.parent.matrix, mesh.matrix); void under; }
   }
   const merge = (to, from) => { for (const [k, v] of Object.entries(from)) if (v && typeof v === 'object' && !Array.isArray(v) && !v.isVector3 && !v.isColor && to[k] && typeof to[k] === 'object') merge(to[k], v); else if (v?.isVector3 || v?.isColor) to[k].copy(v); else to[k] = v; };
   const redraw = (changes) => { Object.assign(page, changes); drawPage(g, page); pageMap.needsUpdate = true; };
-  apply(); void inverse; void LUMA;
   const cabin = meshes.find(({ name }) => name === 'Tianque / cabin'), like = (name, own = {}) => port(new THREE.ShaderMaterial({ name: 'Tianque / ' + name, side: THREE.DoubleSide, uniforms: { ...zones.Cabin, ...own, place: { value: new THREE.Matrix4() }, ranges: { value: new V4(...ranges.Cabin) } } }), names.Cabin.length, false);
   const wall = prints({ cabin, anchors: plan.anchors, groups: names.Cabin.length, material: (map) => like('photographs', { pageMap: { value: map } }) }); root.add(wall.root);
-  const dark = like('jacket'); materials.push(dark); for (const [name, geometry] of Object.entries(jackets(W, names.Cabin.length))) { const mesh = new THREE.Mesh(geometry, dark); mesh.name = 'Tianque / jacket of the ' + name; mesh.userData.hall = true; (name === 'car' ? carRoot : root).add(mesh); }
+  const dark = like('jacket'); materials.push(dark); for (const [name, geometry] of Object.entries(jackets(W, names.Cabin.length))) { const mesh = new THREE.Mesh(geometry, dark); mesh.name = 'Tianque / jacket of the ' + name; mesh.userData.hall = true; (name === 'rooms' ? root : name === 'car' ? carRoot : name === 'top' ? stack[0] : name === 'foot' ? stack.at(-1) : blind).add(mesh); }
+  carRoot.add(blind); apply(); void inverse; void LUMA;
   return {
     root, lift: carRoot, shaft, nodes, meshes, moves, state, plan: { ...plan, car }, anchors: { ...plan.anchors, ...car.anchors }, walk: { ...plan.walk, ...car.walk }, bent: plan.bent, blocks: plan.blocks, zones, page: { canvas, context: g, texture: pageMap, redraw }, box, photographs: wall,
     /** Any part of the state (see above); the rest stays. Doors, shade: 0 shut .. 1 open. */

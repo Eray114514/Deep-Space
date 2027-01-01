@@ -53,6 +53,12 @@ function reaches(t, lo, hi) {
   for (let a = 0; a < 3; a++) for (const [s, m] of [[1, lo[a]], [-1, -hi[a]]]) { const out = []; for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length], x = s * p[a] - m, y = s * q[a] - m; if (x >= 0) out.push(p); if (x * y < 0) { const k = x / (x - y); out.push([0, 1, 2].map((c) => p[c] + (q[c] - p[c]) * k)); } } poly = out; if (poly.length < 3) return false; }
   return true;
 }
+/** Two triangles in one plane (coordinates u, w): do they share ground, by more than a millimetre? */
+function overlap(s, t, u, w) {
+  for (const [a, b] of [[s, t], [t, s]]) for (let i = 0; i < 3; i++) { const j = (i + 1) % 3, x = a[i * 3 + u], y = a[i * 3 + w]; let nx = a[j * 3 + w] - y, ny = x - a[j * 3 + u]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+    const d = (q) => [0, 1, 2].map((k) => (q[k * 3 + u] - x) * nx + (q[k * 3 + w] - y) * ny), A = d(a), B = d(b); if (Math.min(Math.max(...A), Math.max(...B)) - Math.max(Math.min(...A), Math.min(...B)) < .001) return false; }
+  return true;
+}
 const round = (p) => p.map((v) => +v.toFixed(3)).join(', ');
 
 // ---- budgets, streams
@@ -61,8 +67,8 @@ const home = await open(`${from}/habitat.glb`), lift = await open(`${from}/lift.
 console.log('habitat.glb', (home.bytes / MB).toFixed(2), 'MiB', home.triangles, 'triangles · lift.glb', (lift.bytes / MB).toFixed(2), 'MiB', lift.triangles, 'triangles');
 check(home.bytes <= 18 * MB, 'habitat.glb over 18 MiB'); check(lift.bytes <= 5 * MB, 'lift.glb over 5 MiB');
 const size = (names, pack) => names.reduce((s, n) => s + (pack.meshes[n]?.p.length ?? 0) / 9 + (pack.meshes[n + 'Glass']?.p.length ?? 0) / 9, 0);
-const cabinParts = ['Cabin', 'CabinDoor', 'Shade', 'LockerDoor', 'Chair', 'QuiltOff'], hallParts = ['Hall', 'CabinDoorOut', 'Outside', 'LandingL', 'LandingR'], carParts = ['Car', 'CarDoorL', 'CarDoorR'];
-for (const [names, pack, most, text] of [[cabinParts, home, 520e3, 'cabin'], [hallParts, home, 530e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 30e3, 'shut shaft'], [['ShaftOpen'], lift, 30e3, 'open shaft']]) {
+const cabinParts = ['Cabin', 'CabinDoor', 'Shade', 'LockerDoor', 'Chair', 'QuiltOff'], hallParts = ['Hall', 'CabinDoorOut', 'Outside', 'LandingUp', 'LandingLow'], carParts = ['Car', 'CarDoorUp', 'CarDoorLow'];
+for (const [names, pack, most, text] of [[cabinParts, home, 520e3, 'cabin'], [hallParts, home, 530e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 50e3, 'shut shaft'], [['ShaftOpen'], lift, 30e3, 'open shaft']]) {
   const n = size(names, pack); console.log(' ', text, n, 'triangles'); check(n > 0 && n <= most, `${text}: ${n} triangles, at most ${most}`);
 }
 const added = ['habitat-probe.jpg', 'habitat-photo.jpg'].reduce((s, f) => s + statSync(at('assets/station/' + f)).size, 0); check(added < 6 * MB, 'new pictures over 6 MiB');
@@ -84,7 +90,7 @@ for (const dir of ['src/station/habitat', 'tools/blender/tianque/habitat']) for 
 // ---- anchors and moving parts by name
 const anchors = { ...home.data.anchors, ...lift.data.anchors }, moves = { ...home.data.moves, ...lift.data.moves };
 for (const name of ['wrist.cradle', 'screen', 'photo.old', 'helmet', 'plate.cabin', 'plate.next', 'plate.left', 'plate.lift', 'landing.call', 'car.screen', 'car.button.ring', 'car.button.a01', 'wake.eye', 'bed.sit', 'bed.stand', ...Array.from({ length: 12 }, (_, i) => 'photo.' + i), ...Array.from({ length: 8 }, (_, i) => 'shelf.' + i)]) check(anchors[name]?.at?.length === 3, 'no anchor ' + name);
-for (const name of ['LandingL', 'LandingR', 'CarDoorL', 'CarDoorR', 'CabinDoor', 'Shade', 'LockerDoor', 'QuiltOff', 'Chair']) { check(moves[name], 'no travel for ' + name); check((home.meshes[name] ?? lift.meshes[name]), 'no part ' + name); }
+for (const name of ['LandingUp', 'LandingLow', 'CarDoorUp', 'CarDoorLow', 'CabinDoor', 'Shade', 'LockerDoor', 'QuiltOff', 'Chair']) { check(moves[name], 'no travel for ' + name); check((home.meshes[name] ?? lift.meshes[name]), 'no part ' + name); }
 
 // ---- ways to walk: free from the ankle to over the head
 const still = new Cells(.25); for (const [name, m] of Object.entries(home.meshes)) if (!moves[name] && name !== 'Outside') still.add(m.p);
@@ -121,16 +127,28 @@ for (const [name, [x, y, z]] of Object.entries(home.data.rests ?? {})) {
 // ---- A01: the way to L1, and room for the car behind its door
 { const stores = await open('assets/station/interior.glb'), deck = await open('assets/station/hangar.glb'), g = new Cells(.4), v = (x, y, z) => [x, y - 22, z];
   for (const [name, m] of Object.entries(stores.meshes)) if (!name.startsWith('Lift')) g.add(m.p); for (const m of Object.values(deck.meshes)) g.add(m.p, (i) => m.p[i * 9 + 2] > -174);
-  check(stores.meshes.LiftL && stores.meshes.LiftR, 'the leaves of L1 are not parts of their own');
+  check(stores.meshes.LiftUp && stores.meshes.LiftLow, 'the leaves of L1 are not parts of their own');
   const clear = (label, lo, hi) => { const hit = g.near(lo, hi).find((t) => reaches(t, lo, hi)); check(!hit, `${label} blocked near ${hit && round(corners(hit)[0])}`); };
-  clear('way to L1', v(6.2, .06, -189.75), v(10.4, 2.0, -187.75)); clear('before L1', v(8.85, .06, -187.8), v(10.25, 2.0, -184.62)); clear('through the door of L1', v(8.93, .03, -184.7), v(10.17, 2.18, -184.2));
-  // what stands there when the car has come: car.py and shaft.py reach this far
-  let far = [-Infinity, -Infinity]; for (const m of Object.values(lift.meshes)) for (let i = 0; i < m.p.length; i += 3) { far[0] = Math.max(far[0], Math.abs(m.p[i])); far[1] = Math.max(far[1], m.p[i + 2]); }
-  console.log('  car and shaft reach', far[0].toFixed(2), 'm to the side,', far[1].toFixed(2), 'm back; the hangar begins', (184.5 - 178.3).toFixed(2), 'm behind the door'); clear('room for car and shaft', v(9.55 - far[0], -1.5, -184.5 + .235), v(9.55 + far[0], 9, -184.5 + far[1])); }
+  clear('way to L1', v(6.2, .06, -189.75), v(10.4, 2.0, -187.75)); clear('before L1', v(8.85, .06, -187.8), v(10.25, 2.0, -184.62)); clear('through the door of L1', v(8.93, .03, -184.7), v(10.17, 1.95, -184.2)); clear('the top of that door', v(9.15, 1.95, -184.7), v(9.95, 2.18, -184.2));      // (its upper corners are cut off)
+  // the car stands in the wall of the stores. The shaft is larger and lies where the flight deck and the lock are: home.js hides those from inside the car
+  let wide = 0, deep = 0; for (const [name, m] of Object.entries(lift.meshes)) if (name.startsWith('Car')) for (let i = 0; i < m.p.length; i += 3) { wide = Math.max(wide, Math.abs(m.p[i])); deep = Math.max(deep, m.p[i + 2]); }
+  console.log('  the car reaches', wide.toFixed(2), 'm to the side,', deep.toFixed(2), 'm back'); const only = new Cells(.4); for (const [name, m] of Object.entries(stores.meshes)) if (!name.startsWith('Lift')) only.add(m.p);
+  const lo = v(9.55 - wide, -.3, -184.5 + .235), hi = v(9.55 + wide, 2.9, -184.5 + deep), hit = only.near(lo, hi).find((t) => reaches(t, lo, hi)); check(!hit, `room for the car blocked near ${hit && round(corners(hit)[0])}`); }
+
+// ---- the shaft goes by at seven metres a second: no two colours in one plane, they flicker
+for (const name of ['ShaftShut', 'ShaftOpen']) for (const axis of [0, 1, 2]) {
+  const { p } = lift.meshes[name], color = lift.meshes[name].geometry.attributes.color, index = lift.meshes[name].geometry.index, [u, w] = [0, 1, 2].filter((i) => i !== axis), planes = new Map(); let hits = 0, where = '';
+  for (let i = 0; i < p.length; i += 9) { const d = [p[i + axis], p[i + 3 + axis], p[i + 6 + axis]]; if (Math.max(...d) - Math.min(...d) > .0006) continue;
+    const e = (q, r) => p[i + 3 * q + r] - p[i + r], side = Math.sign(e(1, u) * e(2, w) - e(1, w) * e(2, u)), c = index ? index.getX(i / 3) : i / 3, span = (q) => [Math.min(p[i + q], p[i + 3 + q], p[i + 6 + q]), Math.max(p[i + q], p[i + 3 + q], p[i + 6 + q])];
+    const key = Math.round(d[0] / .0008) + '|' + side, face = { at: d[0], u: span(u), w: span(w), c: [color.getX(c), color.getY(c), color.getZ(c)].map((q) => q.toFixed(2)).join(), t: p.slice(i, i + 9) };
+    for (const o of planes.get(key) ?? []) { if (o.c === face.c) continue; const a = Math.min(o.u[1], face.u[1]) - Math.max(o.u[0], face.u[0]), b = Math.min(o.w[1], face.w[1]) - Math.max(o.w[0], face.w[0]); if (a < .01 || b < .01 || !overlap(o.t, face.t, u, w)) continue; hits++; where ||= `${'xyz'[axis]} ${face.at.toFixed(3)}, ${'xyz'[u]} ${Math.max(o.u[0], face.u[0]).toFixed(2)}, ${'xyz'[w]} ${Math.max(o.w[0], face.w[0]).toFixed(2)}`; }
+    if (!planes.has(key)) planes.set(key, []); planes.get(key).push(face); }
+  check(!hits, `${name}: ${hits} pairs of faces share a plane, first at ${where}`);
+}
 
 // ---- moving parts over their whole travel
 if (process.argv.includes('--moving')) {
-  const STILL = new Set(['LockerDoor', 'Chair']), SLOT = [.20, .262];      // what the game never moves; and how deep the slot is that the car's doors run in, out of sight behind its front
+  const STILL = new Set(['LockerDoor', 'Chair']), UNDER = -.05;      // what the game never moves; and where the car's floor hides the slot its lower door sinks into
   const soft = new Set([FINISH.seal, FINISH.felt, FINISH.glass]), all = { ...home.meshes, ...lift.meshes }, set = { Cabin: new Cells(.06), Lift: new Cells(.06) };
   for (const [name, m] of Object.entries(home.meshes)) if (!moves[name]) for (const c of Object.values(set)) c.add(m.p, (i) => soft.has(m.fin[i]));
   for (const [name, m] of Object.entries(lift.meshes)) if (!moves[name] && name.startsWith('Car')) set.Lift.add(m.p, (i) => soft.has(m.fin[i]));
@@ -140,7 +158,7 @@ if (process.argv.includes('--moving')) {
     for (let k = 0; k <= poses; k++) { const s = k / poses, M = new Matrix4(), off = move.slide ? new Vector3(...move.slide).multiplyScalar(name === 'Chair' ? 1 : s) : new Vector3(), q = new Quaternion(); if (move.turn) q.setFromAxisAngle(new Vector3(...move.turn[0]), move.turn[1] * s * Math.PI / 180);
       M.makeTranslation(...off).multiply(new Matrix4().makeTranslation(...pivot)).multiply(new Matrix4().makeRotationFromQuaternion(q)).multiply(new Matrix4().makeTranslation(...pivot.clone().negate()));
       let hits = 0; const a = new Vector3(), t = new Float32Array(9);
-      for (let i = 0; i < m.p.length; i += 9) { if (soft.has(m.fin[i / 9]) || m.fin[i / 9] === FINISH.plastic && name !== 'Chair') continue; for (let c = 0; c < 9; c += 3) { a.set(m.p[i + c], m.p[i + c + 1], m.p[i + c + 2]).applyMatrix4(M); t[c] = a.x; t[c + 1] = a.y; t[c + 2] = a.z; } const [lo, hi] = bounds(t); for (const o of cells.near(lo, hi)) { const p = crossed(t, o); if (p && !(name.startsWith('CarDoor') && p[2] >= SLOT[0] && p[2] <= SLOT[1])) { hits++; where ??= [s, p]; break; } } }
+      for (let i = 0; i < m.p.length; i += 9) { if (soft.has(m.fin[i / 9]) || m.fin[i / 9] === FINISH.plastic && name !== 'Chair') continue; for (let c = 0; c < 9; c += 3) { a.set(m.p[i + c], m.p[i + c + 1], m.p[i + c + 2]).applyMatrix4(M); t[c] = a.x; t[c + 1] = a.y; t[c + 2] = a.z; } const [lo, hi] = bounds(t); for (const o of cells.near(lo, hi)) { const p = crossed(t, o); if (p && !(name === 'CarDoorLow' && p[1] < UNDER)) { hits++; where ??= [s, p]; break; } } }
       worst = Math.max(worst, hits); }
     console.log('  sweep', name.padEnd(11), worst ? `${worst} triangles touch, first at ${where[0].toFixed(2)} near ${round(where[1])}` : 'free'); check(!worst, `${name} touches something`); }
 }

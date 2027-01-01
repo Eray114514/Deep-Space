@@ -17,6 +17,8 @@ export const SPEED = LENGTH / (TIMES.ride - TIMES.gather);    // about 7 m/s
 /** Modules counted downwards from the ring's landing; these are the open ones. */
 export const OPEN = [4, 7];
 const FOOT = -1.8, RING = 5.2;       // foot of the module behind the car at rest; its lamp ring over its foot
+/** So many modules over the car and under it: who stands at the glass looks a long way down. */
+export const ABOVE = 4, BELOW = 8;
 
 /** A leaf is let go gently, runs, and is caught before it meets the frame. */
 export function leaf(t, seconds) {
@@ -38,7 +40,7 @@ export const speedAt = (t) => { const { ride, gather } = TIMES, x = clamp(Math.m
 /** Feet of the modules round the car when it is so many metres below the ring's landing. */
 export function shaftAt(metres) {
   const own = Math.floor((metres + 1.2 - FOOT - .001) / MODULE), rows = [];
-  for (let i = own - 2; i <= own + 2; i++) rows.push({ number: i, open: i >= OPEN[0] && i <= OPEN[1], y: metres - i * MODULE + FOOT });
+  for (let i = own - ABOVE; i <= own + BELOW; i++) rows.push({ number: i, open: i >= OPEN[0] && i <= OPEN[1], y: metres - i * MODULE + FOOT });
   return rows;
 }
 /** 0..1: how much of the glass has open sky behind it. */

@@ -179,7 +179,7 @@ def run(scene, objects, lamps, kit, room, out, draft, baking, note):
 
 
 def _bake(scene, objects, lamps, room, out, draft, note):
-    stage.setup_cycles(scene, 32 if draft else 96)
+    stage.setup_cycles(scene, 32 if draft else 320)
     stage.assign(objects, bake=True)
     stage.enable(lamps, 'main')
     yard.white_world(scene, 0.0)

@@ -12,16 +12,16 @@ where src/station/habitat/index.js reads it.
 
 # ---- lift: the hole in both landings, the car, the shaft
 DOOR_HALF, DOOR_HEAD = .65, 2.20           # clear opening
-LEAF_T = .042                              # thickness of a door leaf
-LANDING = (-.150, -.108)                   # w of the landing leaves, back and front
+DOOR_CUT = .22                             # its upper corners are cut off
+SEAM = .9525                               # where the upper leaf and the lower one meet: at the height of the handrail
+RISE, SINK = 1.275, .951                   # how far they part
+LANDING = (-.160, -.100)                   # w of the landing leaves, back and front
 SILL_GAP = (-.200, -.170)                  # the dark gap between the two sills
-CAR_DOOR = (-.262, -.220)                  # w of the car's leaves
+CAR_DOOR = (-.272, -.216)                  # w of the car's leaves
 CAR_FRONT, CAR_BACK = -.350, -2.550        # inner faces of the car
 CAR_HALF, CAR_H = 1.05, 2.45
-SHAFT_BACK = -3.42                         # face of the shaft's rear wall
-SHAFT_HALF = 1.42
+SHAFT = (-2.86, -11.60, 4.00)              # the trunk the car goes down in: its near side, its far side, half its breadth
 MODULE = 6.0
-LEAF_TRAVEL = .640
 
 # ---- hall: lobby with the lookout, corridor
 LOBBY_HALF, LOBBY_H = 2.60, 2.90
@@ -59,10 +59,10 @@ CHAIR = (6.50, 5.62)
 def moves():
     c, h, _ = CABIN_DOOR
     return {
-        'LandingL': dict(pivot=(0, 0, 0), slide=(-LEAF_TRAVEL, 0, 0)),
-        'LandingR': dict(pivot=(0, 0, 0), slide=(LEAF_TRAVEL, 0, 0)),
-        'CarDoorL': dict(pivot=(0, 0, 0), slide=(-LEAF_TRAVEL, 0, 0)),
-        'CarDoorR': dict(pivot=(0, 0, 0), slide=(LEAF_TRAVEL, 0, 0)),
+        'LandingUp': dict(pivot=(0, 0, 0), slide=(0, RISE, 0)),
+        'LandingLow': dict(pivot=(0, 0, 0), slide=(0, -SINK, 0)),
+        'CarDoorUp': dict(pivot=(0, 0, 0), slide=(0, RISE, 0)),
+        'CarDoorLow': dict(pivot=(0, 0, 0), slide=(0, -SINK, 0)),
         'CabinDoor': dict(pivot=(c, 0, 2.55), slide=(CABIN_DOOR_TRAVEL, 0, 0)),
         'CabinDoorOut': dict(pivot=(c, 0, 2.55), slide=(CABIN_DOOR_TRAVEL, 0, 0)),      # its face to the corridor, lit from there
         'Shade': dict(pivot=((WINDOW[0] + WINDOW[2]) / 2, WINDOW[1], 6.74), slide=(0, SHADE_TRAVEL, 0)),
@@ -79,11 +79,11 @@ SOURCES = {
     'Cabin': [(5.6, 2.42, 4.45), (3.05, 1.24, 5.72), (7.42, 1.12, 6.28), (5.2, 1.65, 6.9)],
     'Hall': [(None, 2.9, None), (0, 1.6, 7.0)],
     'Car': [(0, 2.44, -1.45), (0, 1.3, -3.3)],
-    'Shaft': [(0, 3, -2.0), (0, 3, -6)],
+    'Shaft': [(0, 5.2, -6.0), (0, 3, -14)],
 }
 ZONE_OF = {'Cabin': 'Cabin', 'CabinDoor': 'Cabin', 'Shade': 'Cabin', 'LockerDoor': 'Cabin', 'Chair': 'Cabin', 'QuiltOff': 'Cabin',
-           'CabinDoorOut': 'Hall', 'Hall': 'Hall', 'Outside': 'Hall', 'LandingL': 'Hall', 'LandingR': 'Hall',
-           'Car': 'Car', 'CarDoorL': 'Car', 'CarDoorR': 'Car', 'ShaftShut': 'Shaft', 'ShaftOpen': 'Shaft'}
+           'CabinDoorOut': 'Hall', 'Hall': 'Hall', 'Outside': 'Hall', 'LandingUp': 'Hall', 'LandingLow': 'Hall',
+           'Car': 'Car', 'CarDoorUp': 'Car', 'CarDoorLow': 'Car', 'ShaftShut': 'Shaft', 'ShaftOpen': 'Shaft'}
 
 # the world outside: middle and angular radius of the planet, and the sun the bake
 # paints it with. (azimuth from +w towards +u, elevation), degrees
@@ -128,10 +128,10 @@ LENS = ['Cabin.ceiling', 'Cabin.bed', 'Cabin.desk', 'Cabin.window', 'Hall.lamps'
 # Places on the page that src/station/habitat/page.js draws: x, y, width, height of 2048
 PAGE = {
     'desk': (0, 0, 1216, 684), 'car': (1232, 0, 400, 560), 'shade': (1232, 576, 128, 128), 'urn': (1376, 576, 224, 128),
-    'plate.cabin': (1648, 0, 384, 192), 'plate.next': (1648, 208, 384, 192), 'plate.left': (1648, 416, 384, 192), 'plate.lift': (1648, 624, 384, 96),
+    'plate.cabin': (1648, 0, 384, 192), 'plate.next': (1648, 208, 384, 192), 'plate.left': (1648, 416, 384, 192),
     'photo': (0, 704, 640, 448), 'paper.a': (656, 736, 420, 594), 'paper.b': (1092, 736, 420, 594), 'paper.c': (1528, 736, 420, 594), 'notes': (0, 1168, 640, 448),
     'parcel': (656, 1346, 384, 256), 'car.a': (1056, 1346, 128, 128), 'car.b': (1200, 1346, 128, 128), 'spines': (0, 1632, 1024, 256), 'bath': (1344, 1346, 128, 128),
-    'sign.lift': (1056, 1490, 640, 144), 'sign.way': (1712, 1490, 320, 128), 'sign.ahead': (1056, 1650, 400, 128), 'sign.back': (1472, 1650, 400, 128),
+    'line': (1056, 1490, 640, 144), 'sign.way': (1712, 1490, 320, 128), 'sign.ahead': (1056, 1650, 400, 128), 'sign.back': (1472, 1650, 400, 128),
     'notice': (1056, 1794, 240, 254), 'label.air': (1312, 1794, 320, 96),
 }
 

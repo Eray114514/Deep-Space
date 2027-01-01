@@ -1,5 +1,6 @@
 assets/station/*.bin binary
 assets/station/*.glb binary
+assets/station/*.hdr binary
 assets/zhenhai/*.bin binary
 assets/zhenhai/*.glb binary
 assets/zhenhai/*.hdr binary

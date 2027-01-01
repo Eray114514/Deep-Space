@@ -47,7 +47,9 @@ export class HomeStay {
     this.ring = new THREE.Group(); this.foot = new THREE.Group(); this.ring.name = 'Tianque / living ring'; this.foot.name = 'Tianque / foot of the lift'; this.ring.add(home.root, home.lift);
     const gate = port.gatePose(port.bay.id); this.foot.quaternion.copy(gate.quaternion); this.foot.position.set(L1.x, L1.y, L1.z).applyQuaternion(gate.quaternion).add(gate.position);
     port.group.add(this.ring, this.foot); this.ring.visible = this.foot.visible = false; port.stay = this;
-    this.leaves = ['liftl', 'liftr'].map((end) => { const mesh = port.rooms?.meshes.find(({ name }) => name.endsWith(end)); return mesh && { mesh, x: mesh.position.x }; });
+    this.leaves = [['liftup', 'LandingUp'], ['liftlow', 'LandingLow']].map(([end, like]) => { const mesh = port.rooms?.meshes.find(({ name }) => name.endsWith(end)); return mesh && { mesh, y: mesh.position.y, travel: home.moves?.[like]?.slide[1] ?? 0 }; });
+    this.beyond = port.rooms?.meshes.filter(({ userData }) => userData?.deck) ?? [];
+    this.lock = port.rooms?.meshes.find(({ name }) => name.endsWith('A01 gate'));
   }
 
   // ---- where that is -----------------------------------------------------------------
@@ -146,11 +148,11 @@ export class HomeStay {
 
   // ---- every frame --------------------------------------------------------------------------
   /** On the deck: only what works by itself. */
-  idle(dt, crew) { this.#works(dt, crew); this.#show(dt); }
+  idle(dt, crew) { this.crew = crew; this.#works(dt, crew); this.#show(dt); }
 
   /** crew: the Departure, whose yaw and pitch are used in the frame of the plan while one is in here. */
   walk(dt, keys, crew) {
-    const { at, view = crew.view, velocity } = this; this.#works(dt, crew);
+    const { at, view = crew.view, velocity } = this; this.crew = crew; this.#works(dt, crew);
     if (this.bed) this.#bed(dt, keys, crew);
     else {
       view.walkVelocity.copy(velocity); if (dt > 0) view.beginDeckStep(dt, keys, crew.yaw, false);
@@ -213,10 +215,16 @@ export class HomeStay {
     const day = .10 + .90 * smoothstep(port.material.uniforms.up.value.dot(port.material.uniforms.sun.value), -.25, .35);       // (the world below has its nights)
     const below = this.car === 'a01';
     home.set({ shade: this.shade, cabinDoor: this.doors.cabin, landing: below ? 0 : this.doors.landing, carDoor: this.doors.car, lights: { cabin: { ceiling: smooth(lamps.ceiling), bed: smooth(lamps.bed), desk: smooth(lamps.desk), window: day }, hall: { lamps: 1, window: day }, shaft: { ring: 1, space: day } } });
-    home.update(this.seconds); this.leaves.forEach((leaf, i) => { if (leaf) leaf.mesh.position.x = leaf.x + (i ? .64 : -.64) * (below ? this.doors.landing : 0); });
+    home.update(this.seconds); for (const leaf of this.leaves) if (leaf) leaf.mesh.position.y = leaf.y + leaf.travel * (below ? this.doors.landing : 0);
     this.ring.visible = this.away; this.foot.visible = this.place === 'a01' && this.inside || !this.inside && below && this.doors.landing > 0; home.root.visible = this.away;
     if (!this.inside) port.away = false;
+    // The shaft stands where the flight deck is. Whoever can look into the one cannot look through the gate at the other.
+    const crowded = this.inside ? this.place === 'a01' : this.foot.visible && !this.#gateway(); for (const mesh of this.beyond) mesh.visible = !crowded;
+    if (this.lock) this.lock.visible = !(this.inside && crowded);       // its housing reaches into the shaft
+    if (home.state.trunk !== (crowded || this.away)) home.set({ trunk: crowded || this.away });
   }
+  /** Does one see the flight deck from here: through the pressure gate, or standing beyond it? (from beside it the near corner of its frame is in the way) */
+  #gateway() { const { x, z } = this.crew?.eye ?? { x: 0, z: -205 }, off = Math.abs(x) - 4.6, back = -184 - z - 3.3; return z > -184 || off <= 0 || off <= 1.165 * back; }
 
   /** What one can do where one is, and what it is called. */
   offer() {
@@ -242,7 +250,7 @@ export class HomeStay {
   /** How bright it is about one, 0 to 1. */
   get lit() { return this.place === 'a01' || !this.cabin ? .75 : .06 + .18 * this.lamps.bed + .44 * this.lamps.ceiling + .30 * this.shade; }
 
-  dispose() { this.ring.removeFromParent(); this.foot.removeFromParent(); this.home.dispose(); }
+  dispose() { for (const mesh of [...this.beyond, this.lock]) if (mesh) mesh.visible = true; this.ring.removeFromParent(); this.foot.removeFromParent(); this.home.dispose(); }
 }
 
 export async function homeStay(port, g, options) { const home = await loadHabitat(options); return new HomeStay(port, home, g); }

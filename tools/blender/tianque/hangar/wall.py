@@ -14,7 +14,7 @@ def build(k):
                 storey(k, a, b, i, side)
 
 
-def ledge(k, a, b, i):
+def ledge(k, a, b, i, aim=.22, watts=None):
     """Roof of the gallery. Its lip hides a trough of light that washes the
     leaning wall from below."""
     y = GALLERY_TOP
@@ -22,7 +22,7 @@ def ledge(k, a, b, i):
     with k.at(0, 0, -60.1):
         k.field([rect(p, y + .6, q, LEDGE + .45) for p, q in split(a, b, (1, 1))], .05, .05, 'shell', PANEL, gap=.05, bevel=.02)
     k.poly([(a + .3, LEDGE + .01, -60.7), (b - .3, LEDGE + .01, -60.7), (b - .3, LEDGE + .01, -61.5), (a + .3, LEDGE + .01, -61.5)], 'lamp', tuple(c * .4 for c in WASH))
-    k.light('area', ((a + b) / 2, LEDGE + .15, -61.05), (0, 1, .22), WASH, 3500 if i in LIT else 2200, size=b - a - .8, size_y=.7, spread=math.radians(128))
+    k.light('area', ((a + b) / 2, LEDGE + .15, -61.05), (0, 1, aim), WASH, watts or (3500 if i in LIT else 2200), size=b - a - .8, size_y=.7, spread=math.radians(128))
 
 
 def gallery(k, a, b, i, side):

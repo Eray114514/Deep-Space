@@ -1,162 +1,195 @@
-"""The lift's door in the ring: portal, leaves, sill, call post. Everything that shows
-when it opens is there: the grooves the leaves run in and the shoes that run in them,
-the thickness of the leaves, the gap to the car and what hangs over it."""
-from hall import COOL_WHITE, IRON_
+"""The lift's door in the ring, a smaller kin of the pressure door at the end of the
+corridor (bulkhead.py): one casting in the wall, a splay that goes in to the leaves, a
+line of light behind its lip that grazes them. The leaves part up and down. They meet at
+the height of the handrail, so that the line along the walls goes on across the door, and
+it opens along that line. No sign over it, no panes, no handles: a shop has those.
+
+Drawn as someone sees it who faces the door: X to the right, Y up, Z towards him,
+nought at the wall line (k.behind). `d` is how far something lies outside the opening.
+"""
+from fittings import COOL_WHITE, IRON_, NEUTRAL, ON
 from joinery import *
 
 A, HEAD = DOOR_HALF, DOOR_HEAD
 BACK, FACE = LANDING                       # back and front of the leaves
-RUN = (BACK + FACE) / 2
+CAST = (.118, .116, .111)                  # the paint of the pressure door
+WORN = (.190, .187, .178)
+DEEP = (.036, .036, .036)
+SLAB = (.110, .108, .103)
+PAINT, LOWER = (.176, .172, .163), (.150, .147, .139)
+OUT = .262                                 # the casting reaches this far
+LAMP = .034                                # where the light hides
+SECTION = [(OUT, -.05), (OUT, .046), (OUT - .0035, .0545), (OUT - .010, .058), (.152, .058), (.1455, .0555), (.1420, .0490), (.1420, .0380), (.1360, .0380), (.1360, .0440), (.1310, .0480),
+           (.0200, -.0300), (.0125, -.0345), (.0035, -.0380), (0, -.0430), (0, -.0600), (.0030, -.0640), (LAMP, -.0655), (LAMP, -.0880), (LAMP, FACE + .002)]
+TONES = [CAST, WORN, WORN, CAST, WORN, CAST, DEEP, DEEP, DEEP, WORN, CAST, WORN, CAST, WORN, CAST, DEEP, DEEP, None, DEEP]
+
+
+def mouth(d, foot=0.0):
+    """The opening from the floor on the left, up, over and down again."""
+    a, h, c = A + d, HEAD + d, DOOR_CUT + d * .586
+    return [(-a, foot), (-a, h - c), (-a + c, h), (a - c, h), (a, h - c), (a, foot)]
+
+
+def sweep(k, a, b, fin, col):
+    p, q = mouth(a[0]), mouth(b[0])
+    k.mesh([(x, y, a[1]) for x, y in p] + [(x, y, b[1]) for x, y in q], [(j, 6 + j, 7 + j, j + 1) for j in range(5)], fin, col)
 
 
 def build(k):
     k.group = 'Hall'
-    portal(k)
-    sill(k)
+    with k.behind(0):
+        portal(k)
+        route(k)
+    sill(k, -.016, FACE, BACK, SILL_GAP[1])
     works(k)
-    post(k, .98)
-    plate(k)
     leaves(k, 'Landing', FACE, BACK, 1)
 
 
 def portal(k):
-    """A splayed frame; its section is swept up one side, over and down the other."""
-    t = .150
-    rows = [(t, -.03), (t, .014), (t - .004, .018), (.052, .018), (.046, .015), (.006, -.074), (.004, -.078), (0, -.080), (0, FACE + .004), (.030, FACE + .004)]
-    cols = [SLATE, GRAPHITE, IRON_, GRAPHITE, IRON_, INK, GRAPHITE, GRAPHITE, INK]
-    path = lambda d: [(A + d, 0), (A + d, HEAD + d), (-A - d, HEAD + d), (-A - d, 0)]
-    with k.behind(0):
-        with k.whole():
-            for (a, za), (b, zb), col in zip(rows, rows[1:], cols):
-                p, q = path(a), path(b)
-                pts = [(x, y, za) for x, y in p] + [(x, y, zb) for x, y in q]
-                k.mesh(pts, [(j, 1 + j, 5 + j, 4 + j) for j in range(3)], 'dark', col)
-        # a line of light let into the splay
-        with k.lit('Hall.lamps'):
-            for s in (-1, 1):
-                x = lambda d: s * (A + d)
-                pts = [(x(.0275), .03, -.0265), (x(.0235), .03, -.0350), (x(.0235), HEAD + .0235, -.0350), (x(.0275), HEAD + .0275, -.0265)]
-                pts = [(a - s * .0008, b, c) for a, b, c in pts]
-                k.mesh(pts, [(0, 1, 2, 3) if s < 0 else (3, 2, 1, 0)], 'lamp', tuple(c * .20 for c in COOL_WHITE))
-        # the leaves shut behind the frame against a brush
-        for s in (-1, 1):
-            k.box((s * (A + .0005), 0, FACE + .001), (s * (A + .012), HEAD, FACE + .0045), 'felt', INK)
-
-
-def grooved(k, w0, w1, groove, reach, col=ALLOY):
-    """Extruded sill: ribs along it, one groove for the shoes. Lies in the floor, top at 0."""
-    # section in (y, z) with z = -w, from the front lip backwards
-    pts, w, ribs = [(-.020, -w1)], w1, []
-    pts.append((0, -w1))
-    g0, g1 = groove + .0042, groove - .0042
-    edge = w1 - .006
-    while edge > w0 + .006:
-        if edge > g0 + .001 and edge - .0065 < g0 + .001:
-            pts += [(0, -(g0)), (-.0105, -(g0)), (-.0105, -(g1)), (0, -(g1))]
-            edge = g1 - .0040
-            continue
-        pts += [(0, -edge), (-.0013, -(edge - .0006)), (-.0013, -(edge - .0026)), (0, -(edge - .0032))]
-        edge -= .0065
-    pts += [(0, -w0), (-.020, -w0)]
-    k.section(pts, -reach, reach, 'alloy', col, caps=False)
-
-
-def sill(k):
-    grooved(k, SILL_GAP[1], -.016, RUN, A + .02)
-    k.box((-A - .02, -.02, .016), (A + .02, .0012, .004), 'dark', GRAPHITE, only=['+y', '-z'])
-    # where the leaves go the groove goes on, out of sight but not out of reach of the light
+    with k.whole():
+        for a, b, col in zip(SECTION, SECTION[1:], TONES):
+            if col:
+                sweep(k, a, b, 'coat', col)
+    a, b = SECTION[17], SECTION[18]
+    with k.lit('Hall.lamps'):
+        sweep(k, a, b, 'lamp', tuple(v * .27 for v in NEUTRAL))
+        p = mouth(LAMP, .05)
+        for (x0, y0), (x1, y1) in zip(p, p[1:]):
+            p0, p1 = np.array([x0, y0]), np.array([x1, y1])
+            long = float(np.linalg.norm(p1 - p0)); way = (p1 - p0) / long
+            with k.frame((*((p0 + p1) / 2), (a[1] + b[1]) / 2), (*way, 0), (0, 0, 1)):
+                k.lamp((0, 0, .003), (0, -.55, 1), NEUTRAL, .62 * long, long - .04, .016, 165)
+    # where the casting is bolted down, in the step
     for s in (-1, 1):
-        k.box((s * (A + .02), -.012, -FACE + .004), (s * 1.34, -.0105, -BACK - .004), 'alloy', GUN, only=['+y'])
+        for y in (.16, 1.86):
+            k.screw(s * (A + .205), y, .058, .0085, WORN)
+    for x in (-.30, .30):
+        k.screw(x, HEAD + .205, .058, .0085, WORN)
+
+
+def strip(k, x0, y0, x1, y1, z, slot_, gain=1.0):
+    """A picture that stands upright although its place on the page lies on its side: its top is at the left there."""
+    u0, v0, u1, v1 = slot_
+    k.new()
+    k.mesh([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [(0, 1, 2, 3)], 'screen', (gain * .5, 0, 0), uv=[(u1, v1), (u1, v0), (u0, v0), (u0, v1)])
+
+
+def route(k):
+    """Let into the casting on the right: where the car is on its way, and a place to put one's hand."""
+    x, w = A + .207, .0355
+    y0, y1 = 1.085, 1.085 + 2 * w * 640 / 144
+    z = .058
+    o = rounded(x - w - .005, y0 - .005, x + w + .005, y1 + .005, .008, 5)
+    k.sheet(offset(o, -.0022), z + .0004, 'dark', INK)
+    k.plate(o, z + .0026, .0024, 'gloss', INK, .0012)
+    strip(k, x - w, y0, x + w, y1, z + .0026 + ON, page('line'), .95)
+    k.anchor('landing.call', at=(x, y0 + .05, z + .004))
+    k.anchor('plate.lift', at=(x, y1 - .05, z + .0045), size=[2 * w, .1])
+
+
+def sill(k, front, near, far, end):
+    """Steel plates from `front` to `end` (w, either way round), and between them the slot into which the lower
+    leaf goes; its upper edge then closes it."""
+    t = math.copysign(.0035, end - front)
+    for a, b in ((front, near - t), (far + t, end)):
+        a, b = max(a, b), min(a, b)
+        with k.level(0):
+            k.plate(rect(-A - .10, b, A + .10, a), .0012, .020, 'alloy', GUN, .0012, steps=1)
+            n = max(1, int((a - b - .012) / .016))
+            for i in range(n):
+                w = b + (a - b) * (i + .5) / n
+                k.box((-A - .02, w - .0022, .0012), (A + .02, w + .0022, .0012 + ON), 'dark', INK, only=['+z'])
+    for w in (near - t, far + t):
+        with (k.behind if w == max(near - t, far + t) else k.ahead)(w):
+            k.sheet(rect(-A - .1, -.30, A + .1, 0), 0, 'dark', DEEP)
 
 
 def works(k):
-    """What the gap shows: the pit is dark; over the head the track, a hanger roller, the belt."""
+    """What the gap to the car shows: the pit is dark, and over the head are the guides the leaves go up in."""
     g0, g1 = SILL_GAP
-    k.box((-A - .05, -.60, -g1), (A + .05, -.02, -g1 + .001), 'dark', GRAPHITE, only=['+z'])
-    k.quad((-1.4, -.60, .16), (1.4, -.60, .16), (1.4, -.60, .24), (-1.4, -.60, .24), 'void', INK)
-    y = HEAD + .055
-    k.box((-1.4, y + .10, .100), (1.4, y + .102, .30), 'void', INK, only=['-y'])
-    k.rope([(-1.38, y + .030, -RUN), (1.38, y + .030, -RUN)], .0070, 'steel', STEEL, 10)
-    k.box((-1.38, y + .055, -RUN - .006), (1.38, y + .060, -RUN + .006), 'seal', RUBBER)
+    k.box((-A - .1, -.60, -g1), (A + .1, -.02, -g1 + .001), 'dark', GRAPHITE, only=['+z'])
+    k.quad((-1.4, -.60, .165), (1.4, -.60, .165), (1.4, -.60, .24), (-1.4, -.60, .24), 'void', INK)
+    for s in (-1, 1):
+        k.box((s * (A + .040), 0, -BACK + .004), (s * (A + .055), HEAD + .30, -BACK + .034), 'steel', GUN, only=['-x' if s > 0 else '+x', '-z', '+z'])
+    k.box((-1.4, HEAD + .30, .164), (1.4, HEAD + .302, .214), 'void', INK, only=['-y'])
 
 
 def leaves(k, name, face, back, out):
-    """Two leaves. `out` is the side people see it from at rest: 1 towards +w, -1 the car's own inside."""
-    t = face - back
-    mid = (face + back) / 2
-    for s, node in ((-1, 'L'), (1, 'R')):
+    """The upper leaf and the lower one. `out`: 1 if they are looked at along -w, from the ring; -1 from inside the car.
+    The plate on each leans out towards the seam: that fold takes the light."""
+    wide = A + .020 if out > 0 else A + .012
+    lean, flat, lip = .030, .50, .034              # depth of the fold, how far from the seam it ends, half the channel at the seam
+    frame, hidden = (k.behind, k.ahead) if out > 0 else (k.ahead, k.behind)
+    near, far = (face, back) if out > 0 else (back, face)
+    for node, lo, hi in (('Up', SEAM + .0026, HEAD + .024), ('Low', .0045, SEAM - .0026)):
+        up = node == 'Up'
         with k.into(name + node):
-            lo, hi = sorted((s * .0022, s * (A + .012)))
-            y0, y1 = .0065, HEAD + .018
-            for w, frame, sign in ((face, k.behind, -1), (back, k.ahead, 1)):
-                shown = (w == face) == (out > 0)
-                a, b = sorted((sign * lo, sign * hi))
-                lead = a if abs(a) < abs(b) else b            # the edge in the middle of the door
-                d = 1 if lead == a else -1
-                with frame(w):
-                    if shown:
-                        # one sheet, folded back at its edges; a long shallow well with a softer sheet in it
-                        well = rounded(*sorted_box(lead + d * .118, .34, lead + d * .560, 1.98), .012, 5)
-                        with k.along('y'):
-                            k.plate(rect(a, y0, b, y1), 0, .004, 'panel', FROST if out > 0 else ASH, .0022, [well], skip=True)
-                            k.plate(offset(well, .0028), -.0035, .0015, 'panel', ASH if out > 0 else FROST, .0008)
-                        k.band(well, well, -.002, -.0065, 'dark', GRAPHITE); k.sheet(offset(well, -.001), -.0062, 'dark', INK)
-                        # wear strip along the foot, a grip on the leading edge
-                        k.plate(rect(*sorted_box(lead + d * .004, y0 + .008, lead + d * (abs(b - a) - .004), .165)), .0012, .0012, 'alloy', GUN, .0006, steps=1)
-                        k.plate(rect(*sorted_box(lead + d * .012, .34, lead + d * .062, 1.98)), .0018, .0018, 'alloy', ALLOY, .0008)
-                    else:
-                        k.sheet(rect(a, y0, b, y1), 0, 'dark', SLATE)
-                        for y in (.42, 1.20, 1.98):           # stiffeners pressed into the back
-                            k.slab((a + .05, y - .035, -.001), (b - .05, y + .035, .006), 'dark', IRON_, .004)
-            lead = s * .0022
-            k.box((lo, y0, -face + .0015), (hi, y1, -back - .0015), 'alloy', GUN, only=['+y', '-y', '+x' if s > 0 else '-x'])
-            # the edges that meet: a rubber nose on one, a hollow for it in the other
-            k.box((lead, y0, -face + .003), (lead + s * .0005, y1, -back - .003), 'dark', GRAPHITE, only=['-x' if s > 0 else '+x'])
-            if s > 0:
-                k.rope([(lead - s * .0010, y0 + .002, -mid), (lead - s * .0010, y1 - .004, -mid)], .0062, 'seal', RUBBER, 14)
-            else:
-                for z in (-.0105, .0105):
-                    k.box((lead - .001, y0, -mid + z - .0018), (lead + .0016, y1, -mid + z + .0018), 'seal', RUBBER)
-            # shoes in the groove
-            for x in (s * .110, s * .545):
-                k.slab((x - .036, -.0085, -mid - .0029), (x + .036, .0085, -mid + .0029), 'plastic', (.55, .53, .47), .0009)
-                k.slab((x - .046, .0045, -mid - .010), (x + .046, .0085, -mid + .010), 'steel', GUN, .0008)
+            edge = mouth(-.026, 0) if up else None
+            with frame(near):
+                z = -lean - .008
+                k.sheet(rect(-wide, lo, wide, hi), z, 'coat', SLAB)
+                # the plate
+                a = A - .026
+                s0, s1 = (SEAM + lip, hi) if up else (lo + .022, SEAM - lip)
+                fold = SEAM + flat if up else SEAM - flat
+                if up:
+                    h, c = HEAD - .026, DOOR_CUT - .026 * .586
+                    lines = [(s0, a, 0.0), (fold, a, -lean), (h - c, a, -lean), (h, a - c, -lean)]
+                else:
+                    lines = [(s1, a, 0.0), (fold, a, -lean), (s0, a, -lean)]
+                plate(k, lines, z, PAINT if up else LOWER, up)
+                # the channel at the seam, and this leaf's half of the bar that lies in it
+                c0, c1 = (SEAM + .0026, SEAM + lip) if up else (SEAM - lip, SEAM - .0026)
+                k.sheet(rect(-wide, c0, wide, c1), -.0175, 'dark', DEEP)
+                b0, b1 = (SEAM + .0026, SEAM + .0215) if up else (SEAM - .0215, SEAM - .0026)
+                with k.along('x'):
+                    k.slab((-wide, b0, -.019), (wide, b1, -.0015), 'coat', (.070, .069, .067), .0035, 3)
+                if up:
+                    if out > 0:
+                        k.text('L1', .092, 'print', (.078, .076, .071), font='light', align='l', x=-.560, y=SEAM + .085, z=-.0055 + ON)
+                        k.text('RING  -  A01', .026, 'print', (.100, .098, .091), font='light', align='l', x=-.424, y=SEAM + .086, z=-.0055 + ON, spacing=1.08)
+                    for s in (-1, 1):
+                        k.screw(s * (A - .085), 1.60, -lean, .0085, WORN)
+                else:
+                    # whether it runs: a fine line on the bar, under the gap
+                    k.sheet(rounded(-.070, SEAM - .0135, .070, SEAM - .0107, .0013, 3), -.0015 + ON, 'signal', tuple(v * .6 for v in ICE))
+            with hidden(far):
+                k.sheet(rect(-wide, lo, wide, hi), 0, 'dark', SLATE)
+                for x in (-.42, 0, .42):
+                    k.box((x - .035, lo + .05, 0), (x + .035, hi - .05, .0), 'dark', IRON_, only=['+z'])
+            # its edges: the lower leaf's upper one is the floor one steps on when it is open
+            z0, z1 = sorted((-near + out * .0185, -far))
+            k.box((-wide, lo, z0), (wide, hi, z1), 'alloy', GUN, only=['+y', '-y', '+x', '-x'])
+            if up:
+                k.box((-wide, lo - .0016, -(near + far) / 2 - .012), (wide, lo, -(near + far) / 2 + .012), 'seal', RUBBER, only=['-y', '+z', '-z'])
 
 
-def sorted_box(x0, y0, x1, y1):
-    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
-
-
-def button(k, x, y, z, name, on=False, r=.0185):
-    """A round key one can feel: a turned collar, a glowing gap, a dished cap with its sign."""
-    k.turned((x, y, z), [(r + .0095, 0), (r + .0095, .0022), (r + .0080, .0036), (r + .0040, .0036), (r + .0030, .0026), (r + .0030, -.003)], 'steel', GUN, 48, (0, 0, 1))
-    k.sheet(circle(x, y, r + .0030, 48), z + .0006, 'signal', tuple(v * (.95 if on else .30) for v in ICE), [circle(x, y, r + .0004, 48)])
-    k.turned((x, y, z), [(r, -.002), (r, .0046), (r - .0012, .0058), (r - .0035, .0060), (r * .5, .0050), (0, .0046)], 'dark', GRAPHITE, 48, (0, 0, 1))
-    h = r * .70
-    k.picture(x - h, y - h, x + h, y + h, z + .0062, page(name), gain=.9 if on else .55)
-
-
-def post(k, u):
-    """Call plate beside the door."""
-    with k.behind(0):
-        x, y = -u, 1.18
-        o = rounded(x - .055, y - .125, x + .055, y + .125, .014, 6)
-        k.sheet(offset(o, -.0035), .0003, 'dark', INK)
-        k.plate(o, .0085, .0085, 'dark', GRAPHITE, .0025)
-        k.plate(offset(o, .007), .0092, .002, 'alloy', GUN, .0008)
-        k.plate(rounded(x - .036, y + .030, x + .036, y + .098, .006, 5), .0098, .002, 'gloss', INK, .0006)
-        # an arrow: the ring is the top of the line, one can only go down
-        k.sheet([(x - .013, y + .073), (x, y + .050), (x + .013, y + .073), (x + .0085, y + .073), (x, y + .058), (x - .0085, y + .073)], .0100, 'signal', tuple(v * .8 for v in ICE))
-        button(k, x, y - .045, .0092, 'car.a', True, .0205)
-        for a, b in ((-.045, -.115), (.045, -.115), (-.045, .115), (.045, .115)):
-            k.screw(x + a, y + b, .0092, .0026)
-        k.anchor('landing.call', at=(x, y - .045, .012))
-
-
-def plate(k):
-    """Which car this is, in the head of the frame."""
-    with k.behind(0):
-        y = HEAD + .098
-        k.plate(rounded(-.150, y - .026, .150, y + .026, .008, 5), .0200, .0022, 'gloss', INK, .0008)
-        k.picture(-.096, y - .024, .096, y + .024, .0202, page('plate.lift'), gain=.5)
-        k.anchor('plate.lift', at=(0, y, .0205), size=[.192, .048])
+def plate(k, lines, foot, col, up):
+    """Rows (y, half breadth, z) from the seam outwards, with a narrow rim all round; rows are close where light falls off."""
+    b = .0024
+    rows = []
+    for (y0, a0, z0), (y1, a1, z1) in zip(lines, lines[1:]):
+        n = max(1, math.ceil(abs(y1 - y0) / .16))
+        rows += [(y0 + (y1 - y0) * i / n, a0 + (a1 - a0) * i / n, z0 + (z1 - z0) * i / n) for i in range(n)]
+    rows.append(lines[-1])
+    s = 1 if up else -1
+    first, last = rows[0], rows[-1]
+    rows = [first, (first[0] + s * .012, first[1], first[2] - .012 * .06)] + rows[1:-1] + [(last[0] - s * .012, last[1] + (.012 if up else 0), last[2]), last]
+    cols = lambda a: [-a, -a + .012, -a + .05, -a + .12, *np.linspace(-a + .30, a - .30, 4), a - .12, a - .05, a - .012, a]
+    pts, rim = [], []
+    for y, a, z in rows:
+        pts += [(x, y, z) for x in cols(a)]
+    m, n = len(cols(1)), len(rows)
+    faces = [(j * m + i, j * m + i + 1, (j + 1) * m + i + 1, (j + 1) * m + i) for j in range(n - 1) for i in range(m - 1)]
+    flip = (lambda f: f) if up else (lambda f: f[::-1])
+    with k.whole(), k.along('y'):
+        k.mesh(pts, [flip(f) for f in faces], 'coat', col)
+        loop = [i for i in range(m)] + [j * m + m - 1 for j in range(1, n)] + [(n - 1) * m + i for i in range(m - 2, -1, -1)] + [j * m for j in range(n - 2, 0, -1)]
+        edge = [pts[i] for i in loop]
+        cx, cy = 0, sum(p[1] for p in edge) / len(edge)
+        grow = lambda p, d: (p[0] + d * (1 if p[0] > 0 else -1) * (abs(abs(p[0]) - dict((round(r[0], 6), r[1]) for r in rows)[round(p[1], 6)]) < 1e-6), p[1] + d * (-s if abs(p[1] - first[0]) < 1e-9 else s if abs(p[1] - last[0]) < 1e-9 else 0))
+        r1 = [(*grow(p, b), p[2] - b) for p in edge]
+        r2 = [(q[0], q[1], foot) for q in r1]
+        q = len(edge)
+        k.mesh(edge + r1, [flip((q + i, q + (i + 1) % q, (i + 1) % q, i)) for i in range(q)], 'coat', tuple(v * 1.10 for v in col))
+        k.mesh(r1 + r2, [flip((q + i, q + (i + 1) % q, (i + 1) % q, i)) for i in range(q)], 'coat', tuple(v * .55 for v in col))

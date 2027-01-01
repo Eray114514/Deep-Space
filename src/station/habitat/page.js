@@ -4,10 +4,10 @@
 export const SIZE = 2048;
 export const PLACES = {
   desk: [0, 0, 1216, 684], car: [1232, 0, 400, 560], shade: [1232, 576, 128, 128], urn: [1376, 576, 224, 128],
-  'plate.cabin': [1648, 0, 384, 192], 'plate.next': [1648, 208, 384, 192], 'plate.left': [1648, 416, 384, 192], 'plate.lift': [1648, 624, 384, 96],
+  'plate.cabin': [1648, 0, 384, 192], 'plate.next': [1648, 208, 384, 192], 'plate.left': [1648, 416, 384, 192],
   photo: [0, 704, 640, 448], 'paper.a': [656, 736, 420, 594], 'paper.b': [1092, 736, 420, 594], 'paper.c': [1528, 736, 420, 594], notes: [0, 1168, 640, 448],
   parcel: [656, 1346, 384, 256], 'car.a': [1056, 1346, 128, 128], 'car.b': [1200, 1346, 128, 128], spines: [0, 1632, 1024, 256], bath: [1344, 1346, 128, 128],
-  'sign.lift': [1056, 1490, 640, 144], 'sign.way': [1712, 1490, 320, 128], 'sign.ahead': [1056, 1650, 400, 128], 'sign.back': [1472, 1650, 400, 128],
+  line: [1056, 1490, 640, 144], 'sign.way': [1712, 1490, 320, 128], 'sign.ahead': [1056, 1650, 400, 128], 'sign.back': [1472, 1650, 400, 128],
   notice: [1056, 1794, 240, 254], 'label.air': [1312, 1794, 320, 96],
 };
 const LATIN = '"Barlow Semi Condensed", "Segoe UI", sans-serif', CJK = '"Noto Sans SC", "Microsoft YaHei", sans-serif';
@@ -44,7 +44,7 @@ function scrawl(g, random, x, y, long, size, colour) {
 const WORDS = {
   zh: {
     ring: '居住环', berths: '泊位层', own: '勘测', next: '轮机', left: '水培', form: '泊位交接单',
-    lift: '电梯', liftSmall: 'LIFT', rooms: '居住舱', view: '观景窗', air: '应急空气', airSmall: 'EMERGENCY AIR',
+    lift: '电梯', rooms: '居住舱', view: '观景窗', air: '应急空气', airSmall: 'EMERGENCY AIR',
     notice: ['走廊清洗', '周四 02:00–04:00', '请把鞋子和快递', '收进屋里', '居住环 管理处'],
     today: '今天', inbox: '收件箱', unread: '4 封未读', rhea: '瑞亚', below: '港口正下方 · 上午', port: '天阙港', free: '空闲',
     until: (m) => (m >= 60 ? Math.floor(m / 60) + ' 小时 ' + String(m % 60).padStart(2, '0') + ' 分后' : m + ' 分后'), running: '进行中',
@@ -54,7 +54,7 @@ const WORDS = {
   },
   en: {
     ring: 'Living ring', berths: 'Berths', own: 'Survey', next: 'Engines', left: 'Greenhouse', form: 'Berth hand-over',
-    lift: 'Lift', liftSmall: 'TO THE BERTHS', rooms: 'Cabins', view: 'Lookout', air: 'Emergency air', airSmall: '2 HOODS · WATER MIST',
+    lift: 'Lift', rooms: 'Cabins', view: 'Lookout', air: 'Emergency air', airSmall: '2 HOODS · WATER MIST',
     notice: ['Corridor cleaning', 'Thu 02:00–04:00', 'Please take shoes', 'and parcels inside', 'Living ring office'],
     today: 'Today', inbox: 'Inbox', unread: '4 unread', rhea: 'Rhea', below: 'Below the port · morning', port: 'Tianque Port', free: 'Free',
     until: (m) => 'in ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min'), running: 'now',
@@ -115,18 +115,20 @@ function desktop(g, w, h, W, minutes, name) {
   round(g, x2, 414, w2, h - 436, 5, '#131b1f'); W.rows.forEach(([a, b], i) => { const y = 455 + i * 54; say(g, a, x2 + 20, y, 17, DIM, { font: CJK, weight: 400 }); say(g, b, x2 + w2 - 20, y, 19, i > 1 ? '#8fd6ae' : TEXT, { font: CJK, align: 'right', weight: 400 }); if (i < 3) { g.fillStyle = LINE; g.fillRect(x2 + 20, y + 20, w2 - 40, 1); } });
 }
 
-/** Two arrows in a box: what stands for the lift on every board of the ring. */
-function liftMark(g, x, y, s, box = '#b8461a', ink = '#f6efe0') {
-  round(g, x, y, s, s, s * .08, box); g.fillStyle = ink; for (const [cx, up] of [[.32, 1], [.68, -1]]) { const m = x + s * cx, c = y + s * .5; g.beginPath(); g.moveTo(m - s * .15, c - up * s * .02); g.lineTo(m, c - up * s * .30); g.lineTo(m + s * .15, c - up * s * .02); g.lineTo(m + s * .055, c - up * s * .02); g.lineTo(m + s * .055, c + up * s * .28); g.lineTo(m - s * .055, c + up * s * .28); g.lineTo(m - s * .055, c - up * s * .02); g.fill(); }
-}
-function arrow(g, x, y, s, angle, colour) { g.save(); g.translate(x, y); g.rotate(angle); g.strokeStyle = colour; g.lineWidth = s * .15; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.beginPath(); g.moveTo(-s * .5, 0); g.lineTo(s * .42, 0); g.moveTo(s * .06, -s * .40); g.lineTo(s * .46, 0); g.lineTo(s * .06, s * .40); g.stroke(); g.restore(); }
+function arrow(g, x, y, s, angle, colour) { g.save(); g.translate(x, y); g.rotate(angle); g.strokeStyle = colour; g.lineWidth = s * .11; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.beginPath(); g.moveTo(-s * .5, 0); g.lineTo(s * .42, 0); g.moveTo(s * .06, -s * .40); g.lineTo(s * .46, 0); g.lineTo(s * .06, s * .40); g.stroke(); g.restore(); }
 
-function signs(g, W, english) {
-  const PALE = '#e9e3d3', INK = '#15191c';
-  place(g, 'sign.lift', (g, w, h) => { fill(g, w, h, PALE); liftMark(g, 18, 18, h - 36); say(g, W.lift, 150, english ? 104 : 98, english ? 96 : 80, INK, { font: english ? LATIN : CJK, weight: 600 }); say(g, W.liftSmall, english ? 316 : 330, 96, english ? 26 : 44, '#5a5d5c', { weight: 500, space: english ? 1 : 3 }); say(g, 'L1', w - 24, 104, 96, INK, { align: 'right', weight: 600 }); });
-  place(g, 'sign.way', (g, w, h) => { fill(g, w, h, PALE); liftMark(g, 16, 20, h - 40); say(g, W.lift, 120, english ? 84 : 82, english ? 60 : 50, INK, { font: english ? LATIN : CJK, weight: 600 }); arrow(g, w - 50, h / 2, 54, 0, '#b8461a'); });
-  place(g, 'sign.ahead', (g, w, h) => { fill(g, w, h, PALE); arrow(g, 52, h / 2, 62, -Math.PI / 2, '#b8461a'); liftMark(g, 104, 22, h - 44); say(g, W.lift, 206, 62, 46, INK, { font: english ? LATIN : CJK, weight: 600 }); say(g, W.view, 207, 103, 27, '#5a5d5c', { font: CJK, weight: 400 }); });
-  place(g, 'sign.back', (g, w, h) => { fill(g, w, h, PALE); arrow(g, 52, h / 2, 62, -Math.PI / 2, '#15191c'); say(g, '214 – 216', 104, 66, 54, INK, { weight: 600 }); say(g, W.rooms, 106, 104, 27, '#5a5d5c', { font: CJK, weight: 400 }); });
+function signs(g, W, english, moving) {
+  const GROUND = '#0a0c0e';
+  // the lift's way, a strip that stands upright in the frame of its door: on the page it lies on its side
+  place(g, 'line', (g, w, h) => {
+    g.transform(0, -1, 1, 0, 0, h); fill(g, h, w, '#0a0c0e'); const [x, top, foot] = [40, 150, 490];
+    g.fillStyle = 'rgba(160,196,214,.30)'; g.fillRect(x - 1.5, top, 3, foot - top);
+    for (const [y, name, small, at] of [[top, 'R', W.ring, 0], [foot, 'A01', W.berths, 1]]) { const on = Math.abs(moving - at) < .02; g.fillStyle = on ? '#dfe8ec' : '#5d717b'; g.fillRect(x - 11, y - 1.5, 22, 3); say(g, name, x + 24, y + 2, 34, on ? '#e6eef1' : '#8a9aa3', { weight: 500 }); say(g, small, x + 25, y + 24, 15, on ? '#9fb0b8' : '#66767f', { font: CJK, weight: 400 }); }
+    g.fillStyle = '#8fdcff'; g.fillRect(x - 5, top + (foot - top) * moving - 11, 10, 22);
+  });
+  // what hangs in the corridor: the dark glass of the plates by the doors, one line, one word under it
+  const way = (name, angle, word, small, font) => place(g, name, (g, w, h) => { fill(g, w, h, GROUND); arrow(g, h * .40, h * .5, h * .36, angle, '#8fdcff'); say(g, word, h * .86, h * .53, h * .40, '#e6eef1', { font, weight: 500 }); say(g, small, h * .87, h * .80, h * .19, '#8a9aa3', { font: CJK, weight: 400 }); });
+  way('sign.way', 0, W.lift, 'L1', english ? LATIN : CJK); way('sign.ahead', -Math.PI / 2, W.lift, W.view, english ? LATIN : CJK); way('sign.back', -Math.PI / 2, '214 – 216', W.rooms);
   place(g, 'label.air', (g, w, h) => { fill(g, w, h, '#1d5a45'); g.strokeStyle = '#eef0e6'; g.lineWidth = 6; g.beginPath(); g.arc(46, 42, 20, 2.6, 6.9); g.lineTo(62, 76); g.lineTo(30, 76); g.closePath(); g.stroke(); say(g, W.air, 92, 48, english ? 28 : 34, '#f1f2e8', { font: CJK, weight: 600 }); say(g, W.airSmall, 93, 78, 20, '#bcd2c4', { weight: 500, space: 1 }); });
   place(g, 'notice', (g, w, h) => { fill(g, w, h, '#efeade'); g.fillStyle = '#b8461a'; g.fillRect(0, 0, w, 14); W.notice.forEach((line, i) => say(g, line, 20, [60, 98, 146, 174, 226][i], [30, 25, 21, 21, 16][i], i === 4 ? '#85857f' : i === 1 ? '#b8461a' : '#2a2d30', { font: CJK, weight: i < 2 ? 600 : 400 })); });
 }
@@ -138,7 +140,7 @@ export function drawPage(g, { floor = 'R', moving = 0, screen = true, photo = nu
   place(g, 'desk', (g, w, h) => {
     if (screen) desktop(g, w, h, W, minutes % 1440, name); else fill(g, w, h, '#020304');
   });
-  signs(g, W, english);
+  signs(g, W, english, moving);
   place(g, 'car', (g, w, h) => {
     fill(g, w, h, '#05080a'); say(g, floor, w / 2, 210, 190, '#e4edf1', { align: 'center', weight: 500 }); say(g, floor === 'R' ? W.ring : W.berths, w / 2, 262, 34, '#8fa4ae', { font: CJK, align: 'center', weight: 400 });
     g.strokeStyle = 'rgba(150,190,210,.35)'; g.lineWidth = 3; g.beginPath(); g.moveTo(w / 2, 320); g.lineTo(w / 2, 510); g.stroke();
@@ -151,7 +153,6 @@ export function drawPage(g, { floor = 'R', moving = 0, screen = true, photo = nu
   place(g, 'plate.cabin', (g, w, h) => plate(g, w, h, '214', name ? `${W.own} · ${name}` : W.own, '#59d98a'));
   place(g, 'plate.next', (g, w, h) => plate(g, w, h, '216', W.next, '#e0a24a'));
   place(g, 'plate.left', (g, w, h) => plate(g, w, h, '212', W.left, '#59d98a'));
-  place(g, 'plate.lift', (g, w, h) => { fill(g, w, h, '#0b0d0f'); say(g, 'L1', 22, 70, 60, '#dfe6ea'); say(g, W.ring, 104, 66, 32, '#9aa6ad', { font: CJK, weight: 400 }); });
   place(g, 'photo', (g, w, h) => {
     fill(g, w, h, '#d9d2c0'); if (photo) g.drawImage(photo, 22, 22, w - 44, h - 74); else { g.fillStyle = '#7f8c86'; g.fillRect(22, 22, w - 44, h - 74); }
     // years on a sunny wall: the darks have gone brown and the lights yellow

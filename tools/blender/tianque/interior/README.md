@@ -16,12 +16,21 @@ bake, so that both read as one building.
 B="blender -b -t 8 --python-exit-code 1 -P tools/blender/tianque/interior/build.py --"
 $B --shots lock,desk      # Cycles stills of some views, a few seconds each
 $B --bake --draft         # quick light, to look at in the game
-$B --bake --probe         # full light and both probes, about two and a half minutes
+$B --bake --probe         # full light and both probes, about three and a half minutes
 node tools/blender/tianque/interior/pack.mjs    # writes assets/station/interior.glb
 node tools/blender/tianque/interior/screens.mjs # after changing what the screens show
 node tools/blender/tianque/interior/wear.mjs    # writes assets/station/room-wear.jpg from the scans
 node tools/blender/tianque/hangar/hangartest.js # walkways, floors, the display
 ```
+
+`portals.py` holds the doors and mouths with cut upper corners that the far wall of the
+stores, the wall behind the flight deck and, in its own kit, the lift share: a casting, lamps
+hidden behind its lip, two slabs with a bar at the seam. One family, so the port reads as one
+building.
+
+The far wall (`rear.py`) is what one faces on the way out of the lift. Its depth is real: the
+goods tunnel runs on for thirty metres, a frame and a light every five. A lit outline drawn
+round a flat door looked like a toy.
 
 The screens are drawn at run time by `src/station/tianque-screens.js`;
 `screens.mjs` only lays out where each one sits on the shared canvas. The light

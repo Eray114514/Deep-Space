@@ -22,7 +22,7 @@ quiet, very large room. So
 | `wallbays.py`, `bay_*.py` | the fourteen places in those openings; `PLAN` says which is where |
 | `pad.py` | deck plates, pad, guide lines, floor lights |
 | `threshold.py` | wall round the outer doors and the inner armour of both leaves |
-| `sternwall.py` | the wall with the pressure gate and the control room |
+| `sternwall.py` | the wall with the pressure gate: the side walls' bays go on round the corner, the gate stands in one deep casting, the bridge hangs over it. One sees it on every way back to the lift |
 | `apron.py` | carriers, steps, freight on the deck. Their footprints are also in `src/station/port.js` (`walk.blocks`) |
 | `deckviews.py`, `bayviews.py` | review cameras |
 

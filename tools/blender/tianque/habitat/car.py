@@ -1,188 +1,224 @@
-"""The car of the lift: a quiet box with one wall of glass. People stand in it for twelve
-seconds with nothing to do but look at it, so the plates are thin, the joints real, and the
-hand finds a rail that is warm."""
-import cabin
-from hall import IRON_
+"""The car of the lift: one shell, drawn round from the glass on the left past the door to
+the glass on the right without a corner in it, and a wall of glass that bows out into the
+shaft. The corridor's two enamels and its handrail go on in here; light comes from behind
+the top of the shell and lies on the ceiling. People stand in it for twelve seconds.
+"""
+import landing
+from fittings import BONE, FACE, GROOVE, LOW, ON, RUST, SOFT_WHITE, STONE, TOE
 from joinery import *
-from landing import button, grooved, leaves
+from landing import CAST, DEEP, WORN, mouth
 
 A, H = CAR_HALF, CAR_H
 F, B = CAR_FRONT, CAR_BACK
 HEAD = DOOR_HEAD
-JOINT = .005
-SOFT_WHITE = (1.0, .95, .88)
-GLASS = (-.90, .10, .90, 2.29)
+ROUND = .26                                # the corners beside the door
+TOP = 2.325                                # where the shell ends and the light begins
+CASE = .092                                # the casting of the door reaches this far
+JAMB = .932                                # edge of the glass
+EDGE_W, BOW = B - .034, .150               # where the glass meets the jambs, how far it bows out
+SEAT = (LOW + GROOVE) / 2                  # height of the handrail
 
 
 def build(k):
     k.group = 'Car'
-    floor(k)
     for s in (-1, 1):
         side(k, s)
-    front(k)
-    back(k)
+        jamb(k, s)
+    door(k)
+    glass(k)
+    floor(k)
     ceiling(k)
-    grooved(k, F - .006, SILL_GAP[0], (CAR_DOOR[0] + CAR_DOOR[1]) / 2, DOOR_HALF + .02)
-    leaves(k, 'CarDoor', CAR_DOOR[1], CAR_DOOR[0], -1)
+    landing.sill(k, F + .002, CAR_DOOR[0], CAR_DOOR[1], SILL_GAP[0])
+    landing.leaves(k, 'CarDoor', CAR_DOOR[1], CAR_DOOR[0], -1)
     k.anchor('car.floor', at=(0, 0, -(F + B) / 2), look=(0, 0, -1))
+    k.anchor('car.over', at=(0, 2.268, -F + .03))
     # light of the shaft as the bake knows it: an even glow behind the glass
     with k.lit('Car.glass'):
         k.lamp((0, 1.25, -(B - .70)), (0, 0, -1), (1, 1, 1), 26, 2.1, 2.6, 170)
 
 
-def floor(k):
-    with k.level(0):
-        o = rect(-A, B, A, F - .006)
-        k.plate(offset(o, .045), .0, .004, 'floor', (.070, .073, .077), .0015, steps=1)
-        k.sheet(offset(o, .036), -.001, 'dark', INK)
-        k.sheet(o, .0004, 'alloy', GUN, [offset(o, .037)])
-        # two narrow lines show where the wheels of a trolley go
-        for x in (-.44, .44):
-            k.sheet(rect(x - .003, B + .06, x + .003, F - .07), .0004, 'alloy', GUN)
+# ---------------------------------------------------------------- the line of the walls in plan: (u, w, and which way is inwards)
+
+def flank(s):
+    """From the casting of the door round the corner to the jamb of the glass."""
+    line = [(u, F, 0, -1) for u in (.742, .7445, .760, A - ROUND)]       # (the light beside the casting needs its rows)
+    line += [(A - ROUND + ROUND * math.sin(t), F - ROUND + ROUND * math.cos(t), -math.sin(t), -math.cos(t)) for t in np.linspace(0, math.pi / 2, 9)[1:]]
+    line += [(A, w, -1, 0) for w in np.linspace(F - ROUND, B + .096, 9)[1:]]
+    return line if s > 0 else [(-u, w, -nu, nw) for u, w, nu, nw in reversed(line)]
+
+
+def round_all():
+    """The whole of it, from glass to glass, over the door."""
+    return flank(-1) + [(u, F, 0, -1) for u in np.linspace(-.742, .742, 7)[1:-1]] + flank(1)
+
+
+def bow(edge=JAMB, at=EDGE_W, n=20):
+    """The glass in plan, as someone who looks out of it has it from left to right."""
+    r = (edge ** 2 + BOW ** 2) / (2 * BOW)
+    t = math.asin(edge / r)
+    return [(r * math.sin(a), at + (r - BOW) - r * math.cos(a), -math.sin(a), math.cos(a)) for a in np.linspace(t, -t, n + 1)]
+
+
+def skin(k, line, rows, fin, cols):
+    """A surface over that line: rows are (how far inwards, height), from below; seen from inside."""
+    n = len(line)
+    pts = [(u + nu * d, y, -(w + nw * d)) for d, y in rows for u, w, nu, nw in line]
+    faces, tone = [], []
+    for j in range(len(rows) - 1):
+        col = cols[j] if isinstance(cols, list) else cols
+        if col is None:
+            continue
+        for i in range(n - 1):
+            faces.append((j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i)); tone.append(col)
+    with k.whole():
+        k.mesh(pts, faces, fin, tone)
+
+
+def panel(k, line, y0, y1, col):
+    """One sheet of composite; its edges are rounded, its cut is dark."""
+    b = .0035
+    mid = list(np.linspace(y0 + b, y1 - b, max(1, math.ceil((y1 - y0) / .17)) + 1))
+    rows = [(-.030, y0), (FACE - b, y0), (FACE - b * .3, y0 + b * .3), *[(FACE, y) for y in mid], (FACE - b * .3, y1 - b * .3), (FACE - b, y1), (-.030, y1)]
+    k.new()
+    with k.along('y'):
+        skin(k, line, rows, 'panel', [INK, col, col, *[col] * (len(mid) - 1), col, col, INK])
 
 
 def side(k, s):
+    line = flank(s)
+    skin(k, line, [(-.050, -.004), (-.028, 0), (-.028, TOE + .01), (-.05, TOE + .01)], 'dark', INK)
+    panel(k, line, TOE, LOW, STONE)
+    panel(k, line, GROOVE, TOP, BONE)
+    # the handrail in the gap between the two
+    skin(k, line, [(-.050, LOW - .012), (-.050, GROOVE + .012)], 'dark', INK)
+    skin(k, line, [(-.0045 - .0130 * math.cos(t), SEAT - .0165 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 19)], 'plastic', (.120, .114, .104))
     with (k.rightward(A) if s > 0 else k.leftward(-A)):
-        a, b = (-F, -B) if s > 0 else (B, F)
-        lines = [a + (b - a) * i / 3 for i in range(4)]
-        k.sheet(rect(a, 0, b, H), -.019, 'dark', INK)
-        for p, q in zip(lines, lines[1:]):
-            with k.along('y'):
-                k.plate(offset(rect(p, .125, q, .885), JOINT / 2), 0, .018, 'panel', ASH, .0018)
-                k.plate(offset(rect(p, .985, q, 2.335), JOINT / 2), 0, .018, 'panel', FROST, .0018)
-        # veneer behind the rail: the one warm thing in here
-        with k.along('x'):
-            k.plate(rect(a + .002, .889, b - .002, .981), -.006, .012, 'wood', WALNUT, .001, steps=1)
-        kick(k, a, b)
-        rail(k, a + .10, b - .10)
-        # shadow gap with a thread of light under the ceiling
-        k.box((a, 2.339, -.018), (b, 2.341, 0), 'dark', INK, only=['+y'])
+        a, b = (-F + ROUND, -B - .12) if s > 0 else (B + .12, F - ROUND)
+        for x in np.linspace(a, b, 7)[1::2]:
+            k.slab((x - .030, SEAT - .0085, -.052), (x + .030, SEAT + .0085, -.008), 'dark', GRAPHITE, .003)
+        # a line of light at the foot, as in the corridor
+        with k.lit('Car.lamp'), k.frame((0, TOE - .0015, 0), (1, 0, 0), (0, 0, 1)):
+            k.sheet(rect(a, -.017, b, -.005), 0, 'lamp', tuple(c * .30 for c in SOFT_WHITE))
+            k.lamp(((a + b) / 2, -.011, .003), (0, .75, 1), SOFT_WHITE, 1.1 * (b - a), b - a - .06, .010, 150)
+        if s > 0:
+            operating(k, -F + ROUND + .165)
+
+
+def jamb(k, s):
+    """What holds the glass at its sides: a casting that leads the eye from the wall out to it."""
+    sec = [(A + .078, B + .0945), (A - .018, B + .0945), (A - .022, B + .0905), (A - .022, B + .034), (A - .026, B + .027), (JAMB + .010, B - .016), (JAMB + .003, B - .020), (JAMB + .003, EDGE_W - .030)]
+    cols = [CAST, WORN, CAST, WORN, CAST, WORN, DEEP]
+    if s < 0:
+        sec, cols = [(-u, w) for u, w in reversed(sec)], cols[::-1]
+    n = len(sec)
+    k.new()
+    for (i, col), ys in ((v, (0, H)) for v in enumerate(cols)):
+        (u0, w0), (u1, w1) = sec[i], sec[i + 1]
+        k.mesh([(u0, ys[0], -w0), (u1, ys[0], -w1), (u1, ys[1], -w1), (u0, ys[1], -w0)], [(0, 1, 2, 3)], 'coat', col)
+    # the shoe on the rail of the shaft, as one sees it through the glass
+    for y in (.42, 2.02):
+        k.slab((s * 1.13, y - .11, -B + .16), (s * 1.33, y + .11, -B + .30), 'dark', GRAPHITE, .014)
+        k.box((s * .98, y - .035, -B + .10), (s * 1.20, y + .035, -B + .20), 'dark', GRAPHITE)
+
+
+def door(k):
+    """The same octagon as outside, lighter: the wall, a casting in it, the splay to the leaves."""
+    back = CAR_DOOR[0] - F                                    # how far behind the wall the leaves stand
+    sec = [(CASE, -.03), (CASE, .0225), (CASE - .004, .0265), (.050, .0265), (.0455, .0235), (.0110, -.0260), (.0035, -.0295), (0, -.0335), (0, -.0500), (.003, -.0530), (.026, -.0540), (.026, -.0690), (.026, -back + .002)]
+    tone = [CAST, WORN, CAST, WORN, CAST, WORN, WORN, CAST, WORN, DEEP, None, DEEP]
+    with k.ahead(F):
+        with k.whole():
+            for a, b, col in zip(sec, sec[1:], tone):
+                if col:
+                    landing.sweep(k, a, b, 'coat', col)
         with k.lit('Car.lamp'):
-            k.box((a + .02, 2.352, -.0175), (b - .02, 2.360, -.0170), 'lamp', tuple(c * .55 for c in SOFT_WHITE), only=['+z'])
-            k.lamp(((a + b) / 2, 2.356, -.012), (0, .5, 1), SOFT_WHITE, 2.6, b - a - .06, .008, 165)
-        # air comes in low, through slots milled in the foot
-        m = (a + b) / 2
-        holes = [slot(m - .23, m + .23, .150 + i * .014, .0032, 5) for i in range(5)]
-        k.plate(rounded(m - .26, .136, m + .26, .220, .008, 5), .0018, .0018, 'dark', SLATE, .0006, holes, steps=1)
-        k.sheet(rounded(m - .258, .138, m + .258, .218, .007, 5), .0002, 'void', INK)
-        if s < 0:                                             # inspection cover, by the door
-            x0, y0 = b - .52, 1.98
-            o = rounded(x0, y0, x0 + .36, y0 + .26, .012, 5)
-            k.sheet(offset(o, -.003), .0003, 'dark', INK)
-            k.plate(o, .0014, .0014, 'panel', FROST, .0008)
-            for x, y in ((.024, .024), (.336, .024), (.024, .236), (.336, .236)):
-                k.screw(x0 + x, y0 + y, .0014, .0042)
-
-
-def kick(k, a, b):
-    k.plate(rect(a, .002, b, .118), -.004, .012, 'alloy', GUN, .0012, steps=1)
-    k.box((a, 0, -.018), (b, .002, .0), 'dark', INK, only=['+z', '+y'])
-
-
-def rail(k, a, b):
-    """An oval of walnut on brass feet."""
-    y, z = .935, .058
-    sec = [(y + .0195 * math.sin(t), z + .0125 * math.cos(t)) for t in np.linspace(0, 2 * math.pi, 25)[:-1]]
-    with k.along('x'):
-        k.section(sec, a + .012, b - .012, 'wood', tuple(c * 1.12 for c in WALNUT), caps=False)
-    for x, s in ((a + .012, -1), (b - .012, 1)):
-        rows = [[(x + s * .013 * math.sin(p), y + (.0195 * math.cos(p)) * math.sin(t), z + (.0125 * math.cos(p)) * math.cos(t)) for t in np.linspace(0, 2 * math.pi, 25)[:-1]] for p in np.linspace(0, math.pi / 2, 6)]
-        k.loft(rows if s > 0 else [r[::-1] for r in rows], 'brass', BRASS, True)
-    for i in range(3):
-        x = a + .12 + (b - a - .24) * i / 2
-        k.turned((x, y, -.006), [(.017, 0), (.017, .003), (.0085, .0050), (.0075, .012), (.0075, z + .006 - .010)], 'brass', BRASS, 30, (0, 0, 1))
-
-
-def front(k):
-    """Either side of the door, and over it. The operating plate is on the right as one faces the door."""
-    with k.ahead(F):                                          # faces someone in the car who looks at the door
-        a, b = DOOR_HALF, A
-        k.sheet(rect(-A, 0, A, H), -.019, 'dark', INK, [rect(-a - .002, 0, a + .002, HEAD + .002)])
-        for x0, x1 in ((-b, -a), (a, b)):
-            with k.along('y'):
-                k.plate(offset(rect(x0, .125, x1, 2.335), JOINT / 2), 0, .018, 'panel', FROST, .0018)
-            kick(k, x0, x1)
-        k.plate(offset(rect(-a, HEAD, a, 2.335), JOINT / 2), 0, .018, 'panel', FROST, .0018)
-        # the frame of the opening goes back to the leaves
-        z = F - (CAR_DOOR[0] - .004)
-        for s in (-1, 1):
-            k.box((s * a, .0, z), (s * (a + .001), HEAD, -.0005), 'alloy', ALLOY, only=['-x' if s > 0 else '+x'])
-            k.box((s * a, .0, z - .001), (s * (a + .30), HEAD, z), 'void', INK, only=['-z'])
-        k.box((-a, HEAD, z), (a, HEAD + .001, -.0005), 'alloy', ALLOY, only=['-y'])
-        operating(k, .865)
-        # over the door: where it is
-        k.anchor('car.over', at=(0, 2.268, .001))
+            a, b = sec[10], sec[11]
+            landing.sweep(k, a, b, 'lamp', tuple(c * .28 for c in SOFT_WHITE))
+            p = mouth(.026, .05)
+            for (x0, y0), (x1, y1) in zip(p, p[1:]):
+                p0, p1 = np.array([x0, y0]), np.array([x1, y1])
+                long = float(np.linalg.norm(p1 - p0)); way = (p1 - p0) / long
+                with k.frame((*((p0 + p1) / 2), (a[1] + b[1]) / 2), (*way, 0), (0, 0, 1)):
+                    k.lamp((0, 0, .003), (0, -.45, 1), SOFT_WHITE, .60 * long, long - .04, .012, 165)
+        m = mouth(CASE)
+        k.plate([m[1], m[2], m[3], m[4], (m[4][0], TOP), (m[1][0], TOP)], FACE, .030, 'panel', BONE, .0035, edge=('dark', INK))
+        k.sheet([(-A, 0), *[(x, y) for x, y in mouth(.03)], (A, 0), (A, TOP), (-A, TOP)], -.045, 'dark', INK)
     # beyond the car's own leaves: its front face as the gap shows it
     with k.behind(SILL_GAP[0] - .004):
-        for s in (-1, 1):
-            k.box((s * (DOOR_HALF + .001), 0, -.05), (s * 1.30, HEAD + .09, 0), 'dark', GRAPHITE, only=['+z', '-x' if s > 0 else '+x'])
-        k.box((-1.30, HEAD + .001, -.05), (1.30, HEAD + .15, 0), 'dark', GRAPHITE, only=['+z', '-y'])
-    k.box((-1.3, HEAD + .15, .2), (1.3, HEAD + .151, .36), 'void', INK)
+        k.sheet([(-1.30, 0), *mouth(.004), (1.30, 0), (1.30, HEAD + .24), (-1.30, HEAD + .24)], 0, 'dark', GRAPHITE)
+        for (x0, y0), (x1, y1) in zip(mouth(.004), mouth(.004)[1:]):
+            k.mesh([(x0, y0, 0), (x1, y1, 0), (x1, y1, -.012), (x0, y0, -.012)], [(0, 1, 2, 3)], 'dark', GRAPHITE)
 
 
 def operating(k, x):
-    y0, y1 = .90, 1.72
-    o = rounded(x - .115, y0, x + .115, y1, .016, 6)
-    k.sheet(offset(o, -.0035), .0003, 'dark', INK)
-    k.plate(o, .0060, .0060, 'dark', GRAPHITE, .0022)
-    face = offset(o, .0065)
-    k.plate(face, .0068, .0014, 'alloy', GUN, .0007)
-    glass = rounded(x - .090, 1.375, x + .090, 1.650, .009, 5)
-    k.plate(glass, .0076, .0018, 'gloss', INK, .0007)
-    k.picture(x - .084, 1.392, x + .084, 1.6272, .0078, page('car'), gain=.85)
-    k.anchor('car.screen', at=(x, 1.51, .0078), size=[.168, .2352])
-    for name, y, on in (('car.b', 1.285, True), ('car.a', 1.200, False)):
-        button(k, x, y, .0068, name, on, .0215)
-        k.anchor('car.button.' + ('ring' if name == 'car.b' else 'a01'), at=(x, y, .013))
-    # doors and help: two smaller keys, a mesh for the voice
-    for dx, col in ((-.036, GREY), (.036, OCHRE)):
-        k.turned((x + dx, 1.098, .0068), [(.0165, 0), (.0165, .0018), (.0150, .0028), (.0128, .0028), (.0122, .0042), (.0105, .0048), (0, .0042)], 'dark', tuple(c * .5 for c in col), 36, (0, 0, 1))
-    k.sheet([(x - .0425, 1.0945), (x - .0425, 1.1015), (x - .0475, 1.098)][::-1], .0118, 'print', WHITE); k.sheet([(x - .0295, 1.0945), (x - .0245, 1.098), (x - .0295, 1.1015)], .0118, 'print', WHITE)
-    holes = [circle(x + (i - 4 + .5 * (j % 2)) * .0082, 1.000 + j * .0071, .0019, 8) for j in range(5) for i in range(8)]
-    for h in holes:
-        k.sheet(h, .0070, 'void', INK)
-    k.turned((x, .945, .0068), [(.0095, 0), (.0095, .0012), (.0080, .0016), (0, .0016)], 'steel', STEEL, 30, (0, 0, 1))
-    k.box((x - .0009, .9405, .0083), (x + .0009, .9495, .0085), 'void', INK, only=['+z'])
+    """One pane on the wall, by the door: where it is, and under that the two places one can go."""
+    y0, y1, w = 1.085, 1.625, .096
+    z = FACE
+    o = rounded(x - w, y0, x + w, y1, .012, 6)
+    k.sheet(offset(o, -.0026), z + .0005, 'dark', INK)
+    k.plate(o, z + .0042, .0040, 'gloss', INK, .0018)
+    f = z + .0042 + ON
+    k.picture(x - .084, 1.372, x + .084, 1.6072, f, page('car'), gain=.85)
+    k.anchor('car.screen', at=(x, 1.49, f), size=[.168, .2352])
+    for name, y, on in (('car.b', 1.285, True), ('car.a', 1.165, False)):
+        k.picture(x - .040, y - .040, x + .040, y + .040, f, page(name), gain=.9)
+        ring = rounded(x - .084, y - .052, x + .084, y + .052, .008, 5)
+        k.sheet(ring, f, 'signal', tuple(c * (.34 if on else .12) for c in ICE), [offset(ring, .0011)])
+        k.anchor('car.button.' + ('ring' if on else 'a01'), at=(x, y, f + .002))
 
 
-def back(k):
-    """The glass, floor to ceiling: a pane in a dark frame, posts at the corners, the rail across."""
-    x0, y0, x1, y1 = GLASS
-    hole = rounded(x0, y0, x1, y1, .060, 7)
-    with k.behind(B):
-        k.plate(rect(-A, .0, A, H), 0, .030, 'dark', SLATE, .002, [offset(hole, -.020)])
-        cabin.ring(k, hole, [(-.020, -.001), (-.020, .009), (-.017, .012), (-.004, .012), (0, .009), (0, -.022), (.010, -.030), (.010, -.040)], 'dark', GRAPHITE)
-        cabin.ring(k, hole, [(.010, -.040), (.018, -.040), (.020, -.043), (.020, -.060)], 'seal', RUBBER)
-        k.sheet(offset(hole, .014), -.050, 'glass', (.02, .026, .028))
-        cabin.ring(k, hole, [(.020, -.062), (.020, -.090), (.002, -.105), (-.030, -.105)], 'dark', GRAPHITE)
-        rail(k, -.86, .86)
-        for s in (-1, 1):
-            k.rope([(s * .74, .935, .052), (s * .74, .935, -.047)], .0070, 'brass', BRASS, 16)
-        # what runs on the rails of the shaft: two shoes one can see through the glass
-        for s in (-1, 1):
-            for y in (.24, 2.14):
-                k.slab((s * 1.02 - .05, y - .07, -.16), (s * 1.02 + .05, y + .07, -.02), 'dark', IRON_, .008)
+def glass(k):
+    """Floor to ceiling, one pane; a low sill and a rail across it."""
+    line = bow()
+    k.new()
+    skin(k, line, [(0, .030), (0, H - .030)], 'glass', (.02, .026, .028))
+    sill = [(.060, 0), (.060, .026), (.056, .031), (.010, .036), (.006, .034), (.006, .020)]
+    skin(k, line, sill, 'coat', [CAST, WORN, CAST, WORN, DEEP])
+    skin(k, line, [(.006, H - .012), (.006, H - .022), (.012, H - .026), (.052, H - .026), (.056, H - .020), (.056, H)][::1], 'coat', [DEEP, WORN, CAST, WORN, CAST])
+    bar = [(u, SEAT, -w) for u, w, *_ in bow(JAMB + .012, B + .020, 16)]
+    k.rope(bar, .0115, 'alloy', (.150, .148, .142), 18)
+    for p, q in ((bar[0], bar[1]), (bar[-1], bar[-2])):
+        p, q = np.array(p), np.array(q); d = (q - p) / np.linalg.norm(q - p)
+        k.turned(tuple(p - d * .012), [(.021, 0), (.021, .018), (.0185, .0225), (.0120, .0235)], 'dark', CAST, 26, tuple(d))
+
+
+def ground(d=0.0, out=0.0):
+    """The floor's outline, counter-clockwise from above, drawn in by d."""
+    walls = [(u + nu * d, w + nw * d) for u, w, nu, nw in round_all()]
+    pane = [(u + nu * (d + out), w + nw * (d + out)) for u, w, nu, nw in bow()]
+    return pane[::-1][::-1] + walls
+
+
+def floor(k):
+    o = ground(-.03, .03 + .02)[::-1]
+    i0, i1 = ground(.105, -.03)[::-1], ground(.1095, -.03)[::-1]
+    with k.level(0):
+        k.sheet(o, 0, 'floor', (.070, .073, .077), [i0])
+        k.sheet(i0, -.0006, 'dark', INK)
+        k.new()
+        k.sheet(i1, .0002, 'floor', (.078, .081, .085))
 
 
 def ceiling(k):
+    line = round_all()
+    # the light lies behind the top of the shell and shines on the cove over it
+    rows = [(-.062, TOP - .030), *[(-.062 + .150 * (1 - math.cos(t)), TOP + (H - TOP) * math.sin(t)) for t in np.linspace(0, math.pi / 2, 10)]]
+    skin(k, line, rows, 'panel', tuple(v * 1.12 for v in BONE))
+    skin(k, line, [(-.020, TOP - .014), (-.062, TOP - .014)], 'dark', INK)
+    with k.lit('Car.lamp'):
+        skin(k, line, [(-.024, TOP - .012), (-.054, TOP - .012)], 'lamp', tuple(c * 1.0 for c in SOFT_WHITE))
+        for frame, a, b, power in ((k.rightward(A), -F + ROUND, -B - .10, 15), (k.leftward(-A), B + .10, F - ROUND, 15), (k.ahead(F), -.74, .74, 11)):
+            with frame:
+                k.lamp(((a + b) / 2, TOP - .008, -.038), (0, 1, .55), SOFT_WHITE, power, b - a, .024, 165)
+    flat = [(u + nu * .088, w + nw * .088) for u, w, nu, nw in line] + [(u, w) for u, w, *_ in bow()]
     with k.under(H):                                          # Y = -w
-        lo, hi = -F, -B
-        o = rect(-A, lo, A, hi)
-        k.sheet(o, -.001, 'dark', INK)
-        # a floating plate, drawn in from the walls all round; the light is let into it
-        pane = rounded(-.50, lo + .52, .50, hi - .52, .10, 8)
-        raft = rounded(-A + .075, lo + .075, A - .075, hi - .075, .045, 6)
-        k.plate(raft, .070, .024, 'panel', FROST, .003, [pane])
-        k.band(pane, offset(pane, .030), .068, .040, 'panel', FROST)
-        with k.lit('Car.lamp'):
-            k.sheet(offset(pane, .030), .040, 'lamp', tuple(c * .85 for c in SOFT_WHITE))
-            k.lamp((0, (lo + hi) / 2, .044), (0, 0, 1), SOFT_WHITE, 19, .90, .86, 165)
-        # fans: two fields of slots; an outline of the way out for whoever repairs it
-        for y in (lo + .30, hi - .30):
-            for i in range(4):
-                s = slot(-.30, .30, y - .024 + i * .016, .0036, 5)
-                k.sheet(s, .0704, 'void', INK)
-        for x in (-.84, .84):
-            for y in (lo + .16, hi - .16):
-                k.screw(x, y, .070, .0050)
-        k.turned((-.72, (lo + hi) / 2, .070), [(.026, 0), (.026, .003), (.020, .006), (.016, .018), (.010, .024), (0, .026)], 'gloss', INK, 34, (0, 0, 1))
+        o = [(u, -w) for u, w in flat]
+        hatch = rounded(-.34, 1.10, .34, 1.78, .05, 6)
+        slots = [slot(-.34, .34, y, .005, 5) for y in (.92, .945, 1.935, 1.96)]
+        k.sheet(o, 0, 'panel', tuple(v * 1.12 for v in BONE), [hatch, *slots])
+        for s in (-1, 1):                                     # over the jambs, where the cove has ended
+            k.sheet([(s * u, -w) for u, w in ((A - .088, B + .096), (A + .078, B + .096), (A + .078, EDGE_W), (JAMB, EDGE_W))][::-s], 0, 'panel', tuple(v * 1.12 for v in BONE))
+        k.sheet(offset(hatch, -.002), -.004, 'dark', INK)
+        k.new(); k.sheet(offset(hatch, .0028), 0, 'panel', tuple(v * 1.12 for v in BONE))
+        for h in slots:
+            k.sheet(offset(h, -.001), -.006, 'void', INK)

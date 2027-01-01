@@ -1,7 +1,6 @@
 """Ribs, leaning walls, roof and bridge crane of the flight deck."""
 from deckplan import *
 
-FACE = list(zip(RIB, RIB[1:]))
 LEAN = SHELL[1], SHELL[2]
 FIELD = (.330, .338, .344)
 
@@ -18,13 +17,14 @@ def build(k):
         crane(k, -146.0)
 
 
-def rib(k, at, number, side):
+def rib(k, at, number, side, path=RIB, shoe=True):
+    """`path`: the line it follows, from the floor up. The end wall has its own, upright all the way."""
     H = HALF
     k.arch([(7, -H), (.62, -H), (.16, -H + .46), (.16, -.72), (.9, -.56), (.9, .56), (.16, .72), (.16, H - .46), (.62, H), (7, H)],
-           RIB, at, 'graphite', [IRON, IRON_PALE, INK, INK, INK, INK, INK, IRON_PALE, IRON])
+           path, at, 'graphite', [IRON, IRON_PALE, INK, INK, INK, INK, INK, IRON_PALE, IRON])
     # plates on the face, either side of the channel; the long member has few
-    L = math.dist(RIB[1], RIB[2])
-    for (p, q), cuts in zip(FACE, ([3.6, 10.6], [4.2, 14.6, 25.0, L - 4.2], [4.4, 14.0, 23.6, 33.2, 47.0])):
+    L = math.dist(path[1], path[2])
+    for (p, q), cuts in zip(zip(path, path[1:]), ([3.6, 10.6], [4.2, 14.6, 25.0, L - 4.2], [4.4, 14.0, 23.6, 33.2, 47.0])):
         with k.run(p, q):
             for y0, y1 in zip(cuts, cuts[1:]):
                 for s in (-1, 1):
@@ -33,7 +33,7 @@ def rib(k, at, number, side):
             for s in (-1, 1):
                 k.cyl((at + s * .22, cuts[0], -.62), (at + s * .22, cuts[-1], -.62), .10, 'alloy', DARK_ALLOY, n=10, caps=(False, False))
     # a sleeve holds the members together at each bend
-    for p, q, r, near, far in ((RIB[0], RIB[1], RIB[2], 2.7, 3.9), (RIB[1], RIB[2], RIB[3], 3.9, 4.1)):
+    for p, q, r, near, far in [(*path[:3], 2.7, 3.9)] + ([(*path[1:4], 3.9, 4.1)] if len(path) > 3 else []):
         a, b = _toward(q, p, near), _toward(q, r, far)
         k.arch([(1.6, -H - .34), (-.16, -H - .34), (-.42, -H - .08), (-.42, H + .08), (-.16, H + .34), (1.6, H + .34)], [a, q, b], at,
                'graphite', [IRON, IRON_PALE, IRON, IRON_PALE, IRON], caps=True)
@@ -43,13 +43,8 @@ def rib(k, at, number, side):
                 for s in (-1, 1):
                     for y in (y0 + .42, y1 - .42):
                         k.cyl((at + s * (H - .85), y, .50), (at + s * (H - .85), y, .56), .13, 'alloy', DARK_ALLOY, n=12, caps=(False, True))
-    # the shoe
-    w = H + .55
-    k.prism_x([(0, -58.7), (1.5, -58.7), (3.5, -59.75), (3.5, -62.2), (0, -62.2)], at - w, at + w, 'graphite', IRON, caps=True)
-    with k.at(at, 0, -58.7):
-        k.plate(cut(-w + .3, .22, w - .3, 1.36, .22, '0011'), .06, .06, 'graphite', IRON_PALE, .025)
-        k.text('R%d' % (6 - number), .52, 'print', GREY, font='latin', align='l', x=-w + .62, y=.62, z=.06)
-        k.channel_light(.4, .66, w - .7, .76, .061, WARM, 26, depth=.04, gain=.8)
+    if shoe:
+        foot(k, at, number)
     # doors of the gallery through the leg
     for s in (-1, 1):
         with k.frame((at + s * H, 0, 0), (0, 0, -s), (0, 1, 0)):
@@ -60,43 +55,60 @@ def rib(k, at, number, side):
             k.channel_light(c - .5, GALLERY + 2.56, c + .5, GALLERY + 2.64, .102, ICE, 6, depth=.02, gain=.6)
 
 
+def foot(k, at, number):
+    w = HALF + .55
+    k.prism_x([(0, -58.7), (1.5, -58.7), (3.5, -59.75), (3.5, -62.2), (0, -62.2)], at - w, at + w, 'graphite', IRON, caps=True)
+    with k.at(at, 0, -58.7):
+        k.plate(cut(-w + .3, .22, w - .3, 1.36, .22, '0011'), .06, .06, 'graphite', IRON_PALE, .025)
+        k.text('R%d' % (6 - number), .52, 'print', GREY, font='latin', align='l', x=-w + .62, y=.62, z=.06)
+        k.channel_light(.4, .66, w - .7, .76, .061, WARM, 26, depth=.04, gain=.8)
+
+
 def _toward(a, b, d):
     t = d / math.dist(a, b)
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
 
 
 def lean(k, a, b, i, side):
-    """The tall leaning face. A frame of mid-grey plates holds two large pale
-    fields that lie deeper; the light on the ledge below runs up over them."""
-    L = math.dist(*LEAN)
-    m0, m1 = 17.6, 20.0                             # the belt between the fields
+    """The tall leaning face."""
     with k.run(*LEAN):
-        k.sheet(rect(a - .4, -.4, b + .4, L + .2), -1.0, 'graphite', INK)
-        x0, x1 = a + 1.5, b - 1.5
-        for y0, y1, c in ((2.0, m0 - .9, 1.5), (m1 + .9, L - 2.2, 1.5)):
-            hole = cut(x0, y0, x1, y1, c)
-            # frame, mitred at the corners of the field
-            outer = rect(a, 1.0 if y0 < m0 else m1, b, m0 if y0 < m0 else L - .4)
-            k.band(offset(hole, .0), offset(hole, .32), .0, -.62, 'graphite', IRON)
-            k.plate(outer, 0, .3, 'shell', PANEL, .05, [hole])
-            inner = offset(hole, .34)
-            q0, q1 = inner[0][0], max(p[0] for p in inner)
-            cells = []
-            for j, (p, q) in enumerate(split(min(p[0] for p in inner), q1, ((2, 3), (3, 2), (1, 1))[(i + (side < 0) + (y0 > m0)) % 3])):
-                cells.append(clip(inner, lambda r: r[0] - p, lambda r: q - r[0]))
-            k.field([c_ for c_ in cells if c_], -.55, .3, 'shell', FIELD, gap=.05, bevel=.035)
-            # one inspection cover, low in the corner of the field
-            g = x1 - 3.3 if (i + side) % 2 else x0 + 1.3
-            k.plate(cut(g, y0 + 1.5, g + 2.0, y0 + 2.9, .2), -.49, .06, 'graphite', IRON_PALE, .02)
-            for t in range(5):
-                k.box((g + .3, y0 + 1.78 + .18 * t, -.49), (g + 1.7, y0 + 1.86 + .18 * t, -.485), 'graphite', INK, only=['+z'])
-        if side > 0 and i in (2, 3):
-            lounge(k, a, b, m0, m1)
-        else:
-            for y, r in ((m0 + .62, .20), (m0 + 1.2, .20), (m0 + 1.8, .28)):
-                k.cyl((a - .4, y, -.55), (b + .4, y, -.55), r, 'alloy', DARK_ALLOY, n=14, caps=(False, False))
-            for x in np.linspace(a + 1.8, b - 1.8, 4):
-                k.bar(x - .3, x + .3, m0 + .03, m1 - .03, -1.0, -.12, 'graphite', IRON, .05)
+        fields(k, a, b, i, side, math.dist(*LEAN), side > 0 and i in (2, 3))
+
+
+def fields(k, a, b, i, side, L, window=False, edge=None):
+    """A frame of mid-grey plates holds two large pale fields that lie deeper; the light on
+    the ledge below runs up over them. `edge` cuts the bay off where another wall leans in."""
+    m0, m1 = 17.6, 20.0                             # the belt between the fields
+    trim = lambda cell, gap=0.0: clip(cell, lambda p: edge(p) - gap) if edge else cell
+    k.sheet(trim(rect(a - .4, -.4, b + .4, L + .2)), -1.0, 'graphite', INK)
+    x0, x1 = a + 1.5, b - 1.5
+    for y0, y1, c in ((2.0, m0 - .9, 1.5), (m1 + .9, L - 2.2, 1.5)):
+        hole = trim(cut(x0, y0, x1, y1, c), 1.5)
+        # frame, mitred at the corners of the field
+        outer = trim(rect(a, 1.0 if y0 < m0 else m1, b, m0 if y0 < m0 else L - .4))
+        k.band(offset(hole, .0), offset(hole, .32), .0, -.62, 'graphite', IRON)
+        k.plate(outer, 0, .3, 'shell', PANEL, .05, [hole])
+        inner = offset(hole, .34)
+        q1 = max(p[0] for p in inner)
+        cells = []
+        for j, (p, q) in enumerate(split(min(p[0] for p in inner), q1, ((2, 3), (3, 2), (1, 1))[(i + (side < 0) + (y0 > m0)) % 3])):
+            cells.append(clip(inner, lambda r: r[0] - p, lambda r: q - r[0]))
+        k.field([c_ for c_ in cells if c_], -.55, .3, 'shell', FIELD, gap=.05, bevel=.035)
+        # one inspection cover, low in the corner of the field
+        g = x1 - 3.3 if (i + side) % 2 and not edge else x0 + 1.3
+        k.plate(cut(g, y0 + 1.5, g + 2.0, y0 + 2.9, .2), -.49, .06, 'graphite', IRON_PALE, .02)
+        for t in range(5):
+            k.box((g + .3, y0 + 1.78 + .18 * t, -.49), (g + 1.7, y0 + 1.86 + .18 * t, -.485), 'graphite', INK, only=['+z'])
+    if window:
+        lounge(k, a, b, m0, m1)
+        return
+    far = b + .4 if not edge else a + 1.0
+    while edge and edge((far, m1)) > .3:
+        far += .1
+    for y, r in ((m0 + .62, .20), (m0 + 1.2, .20), (m0 + 1.8, .28)):
+        k.cyl((a - .4, y, -.55), (far, y, -.55), r, 'alloy', DARK_ALLOY, n=14, caps=(False, False))
+    for x in np.linspace(a + 1.8, far - 2.2, 4):
+        k.bar(x - .3, x + .3, m0 + .03, m1 - .03, -1.0, -.12, 'graphite', IRON, .05)
 
 
 def lounge(k, a, b, y0, y1):

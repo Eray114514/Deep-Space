@@ -505,6 +505,7 @@ export async function loadTianqueRooms(options, light) {
       if (mesh.name === 'LeafR') leaves[1] = mesh;
       mesh.name = 'Tianque / A01 ' + mesh.name.toLowerCase();
       mesh.userData.hall = true;
+      mesh.userData.deck = hall;               // what lies beyond the gate
       meshes.push(mesh);
     }
   }

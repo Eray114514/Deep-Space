@@ -19,6 +19,14 @@ lift down to A01 with its shaft. The stores it arrives in are in
   without worn edges: what is scuffed along every edge looks small.
   The light in the frame has to graze the leaves right up to their edge, or they look
   padded.
+- `landing.py`, `car.py` and `shaft.py` are the lift. It belongs to the station, not to a
+  shopping street: the door is a lighter sister of the bulkhead, in one paint with its wall,
+  and opens up and down; no coloured surround, no hanging sign, no steel leaves that part in
+  the middle. What it has to say stands on one strip of dark glass in the frame.
+- The shaft passes at seven metres a second. Nothing in it may repeat closer than a metre
+  (it strobes) and no two colours may share a plane (they flicker): `habitattest.js` looks
+  for the second. It is wider than the wall it stands in; `src/station/home.js` hides the
+  flight deck and the lock while one is in the car.
 - Light is kept at the corners of the mesh. Where it falls off quickly, put rows of them
   along the edge of the light (`fittings.over`, the plates in `bulkhead.py`); splitting
   alone leaves teeth there. A draft does not split and will not show them: bake the hall

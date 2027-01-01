@@ -278,9 +278,10 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
     var pulse = 0.0;
     for (var j = 0; j < 2; j++) {
       let y = U.passing[j];
-      let band = paneShare(pos, flat, vec4f(-1.15, y - 0.05, 1.15, y + 0.05), 3.30);
-      let whole = paneShare(pos, flat, vec4f(-0.90, 0.10, 0.90, 2.30), 2.55);
-      pulse += band / (whole * 0.05 + 0.004) * smoothstep(3.4, 0.6, abs(y - 1.2));
+      // (eight metres off and round three walls; gone before the next frame is counted in its place)
+      let band = paneShare(pos, flat, vec4f(-3.4, y - 0.3, 3.4, y + 0.3), 10.6);
+      let whole = paneShare(pos, flat, vec4f(-0.93, 0.04, 0.93, 2.40), 2.62);
+      pulse += band / (whole * 0.012 + 0.0012) * smoothstep(4.7, 0.8, abs(y - 1.2));
     }
     let k2 = U.passing.w + U.passing.z * min(pulse, 3.0);
     lights[1] *= k2; share[1] = min(k2, 1.5);

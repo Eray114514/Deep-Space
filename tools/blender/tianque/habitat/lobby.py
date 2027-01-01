@@ -5,13 +5,12 @@ import cabin
 import drape
 import hall
 import keeps
+import landing
 from fittings import *
 from hall import JOINT
 
 H, A = LOBBY_H, LOBBY_HALF
 Y1 = 2.42                                  # upper edge of the wall sheets
-EMBERED = (.285, .098, .034)               # enamel round the lift: the one wall of this colour in the ring
-GATE = (.815, 1.235, 1.345)                # beside the portal: where that wall begins, where it ends, the post after it
 
 
 def build(k):
@@ -39,10 +38,8 @@ def floor(k):
             k.plate(rect(-A, w, A, w + .014), .0008, .003, 'alloy', GUN, .0005, steps=1)
         # the painted line of the corridors comes in on both sides and ends at the lift
         for s in (-1, 1):
-            k.sheet(rect(*sorted((s * .814, s * A))[:1], .298, sorted((s * .814, s * A))[1], .312), ON, 'print', tuple(v * .55 for v in RUST))
-        o = rounded(-.80, .298, .80, 1.19, .030, 6)           # where one waits
-        k.sheet(offset(o, -.014), ON, 'print', tuple(v * .55 for v in RUST), [o])
-        k.plate(offset(o, .012), .0030, .0030, 'carpet', (.060, .062, .066), .0015, steps=1)
+            a, b = sorted((s * .92, s * A))
+            k.sheet(rect(a, .298, b, .312), ON, 'print', tuple(v * .55 for v in RUST))
         # a carpet let into the floor where one stands and looks
         k.plate(rect(-A + .42, 3.52, A - .42, OUTER - .30), .0035, .0035, 'carpet', (.090, .100, .108), .002, steps=1)
         frame = rect(-A + .42, 3.52, A - .42, OUTER - .30)
@@ -61,28 +58,22 @@ def bay(k, a, b, top=None, glow=0.0):
 
 
 def front(k):
-    """The wall of the lift: the door (landing.py) stands in a field of its own colour, with its name over it."""
-    g0, g1, g2 = GATE
+    """The wall of the lift: the corridor's own wall, and the casting of the door (landing.py) in it."""
+    edge, top = DOOR_HALF + landing.OUT + EDGE, H - .222
     with k.behind(0):
-        k.sheet(rect(-A, 0, A, H), -.056, 'dark', COAL, [rect(-DOOR_HALF - .10, 0, DOOR_HALF + .10, DOOR_HEAD + .10)])
+        k.sheet([(-A, 0), *landing.mouth(.10), (A, 0), (A, H), (-A, H)], -.056, 'dark', COAL)
         for s in (-1, 1):
-            a, b = sorted((s * g0, s * g1))
-            toe(k, a - .004, b + .004)
-            with k.along('y'):
-                k.plate(rounded(a - .010 * (s > 0), TOE, b + .010 * (s < 0), Y1 + .24, .006, 3), .006, .050, 'panel', EMBERED, .0040)
-            post(k, *sorted((s * (g1 + EDGE), s * (g1 + .040))))
-            bay(k, *sorted((s * (g1 + .040 + EDGE), s * (A - .006))), glow=1.0)
-        k.text('L1', .300, 'print', (.58, .55, .49), font='light', x=(g0 + g1) / 2, y=1.52, z=.006 + ON)
-        # over the door: the same colour, and the sign
-        k.plate(rect(-g0 + .012, DOOR_HEAD + .152, g0 - .012, Y1 + .24), .006, .050, 'panel', EMBERED, .0040)
-        sign(k, -.500, 2.392, .500, 2.617, .085, 'sign.lift', 1.15, .085, glow=3.2)
+            a, b = sorted((s * edge, s * (A - .006)))
+            lower(k, a, b, 1.0)
+            smooth(k, a, GROOVE, b, top, FACE, BONE)
+        # over the door, down to the shoulders of the casting
+        y, c = DOOR_HEAD + landing.OUT + EDGE, DOOR_CUT + landing.OUT * .586
+        k.plate([(-edge + .004, top), (-edge + .004, y - c), (-edge + c, y), (edge - c, y), (edge - .004, y - c), (edge - .004, top)], FACE, .030, 'panel', BONE, .0040, edge=('dark', COAL))
         crown(k, -A, A)
-    for s in (-1, 1):                                         # and once more across the way, for those who come along the corridor
-        flag(k, s * (g1 + g2) / 2, .085, .585, 2.318, 2.4305, 'sign.lift', 'sign.lift')
 
 
 def flag(k, u, w0, w1, y0, y1, right, left, hang=None):
-    """A lit board across the corridor, hung from the ceiling: one face to either side."""
+    """A lit board across the corridor (hall.py), hung from the ceiling: one face to either side."""
     for turn, name in ((k.leftward, right), (k.rightward, left)):
         with turn(u):
             x0, x1 = (w0, w1) if turn == k.leftward else (-w1, -w0)
@@ -96,6 +87,18 @@ def flag(k, u, w0, w1, y0, y1, right, left, hang=None):
 def crown(k, a, b):
     """Shadow gap, then a dark band under the ceiling."""
     k.section([(H - .215, -.056), (H - .215, .010), (H - .205, .020), (H - .070, .020), (H - .060, .010), (H - .060, -.056)], a, b, 'dark', GRAPHITE, caps=False)
+
+
+def over(s, d, far, top):
+    """What is left of the wall over the mouth of a corridor: its lower edge follows the frame there (fittings.gate), corners and all."""
+    line, near = gate(d), -.02
+    def at(w, part):
+        (w0, y0), (w1, y1) = next((p, q) for p, q in zip(part, part[1:]) if min(p[0], q[0]) <= w <= max(p[0], q[0]) and p[0] != q[0])
+        return w, y0 + (y1 - y0) * (w - w0) / (w1 - w0)
+    m = len(line) // 2
+    low = [at(max(near, line[1][0] + 1e-4), line[:m + 1]), *[p for p in line if max(near, line[1][0]) + .002 < p[0] < min(far, line[-2][0]) - .002], at(min(far, line[-2][0] - 1e-4), line[m:])]
+    out = [(low[0][0], top), *low, (low[-1][0], top)]
+    return [(-w, y) for w, y in reversed(out)] if s > 0 else out
 
 
 def sides(k):
@@ -118,8 +121,8 @@ def sides(k):
             crown(k, a, b)
             # head over the mouth of the corridor
             c, d = q(-.02, 2.50)
-            k.plate(rect(c, CORRIDOR_H + .088, d, H - .222), .010, .06, 'panel', BONE, .006)
-            k.sheet(rect(c, CORRIDOR_H - .02, d, H), -.056, 'dark', COAL)
+            k.plate(over(s, -.088, 2.484, H - .222), .010, .06, 'panel', BONE, .006)
+            k.sheet(over(s, -.040, 2.50, H), -.056, 'dark', COAL)
             crown(k, c, d)
 
 

@@ -52,7 +52,7 @@ def main():
     groups = bench.lamps(k, scene)
     draft = '--draft' in ARGS
     only = option('--only')
-    ceilings = dict(Cabin=415000, Hall=490000, Outside=20000, Car=90000, ShaftShut=26000, ShaftOpen=26000)
+    ceilings = dict(Cabin=415000, Hall=490000, Outside=20000, Car=90000, ShaftShut=40000, ShaftOpen=30000)
     result = bench.bake(scene, objects, groups, note, draft, only.split(',') if only else None, ceilings)
     kept = out / 'habitat-probe.json'
     meta = json.loads(kept.read_text()) if '--noprobe' in ARGS and kept.exists() else bench.probes(scene, objects, groups, out, note, draft)
@@ -61,7 +61,7 @@ def main():
     points = {n: dict(at=[p['at'][0], p['at'][1], -p['at'][2]], look=[p['look'][0], p['look'][1], -p['look'][2]]) for n, p in plan.anchors().items()}
     points.update(k.anchors)
     flat = lambda r: [r[0], -r[3], r[2], -r[1]]                 # to x0, z0, x1, z1
-    lift = ('Car', 'CarDoorL', 'CarDoorR', 'ShaftShut', 'ShaftOpen', 'LandingL', 'LandingR')
+    lift = ('Car', 'CarDoorUp', 'CarDoorLow', 'ShaftShut', 'ShaftOpen', 'LandingUp', 'LandingLow')
     shared = dict(groups=plan.GROUPS, sheet=bench.SHEET_STEP)
     room = [n for n in objects if not n.startswith(('Car', 'Shaft'))]
     bench.package(out / 'habitat.raw.glb', [n for n in objects if n in room], objects, result, dict(

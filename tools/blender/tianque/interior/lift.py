@@ -1,21 +1,30 @@
 """Crew lifts in the recess left of the gate, made to be walked up to. L1 goes to the
-living ring: its leaves are parts of their own (groups LiftL and LiftR) and behind them
+living ring: its leaves are parts of their own (groups LiftUp and LiftLow) and behind them
 there is nothing, for the car of ../habitat to stand in. L2 goes to the concourse and
 stays shut under an amber light.
 
 The opening, the sill and the place of the leaves are those of ../habitat/habplan.py:
 the car is set down with its frame at the middle of the door of L1, on the plane of the
-back wall.
+back wall. The door is the one of the ring (../habitat/landing.py) in the metals of the
+stores: a cast octagon, light behind its lip, leaves that part up and down at the height
+of the rail. No sign over it, no handles, no glass.
 """
 from forge import *
 
 BACK = BAY_BACK
-DOORS = [(9.55, 'L1', 'HABITAT RING'), (13.15, 'L2', 'CONCOURSE')]     # centre, name, where it goes
-HALF, HEAD = .65, 2.20             # half width and height of the opening
-FRAME = .40                        # breadth of the portal beside it
-LEAF = (-.150, -.108)              # back and front of the leaves, from the wall
+DOORS = [(9.55, 'L1', 'RING'), (13.15, 'L2', 'CONCOURSE')]     # centre, name, where it goes
+HALF, HEAD, CORNER = .65, 2.20, .22  # half width and height of the opening, and how much of its upper corners is cut off
+LEAF = (-.160, -.100)              # back and front of the leaves, from the wall
 GAP = (-.200, -.170)               # between the sills
-DADO = 1.02
+SEAM = .9525                       # where the leaves meet
+RAIL = SEAM - .0125                # foot of the rail along the wall, which is as high
+OUT = .262                         # breadth of the casting
+LAMP = .034
+SECTION = [(OUT, -.06), (OUT, .046), (OUT - .0035, .0545), (OUT - .010, .058), (.152, .058), (.1455, .0555), (.1420, .0490), (.1420, .0380), (.1360, .0380), (.1360, .0440), (.1310, .0480),
+           (.0200, -.0300), (.0125, -.0345), (.0035, -.0380), (0, -.0430), (0, -.0600), (.0030, -.0640), (LAMP, -.0655), (LAMP, -.0880), (LAMP, LEAF[1] + .002)]
+CAST, EDGE, DEEP = (.082, .086, .091), (.150, .156, .162), (.030, .032, .034)
+TONES = [CAST, EDGE, EDGE, CAST, EDGE, CAST, DEEP, DEEP, DEEP, EDGE, CAST, EDGE, CAST, EDGE, CAST, DEEP, DEEP, None, DEEP]
+UPPER, LOWER = (.300, .308, .314), (.250, .258, .264)
 
 
 def build(k):
@@ -26,9 +35,19 @@ def build(k):
                 with k.at(x=c, z=BACK):
                     portal(k, name, to)
                     sill(k)
-                    leaves(k, name)
-            post(k, (DOORS[0][0] + DOORS[1][0]) / 2)
+                    leaves(k, name, to)
             bench(k)
+
+
+def mouth(d, foot=0.0):
+    """The opening from the floor on the left, up, over and down again, `d` larger."""
+    a, h, c = HALF + d, HEAD + d, CORNER + d * .586
+    return [(-a, foot), (-a, h - c), (-a + c, h), (a - c, h), (a, h - c), (a, foot)]
+
+
+def sweep(k, a, b, fin, col):
+    p, q = mouth(a[0]), mouth(b[0])
+    k.mesh([(x, y, a[1]) for x, y in p] + [(x, y, b[1]) for x, y in q], [(j, 6 + j, 7 + j, j + 1) for j in range(5)], fin, col)
 
 
 def smooth(k, outline, z, depth, fin, col, r=.004, holes=(), edge=None, walls=True):
@@ -47,44 +66,42 @@ def smooth(k, outline, z, depth, fin, col, r=.004, holes=(), edge=None, walls=Tr
 
 
 def shell(k):
-    """Back wall in tall plates between the portals, cheeks, ceiling, plinth."""
+    """Back wall in a few large plates between the doors, cheeks, ceiling, plinth."""
     z = BACK
-    edge = HALF + FRAME
+    edge = HALF + OUT + .005
     a, b = DOORS[0][0], DOORS[1][0]
-    runs = [(BAY_U0 + .02, a - edge, (PANEL, PANEL)), (a + edge, b - edge, (PANEL, PALE)), (b + edge, BAY_U1 - .02, (PANEL, PALE))]
-    for u0, u1, (low, high) in runs:
-        n = max(1, round((u1 - u0) / .85))
+    dark = ('graphite', INK)
+    top = 2.62
+    runs = [(BAY_U0 + .02, a - edge, 1), (a + edge, b - edge, 1), (b + edge, BAY_U1 - .02, 2)]
+    for u0, u1, n in runs:
         for i in range(n):
-            p, q = u0 + (u1 - u0) * i / n + .005, u0 + (u1 - u0) * (i + 1) / n - .005
-            smooth(k, rect(p, .125, q, DADO - .005), z, .045, 'shell', low, .005, edge=('graphite', INK))
-            smooth(k, rect(p, DADO + .030, q, 2.62), z, .045, 'shell', high, .005, edge=('graphite', INK))
-            for x in (p + .035, q - .035):
-                for y in (DADO + .066, 2.585):
-                    k.screw(x, y, z, .0060)
-        # a rail of dark metal in the joint, where hands and trolleys touch
-        k.prism_x([(DADO - .002, z - .02), (DADO - .002, z + .010), (DADO + .003, z + .015), (DADO + .022, z + .015), (DADO + .027, z + .010), (DADO + .027, z - .02)], u0, u1, 'graphite', GRAPHITE)
+            p, q = u0 + (u1 - u0) * i / n + .004, u0 + (u1 - u0) * (i + 1) / n - .004
+            smooth(k, rect(p, .125, q, RAIL - .005), z, .045, 'shell', PANEL, .005, edge=dark)
+            smooth(k, rect(p, RAIL + .030, q, top), z, .045, 'shell', PALE, .005, edge=dark)
+        # a rail of dark metal in the joint; the seam of the doors goes on with it
+        k.prism_x([(RAIL - .002, z - .02), (RAIL - .002, z + .010), (RAIL + .003, z + .015), (RAIL + .022, z + .015), (RAIL + .027, z + .010), (RAIL + .027, z - .02)], u0, u1, 'graphite', GRAPHITE)
         k.prism_x([(0, z - .05), (0, z + .012), (.010, z + .014), (.105, z + .004), (.112, z - .001), (.112, z - .05)], u0, u1, 'seal', RUBBER)
-    # a row of vents over all of it
-    lo, hi = 2.645, BAY_Y - .165
-    cuts = [BAY_U0 + .02, a - 1.0, a + 1.0, b - 1.0, b + 1.0, BAY_U1 - .02]
-    for i, (p, q) in enumerate(zip(cuts, cuts[1:])):
-        o = rect(p + .005, lo, q - .005, hi)
-        if i % 2:
-            holes = [slot(p + .16, q - .16, lo + .070 + j * .030, .0075, 6) for j in range(6)]
-            smooth(k, o, z, .045, 'shell', SLATE, .005, holes, edge=('graphite', INK))
-        else:
-            smooth(k, o, z, .045, 'shell', SLATE, .005, edge=('graphite', INK))
-    k.sheet(rect(BAY_U0, 0, BAY_U1, BAY_Y), z - .046, 'graphite', INK, [rect(c - HALF - .06, 0, c + HALF + .06, HEAD + .06) for c, *_ in DOORS])
-    # cheeks: two plates each with an open joint, the reveal of the wall in front
+    # over the doors, down to the shoulders of the castings
+    for c, *_ in DOORS:
+        m = [(c + x, y) for x, y in mouth(OUT + .005)]
+        x0, x1 = c - edge + .004, c + edge - .004
+        smooth(k, [(x0, m[1][1]), m[2], m[3], (x1, m[4][1]), (x1, top), (x0, top)], z, .045, 'shell', PALE, .005, edge=dark)
+    # one dark course over all of it
+    lo, hi = top + .012, BAY_Y - .165
+    for p, q in ((BAY_U0 + .02, (a + b) / 2), ((a + b) / 2, BAY_U1 - .02)):
+        smooth(k, rect(p + .004, lo, q - .004, hi), z, .045, 'shell', SLATE, .005, edge=dark)
+    outline = [(BAY_U0, 0)]
+    for c, *_ in DOORS:
+        outline += [(c + x, y) for x, y in mouth(.10)]
+    k.sheet([*outline, (BAY_U1, 0), (BAY_U1, BAY_Y), (BAY_U0, BAY_Y)], z - .046, 'graphite', INK)
+    # cheeks: one plate each, the reveal of the wall in front
     for u, turn in ((BAY_U0, 1), (BAY_U1, -1)):
         with (k.frame((u, 0, 0), (0, 0, -1), (0, 1, 0)) if turn > 0 else k.frame((u, 0, 0), (0, 0, 1), (0, 1, 0))):
             x0, x1 = (-WALL, -z) if turn > 0 else (z, WALL)
             k.sheet(rect(x0, 0, x1, BAY_Y), -.030, 'graphite', INK)
-            for y0, y1, tone in ((.125, DADO - .005, PANEL), (DADO + .030, BAY_Y - .01, PANEL)):
-                m = (x0 + x1) / 2
-                for p, q in ((x0 + .004, m - .005), (m + .005, x1 - .002)):
-                    smooth(k, rect(p, y0, q, y1), 0, .03, 'shell', tone, .005, edge=('graphite', INK))
-            k.prism_x([(DADO - .002, -.02), (DADO - .002, .010), (DADO + .003, .015), (DADO + .022, .015), (DADO + .027, .010), (DADO + .027, -.02)], x0, x1, 'graphite', GRAPHITE)
+            for y0, y1 in ((.125, RAIL - .005), (RAIL + .030, BAY_Y - .01)):
+                smooth(k, rect(x0 + .004, y0, x1 - .002, y1), 0, .03, 'shell', PANEL, .005, edge=dark)
+            k.prism_x([(RAIL - .002, -.02), (RAIL - .002, .010), (RAIL + .003, .015), (RAIL + .022, .015), (RAIL + .027, .010), (RAIL + .027, -.02)], x0, x1, 'graphite', GRAPHITE)
             k.prism_x([(0, -.05), (0, .012), (.010, .014), (.105, .004), (.112, -.001), (.112, -.05)], x0, x1, 'seal', RUBBER)
     # a cove along the top of the back wall washes the doors
     with k.overhead(BAY_Y - .006, z + .14):
@@ -92,138 +109,112 @@ def shell(k):
     k.box((BAY_U0, BAY_Y - .16, z + .22), (BAY_U1, BAY_Y - .005, z + .24), 'graphite', GRAPHITE, only=['+z', '-z', '-y'])
 
 
-def path(d):
-    return [(HALF + d, 0), (HALF + d, HEAD + d), (-HALF - d, HEAD + d), (-HALF - d, 0)]
-
-
 def portal(k, name, to):
-    """A broad dark portal, splayed towards the opening, with a line of light in the splay."""
-    top = .27
-    rows = [(.055, .036), (.049, .034), (.008, -.072), (.004, -.078), (0, -.080), (0, LEAF[1] + .004), (.030, LEAF[1] + .004)]
-    cols = [GRAPHITE, IRON, INK, GRAPHITE, GRAPHITE, INK]
-    for (a, za), (b, zb), col in zip(rows, rows[1:], cols):
-        p, q = path(a), path(b)
-        k.mesh([(x, y, za) for x, y in p] + [(x, y, zb) for x, y in q], [(j, 4 + j, 5 + j, 1 + j) for j in range(3)], 'graphite', col)
-    # the face: two uprights and a head, thin joints between them
-    inner = HALF + .055
-    outer = HALF + FRAME - .006
+    """One casting, its splay to the leaves, and behind the lip of that a line of light that grazes them."""
+    runs = name == 'L1'
+    for a, b, col in zip(SECTION, SECTION[1:], TONES):
+        if col:
+            sweep(k, a, b, 'graphite', col)
+    a, b = SECTION[17], SECTION[18]
+    sweep(k, a, b, 'lamp', tuple(c * (.55 if runs else .16) for c in DAY))
+    p = mouth(LAMP, .05)
+    for (x0, y0), (x1, y1) in zip(p, p[1:]):
+        p0, p1 = np.array([x0, y0]), np.array([x1, y1])
+        long = float(np.linalg.norm(p1 - p0)); way = (p1 - p0) / long
+        with k.frame((*((p0 + p1) / 2), (a[1] + b[1]) / 2), (*way, 0), (0, 0, 1)):
+            k.light('area', (0, 0, .003), (0, -.55, 1), DAY, (4.2 if runs else 1.2) * long, size=long - .04, size_y=.016, spread=math.radians(165))
     for s in (-1, 1):
-        x0, x1 = sorted((s * inner, s * outer))
-        smooth(k, rect(x0, 0, x1, HEAD + .052), .036, .09, 'graphite', IRON, .006)
-        # a softer plate let into it
-        well = rounded(x0 + .055, .19, x1 - .055, 2.05, .018, 5)
-        k.band(well, well, .0364, .028, 'graphite', INK)
-        k.sheet(offset(well, -.003), .0366, 'graphite', INK, [well])
-        smooth(k, offset(well, .004), .034, .008, 'graphite', IRON_PALE, .003)
-        for y in (.095, 2.145):
-            k.screw((x0 + x1) / 2, y, .036, .009)
-    head = rect(-outer, HEAD + .058, outer, HEAD + top + .13)
-    smooth(k, head, .036, .09, 'graphite', IRON, .006)
-    for s in (-1, 1):
-        pts = [(s * (HALF + .038), .03, .0058), (s * (HALF + .034), .03, -.0046), (s * (HALF + .034), HEAD + .034, -.0046), (s * (HALF + .038), HEAD + .038, .0058)]
-        pts = [(x - s * .0010, y, w) for x, y, w in pts]
-        k.mesh(pts, [(0, 1, 2, 3) if s < 0 else (3, 2, 1, 0)], 'lamp', tuple(q * .42 for q in ICE))
-        k.light('area', (s * (HALF + .022), HEAD / 2, .004), (-s, 0, .55), ICE, 1.1, size=.012, size_y=HEAD - .1, spread=math.radians(160))
-        k.box((s * (HALF + .0005), 0, LEAF[1] + .001), (s * (HALF + .012), HEAD, LEAF[1] + .0045), 'seal', RUBBER)
-    # which car, where to, and whether it runs
-    y = HEAD + .225
-    smooth(k, rounded(-.36, y - .052, .36, y + .052, .012), .0405, .006, 'gloss', INK, .002)
-    k.text(name, .056, 'print', WHITE, font='latin', x=-.31, y=y - .020, z=.0410)
-    k.text(to, .034, 'print', GREY, font='light', x=-.13, y=y - .012, z=.0410, spacing=1.08)
-    k.box((.27, y - .012, .0410), (.31, y + .010, .0425), 'signal', GREEN if name == 'L1' else AMBER)
-    # the gap: a dark pit under it, the track of the leaves and a belt over it
+        for y in (.16, 1.86):
+            k.screw(s * (HALF + .205), y, .058, .0085, EDGE)
+    for x in (-.30, .30):
+        k.screw(x, HEAD + .205, .058, .0085, EDGE)
+    # let into the casting on the right: the way this car goes, and a place to put one's hand
+    x, w, y0, y1, z = HALF + .207, .0355, 1.085, 1.40, .058
+    o = rounded(x - w - .005, y0 - .005, x + w + .005, y1 + .005, .008, 5)
+    k.sheet(offset(o, -.0022), z + .0005, 'graphite', INK)
+    smooth(k, o, z + .0030, .0026, 'gloss', INK, .0012)
+    f = z + .0030 + .0012
+    k.sheet(rect(x - .0165, y0 + .055, x - .0150, y1 - .055), f, 'print', GREY)
+    for y, word, here in ((y1 - .055, 'R' if runs else 'C', False), (y0 + .055, 'A01', True)):
+        lit = here and runs
+        k.sheet(rect(x - .0215, y - .0009, x - .0100, y + .0009), f, 'signal' if lit else 'print', ICE if lit else GREY)
+        k.text(word, .016, 'print', WHITE if lit else GREY, font='latin', x=x - .0050, y=y - .0055, z=z + .0030)
+    k.sheet(rect(x - .0185, y0 + .050, x - .0130, y0 + .060), f + .0006, 'signal', ICE if runs else AMBER)
+    # the gap: a dark pit under it, and the guides the leaves go up in
     k.box((-HALF - .05, -.60, GAP[1] - .001), (HALF + .05, -.02, GAP[1]), 'graphite', GRAPHITE, only=['-z'])
-    y = HEAD + .055
-    run = sum(LEAF) / 2
-    k.cyl((-1.02, y + .030, run), (1.02, y + .030, run), .0070, 'steel', STEEL, n=10)
-    k.box((-1.02, y + .055, run - .006), (1.02, y + .060, run + .006), 'seal', RUBBER)
-    if name != 'L1':
+    if not runs:
         k.sheet(rect(-1.02, -.6, 1.02, HEAD + .2), GAP[0], 'void', INK)
 
 
 def sill(k):
-    """Extruded, ribbed, with one groove for the shoes of the leaves."""
-    w0, w1, run = GAP[1], .030, sum(LEAF) / 2
-    pts, edge = [(-.020, w1), (0, w1)], w1 - .008
-    while edge > w0 + .006:
-        if edge > run + .005 and edge - .008 < run + .005:
-            pts += [(0, run + .0042), (-.0105, run + .0042), (-.0105, run - .0042), (0, run - .0042)]
-            edge = run - .0045
-            continue
-        pts += [(0, edge), (-.0014, edge - .0007), (-.0014, edge - .0032), (0, edge - .0039)]
-        edge -= .008
-    pts += [(0, w0), (-.020, w0)]
-    k.prism_x([(y + .004, w) for y, w in pts], -HALF - .02, HALF + .02, 'alloy', ALLOY)
-    for s in (-1, 1):
-        k.box((s * (HALF + .02), -.0085, LEAF[0] - .004), (s * 1.32, -.0070, LEAF[1] + .004), 'alloy', DARK_ALLOY, only=['+y'])
+    """Ribbed plates, and between them the slot into which the lower leaf goes; its upper edge then closes it."""
+    for z1, z0 in ((.030, LEAF[1] + .0035), (LEAF[0] - .0035, GAP[1])):
+        k.box((-HALF - .05, -.020, z0), (HALF + .05, .0024, z1), 'alloy', DARK_ALLOY, only=['+y', '+z', '-z'])
+        n = max(1, int((z1 - z0 - .008) / .016))
+        for i in range(n):
+            w = z0 + (z1 - z0) * (i + .5) / n
+            k.box((-HALF - .02, .0024, w - .0022), (HALF + .02, .0036, w + .0022), 'graphite', INK, only=['+y'])
+    k.box((-HALF - .05, -.30, LEAF[1] + .0035), (HALF + .05, -.02, LEAF[1] + .0040), 'graphite', DEEP, only=['-z'])
 
 
-def leaves(k, name):
-    face, back = LEAF[1], LEAF[0]
-    mid = (face + back) / 2
-    for s, part in ((-1, 'LiftL'), (1, 'LiftR')):
+def leaves(k, name, to):
+    """Two slabs of armour; the plate on each leans out towards the seam, and that fold takes the light."""
+    lean, flat, lip, wide = .030, .50, .034, HALF + .020
+    for part, lo, hi, col in (('LiftUp', SEAM + .0026, HEAD + .024, UPPER), ('LiftLow', .0045, SEAM - .0026, LOWER)):
+        up = part == 'LiftUp'
         with k.into(part if name == 'L1' else k.group):
-            x = lambda d: s * (.0022 + d)
-            span = HALF + .012 - .0022
-            box = lambda d0, y0, d1, y1: (min(x(d0), x(d1)), y0, max(x(d0), x(d1)), y1)
-            y0, y1 = .0105, HEAD + .018
-            slit = rounded(*box(.255, .92, .345, 2.02), .020, 6)
-            well = rounded(*box(.120, .36, span - .085, 2.075), .014, 5)
-            with k.at(z=face):
-                # the sheet, a pressed field in it, a narrow light in the field
-                smooth(k, rect(*box(0, y0, span, y1)), 0, .004, 'shell', PALE, .0025, [well], walls=False)
-                k.band(well, well, -.002, -.0075, 'graphite', GRAPHITE)
-                smooth(k, offset(well, .003), -.0040, .004, 'shell', PANEL, .0018, [slit])
-                k.band(slit, slit, -.005, -.018, 'graphite', INK)
-                k.sheet(slit, -.018, 'gloss', INK)
-                inner = offset(slit, .010)
-                k.sheet(inner, -.0176, 'lamp', tuple(q * (.16 if name == 'L1' else .03) for q in WARM))
-                # grip along the leading edge, kick plate, a shallow pull
-                smooth(k, rect(*box(.010, .30, .078, 2.075)), .0022, .0022, 'alloy', DARK_ALLOY, .0011)
-                smooth(k, rect(*box(.006, y0 + .010, span - .006, .200)), .0014, .0014, 'alloy', DARK_ALLOY, .0009)
-                for d in (.030, span - .040):
-                    for y in (y0 + .030, .180):
-                        k.screw(x(d), y, .0014, .0045)
-            k.box((x(0), y0, back + .0015), (x(span), y1, face - .0015), 'alloy', DARK_ALLOY, only=['+y', '-y', '+x' if s > 0 else '-x'])
-            k.box((x(0), y0, back + .003), (x(.0005), y1, face - .003), 'graphite', GRAPHITE, only=['-x' if s > 0 else '+x'])
-            k.box((x(0), y0, back), (x(span), y1, back + .001), 'graphite', IRON, only=['-z'])
-            if s > 0:
-                k.cyl((x(-.001), y0 + .002, mid), (x(-.001), y1 - .004, mid), .0062, 'seal', RUBBER, n=14)
-            else:
-                for w in (-.0105, .0105):
-                    k.box((x(-.0016), y0, mid + w - .0018), (x(.001), y1, mid + w + .0018), 'seal', RUBBER)
-            for d in (.110, .545):
-                k.box((x(d) - .036, -.0045, mid - .0029), (x(d) + .036, .0125, mid + .0029), 'seal', GREY)
-                k.box((x(d) - .046, .0085, mid - .010), (x(d) + .046, .0125, mid + .010), 'steel', DARK_ALLOY)
+            with k.at(z=LEAF[1]):
+                z = -lean - .008
+                k.sheet(rect(-wide, lo, wide, hi), z, 'graphite', IRON)
+                a = HALF - .026
+                fold = SEAM + flat if up else SEAM - flat
+                h, c = HEAD - .026, CORNER - .026 * .586
+                lines = [(SEAM + lip, a, 0.0), (fold, a, -lean), (h - c, a, -lean), (h, a - c, -lean)] if up else [(SEAM - lip, a, 0.0), (fold, a, -lean), (lo + .022, a, -lean)]
+                armour(k, lines, z, col, up)
+                # the channel at the seam, and this leaf's half of the bar that lies in it
+                c0, c1 = (SEAM + .0026, SEAM + lip) if up else (SEAM - lip, SEAM - .0026)
+                k.sheet(rect(-wide, c0, wide, c1), -.0175, 'graphite', DEEP)
+                b0, b1 = (SEAM + .0026, SEAM + .0215) if up else (SEAM - .0215, SEAM - .0026)
+                smooth(k, rect(-wide, b0, wide, b1), -.0015, .016, 'graphite', GRAPHITE, .0035)
+                if up:
+                    k.text(name, .092, 'print', (.085, .092, .098), font='light', align='l', x=-.560, y=SEAM + .085, z=-.0055)
+                    k.text('A01  -  ' + to, .026, 'print', (.110, .118, .124), font='light', align='l', x=-.424, y=SEAM + .086, z=-.0055, spacing=1.08)
+                    for s in (-1, 1):
+                        k.screw(s * (HALF - .085), 1.60, -lean, .0085, EDGE)
+                else:
+                    k.sheet(rounded(-.070, SEAM - .0135, .070, SEAM - .0107, .0013, 3), -.0003, 'signal', tuple(v * .6 for v in (ICE if name == 'L1' else AMBER)))
+            k.box((-wide, lo, LEAF[0]), (wide, hi, LEAF[1] - .0185), 'graphite', IRON, only=['+y', '-y', '+x', '-x', '-z'])
 
 
-def post(k, x):
-    """Call plate on the wall between the doors: two round keys with a lit collar."""
-    z = BACK
-    o = rounded(x - .075, 1.05, x + .075, 1.50, .018, 6)
-    k.sheet(offset(o, -.005), z + .0004, 'graphite', INK)
-    smooth(k, o, z + .012, .012, 'graphite', GRAPHITE, .0035)
-    smooth(k, offset(o, .009), z + .0128, .002, 'alloy', DARK_ALLOY, .0010)
-    smooth(k, rounded(x - .050, 1.330, x + .050, 1.470, .008), z + .0138, .003, 'gloss', INK, .0010)
-    k.text('L1', .030, 'print', WHITE, font='latin', align='c', x=x - .024, y=1.418, z=z + .0142)
-    k.text('L2', .030, 'print', GREY, font='latin', align='c', x=x + .024, y=1.418, z=z + .0142)
-    for dx, col in ((-.024, GREEN), (.024, AMBER)):
-        k.sheet(rect(x + dx - .013, 1.372, x + dx + .013, 1.380), z + .0142, 'signal', col)
-    for y, up in ((1.245, True), (1.150, False)):
-        k.lathe((x, y, z + .0128), (0, 0, 1), [(.030, 0), (.030, .0024), (.0284, .0040), (.0240, .0040), (.0228, .0028), (.0228, -.002)], 'steel', DARK_ALLOY, n=44)
-        k.sheet(circle(x, y, .0228, 44), z + .0134, 'signal', tuple(q * (.9 if up else .22) for q in ICE), [circle(x, y, .0200, 44)])
-        k.lathe((x, y, z + .0128), (0, 0, 1), [(.0196, -.001), (.0196, .0050), (.0182, .0064), (.0150, .0066), (.0080, .0056), (0, .0052)], 'graphite', IRON, n=44)
-        s = 1 if up else -1
-        k.sheet([(x - s * .0085, y - s * .0045), (x + s * .0085, y - s * .0045), (x, y + s * .0070)], z + .0196, 'signal' if up else 'print', ICE if up else GREY)
-    for px, py in ((-.058, 1.070), (.058, 1.070), (-.058, 1.480), (.058, 1.480)):
-        k.screw(x + px, py, z + .0128, .0030)
-    k.text('CREW LIFTS', .072, 'print', GREY, font='light', align='c', x=x, y=2.24, z=z, spacing=1.1)
+def armour(k, lines, foot, col, up):
+    """Rows (y, half breadth, z) from the seam outwards; close where light falls off, with a narrow rim all round."""
+    b, rows = .0024, []
+    for (y0, a0, z0), (y1, a1, z1) in zip(lines, lines[1:]):
+        n = max(1, math.ceil(abs(y1 - y0) / .16))
+        rows += [(y0 + (y1 - y0) * i / n, a0 + (a1 - a0) * i / n, z0 + (z1 - z0) * i / n) for i in range(n)]
+    rows.append(lines[-1])
+    cols = lambda a: [-a, -a + .05, -a + .12, *np.linspace(-a + .30, a - .30, 4), a - .12, a - .05, a]
+    flip = (lambda f: f) if up else (lambda f: f[::-1])
+    pts = [(x, y, z) for y, a, z in rows for x in cols(a)]
+    m, n = len(cols(1)), len(rows)
+    k.mesh(pts, [flip((j * m + i, j * m + i + 1, (j + 1) * m + i + 1, (j + 1) * m + i)) for j in range(n - 1) for i in range(m - 1)], 'shell', col)
+    s = 1 if up else -1
+    edge = [(x, y, z) for (y, a, z), x in [(rows[0], x) for x in cols(rows[0][1])]] + [(a, y, z) for y, a, z in rows[1:]] + [(x, rows[-1][0], rows[-1][2]) for x in cols(rows[-1][1])[-2::-1]] + [(-a, y, z) for y, a, z in rows[-2:0:-1]]
+    ends = {0: -s, n - 1: s}
+    grown = []
+    for x, y, z in edge:
+        j = next(i for i, r in enumerate(rows) if abs(r[0] - y) < 1e-9)
+        side = abs(abs(x) - rows[j][1]) < 1e-9
+        grown.append((x + b * np.sign(x) * side, y + b * ends.get(j, 0), z - b))
+    q = len(edge)
+    for top, low, tone in ((edge, grown, tuple(v * 1.15 for v in col)), (grown, [(x, y, foot) for x, y, _ in grown], tuple(v * .5 for v in col))):
+        k.mesh(top + low, [flip((q + i, q + (i + 1) % q, (i + 1) % q, i)) for i in range(q)], 'shell', tone)
 
 
 def bench(k):
     """A slab let into the wall right of the doors, two pads on it, a pad to lean on."""
     z = BACK
-    u0, u1 = DOORS[1][0] + HALF + FRAME + .22, BAY_U1 - .10
+    u0, u1 = DOORS[1][0] + HALF + OUT + .36, BAY_U1 - .10
     m = (u0 + u1) / 2
     k.prism_x([(.392, z), (.392, z + .44), (.418, z + .505), (.450, z + .515), (.458, z + .507), (.458, z)], u0, u1, 'graphite', GRAPHITE, caps=True)
     for a, b in ((u0 + .012, m - .003), (m + .003, u1 - .012)):
