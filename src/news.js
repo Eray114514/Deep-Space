@@ -3,6 +3,11 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.123.2', date: '2027-01-01', items: [
+    { id: 'trails', pic: 'trails', title: ['五处值得骑车去的坡', 'Five hills worth taking the bike to'],
+      text: ['迎着落日的峡谷、黄草坡的大谷口、黑色的熔岩山、一整片沙盆，还有陡到没法比赛的红阶。每一处都能直接设成目的地。', 'A gully that runs into the sunset, a wide grassy valley, black lava hills, a great bowl of sand, and red steps too steep to race. Each can be set as your destination.'],
+      how: ['手环 [TAB] → 远岸 → 《不用等雪的坡，骑车的来》。', 'Wristband [TAB] → Farshore → “no snow needed. hills for the bike”.'] },
+  ] },
   { version: '0.123.1', date: '2027-01-01', items: [
     { id: 'cloud', pic: 'cloud', title: ['云存档', 'Cloud save'],
       text: ['登录以后，换一台电脑也能接着玩。踏勘册、地图标记、论坛、委托和比赛成绩都会跟着你。两台电脑都玩过也不会互相覆盖。', 'Sign in and carry on from any computer. The survey, your marks, the forum, jobs and race times come along, and two computers never write over each other.'],

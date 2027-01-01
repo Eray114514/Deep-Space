@@ -25,6 +25,7 @@ for (const [id, hill] of Object.entries(GROUNDS)) {
   // nowhere the sun never comes: what is locked to it has a side like that
   assert.ok(!spec.tidallyLocked || spec.isMoon, `${id}: day and night`); const set = sky.horizon(hill.body, at, 'sunset', 100), rise = sky.horizon(hill.body, at, 'sunrise', 100); assert.ok(set && rise, `${id}: the sun comes up`);
   if (hill.sky === 'dusk') assert.ok(new V().copy(sky.sun(hill.body, set)).normalize().dot(way) < -.9, `${id}: the sun goes down behind`);
+  if (hill.sky === 'mouth') for (let n = 0, from = set - 1; n < 6; n++) { const down = sky.horizon(hill.body, at, 'sunset', from), sun = new V().copy(sky.sun(hill.body, down)).normalize(); assert.ok(sun.addScaledVector(at, -sun.dot(at)).normalize().dot(way) > .8, `${id}: the sun goes down where it leads`); from = down + 1; }
   if (hill.sky === 'parent') { const over = new V(-1, 0, 0), high = Math.asin(over.dot(at)) * 180 / Math.PI; assert.ok(high > 5 && high < 30 && over.addScaledVector(at, -over.dot(at)).normalize().dot(way) > .8, `${id}: down toward what it circles`); }
   if (hill.sky === 'black') assert.ok(spec.atmosphere.pressureBar < .01, `${id}: no air`);
   if (hill.sky === 'eclipse') for (let n = 0, from = rise - 1; n < 8; n++) { const up = sky.horizon(hill.body, at, 'sunrise', from), { here } = finish(sky.eclipse(hill.body, at, up)); assert.ok(here && here.hidden > .99 && here.deep - up > 2 && here.deep - up < 6, `${id}: morning ${n}`); from = up + 5; }
