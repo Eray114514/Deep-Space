@@ -9,17 +9,21 @@ import { scriptBack, scriptLost } from '../worker-loss.js';
 const KEEP = 8, THREADS = 2, maps = new Map(), pending = new Map();
 let crew = null, serial = 0, losses = 0;
 
+const AT_HOME = /:[pm]:0,0,0:/;                   // (the home world is as it was chosen)
+// A volcano or a mass of hard rock that stands alone in low country: on two worlds in five, one or two.
+function loneOn(seed, R) { const rng = makeRng(seed + ':lone:0'); return AT_HOME.test(seed) || R < 8e5 || rng() > 0.4 ? {} : { lone: rng() < 0.6 ? 1 : 2 }; }
+
 export function landformSpec({ seed, R, type, formation, tuning }) {
   // acid stands in the lowest basins only, and what holds a slope is the rock
   if (type === 'toxic') return { seed, R, water: true, land: 0.85 + 0.08 * makeRng(seed + ':minerals')(), islands: 0.3,
-    activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.45, 0.9), relief: 1, snow: 2400, rain: 0.34 };
+    activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.45, 0.9), relief: 1, snow: 2400, rain: 0.34, ...loneOn(seed, R) };
   if (type !== 'lush' && type !== 'ocean') return null;
   const wet = type === 'ocean' ? 0.17 : 0.78 * (1 - (formation?.climate?.sea?.coverage ?? 0.54));
   return { seed, R, water: true, land: tuning?.landShare ?? clamp(wet, 0.05, 0.7), islands: type === 'ocean' ? 0.95 : 0.5,
     activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.2, 0.9), relief: 1,
     // the height of the snow line on the equator, as Planet's palette has it
     snow: Math.round(clamp(((formation?.climate?.meanK ?? 288) - 261) / 0.0061 * 0.78, 900, 4600)),
-    rain: clamp(formation?.climate?.rain ?? 0.5, 0, 1) };
+    rain: clamp(formation?.climate?.rain ?? 0.5, 0, 1), ...(type === 'lush' ? loneOn(seed, R) : {}) };
 }
 
 const keyOf = (spec) => JSON.stringify(spec);

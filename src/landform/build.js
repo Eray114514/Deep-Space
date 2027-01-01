@@ -17,9 +17,9 @@ export function gridFor(R) {
   return clamp(n, 64, 512);
 }
 
-export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200 }) {
+export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200, lone = 0 }) {
   const nz = new TerrainSimplex(makeRng(seed + ':landform:N'));
-  const map = createCrustMap({ seed, land, shelf, relief, activity, water, islands });
+  const map = createCrustMap({ seed, land, shelf, relief, activity, water, islands, lone, R });
   const salt = Math.floor(makeRng(seed + ':landform:jitter')() * 0x7fffffff);
   const net = carve({ R, seed: salt, size, fieldsAt: map.fieldsAt, noise: (x, y, z) => nz.noise(x * 0.5, y * 0.5, z * 0.5) });
   const { n, P, h, sea, u, crust, extra, rec, area } = net, count = h.length, cell = Math.PI / 2 * R / n;

@@ -13,7 +13,7 @@ function onSphere(rng) {
   return { x: r * Math.cos(a), y: z, z: r * Math.sin(a) };
 }
 
-export function createCrustMap({ seed, land = 0.36, shelf = 0.09, activity = 0.6, relief = 1, water = true, islands = 0.5 }) {
+export function createCrustMap({ seed, land = 0.36, shelf = 0.09, activity = 0.6, relief = 1, water = true, islands = 0.5, lone = 0, R = 1 }) {
   const rng = makeRng(seed + ':crust:1');
   const A = new TerrainSimplex(makeRng(seed + ':crust:A')), B = new TerrainSimplex(makeRng(seed + ':crust:B')), C = new TerrainSimplex(makeRng(seed + ':crust:C'));
   // spread the plates, but not evenly: a few are much larger than the rest
@@ -129,7 +129,16 @@ export function createCrustMap({ seed, land = 0.36, shelf = 0.09, activity = 0.6
   levels.sort((a, b) => b - a);
   const cut = water ? levels[Math.min(total - 1, Math.floor((land + shelf) * total))] : -9;
 
-  const o = {};
+  const o = {}, alone = [];
+  // mountains that stand alone, in low country far from any range and from the sea
+  if (lone > 0) {
+    const own = makeRng(seed + ':crust:lone'), low = (p) => { sample(p.x, p.y, p.z, o); return o.crust - cut > 0.07 && o.steep < 0.14 && o.young < 0.12; };
+    for (let k = 0; k < 900 && alone.length < lone; k++) {
+      const p = onSphere(own), far = 60000 / R; if (Math.abs(p.y) > 0.75 || !low(p) || alone.some((q) => p.x * q.x + p.y * q.y + p.z * q.z > 0.6)) continue; const flat = Math.hypot(p.x, p.z), ex = -p.z / flat, ez = p.x / flat; let clear = true;
+      for (let a = 0; a < 8 && clear; a++) { const c = far * Math.cos(a * Math.PI / 4), s = far * Math.sin(a * Math.PI / 4), x = p.x + c * ex + s * p.y * ez, y = p.y + s * (p.z * ex - p.x * ez), z = p.z + c * ez - s * p.y * ex, q = 1 / Math.hypot(x, y, z); clear = low({ x: x * q, y: y * q, z: z * q }); }
+      if (clear) alone.push({ ...p, r: (22000 + 12000 * own()) / R, high: 0.90 + 0.45 * own() });
+    }
+  }
   function fieldsAt(n, P) {
     const c = 6 * n * n, crust = new Float32Array(c), u = new Float32Array(c), rain = new Float32Array(c).fill(1), extra = new Float32Array(c), sea = new Uint8Array(c);
     for (let i = 0; i < c; i++) {
@@ -143,8 +152,9 @@ export function createCrustMap({ seed, land = 0.36, shelf = 0.09, activity = 0.6
       const inland = smooth(0, 0.16, above);
       u[i] = o.steep * grain * (0.25 + 0.75 * Math.max(inland, o.young));
       extra[i] = o.hard;
+      for (const m of alone) { const q = Math.sqrt(Math.max(0, 2 - 2 * (x * m.x + y * m.y + z * m.z))) / m.r * (1 + 0.30 * A.noise(x * R / 26000, y * R / 26000, z * R / 26000)); if (q < 1) { u[i] += m.high * (1 - smooth(0.25, 1, q)); extra[i] = Math.max(extra[i], 0.8 * (1 - q)); } }
     }
     return { crust, u, rain, extra, sea };
   }
-  return { sample, fieldsAt, cut, plates };
+  return { sample, fieldsAt, cut, plates, alone };
 }
