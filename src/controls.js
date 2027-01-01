@@ -21,6 +21,9 @@ export const keys = {};
 if (typeof window !== 'undefined') {
   window.addEventListener('keydown', (e) => { keys[e.code] = true; });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+  // The right button is what the ship boosts with; whatever else has jets or a boost reads it here.
+  window.addEventListener('mousedown', (e) => { if (e.button === 2) keys.MouseRight = true; });
+  window.addEventListener('mouseup', (e) => { if (e.button === 2) keys.MouseRight = false; }, true);
   window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 }
 

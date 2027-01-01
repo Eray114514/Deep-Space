@@ -36,7 +36,7 @@ const LOOSE = .7;                               // seconds after the straps let 
 const STEEP = 1.15;                             // metres to a metre: steeper than that it is not set down
 const HIGHER = 40, FARTHEST = 12000, NEAR_TOP = 60;
 const AGAIN = 160;                              // metres from where one stepped off it, within which it is the same run still
-const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'Space'];
+const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ControlLeft', 'ShiftLeft', 'ShiftRight', 'MouseRight', 'Space'];
 const FLAME = new Q().setFromUnitVectors(new V(0, -1, 0), new V(0, 0, -1));
 
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _f = new V(), _q = new Q(), _r = new Q(), _s = new Q(), _m = new THREE.Matrix4();
@@ -437,7 +437,7 @@ export class BoardRun {
     input.crouch = space && !stale.spent; input.grab = air && space && (!stale.space || ride.air > .3); if (!air) stale.crouched = input.crouch;
     steer = this.#anew('steer', steer, air); if (air && stale.crouched && stale.steer) steer = abs(px) > .15 || k('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft') ? stale.steer : 0;
     pitch = this.#anew('pitch', pitch, air); input.steer = steer; input.flip = air ? pitch : 0;
-    input.tuck = air ? 0 : max(ahead, 0); input.brake = air ? 0 : back; input.jet = !!k('ShiftLeft', 'ShiftRight');
+    input.tuck = air ? 0 : max(ahead, 0); input.brake = air ? 0 : back; input.jet = !!k('ShiftLeft', 'ShiftRight', 'MouseRight');
     if (this.race?.holds || this.halting || !this.minded) Object.assign(input, { tuck: 0, jet: false, crouch: false, brake: 1, steer: 0 });
     // Once it stands it stands, whichever way the hill falls, till they set off
     if (ride.speed < .35 && !air && !ride.down && (input.brake > .5 || this.t < .1)) this.waits = true; if (input.tuck > .1 || input.crouch || input.jet || air || abs(input.steer) > .15) this.waits = false;

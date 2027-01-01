@@ -1304,7 +1304,7 @@ export default {
     'board.promptStill': '[R] 吊上坡顶 · [F] 下板',
     'board.promptJump': '[Space] 直接到坡顶',
     'board.hintGo': '<b>W</b> 出发，加速 · <b>A D</b> 转弯 · <b>S</b> 刹住 · <b>V</b> 视角',
-    'board.hintAir': '<b>Space</b> 起跳，空中抓板 · 空中 <b>A D</b> 转体，<b>W S</b> 翻转 · <b>Shift</b> 喷口',
+    'board.hintAir': '<b>Space</b> 起跳，空中抓板 · 空中 <b>A D</b> 转体，<b>W S</b> 翻转 · <b>右键/Shift</b> 喷口',
     'board.hintLift': '<b>R</b> 随时叫吊运艇吊上坡顶 · 停稳后 <b>F</b> 下板',
     'board.lift': '吊上坡顶',
     'board.liftComes': '吊运艇正来接你',

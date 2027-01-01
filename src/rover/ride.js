@@ -81,7 +81,7 @@ export class Ride {
     if (Math.abs(pedal) > .04) want.forward = pedal;   // (a trigger has the say over the stick it steers with)
     input.throttle = clamp(want.forward, -1, 1);
     input.steer = clamp(want.side, -1, 1);
-    input.boost = want.run && want.forward > .3;
+    input.boost = (want.run || !!keys.MouseRight) && want.forward > .3;
     input.brake = keys.Space ? .75 : 0;
     input.hand = !!keys.Space || (!input.throttle && this.crawl);
   }

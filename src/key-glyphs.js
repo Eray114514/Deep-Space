@@ -126,6 +126,8 @@ function padFor(code) {
   // the left stick lifts, rolls and strafes; on foot it walks.
   if (context === 'flight' && ['KeyA', 'KeyD', 'KeyR', 'KeyC', 'KeyQ', 'KeyE'].includes(code)) return padGlyph(null, { stick: 'L' });
   const play = padTable(context) ? context : 'flight';
+  // (the right button of what is ridden does what its Shift does)
+  if (code === RMB && buttonForCode(code, play, bindings) == null && context !== 'flight') return padFor('ShiftLeft');
   if (context !== 'flight' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code) && !buttonForCode(code, play, bindings)) return padGlyph(null, { stick: 'L' });
   // A code with no button of its own in this context is reached through
   // the quick wheel, when the wheel offers it.

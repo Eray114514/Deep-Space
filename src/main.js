@@ -7295,7 +7295,7 @@ function wristWorld() {
   return wristShows;
 }
 const wristFree = () => !paused && !arrival && loadingCleared && !starMap?.isOpen && !screenUp() && !fleet.isOpen && !album?.isOpen && !photoMode.active && !pendingRoute && !riftRoute && !pulseBurst && !timeWarp;
-function handsBusy() { keys.ShiftLeft = keys.ShiftRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; }
+function handsBusy() { keys.ShiftLeft = keys.ShiftRight = keys.MouseRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; }
 const wristMap = new WristInGame({
   charts: worldCharts, places: worldPlaces,
   starMap: () => openStarMap(), photo: () => takePictures(), album: () => openAlbum('survey'), callShip: () => recallShip(), callGear: (id) => outings.call(id) ?? false,

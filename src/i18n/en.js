@@ -1304,7 +1304,7 @@ export default {
     'board.promptStill': '[R] Lift up the hill · [F] Step off',
     'board.promptJump': '[Space] Skip to the top',
     'board.hintGo': '<b>W</b> go, faster · <b>A D</b> turn · <b>S</b> brake · <b>V</b> view',
-    'board.hintAir': '<b>Space</b> jump, grab in the air · In the air <b>A D</b> spin, <b>W S</b> flip · <b>Shift</b> jets',
+    'board.hintAir': '<b>Space</b> jump, grab in the air · In the air <b>A D</b> spin, <b>W S</b> flip · <b>RMB/Shift</b> jets',
     'board.hintLift': '<b>R</b> call the hoist to lift you up the hill, any time · Stop, then <b>F</b> to step off',
     'board.lift': 'Lift up the hill',
     'board.liftComes': 'The hoist is coming for you',
