@@ -8,6 +8,7 @@
 //   free    only to be ridden: too sheer for a race to be laid out on it
 //   shut    not to be spoken of yet (none of them, just now)
 //   stand   where a ship is set down for a race that begins there: level, and off the way down
+//   was     where it was before, for who is still bound for it
 const PROXIMA = 'MW-0903';
 
 export const GROUNDS = {
@@ -21,7 +22,7 @@ export const GROUNDS = {
   black: { star: PROXIMA, body: 'planet-6-moon-1', named: ['黑天', 'Black Sky'], sport: 'board', dir: [0.575054, 0.281031, 0.768332], way: [0.3751, -0.92519, 0.05766], long: 2688, drop: 911, sky: 'black' },
   // for the bike
   cliffs: { star: '0,0,0', body: 'planet-0', named: ['断崖道', 'The Cliff Run'], sport: 'bike', dir: [-0.929982, -0.336538, 0.147905], way: [-0.20199, 0.13167, -0.9705], long: 2608, drop: 241, stand: [-0.92997, -0.336567, 0.147912] },
-  slow: { star: '0,0,0', body: 'planet-1-moon-0', named: ['慢落坡', 'Slow Fall'], sport: 'bike', dir: [-0.32909, -0.539615, 0.774929], way: [0.77381, -0.62445, -0.10622], long: 2608, drop: 430, stand: [-0.329051, -0.539591, 0.774962] },
+  slow: { star: '0,0,0', body: 'planet-1-moon-0', named: ['慢落坡', 'Slow Fall'], sport: 'bike', dir: [-0.32905, -0.535771, 0.777609], way: [-0.88575, -0.11037, -0.45085], long: 1520, drop: 132, stand: [-0.32895, -0.535775, 0.777648], was: [-0.32909, -0.539615, 0.774929] },
   ledges: { star: '0,0,0', body: 'planet-0-moon-0', named: ['红阶', 'Red Steps'], sport: 'bike', dir: [0.843589, -0.524635, -0.114519], way: [0.52848, 0.84892, 0.00682], long: 2032, drop: 692, free: true },
   gully: { star: '0,0,0', body: 'planet-0-moon-0', named: ['落日沟', 'Sundown Gully'], sport: 'bike', dir: [-0.473798, 0.544361, 0.692233], way: [0.63781, -0.33072, 0.69557], long: 1008, drop: 595, sky: 'mouth', free: true },
   valley: { star: '0,0,0', body: 'planet-0', named: ['大谷口', 'The Big Valley'], sport: 'bike', dir: [0.014025, 0.209082, -0.977798], way: [-0.96779, 0.24828, 0.04174], long: 1568, drop: 407 },

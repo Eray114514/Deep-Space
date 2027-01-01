@@ -26,7 +26,15 @@ export class Places {
   reload() {
     this.worlds = {}; this.goal = null; this.mended = new Set();
     try { const kept = JSON.parse(this.store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
-    this.#wheels();
+    this.#moves(); this.#wheels();
+  }
+  // A hill that was given up for a better one near by: who has marked it, or is bound for it, means the new one
+  #moves() {
+    for (const { star, body, dir, was } of Object.values(GROUNDS)) {
+      if (!was) continue; const key = Places.key(star, body), from = unit(was), there = (d) => angleTo(unit(d), from) < NEAR_SAME;
+      for (const sort of ['met', 'kept']) for (const mark of this.worlds[key]?.[sort] ?? []) if (there(mark.slice(2))) mark.splice(2, 3, ...dir);
+      if (this.goal?.key === key && this.goal.dir && there(this.goal.dir)) this.goal = { ...this.goal, dir: [...dir] };
+    }
   }
   // The hills for the bike went down as snow runs for a while, and whoever asked for the nearest snow was sent to bare rock
   #wheels() {

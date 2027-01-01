@@ -7,10 +7,11 @@ import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTu
 import { SkyEvents, finish } from '../src/sky-events.js';
 import { GROUNDS, HILLS, HILL_JOBS } from '../src/farshore/grounds.js';
 import { LETTERS } from '../src/farshore/letters.js';
+import { raceStones } from './race-stones.js';
 
 globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 const { Planet } = await import('../src/planet.js'), { runFrom } = await import('../src/atlas/slopes.js'), { planCourse } = await import('../src/surface/race/course.js');
-const bike = await import('../src/surface/ibex/race-course.js').catch((e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return null; });
+const { stonesOf } = await import('../src/surface/race/planner.js'), bike = await import('../src/surface/ibex/race-course.js').catch((e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return null; });
 const V = THREE.Vector3, seed = getGalaxyConfig().seed, catalog = new GalaxyCatalog(seed), worlds = {}, skies = {};
 const worldOf = ({ star, body }) => {
   const tuning = (bodyId) => resolveBodyTuning({ galaxyId: ACTIVE_GALAXY_ID, seed, systemId: star, bodyId }), spec = applySystemBodyTuning(generateSystemSpec(seed, catalog.getSystem(star)), tuning).bodies.find(({ bodyId }) => bodyId === body);
@@ -23,6 +24,8 @@ for (const [id, hill] of Object.entries(GROUNDS)) {
   if (hill.sport === 'bike' && !bike) { assert.ok(hill.shut, `${id}: there is no bike`); console.log(`${id}: ${spec.name}, for the bike, not ridden here: there is none yet`); continue; }
   const run = (hill.sport === 'bike' ? bike.trailFrom : runFrom)(planet, at); assert.ok(run && run.long > hill.long * .7 && run.drop > hill.drop * .7, `${id}: ${run?.long} m, ${Math.round(run?.drop)} down`);
   const course = (hill.sport === 'bike' ? bike.planCourse : planCourse)(planet, run); assert.ok(course || hill.free, `${id}: a race is to be had`);
+  // (where one is asked to a race it is had between the stones as well, whichever they are)
+  if (hill.stand) for (const [sort, field] of Object.entries(await raceStones(planet))) if (field) assert.ok((hill.sport === 'bike' ? bike.planCourse : planCourse)(planet, run, { rocks: stonesOf(field, planet) }), `${id}: a race between its stones (${sort})`);
   // nowhere the sun never comes: what is locked to it has a side like that
   assert.ok(!spec.tidallyLocked || spec.isMoon, `${id}: day and night`); const set = sky.horizon(hill.body, at, 'sunset', 100), rise = sky.horizon(hill.body, at, 'sunrise', 100); assert.ok(set && rise, `${id}: the sun comes up`);
   if (hill.sky === 'dusk') assert.ok(new V().copy(sky.sun(hill.body, set)).normalize().dot(way) < -.9, `${id}: the sun goes down behind`);
