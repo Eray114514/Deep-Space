@@ -842,11 +842,12 @@ export class StarMap {
       }
     });
     // A detail panel may appear under the pointer after a pick. Keep the
-    // next wheel gesture on the target unless the readings need scrolling.
+    // next wheel gesture on the target unless the readings or the list of
+    // sights need scrolling; those keep it even at their ends.
     for (const panel of [this.els.planetLeft, this.els.planetRight]) {
       panel.addEventListener('wheel', event => {
-        const rows = event.target.closest('.detailRows');
-        if (rows && rows.scrollHeight > rows.clientHeight) return;
+        const rows = event.target.closest('.detailRows, #sm-sights');
+        if (rows && rows.scrollHeight > rows.clientHeight + 1) return;
         if (this.mode === 'system') this.sysview?.handleWheel(event);
       }, { passive: false });
     }
