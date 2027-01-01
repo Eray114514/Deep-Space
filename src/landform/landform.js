@@ -94,6 +94,9 @@ export const WANES = [0.72, 1.1];
 // How deep a river may lie in ground it has not made itself, and how high
 // above it, before it is no river any more
 export const GONE = [9, 15, 25, 40];
+// Where a river lies over the floor of its valley it comes down to that; but not in the gorge
+// below a fall, so many metres deep, or its pool would hang aslant between the walls
+export const GORGED = [4, 14];
 // A small one comes down to a great one at its mouth: so steeply at the most
 export const MOUTH = 0.07;
 // Two that meet wind about the lines they are laid along: a brook that ends in
@@ -771,7 +774,7 @@ export class Landform {
   channel(near, lie, much, out) {
     const F = _flow, high = bankHeight(F.half);
     // where it comes out onto the floor of a lower valley it runs down that
-    const bog = smooth(-0.6 * RIM, 0, F.bog), over = (F.level + 0.8 * high - lie.h) * (1 - F.still) * (1 - bog); if (over > 0) F.level -= over;
+    const bog = smooth(-0.6 * RIM, 0, F.bog), over = (F.level + 0.8 * high - lie.h) * (1 - F.still) * (1 - bog) * (1 - smooth(GORGED[0], GORGED[1], F.cut)); if (over > 0) F.level -= over;
     const gone = Math.min(1, smooth(GONE[0], GONE[1], (near - F.level) * (1 - bog)) + smooth(GONE[2], GONE[3], over) + F.ends * (1 - smooth(-RIM, -0.6 * RIM, F.bog)) + F.calm * smooth(42, 58, lie.floor)), rise = Math.max(near - F.level - CLIFF, 0.12 * (lie.floor - 35)), bluff = F.calm && F.calm * smooth(-3, 1, rise); let edge = F.edge + 2.2 * gone * (F.half + 3); if (bluff > 0) edge = mix(edge, Math.max(edge, 2 * rise), bluff);
     if (over > 0) { F.fall = Math.max(F.fall, -(lie.gx * F.x + lie.gy * F.y + lie.gz * F.z) * smooth(0, 0.5, over) * (1 - F.calm)); }
     let rel = bluff > 0 ? mix(F.rel, Math.max(F.rel, 0.5 * rise), bluff) : F.rel, to = F.level; if (gone > 0) rel = mix(rel, Math.max(rel, 1), gone); if (edge > 0) rel = Math.max(rel, 0.02);

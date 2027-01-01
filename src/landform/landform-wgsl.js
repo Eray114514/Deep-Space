@@ -7,7 +7,7 @@ import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT, UNSWEPT } from './channel.js';
-import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RIBS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
+import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, GORGED, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RIBS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 const packed = seams.map((s) => (s.face | s.alongT << 3 | s.far << 4 | s.flip << 5) + 'u');
@@ -621,7 +621,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
         if (r.half_ > 0.0 || r.bog > -RIM) {
           let bog = smoothstep(-0.6 * RIM, 0.0, r.bog);
           // where it comes out onto the floor of a lower valley it runs down that
-          let over = (r.level + 0.8 * bankHeight(r.half_) - v.h) * (1.0 - r.still) * (1.0 - bog); if (over > 0.0) { r.level -= over; } let gone = min(1.0, smoothstep(${f(GONE[0])}, ${f(GONE[1])}, (near - r.level) * (1.0 - bog)) + smoothstep(${f(GONE[2])}, ${f(GONE[3])}, over) + r.ends * (1.0 - smoothstep(-RIM, -0.6 * RIM, r.bog)) + r.calm * smoothstep(42.0, 58.0, v.floor_)); let rise = max(near - r.level - ${f(CLIFF)}, 0.12 * (v.floor_ - 35.0)); let bluff = r.calm * smoothstep(-3.0, 1.0, rise); var edge = r.edge + 2.2 * gone * (r.half_ + 3.0); edge = mix(edge, max(edge, 2.0 * rise), bluff);
+          let over = (r.level + 0.8 * bankHeight(r.half_) - v.h) * (1.0 - r.still) * (1.0 - bog) * (1.0 - smoothstep(${f(GORGED[0])}, ${f(GORGED[1])}, r.cut)); if (over > 0.0) { r.level -= over; } let gone = min(1.0, smoothstep(${f(GONE[0])}, ${f(GONE[1])}, (near - r.level) * (1.0 - bog)) + smoothstep(${f(GONE[2])}, ${f(GONE[3])}, over) + r.ends * (1.0 - smoothstep(-RIM, -0.6 * RIM, r.bog)) + r.calm * smoothstep(42.0, 58.0, v.floor_)); let rise = max(near - r.level - ${f(CLIFF)}, 0.12 * (v.floor_ - 35.0)); let bluff = r.calm * smoothstep(-3.0, 1.0, rise); var edge = r.edge + 2.2 * gone * (r.half_ + 3.0); edge = mix(edge, max(edge, 2.0 * rise), bluff);
           if (over > 0.0) { r.fall = max(r.fall, -dot(v.grad, r.way) * smoothstep(0.0, 0.5, over) * (1.0 - r.calm)); }
           var rel = mix(r.rel, max(r.rel, 0.5 * rise), bluff); var to = r.level; if (gone > 0.0) { rel = mix(rel, max(rel, 1.0), gone); } if (edge > 0.0) { rel = max(rel, 0.02); }
           var seen = thinly(r, edge, rel * select(1.0, 1.0 + ${f(UNSWEPT[0])} * (1.0 - bog) * (1.0 - r.still) * (1.0 - smoothstep(${f(UNSWEPT[1])}, ${f(UNSWEPT[2])}, r.half_)), rel > 0.0)); seen.x += r.near_ - r.edge;

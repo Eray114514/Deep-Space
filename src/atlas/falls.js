@@ -15,7 +15,7 @@ const VIEW = { far: [135, 160, 185, 205, 220, 240, 265, 300, 345, 400], round: [
 const FEW = 9, FINE = .13;             // how many are looked at where another is wanted, and how good a one will do at once
 const FITS = .21, STEP = 18, EYE = 1.7; // how large it is best seen, height over distance; metres between two looks along a line; of the eye
 // Trees: how much cover has to be looked over, and how much is a wood to come down in; metres they are high, and up where she hangs over them; nearer the foot than this the spray and the banks have it, metres
-const TREES = { cover: .1, dense: .22, high: 34, over: 76, foot: 40 };
+const TREES = { cover: .1, dense: .22, high: 37, over: 76, foot: 40 };
 
 const _d = { x: 0, y: 0, z: 0 }, known = new WeakMap();
 const V = (x, y, z) => ({ x, y, z }), away = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
