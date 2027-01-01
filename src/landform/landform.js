@@ -915,6 +915,10 @@ const flow = () => ({ edge: 0, near: 0, half: 0, own: 0, still: 0, calm: 0, bog:
 // (`sure`): the first of them along it is kept. Looked for in so many parts of
 // that, as no two cross twice within one.
 export const CUTS = 3;
+// (where one brook ends another begins, at one height: by less than STEP it does not lie lower, or
+// the last digit would tell whether the next one is dry from there on, which the card, in single
+// precision, and who stands there seldom agreed on: metres of ground)
+export const STEP = 0.05;
 function meeting(s, o, r, e, sure) {
   const X = s[o], Y = s[o + 1], Z = s[o + 2], dx = s[o + 3], dy = s[o + 4], dz = s[o + 5], l2 = s[o + 6], lx = Y * dz - Z * dy, ly = Z * dx - X * dz, lz = X * dy - Y * dx, px = r[e] - X, py = r[e + 1] - Y, pz = r[e + 2] - Z, ex = r[e + 3], ey = r[e + 4], ez = r[e + 5];
   // the straight line of the other as this one sees it: along its own, and to the left
@@ -927,7 +931,7 @@ function meeting(s, o, r, e, sure) {
     let t0 = q / CUTS, t1 = (q + 1) / CUTS, f1 = off(t1); const next = f1, side = f1 > f0 ? 1 : -1;
     if (f0 * f1 < 0 || f1 === 0) {
       let t = t1; for (let k = 0; k < 3 && f1 !== f0; k++) { t = t0 + (t1 - t0) * f0 / (f0 - f1); const f = off(t); if (f * f0 > 0) { t0 = t; f0 = f; } else { t1 = t; f1 = f; } }
-      const at = along(t); if (at >= 0 && at < Math.min(1, _meet.at) && (sure || s[o + 7] + s[o + 8] * at > r[e + 7] + r[e + 8] * t)) { _meet.at = at; _meet.side = side; _meet.seed = r[e + 24]; }
+      const at = along(t); if (at >= 0 && at < Math.min(1, _meet.at) && (sure || s[o + 7] + s[o + 8] * at > r[e + 7] + r[e + 8] * t + STEP)) { _meet.at = at; _meet.side = side; _meet.seed = r[e + 24]; }
     }
     f0 = next;
   }

@@ -5,7 +5,7 @@ import { WADES } from '../../vegetation/river-bank.js';
 import { BELTS_WGSL } from '../../climate-belts.js';
 import { TREE_LINE_WGSL } from '../../vegetation/tree-line.js';
 import { OPENED, OPENINGS } from '../../vegetation/woodland-pattern.js';
-import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
+import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL, STEP } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
 import { GULLIES, LANDFORM_WGSL, LIST, NODE, PAGE_STRUCT, PIECE, REACH, TILE } from '../../landform/landform-wgsl.js';
 
@@ -147,7 +147,7 @@ fn meeting(o: u32, e: u32, sure: bool, first: Meeting) -> Meeting {
     var t0 = f32(k) / ${CUTS}.0; var t1 = f32(k + 1) / ${CUTS}.0; var f1 = offAt(pair, t1); let next = f1; let side = select(-1.0, 1.0, f1 > f0);
     if (f0 * f1 < 0.0 || f1 == 0.0) {
       var t = t1; for (var i = 0; i < 3 && f1 != f0; i++) { t = t0 + (t1 - t0) * f0 / (f0 - f1); let f = offAt(pair, t); if (f * f0 > 0.0) { t0 = t; f0 = f; } else { t1 = t; f1 = f; } }
-      let at = alongAt(pair, t); if (at >= 0.0 && at < min(1.0, found.at) && (sure || d.w + reaches[o + 2u].x * at > r.w + reaches[e + 2u].x * t)) { found = Meeting(at, side, fract(reaches[e + 2u].w) / 0.4); }
+      let at = alongAt(pair, t); if (at >= 0.0 && at < min(1.0, found.at) && (sure || d.w + reaches[o + 2u].x * at > r.w + reaches[e + 2u].x * t + ${STEP})) { found = Meeting(at, side, fract(reaches[e + 2u].w) / 0.4); }
     }
     f0 = next;
   }

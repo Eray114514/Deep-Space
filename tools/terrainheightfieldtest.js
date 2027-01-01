@@ -26,6 +26,13 @@ for (const bodyId of ['planet-0', 'planet-1']) {
     const shore = { x: 0.52903124 * q, y: 0.54095508 * q, z: 0.65382990 * q };
     for (const [name, value] of Object.entries(fresh.groundAt(shore, fresh.fullMaxFreq))) assert.ok(!Number.isNaN(value), name + ' of a low shore is a number');
     assert.ok(Number.isFinite(fresh.solvedMoisture(shore, fresh.fullMaxFreq)), 'its moisture is a number');
+    // What a place is like must not hang on what was asked before. Here one brook ends where the next begins,
+    // and the last digit of its bed told whether that one is dry: seven metres of ground, either way.
+    const copy = () => TerrainHeightField.fromSnapshot(structuredClone(world.createTerrainSnapshot())), first = copy(), later = copy(), { fullMaxFreq } = world;
+    const bank = { x: 0.12398924306678075, y: -0.6812990279996317, z: -0.721427960402481 };
+    later.height({ x: 0.1240253369840568, y: -0.6817594720084478, z: -0.7209866421181144 }, world.freqAtLevel(7));
+    const apart = first.height(bank, fullMaxFreq) - later.height(bank, fullMaxFreq);
+    assert.ok(Math.abs(apart) < 0.01, `the same ground whoever asks, and when: ${apart} m apart`);
   }
   const worker = TerrainHeightField.fromSnapshot(structuredClone(world.createGridSnapshot()));
   const dir = new THREE.Vector3(), count = 6000, coarse = world.freqAtLevel(5);
