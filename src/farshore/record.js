@@ -3,6 +3,9 @@
 import { saves } from '../saves.js';
 
 const KEY = 'deepspace.farshore.v1';
+/** Whether somebody still has the first morning before them, whatever they have seen and done in the game
+ *  before there was one: no name yet, and hardly any time about. */
+export const firstMorning = ({ name, hours }) => (!name || name === '2291') && !(hours >= .5);
 
 export class Record {
   constructor(store = saves) {

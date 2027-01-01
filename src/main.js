@@ -128,6 +128,7 @@ import { Surveyor, subjectName } from './survey/surveyor.js';
 import { falling } from './survey/sight.js';
 import { HOME_SYSTEM_ID } from './galaxy-layout.js';
 import { Farshore } from './farshore/in-game.js';
+import { firstMorning } from './farshore/record.js';
 import { office } from './station/dispatch-office.js';
 import { wear } from './halcyon/ship/livery.js';
 import { Album } from './album.js';
@@ -8561,8 +8562,8 @@ const opening = new Opening({
   cloak(hidden) { if (hidden) ui.beginTravel(); else if (document.body.classList.contains('travel-cinematic')) ui.endTravel(); },
   lines: () => { const { name } = departure.port.planet; return { name: localName(name).replace(/(?<=..)星$/, ''), latin: latinName(name).toUpperCase(), place: t('home.where') }; },
 });
-/** In bed, at the start of a game. The first morning is that of somebody who has no name yet. */
-function wakeUp(stay, first = farshore.forum.name === '2291' && farshore.forum.hours < .5) { stay.first = first; if (first) openingHint.seen(); homeCame = false; opening.start(stay, departure, first); }
+/** In bed, at the start of a game. */
+function wakeUp(stay, first = firstMorning(farshore.forum)) { stay.first = first; if (first) openingHint.seen(); homeCame = false; opening.start(stay, departure, first); }
 function openHome(port) {
   // (&home=0: straight to the stores, for whoever tests the deck)
   return port.homeReady ??= (port.rooms && port.bay.id === 'A01' && qs.get('home') !== '0' ? homeStay(port, {

@@ -2,6 +2,7 @@
 // the way to the cloud save, and the line under the menu that tells somebody who has been here before that the game begins otherwise now.
 import { MenuPage, cue, el } from './menu-page.js';
 import { SLOTS } from './saves.js';
+import { firstMorning } from './farshore/record.js';
 import { focusEl, spatialTarget } from './gamepad.js';
 import { onLanguageChange, t } from './i18n/index.js';
 
@@ -61,7 +62,8 @@ export class OpeningHint {
   constructor(box, g, store = globalThis.localStorage) {
     Object.assign(this, { box, g, store }); if (!box) return; const [go, no] = box.querySelectorAll('button'), free = () => SLOTS.find((slot) => !g.about(slot));
     go.addEventListener('click', () => { const slot = free(); cue('ui_click'); if (!slot) { g.full(); return; } this.seen(); g.begin(slot, true); }); no.addEventListener('click', () => { cue('ui_back'); this.seen(); document.getElementById('hero-start-btn')?.focus({ preventScroll: true }); });
-    let seen = true; try { seen = store?.getItem(SEEN) != null; } catch { /* private mode */ } box.hidden = seen || !SLOTS.some((slot) => g.about(slot)); if (!seen && box.hidden) this.seen();
+    // (a game from before there was any opening goes on with it by itself: nothing to be told of)
+    const about = g.about(g.saves.active); let seen = true; try { seen = store?.getItem(SEEN) != null; } catch { /* private mode */ } box.hidden = seen || !about || firstMorning(about); if (!seen && box.hidden) this.seen();
   }
   /** (also by who has just been through it) */
   seen() { try { this.store?.setItem(SEEN, '1'); } catch { /* private mode */ } if (this.box) this.box.hidden = true; }
