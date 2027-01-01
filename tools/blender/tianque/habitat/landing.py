@@ -7,6 +7,8 @@ it opens along that line. No sign over it, no panes, no handles: a shop has thos
 Drawn as someone sees it who faces the door: X to the right, Y up, Z towards him,
 nought at the wall line (k.behind). `d` is how far something lies outside the opening.
 """
+from contextlib import nullcontext
+
 from fittings import COOL_WHITE, IRON_, NEUTRAL, ON
 from joinery import *
 
@@ -45,20 +47,20 @@ def build(k):
     leaves(k, 'Landing', FACE, BACK, 1)
 
 
-def portal(k):
+def portal(k, lens='Hall.lamps', colour=NEUTRAL):
     with k.whole():
         for a, b, col in zip(SECTION, SECTION[1:], TONES):
             if col:
                 sweep(k, a, b, 'coat', col)
     a, b = SECTION[17], SECTION[18]
-    with k.lit('Hall.lamps'):
-        sweep(k, a, b, 'lamp', tuple(v * .27 for v in NEUTRAL))
+    with k.lit(lens):
+        sweep(k, a, b, 'lamp', tuple(v * .27 for v in colour))
         p = mouth(LAMP, .05)
         for (x0, y0), (x1, y1) in zip(p, p[1:]):
             p0, p1 = np.array([x0, y0]), np.array([x1, y1])
             long = float(np.linalg.norm(p1 - p0)); way = (p1 - p0) / long
             with k.frame((*((p0 + p1) / 2), (a[1] + b[1]) / 2), (*way, 0), (0, 0, 1)):
-                k.lamp((0, 0, .003), (0, -.55, 1), NEUTRAL, .62 * long, long - .04, .016, 165)
+                k.lamp((0, 0, .003), (0, -.55, 1), colour, .62 * long, long - .04, .016, 165)
     # where the casting is bolted down, in the step
     for s in (-1, 1):
         for y in (.16, 1.86):
@@ -116,14 +118,14 @@ def works(k):
 
 def leaves(k, name, face, back, out):
     """The upper leaf and the lower one. `out`: 1 if they are looked at along -w, from the ring; -1 from inside the car.
-    The plate on each leans out towards the seam: that fold takes the light."""
+    The plate on each leans out towards the seam: that fold takes the light. No name: they never move."""
     wide = A + .020 if out > 0 else A + .012
     lean, flat, lip = .030, .50, .034              # depth of the fold, how far from the seam it ends, half the channel at the seam
     frame, hidden = (k.behind, k.ahead) if out > 0 else (k.ahead, k.behind)
     near, far = (face, back) if out > 0 else (back, face)
     for node, lo, hi in (('Up', SEAM + .0026, HEAD + .024), ('Low', .0045, SEAM - .0026)):
         up = node == 'Up'
-        with k.into(name + node):
+        with k.into(name + node) if name else nullcontext():
             edge = mouth(-.026, 0) if up else None
             with frame(near):
                 z = -lean - .008
@@ -153,6 +155,8 @@ def leaves(k, name, face, back, out):
                 else:
                     # whether it runs: a fine line on the bar, under the gap
                     k.sheet(rounded(-.070, SEAM - .0135, .070, SEAM - .0107, .0013, 3), -.0015 + ON, 'signal', tuple(v * .6 for v in ICE))
+            if not name:                            # (nobody gets behind it)
+                continue
             with hidden(far):
                 k.sheet(rect(-wide, lo, wide, hi), 0, 'dark', SLATE)
                 for x in (-.42, 0, .42):

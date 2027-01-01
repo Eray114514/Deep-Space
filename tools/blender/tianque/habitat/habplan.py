@@ -83,7 +83,7 @@ SOURCES = {
 }
 ZONE_OF = {'Cabin': 'Cabin', 'CabinDoor': 'Cabin', 'Shade': 'Cabin', 'LockerDoor': 'Cabin', 'Chair': 'Cabin', 'QuiltOff': 'Cabin',
            'CabinDoorOut': 'Hall', 'Hall': 'Hall', 'Outside': 'Hall', 'LandingUp': 'Hall', 'LandingLow': 'Hall',
-           'Car': 'Car', 'CarDoorUp': 'Car', 'CarDoorLow': 'Car', 'ShaftShut': 'Shaft', 'ShaftOpen': 'Shaft'}
+           'Car': 'Car', 'CarDoorUp': 'Car', 'CarDoorLow': 'Car', 'ShaftShut': 'Shaft', 'ShaftDoor': 'Shaft', 'ShaftOpen': 'Shaft'}
 
 # the world outside: middle and angular radius of the planet, and the sun the bake
 # paints it with. (azimuth from +w towards +u, elevation), degrees

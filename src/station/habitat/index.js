@@ -23,14 +23,15 @@ const ASSETS = '/assets/station/', SHEETS = '/assets/halcyon/surfacing/';
 const LAYERS = ['walnut', 'linen-weave', 'wall-weave', 'leather-pad', 'carpet-loop', 'deck-coating', 'panel-satin'];
 const V3 = THREE.Vector3, V4 = THREE.Vector4, vec = (n) => Array.from({ length: n }, () => new V4());
 const ZONE = { Cabin: 0, Hall: 1, Car: 2, Shaft: 3 };
-const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingUp: 'Hall', LandingLow: 'Hall', Car: 'Car', CarDoorUp: 'Car', CarDoorLow: 'Car', ShaftShut: 'Shaft', ShaftOpen: 'Shaft' };
+const OF = { Cabin: 'Cabin', CabinDoor: 'Cabin', CabinDoorOut: 'Hall', Shade: 'Cabin', LockerDoor: 'Cabin', Chair: 'Cabin', QuiltOff: 'Cabin', Hall: 'Hall', Outside: 'Hall', LandingUp: 'Hall', LandingLow: 'Hall', Car: 'Car', CarDoorUp: 'Car', CarDoorLow: 'Car', ShaftShut: 'Shaft', ShaftDoor: 'Shaft', ShaftOpen: 'Shaft' };
 // a room's exposure and contrast; the strength of every group that makes the picture with all of them on
 export const LOOK = {
   exposure: 1, contrast: { Cabin: .20, Hall: .26, Car: .22, Shaft: .25 },
   Cabin: { ceiling: [3.5, 3.5, 3.5], bed: [3.2, 3.2, 3.2], desk: [2.1, 2.1, 2.1], window: [26, 26, 26] }, Hall: { lamps: [2.0, 2.0, 2.0], window: [15, 15, 15] },
-  Car: { lamp: [1.9, 1.9, 1.9], glass: [1, 1, 1] }, Shaft: { ring: [.95, .95, .95], space: [7, 7, 7] },
+  Car: { lamp: [1.9, 1.9, 1.9], glass: [1, 1, 1] }, Shaft: { ring: [1.3, 1.3, 1.3], space: [4, 4, 4] },
   lens: { Cabin: [1.35, 3.6, 3.0, 0], Hall: [1.9, 0], Car: [1.5, 0], Shaft: [2.6, 0] },
 };
+const AIR = .011;             // of the light in the shaft, what its air takes away in a metre and gives back as haze
 const names = { Cabin: ['ceiling', 'bed', 'desk', 'window'], Hall: ['lamps', 'window'], Car: ['lamp', 'glass'], Shaft: ['ring', 'space'] };
 const FIRST_LENS = { Cabin: 0, Hall: 4, Car: 6, Shaft: 8 };
 
@@ -74,13 +75,13 @@ export async function loadHabitat(options = {}) {
   const g = canvas.getContext('2d'); await document.fonts?.ready; const page = { floor: 'R', moving: 0, screen: true, photo }; drawPage(g, page);
   const pageMap = new THREE.CanvasTexture(canvas); pageMap.flipY = false; pageMap.anisotropy = 8;
   const maps = { sheetMap, probeMap, pageMap, wearMap: tile(ASSETS + 'room-wear.jpg'), grainMap: tile(SHEETS + 'finish-grain.jpg', THREE.MirroredRepeatWrapping) };
-  const plan = room.scene.userData, car = lift.scene.userData, probe = plan.probe, own = Object.fromEntries(Object.entries(maps).map(([k, value]) => [k, { value }]));
+  const plan = room.scene.userData, car = lift.scene.userData, probe = car.probe ?? plan.probe, own = Object.fromEntries(Object.entries(maps).map(([k, value]) => [k, { value }]));
 
   // ---- what every mesh of a zone shares
   const boxes = vec(16), tiles = vec(3); probe.ranges.forEach((v, i) => tiles[i >> 2].setComponent(i % 4, v));
   const glow = vec(3); glow[2].set(0, 0, 1, 1);
-  const eyes = { cabin: [[2.9, 0, -6.6], [8.4, 2.45, -2.7]], lobby: [[-2.6, 0, -6.6], [2.6, 2.9, 0]], corridor: [[-6.6, 0, -2.4], [12.6, 2.5, 0]], car: [[-1.05, 0, .35], [1.05, 2.45, 2.55]] };
-  const roomsOf = { Cabin: ['cabin', 'cabin'], Hall: ['lobby', 'corridor'], Car: ['car', 'car'], Shaft: ['car', 'car'] };
+  const eyes = { cabin: [[2.9, 0, -6.6], [8.4, 2.45, -2.7]], lobby: [[-2.6, 0, -6.6], [2.6, 2.9, 0]], corridor: [[-6.6, 0, -2.4], [12.6, 2.5, 0]], car: [[-1.05, 0, .35], [1.05, 2.45, 2.55]], shaft: [[-4, -60, 2.86], [4, 66, 11.6]] };
+  const roomsOf = { Cabin: ['cabin', 'cabin'], Hall: ['lobby', 'corridor'], Car: ['car', 'car'], Shaft: probe.places.shaft ? ['shaft', 'shaft'] : ['car', 'car'] };
   const W = plan.window, frame = (r) => [new V4(...r.slice(0, 4)), new V4(r[4], -W.wall[0], -W.wall[0] - W.wall[1], -W.wall[0] - W.wall[1]), new V4(9, 1, 1, 0)];
   const zones = Object.fromEntries(Object.keys(ZONE).map((name) => {
     const groups = names[name].length, look = vec(6);
@@ -112,8 +113,9 @@ export async function loadHabitat(options = {}) {
     if (!holder.parent) parent.add(holder);
     mesh.position.sub(holder.userData.home); mesh.name = 'Tianque / ' + name.toLowerCase(); holder.add(mesh); mesh.userData.place = place.value; mesh.userData.under = parent; meshes.push(mesh);
   }
-  // as many modules of the shaft as the glass shows, and a lid where they end; each is either of the two kinds
-  const stack = Array.from({ length: ABOVE + 1 + BELOW }, () => { const module = new THREE.Group(); for (const [name, model] of Object.entries(models)) { const mesh = new THREE.Mesh(model.geometry, model.material); mesh.position.copy(model.position); mesh.scale.copy(model.scale); mesh.renderOrder = model.renderOrder; mesh.userData.hall = true; mesh.userData.open = name.startsWith('ShaftOpen'); mesh.name = 'Tianque / ' + name.toLowerCase(); module.add(mesh); meshes.push(mesh); } shaft.add(module); return module; });
+  // as many modules of the shaft as the glass shows, and a lid where they end; each is any of the three kinds
+  const KINDS = { ShaftShut: 'shut', ShaftDoor: 'door', ShaftOpen: 'open' };
+  const stack = Array.from({ length: ABOVE + 1 + BELOW }, () => { const module = new THREE.Group(); for (const [name, model] of Object.entries(models)) { const mesh = new THREE.Mesh(model.geometry, model.material); mesh.position.copy(model.position); mesh.scale.copy(model.scale); mesh.renderOrder = model.renderOrder; mesh.userData.hall = true; mesh.userData.kind = KINDS[name]; mesh.name = 'Tianque / ' + name.toLowerCase(); module.add(mesh); meshes.push(mesh); } shaft.add(module); return module; });
 
   // the mean of every group, by which a surface knows whether a lamp reaches it
   const mean = {}; for (const mesh of meshes) { const { node } = mesh.userData, zone = OF[node]; if (!node || node !== zone) continue; const G = mesh.geometry; mean[zone] = names[zone].map((_, i) => { const a = G.getAttribute('aLight' + i); let s = 0, n = 0; for (let k = 0; k < a.count; k += 7) { const v = (a.getX(k) * 65280 + a.getY(k) * 255) / 65520; s += v * v; n++; } return s / n * ranges[zone][i]; }); }
@@ -159,10 +161,10 @@ export async function loadHabitat(options = {}) {
     doorway(zones.Hall, 'doorB', gap(state.landing), .02, -1, state.away ? [0, 0, 0] : box_, state.landing);
     doorway(zones.Car, 'doorA', gap(state.carDoor), .30, 1, state.facing ?? hall, state.carDoor);
     // the shaft behind the glass
-    const rows = shaftAt(state.metres); stack.forEach((module, i) => { module.position.y = rows[i].y; for (const mesh of module.children) mesh.visible = mesh.userData.open === undefined || mesh.userData.open === rows[i].open; });
+    const rows = shaftAt(state.metres); stack.forEach((module, i) => { module.position.y = rows[i].y; const kind = rows[i].kind === 'door' && !models.ShaftDoor ? 'shut' : rows[i].kind; for (const mesh of module.children) mesh.visible = !mesh.userData.kind || mesh.userData.kind === kind; });
     shaft.visible = state.trunk; blind.visible = !state.trunk;
     const [a, b] = rings(state.metres), day = daylight(state.metres); zones.Car.passing.value.set(a, b, .55 * lights.shaft.ring * (1 - .7 * day), .18 * lights.shaft.ring + 2.4 * day * lights.shaft.space);
-    zones.Shaft.passing.value.set(9, -9, 0, 1);
+    zones.Shaft.passing.value.set(9, probe.places.shaft ? AIR : -9, 0, 1);
     for (const mesh of meshes) { const { place, under } = mesh.userData; if (!place) continue; mesh.parent.updateMatrix(); mesh.updateMatrix(); place.multiplyMatrices(mesh.parent.matrix, mesh.matrix); void under; }
   }
   const merge = (to, from) => { for (const [k, v] of Object.entries(from)) if (v && typeof v === 'object' && !Array.isArray(v) && !v.isVector3 && !v.isColor && to[k] && typeof to[k] === 'object') merge(to[k], v); else if (v?.isVector3 || v?.isColor) to[k].copy(v); else to[k] = v; };

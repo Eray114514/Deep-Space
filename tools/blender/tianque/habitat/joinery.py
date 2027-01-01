@@ -151,7 +151,7 @@ class Joiner(forge.Forge):
         b.counts.append(counts)
         c = np.asarray(col if isinstance(col, list) else [col] * len(faces), np.float32)
         # the tone byte of a lens names the light group it burns with
-        tone = LENS.index(self.lens) / 16 if fin == 'lamp' else (self.piece * .5545497 + .2) % 1
+        tone = LENS.index(self.lens.partition('@')[0]) / 16 if fin == 'lamp' else (self.piece * .5545497 + .2) % 1
         b.cols.append(np.concatenate([c, np.full((len(c), 1), tone, np.float32)], axis=1))
         b.fins.append(np.full(len(faces), ID[fin], np.int32))
         b.uvs.append(uv)

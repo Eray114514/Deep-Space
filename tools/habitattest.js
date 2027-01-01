@@ -68,12 +68,13 @@ console.log('habitat.glb', (home.bytes / MB).toFixed(2), 'MiB', home.triangles, 
 check(home.bytes <= 18 * MB, 'habitat.glb over 18 MiB'); check(lift.bytes <= 5 * MB, 'lift.glb over 5 MiB');
 const size = (names, pack) => names.reduce((s, n) => s + (pack.meshes[n]?.p.length ?? 0) / 9 + (pack.meshes[n + 'Glass']?.p.length ?? 0) / 9, 0);
 const cabinParts = ['Cabin', 'CabinDoor', 'Shade', 'LockerDoor', 'Chair', 'QuiltOff'], hallParts = ['Hall', 'CabinDoorOut', 'Outside', 'LandingUp', 'LandingLow'], carParts = ['Car', 'CarDoorUp', 'CarDoorLow'];
-for (const [names, pack, most, text] of [[cabinParts, home, 520e3, 'cabin'], [hallParts, home, 530e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 50e3, 'shut shaft'], [['ShaftOpen'], lift, 30e3, 'open shaft']]) {
+for (const [names, pack, most, text] of [[cabinParts, home, 520e3, 'cabin'], [hallParts, home, 530e3, 'corridor and lookout'], [carParts, lift, 120e3, 'car'], [['ShaftShut'], lift, 98e3, 'shut shaft'], [['ShaftDoor'], lift, 104e3, 'shaft with a landing'], [['ShaftOpen'], lift, 46e3, 'open shaft']]) {
+  if (names[0] === 'ShaftDoor' && !lift.meshes.ShaftDoor) { console.log('  no landings in the shaft of this package'); continue; }
   const n = size(names, pack); console.log(' ', text, n, 'triangles'); check(n > 0 && n <= most, `${text}: ${n} triangles, at most ${most}`);
 }
 const added = ['habitat-probe.jpg', 'habitat-photo.jpg'].reduce((s, f) => s + statSync(at('assets/station/' + f)).size, 0); check(added < 6 * MB, 'new pictures over 6 MiB');
 for (const pack of [home, lift]) for (const [name, { geometry: g }] of Object.entries(pack.meshes)) {
-  const zone = Object.entries({ Cabin: cabinParts, Hall: hallParts, Car: carParts, Shaft: ['ShaftShut', 'ShaftOpen'] }).find(([, list]) => list.includes(name.replace(/Glass$/, '')))?.[0];
+  const zone = Object.entries({ Cabin: cabinParts, Hall: hallParts, Car: carParts, Shaft: ['ShaftShut', 'ShaftDoor', 'ShaftOpen'] }).find(([, list]) => list.includes(name.replace(/Glass$/, '')))?.[0];
   check(zone, 'unknown node ' + name); if (!zone) continue;
   for (let i = 0; i < pack.data.groups[zone].length; i++) check(g.attributes['_light' + i]?.count === g.attributes.position.count, `${name}: no light ${i}`);
   check(pack.data.ranges[name], name + ' has no ranges'); check(g.attributes._sheet && g.attributes._info && g.attributes.color, name + ' lacks a stream');
@@ -122,6 +123,7 @@ for (const [name, [x, y, z]] of Object.entries(home.data.rests ?? {})) {
   for (let t = 0; t <= TIMES.ride + 1e-9; t += .01) { const m = gone(t); check(m >= last - 1e-9, 'the car goes back at ' + t.toFixed(2)); last = m; if (daylight(m) > .5) bright += .01; const v = speedAt(t); worst = Math.max(worst, Math.abs(v - before) / .01); before = v; }
   check(Math.abs(gone(0)) < 1e-9 && Math.abs(gone(TIMES.ride) - LENGTH) < 1e-6, 'the ride does not end at the landing'); check(LENGTH % MODULE === 0, 'landings out of step with the shaft'); check(Math.abs(bright - 3) < .7, `daylight for ${bright.toFixed(1)} s`); check(worst < 4.6, `speeds up by ${worst.toFixed(1)} m/s2`);
   check(leaf(0, 1) === 0 && Math.abs(leaf(1, 1) - 1) < 1e-9, 'a leaf does not reach its ends'); for (const m of [0, 11.4, 30, LENGTH]) { const rows = shaftAt(m); check(Math.min(...rows.map((r) => r.y)) < -5 && Math.max(...rows.map((r) => r.y)) + MODULE > 7, 'the shaft ends in view at ' + m); }
+  for (const m of [0, LENGTH]) check(shaftAt(m).find((r) => r.y <= 0 && r.y + MODULE > 0).kind === 'door', 'no landing across the shaft where the car stops at ' + m);
   console.log('  ride', TIMES.ride, 's,', LENGTH, 'm, top speed', ride.SPEED.toFixed(2), 'm/s, daylight', bright.toFixed(1), 's'); }
 
 // ---- A01: the way to L1, and room for the car behind its door
@@ -136,7 +138,7 @@ for (const [name, [x, y, z]] of Object.entries(home.data.rests ?? {})) {
   const lo = v(9.55 - wide, -.3, -184.5 + .235), hi = v(9.55 + wide, 2.9, -184.5 + deep), hit = only.near(lo, hi).find((t) => reaches(t, lo, hi)); check(!hit, `room for the car blocked near ${hit && round(corners(hit)[0])}`); }
 
 // ---- the shaft goes by at seven metres a second: no two colours in one plane, they flicker
-for (const name of ['ShaftShut', 'ShaftOpen']) for (const axis of [0, 1, 2]) {
+for (const name of ['ShaftShut', 'ShaftDoor', 'ShaftOpen'].filter((n) => lift.meshes[n])) for (const axis of [0, 1, 2]) {
   const { p } = lift.meshes[name], color = lift.meshes[name].geometry.attributes.color, index = lift.meshes[name].geometry.index, [u, w] = [0, 1, 2].filter((i) => i !== axis), planes = new Map(); let hits = 0, where = '';
   for (let i = 0; i < p.length; i += 9) { const d = [p[i + axis], p[i + 3 + axis], p[i + 6 + axis]]; if (Math.max(...d) - Math.min(...d) > .0006) continue;
     const e = (q, r) => p[i + 3 * q + r] - p[i + r], side = Math.sign(e(1, u) * e(2, w) - e(1, w) * e(2, u)), c = index ? index.getX(i / 3) : i / 3, span = (q) => [Math.min(p[i + q], p[i + 3 + q], p[i + 6 + q]), Math.max(p[i + q], p[i + 3 + q], p[i + 6 + q])];

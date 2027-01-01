@@ -221,9 +221,12 @@ def sky(scene, strength):
     bg.inputs['Strength'].default_value = strength
 
 
+CPU = False                                # build.py --cpu: leave the graphics card alone
+
+
 def setup(scene, samples, denoise=False):
     import stage
-    stage.setup_cycles(scene, samples, denoise)
+    stage.setup_cycles(scene, samples, denoise, CPU)
     c = scene.cycles
     c.max_bounces, c.diffuse_bounces, c.transparent_max_bounces, c.sample_clamp_indirect = 10, 7, 12, 6.0
 
@@ -244,10 +247,13 @@ def lamps(kit, scene):
     return groups
 
 
-def burn(scene, groups, zone, group):
-    """Leave only the lamps of one group of one zone alight."""
+def burn(scene, groups, zone, group, node=None):
+    """Leave only the lamps of one group of one zone alight. A lamp of 'Zone.group@Node' burns for that node alone."""
     outside = group in ('window', 'space')
     for key, objs in groups.items():
+        key, _, own = key.partition('@')
+        if own and own != node:
+            key = ''
         for obj in objs:
             obj.hide_render = not (outside if key == 'sky' else key == zone + '.' + group)
     sky(scene, 1.0 if outside else 0.0)
@@ -256,8 +262,10 @@ def burn(scene, groups, zone, group):
 # ---------------------------------------------------------------- vertex light
 
 # longest edge before the first bake; (shortest edge, relative step) of a split
-COARSE = {'panel': .30, 'wood': .22, 'dark': .40, 'floor': .30, 'carpet': .16, 'felt': .16, 'wool': .16, 'linen': .2, 'leather': .16, 'canvas': .2, 'plastic': .3, 'hull': .8, 'print': .5, 'coat': .30}
-FINE = {'panel': (.050, .15), 'wood': (.045, .16), 'floor': (.055, .14), 'carpet': (.045, .15), 'felt': (.05, .16), 'wool': (.05, .16), 'dark': (.09, .30), 'plastic': (.06, .25), 'ceramic': (.03, .3), 'coat': (.050, .15)}
+COARSE = {'panel': .30, 'wood': .22, 'dark': .40, 'floor': .30, 'carpet': .16, 'felt': .16, 'wool': .16, 'linen': .2, 'leather': .16, 'canvas': .2, 'plastic': .3, 'hull': .8, 'print': .5, 'coat': .30,
+          'iron': .60, 'lagging': .40, 'zinc': 1.2}
+FINE = {'panel': (.050, .15), 'wood': (.045, .16), 'floor': (.055, .14), 'carpet': (.045, .15), 'felt': (.05, .16), 'wool': (.05, .16), 'dark': (.09, .30), 'plastic': (.06, .25), 'ceramic': (.03, .3), 'coat': (.050, .15),
+        'iron': (.12, .30), 'lagging': (.10, .30), 'zinc': (.20, .45)}
 
 
 def refine(obj, table, factor=1.0):
@@ -354,6 +362,41 @@ def show(objects, one):
         obj.hide_render = hide
 
 
+def trunk(scene, objects, node, own=True, reach=3):
+    """More of the shaft above and below one length of it: on its own the sky falls in at either end.
+    `own`: as it is now, whatever becomes of the length itself."""
+    me, twins = objects[node].data, []
+    me = me.copy() if own else me
+    for d in range(-reach, reach + 1):
+        if d:
+            twin = bpy.data.objects.new('%s %d' % (node, d), me)
+            twin.location = (0, 0, d * MODULE)
+            scene.collection.objects.link(twin); twins.append(twin)
+    return twins
+
+
+def screen(scene, obj, reach=3):
+    """The side of the shaft towards the car has no wall, since nobody can see one: here it keeps the sky out."""
+    near = -max(v.co.y for v in obj.data.vertices) - .02
+    wide = max(abs(v.co.x) for v in obj.data.vertices) + .3
+    y0, y1 = -reach * MODULE, (reach + 1) * MODULE
+    me = bpy.data.meshes.new('Screen')
+    me.from_pydata([B(p) for p in ((-wide, y0, near), (wide, y0, near), (wide, y1, near), (-wide, y1, near))], [], [(0, 1, 2, 3)])
+    me.materials.append(_look('void', True, 0))
+    board = bpy.data.objects.new('Screen', me)
+    scene.collection.objects.link(board)
+    return board
+
+
+def fell(things):
+    meshes = {thing.data for thing in things}
+    for thing in things:
+        bpy.data.objects.remove(thing)
+    for me in meshes:
+        if not me.users:
+            bpy.data.meshes.remove(me)
+
+
 def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
     """name -> dict(ao, light=[per group], range=[per group])"""
     dress(objects, True)
@@ -363,8 +406,16 @@ def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
     for name in lit:
         obj, zone = objects[name], ZONE_OF[name]
         show(objects, name)
+        twins = []
+        if zone == 'Shaft':                    # the car is never in one place there, so its shadow is not either
+            for n, other in objects.items():
+                other.hide_render = n != name
+            # (a landing stands among lengths that are shut in)
+            twins = trunk(scene, objects, 'ShaftOpen' if name == 'ShaftOpen' else 'ShaftShut')
+            if name != 'ShaftOpen':
+                twins.append(screen(scene, obj))
         refine(obj, COARSE, 1.7 if draft else 1.0)
-        runs = [lambda z=zone, g=g: burn(scene, groups, z, g) for g in GROUPS[zone]]
+        runs = [lambda z=zone, g=g, n=name: burn(scene, groups, z, g, n) for g in GROUPS[zone]]
         if not draft:
             split(obj, runs, (ceilings or {}).get(name, 90000), note)
         wear_normals(obj)
@@ -384,6 +435,7 @@ def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
             got.append(np.clip(light, 0, None))
         _, open_, _ = rooms.uncover(me, got[0], ao.copy())
         result[name] = dict(ao=np.clip(yard._fair(me, open_), 0, 1), light=got)
+        fell(twins)
         scene.cycles.samples = 32 if draft else 256
         note('baked', name, len(me.polygons), 'triangles', ' '.join('%s %.3f/%.2f' % (g, float((l @ LUMA).mean()), float(np.percentile(l @ LUMA, 99.5))) for g, l in zip(GROUPS[zone], got)))
     show(objects, 'Cabin')
@@ -393,13 +445,14 @@ def bake(scene, objects, groups, note, draft, only=None, ceilings=None):
 # ---------------------------------------------------------------- probes
 
 ROW = 512
-PROBES = [('cabin', (5.55, 1.45, -4.25), 'Cabin'), ('lobby', (0, 1.55, -3.4), 'Hall'), ('corridor', (5.6, 1.5, -1.2), 'Hall'), ('car', (0, 1.4, 1.45), 'Car')]
+PROBES = [('cabin', (5.55, 1.45, -4.25), 'Cabin'), ('lobby', (0, 1.55, -3.4), 'Hall'), ('corridor', (5.6, 1.5, -1.2), 'Hall'), ('car', (0, 1.4, 1.45), 'Car'), ('shaft', (0, 3.0, 7.2), 'Shaft')]
 LAMP_IN_PROBE = 8.0                        # what the lamps of these powers and sizes give off
 
 
-def probes(scene, objects, groups, out, note, draft):
+def probes(scene, objects, groups, out, note, draft, only=None):
     """A tile of 512 x 512 for every eye and light group: five levels of roughness
-    one over the other, sqrt(radiance / range) in 8 bits."""
+    one over the other, sqrt(radiance / range) in 8 bits. `only`: names of eyes to
+    take again; the tiles of the others stay as they are in `out`."""
     setup(scene, 48 if draft else 256, denoise=True)
     data = bpy.data.cameras.new('Probe')
     data.type, data.panorama_type = 'PANO', 'EQUIRECTANGULAR'
@@ -411,11 +464,27 @@ def probes(scene, objects, groups, out, note, draft):
     r.resolution_x, r.resolution_y, r.resolution_percentage = 1024, 512, 100
     r.image_settings.file_format = 'HDR'
     scene.view_settings.view_transform, scene.view_settings.look, scene.view_settings.exposure = 'Standard', 'None', 0
-    tiles, ranges, places = [], [], {}
+    tiles, ranges, places, across = [], [], {}, 4
+    if only:
+        kept = json.loads((out / 'habitat-probe.json').read_text())
+        w, h = kept['size']
+        old = np.frombuffer((out / 'habitat-probe.rgb').read_bytes(), np.uint8).reshape(h, w, 3).astype(np.float32) / 255
     for name, eye, zone in PROBES:
         places[name] = dict(eye=list(eye), tile=len(tiles))
+        if only and name not in only:
+            assert kept['places'][name] == places[name], name + ': the kept sheet has it elsewhere'
+            for _ in GROUPS[zone]:
+                i = len(tiles)
+                tiles.append(old[i // across * ROW:(i // across + 1) * ROW, i % across * ROW:(i % across + 1) * ROW]); ranges.append(kept['ranges'][i])
+            continue
         show(objects, zone)
         for group in GROUPS[zone]:
+            twins = []
+            if zone == 'Shaft':
+                node = 'ShaftOpen' if group == 'space' else 'ShaftShut'
+                for n, obj in objects.items():
+                    obj.hide_render = n != node
+                twins = trunk(scene, objects, node, own=False)
             burn(scene, groups, zone, group)
             dress(objects, False, 1.0)
             _only_lamps(objects, zone + '.' + group)
@@ -424,6 +493,7 @@ def probes(scene, objects, groups, out, note, draft):
             path = str(out / ('probe-%s-%s.hdr' % (name, group)))
             r.filepath = path
             bpy.ops.render.render(write_still=True)
+            fell(twins)
             img = bpy.data.images.load(path, check_existing=False)
             px = np.empty(1024 * 512 * 4, np.float32)
             img.pixels.foreach_get(px)
@@ -439,7 +509,6 @@ def probes(scene, objects, groups, out, note, draft):
             tiles.append(np.sqrt(np.clip(tile / top, 0, 1))); ranges.append(round(top, 5))
             note('probe', name, group, 'mean %.3f top %.2f' % (float(pano.mean()), top))
     bpy.data.objects.remove(cam)
-    across = 4
     sheet = np.zeros((ROW * math.ceil(len(tiles) / across), ROW * across, 3), np.float32)
     for i, t in enumerate(tiles):
         sheet[i // across * ROW:(i // across + 1) * ROW, i % across * ROW:(i % across + 1) * ROW] = t

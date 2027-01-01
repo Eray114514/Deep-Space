@@ -21,6 +21,7 @@ const FINISHES = [
   ['leaf', .46, 0, 3, .30, .35, .45, .06, .2], ['ceramic', .16, 0, -1, 1, 0, 0, 0, .8], ['stone', .82, 0, 5, .12, 1.0, .9, 0, 0], ['sand', .95, 0, 4, .05, .7, .5, 0, 0],
   ['hull', .48, .15, 6, .60, .3, .3, 0, 0], ['photo', .30, 0, -1, 1, 0, 0, 0, .7], ['plastic', .52, 0, 5, .06, .20, .15, 0, .1], ['brass', .30, 1, -1, 1, 0, 0, 0, 0],
   ['felt', .96, 0, 2, .15, .8, .5, .8, 0], ['coat', .40, .35, 6, .60, .34, .45, 0, .3],
+  ['lagging', .58, 0, 2, .24, .45, .40, .12, 0], ['iron', .50, .2, 6, .60, .45, .40, 0, 0], ['zinc', .40, 1, 6, .60, .30, .40, 0, 0],
 ];
 export const FINISH = Object.fromEntries(FINISHES.map(([name], i) => [name, i]));
 const f = (v) => (Number.isInteger(v) ? v + '.0' : String(v));
@@ -50,7 +51,7 @@ struct Room {
   doorA: array<vec4f, 3>,         // an open door: u0 y0 u1 y1 | z, side it shines to, 0, 0 | colour
   doorB: array<vec4f, 3>,
   boxes: array<vec4f, 16>,        // what stands in the sun: low, high; high.w > 0 in use
-  passing: vec4f,                 // car and shaft: height of the lamp ring next by, ditto the one after, strength, daylight
+  passing: vec4f,                 // car: height of the lamp ring next by, ditto the one after, strength, daylight. shaft: 0, haze per metre, 0, daylight
 }
 @group(2) @binding(0) var<uniform> U: Room;
 @group(2) @binding(1) var sheetMap: texture_2d_array<f32>;
@@ -216,8 +217,8 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
   // (paint indoors is wiped down; nobody touches a ceiling)
   let kept = select(1.0, mix(0.50, 0.12, smoothstep(1.75, 2.25, pos.y)), (zone < 1.5 && (${is('panel')} || ${is('plastic')})) || ${is('dark')});
   let wipe = (w1.r * 0.6 + w2.r * 0.4 - 0.5) * kept; let runs = (w1.g * 0.5 + w2.g * 0.5 - 0.5) * kept;
-  let hard = select(0.0, 1.0, ${['panel', 'dark', 'plastic', 'floor', 'hull', 'wood', 'coat'].map(is).join(' || ')});
-  let bare = select(0.0, 1.0, ${['alloy', 'steel', 'brass'].map(is).join(' || ')});
+  let hard = select(0.0, 1.0, ${['panel', 'dark', 'plastic', 'floor', 'hull', 'wood', 'coat', 'iron', 'lagging'].map(is).join(' || ')});
+  let bare = select(0.0, 1.0, ${['alloy', 'steel', 'brass', 'zinc'].map(is).join(' || ')});
   let ground = select(0.0, 1.0, flat.y > 0.8 && pos.y < 0.02 && pos.y > -0.02);
   let height = max(pos.y, 0.0);
 
@@ -256,6 +257,14 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
     albedo *= (0.80 + 0.26 * smoothstep(0.0, 0.35, vein)) * (0.72 + 0.56 * old); roughness += 0.16 * (old - 0.5) + 0.06 * (1.0 - vein);
     n = normalize(n + tangent * (0.10 * (smoothstep(0.0, 0.3, vein) - 0.5)));
   }
+  ${groups === 2 ? `// the shaft is seen from eight metres and more: what tells its paint there is broad, clouds of it and runs down the walls, and dust where it can lie
+  if (zone > 2.5 && U.passing.y > 0.0) {
+    let inside = smoothstep(0.0, 0.5, pos.y) * smoothstep(6.0, 5.5, pos.y);     // (a length ends like the next begins)
+    let cloud = fbm(i.sheet * 1.3 + tone * 23.0) - 0.5; let run = fbm(vec2f((pos.x + pos.z) * 7.0, pos.y * 0.45) + tone * 9.0) - 0.5;
+    albedo *= 1.0 + inside * (0.34 * cloud + 0.30 * run); roughness += inside * (0.26 * cloud + 0.16 * run);
+    let dust = smoothstep(0.55, 0.95, flat.y) * (0.45 + 0.8 * cloud);
+    albedo = mix(albedo, vec3f(0.115, 0.112, 0.105), dust * 0.55); roughness = mix(roughness, 0.85, dust * 0.7); metal *= 1.0 - dust * 0.6;
+  }` : ''}
   if (${is('ceramic')}) { roughness += 0.10 * wipe; }
   if (${is('gloss')} || ${is('screen')}) { roughness += 0.10 * max(wipe + 0.05, 0.0) + 0.05 * cuts; }
   roughness = clamp(pow(pow(clamp(roughness, 0.05, 1.0), 4.0) + spread, 0.25), 0.05, 1.0);
@@ -354,6 +363,11 @@ fn hidden(p: vec3f, dir: vec3f) -> f32 {
     // light that comes through from the other side is yellower
     radiance += albedo * vec3f(0.9, 1.1, 0.35) * (body * 0.35 + U.flux.rgb * shaft * max(-dot(flat, U.sun.xyz), 0.0) * 0.7);
   }`}
+  ${groups === 2 ? `if (zone > 2.5 && U.passing.y > 0.0) {
+    // air: a long shaft pales with its length
+    let clear = exp(-U.passing.y * range);
+    radiance = radiance * clear + (U.tint[0].rgb * vec3f(0.034, 0.038, 0.042) + U.tint[1].rgb * vec3f(0.0016, 0.0019, 0.0024)) * (1.0 - clear);
+  }` : ''}
   radiance *= gain;
 
   // the beam itself: air that is lit between the eye and here

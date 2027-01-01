@@ -32,20 +32,21 @@ def to_game(a):
     return a[:, [0, 2, 1]] * np.array([[1.0, 1.0, -1.0]], dtype=a.dtype)
 
 
-def setup_cycles(scene, samples, denoise=False):
+def setup_cycles(scene, samples, denoise=False, cpu=False):
     scene.render.engine = 'CYCLES'
-    prefs = bpy.context.preferences.addons['cycles'].preferences
-    prefs.compute_device_type = 'OPTIX'
-    prefs.get_devices()
-    for d in prefs.devices:
-        d.use = d.type == 'OPTIX'
+    if not cpu:
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        prefs.compute_device_type = 'OPTIX'
+        prefs.get_devices()
+        for d in prefs.devices:
+            d.use = d.type == 'OPTIX'
     c = scene.cycles
-    c.device = 'GPU'
+    c.device = 'CPU' if cpu else 'GPU'
     c.samples = samples
     c.use_adaptive_sampling = False
     c.use_denoising = denoise
     if denoise:
-        c.denoiser = 'OPTIX'
+        c.denoiser = 'OPENIMAGEDENOISE' if cpu else 'OPTIX'
     c.max_bounces = 8
     c.diffuse_bounces = 5
     c.glossy_bounces = 3

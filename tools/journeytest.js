@@ -64,7 +64,9 @@ const morning = async (name, skip, use) => {
 // Out of the cabin, along the corridor and down, all of it walked
 const down = async (how, use, name) => {
   await steer(how, [4.4, -4.2], [4.4, -1.35]); await picture(`${name}-corridor`); await steer(how, [0, -1.25]); await prompt('电梯'); await use(); await until('the lift is open', () => NMS._internals.departure.port.stay.doors.landing === 1); await wait(300); await picture(`${name}-lift`);
-  await steer(how, [0, 1.35]); await page.evaluate(() => { NMS._internals.departure.yaw = 0; }); await prompt('A01'); await use(); await until('it is going', () => NMS._internals.departure.port.stay.speed > 2); await wait(2500); await picture(`${name}-ride`);
+  await steer(how, [0, 1.35]); await page.evaluate(() => { NMS._internals.departure.yaw = 0; }); await prompt('A01'); await use(); await until('it is going', () => NMS._internals.departure.port.stay.speed > 2); await wait(900);
+  // (out of the glass at its back: shut in, then the open stretch)
+  await page.evaluate(() => { const d = NMS._internals.departure; d.yaw = Math.PI; d.pitch = -.12; }); await wait(300); await picture(`${name}-ride`); await wait(2200); await picture(`${name}-ride-open`); await page.evaluate(() => { const d = NMS._internals.departure; d.yaw = 0; d.pitch = 0; });
   await until('it is down', () => { const s = NMS._internals.departure.port.stay; return s.car === 'a01' && s.doors.landing === 1; }, null, 30000); await picture(`${name}-a01`); await how.go(); await until('out of it', () => !NMS._internals.departure.stay); await wait(500); await how.halt(); await wait(700); await picture(`${name}-stores`);
 };
 const inPort = async (query) => { await open(`scene=hangar&time=1.5&${query}`); await until('the storeroom', () => NMS.state === 'hangar' && !NMS._internals.arrival, null, 90000); await wait(600); };

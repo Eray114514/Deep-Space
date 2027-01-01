@@ -27,6 +27,13 @@ lift down to A01 with its shaft. The stores it arrives in are in
   (it strobes) and no two colours may share a plane (they flicker): `habitattest.js` looks
   for the second. It is wider than the wall it stands in; `src/station/home.js` hides the
   flight deck and the lock while one is in the car.
+- It is made of lengths of six metres of three kinds (`ShaftShut`, `ShaftDoor`, `ShaftOpen`);
+  `ride.js` says which comes where. What makes it look cast and not drawn is light that
+  grazes: the lamps stand behind the blades and under the frames, and the sheets are folded.
+  So no other light may get in while it is baked: `bench.trunk` and `bench.screen` put more
+  of the shaft above and below and close the side that has no wall. With the sky falling in
+  everything was evenly pale.
+- Faces are drawn towards the car. `look.py --backs` paints whatever is the wrong way round red.
 - Light is kept at the corners of the mesh. Where it falls off quickly, put rows of them
   along the edge of the light (`fittings.over`, the plates in `bulkhead.py`); splitting
   alone leaves teeth there. A draft does not split and will not show them: bake the hall
@@ -54,6 +61,11 @@ node tools/habitat-lab.mjs <out folder> all     # every view, without the game
 $B --draft --out test-results/try/build
 node tools/blender/tianque/habitat/pack.mjs test-results/try/build test-results/try/assets
 node tools/habitat-lab.mjs <out folder> 'hall-*,desk-*' --assets test-results/try/assets
+
+# the shaft alone, without the graphics card: a rough bake, and the game's own shader by the processor
+$B --cpu --draft --parts car,shaft --probes shaft --out test-results/try/build
+node tools/habitat-lab.mjs <out folder> --jobs jobs.json --assets test-results/try/assets --software --size 800x500
+blender -b -P tools/blender/tianque/habitat/look.py -- out.png --view glass --kind ShaftDoor   # by Cycles
 
 node tools/habitattest.js --moving              # sizes, ways to walk, moving parts, the ride
 ```
