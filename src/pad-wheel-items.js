@@ -60,7 +60,7 @@ export function wheelPages(ctx) {
           key(t('wheel.rover'), 'KeyY'),
           key(t('wheel.hatch'), 'KeyE'),
           key(t('wheel.lamp'), 'KeyL'),
-          key(t('menu.starMap'), 'KeyM'),
+          key(t('wheel.wrist'), 'Tab'),
           key(t('menu.radio'), 'KeyN'),
           key(t('wheel.radioNext'), 'BracketRight'),
           key(t('menu.photo'), 'KeyP'),
@@ -87,8 +87,9 @@ export function wheelPages(ctx) {
       ],
     },
     {
-      title: t('wheel.radio'),
+      title: t('wheel.wrist'),
       items: [
+        key(t('wheel.wrist'), 'Tab'),
         key(t('wheel.radioPanel'), 'KeyN'),
         key(t('wheel.next'), 'BracketRight'),
         key(t('wheel.radioPower'), 'KeyK'),

@@ -135,7 +135,7 @@ export class WebGPUPostChain {
    * camera-attached layers and may hand back the resolved HDR target.
    * Present to the canvas unless a target is given (private prewarm frames).
    */
-  run(scene, sceneTarget, drawForeground, present = true, resolve = null, cloudView = null) {
+  run(scene, sceneTarget, drawForeground, present = true, resolve = null, cloudView = null, foreground = null) {
     const sceneDepth = sceneTarget.depthTexture;
     let read = sceneTarget;
     let write = this.a;
@@ -199,7 +199,9 @@ export class WebGPUPostChain {
     // What the wrist draws in the air: in the finished picture, before the lens takes its light.
     if (present && this.hologram) {
       const { backend } = this.renderer;
-      this.holo.render(backend.get(read.texture).texture, sceneDepth && backend.get(sceneDepth).texture, this.hologram);
+      // (in the seat the arm is drawn with the flight deck, over the world and in a depth of its own)
+      const near = foreground?.ownDepth;
+      this.holo.render(backend.get(read.texture).texture, backend.get(sceneDepth).texture, this.hologram, near ? backend.get(near).texture : undefined);
     }
     // The voyage's skin bends the finished picture, ship and all.
     if (present && this.voyage.after) read = this.voyage.render(read);

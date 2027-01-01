@@ -3,7 +3,7 @@
 // the lens, which it takes part in. What to draw is a HoloScene (holo-scene.js).
 import { farWGSL, globeWGSL, quadWGSL, spreadWGSL, veilWGSL } from './holo-wgsl.js';
 
-const FLOATS = 80, QUAD = 20, MOST = 220;
+const FLOATS = 80, QUAD = 20, MOST = 340;
 const over = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
 
 const halfOf = new Float32Array(1), bitsOf = new Uint32Array(halfOf.buffer);
@@ -115,8 +115,8 @@ export class HoloPass {
   /** What the next picture would have to wait for: the writing and the maps. */
   ahead(scene) { this.#common(); this.#take(scene); }
 
-  /** target, depth: GPUTextures. scene: HoloScene, already laid out for this view. */
-  render(target, depth, scene) {
+  /** target, depth, near: GPUTextures. scene: HoloScene, already laid out for this view. */
+  render(target, depth, scene, near = depth) {
     const { device } = this;
     this.#common();
     if (!this.globe) this.#set(this.#describe().map((d) => device.createRenderPipeline(d)));
@@ -125,9 +125,9 @@ export class HoloPass {
     scene.write(this.numbers, target.width, target.height);
     device.queue.writeBuffer(this.buffer, 0, this.numbers);
     if (count) device.queue.writeBuffer(this.quadBuffer, 0, scene.quads, 0, count * QUAD);
-    const shared = [{ binding: 0, resource: { buffer: this.buffer } }, { binding: 1, resource: depth.createView({ aspect: 'depth-only' }) }, { binding: 2, resource: this.sampler }];
-    if (!this.groups || this.depth !== depth) {
-      this.depth = depth;
+    const shared = [{ binding: 0, resource: { buffer: this.buffer } }, { binding: 1, resource: depth.createView({ aspect: 'depth-only' }) }, { binding: 2, resource: this.sampler }, { binding: 7, resource: near.createView({ aspect: 'depth-only' }) }];
+    if (!this.groups || this.depth !== depth || this.near !== near) {
+      this.depth = depth; this.near = near;
       this.groups = [
         device.createBindGroup({ layout: this.globe.getBindGroupLayout(0), entries: [...shared, { binding: 3, resource: this.cube.height.createView({ dimension: 'cube' }) },
           { binding: 4, resource: this.cube.colour.createView({ dimension: 'cube' }) }, { binding: 5, resource: this.fine.height.createView({ dimension: '2d' }) }, { binding: 6, resource: this.fine.colour.createView({ dimension: '2d' }) }] }),

@@ -21,7 +21,7 @@ const tabs = ['game', 'display', 'world', 'flora', 'light', 'audio', 'controls']
 const GRAPHICS_TABS = new Set(['display', 'world', 'flora', 'light']);
 const sections = {
   game: [
-    ['settings.section.gameplay', 'game.language', 'game.hints', 'game.cameraShake', 'game.dimLightning', 'game.giantExit', ...(SAVES_ENABLED ? ['game.autosave'] : [])],
+    ['settings.section.gameplay', 'game.language', 'game.hints', 'game.cameraShake', 'game.dimLightning', 'game.giantExit', 'game.asks', ...(SAVES_ENABLED ? ['game.autosave'] : [])],
     ['settings.section.picture', 'display.fullscreen', 'display.fov', 'display.brightness', 'display.hudOpacity'],
   ],
   display: [
@@ -98,6 +98,7 @@ const PREFS = {
   'game.cameraShake': ['cycle', onOff],
   'game.dimLightning': ['cycle', onOff],
   'game.giantExit': ['cycle', onOff],
+  'game.asks': ['cycle', onOff],
   'game.autosave': ['cycle', onOff],
   'display.fullscreen': ['cycle', onOff],
   'display.fov': ['slider', { min: -8, max: 16, step: 1, format: v => 62 + v + '°' }, true],

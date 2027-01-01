@@ -11,11 +11,11 @@ const dirOf = ({ x, y, z }) => { const k = 1 / (Math.hypot(x, y, z) || 1); retur
 
 export class Survey {
   constructor(store = globalThis.localStorage) {
-    this.store = store; this.standing = 0; this.worlds = {}; this.shots = 0;
-    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.standing = kept.standing | 0; this.shots = kept.shots | 0; } } catch { /* begun anew */ }
+    this.store = store; this.standing = 0; this.worlds = {}; this.shots = 0; this.granted = [];
+    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.standing = kept.standing | 0; this.shots = kept.shots | 0; this.granted = kept.granted ?? []; } } catch { /* begun anew */ }
   }
 
-  #save() { try { this.store?.setItem(KEY, JSON.stringify({ standing: this.standing, shots: this.shots, worlds: this.worlds })); } catch { /* private mode */ } }
+  #save() { try { this.store?.setItem(KEY, JSON.stringify({ standing: this.standing, shots: this.shots, granted: this.granted, worlds: this.worlds })); } catch { /* private mode */ } }
 
   // { name, page: 'line*,line' (* said outright), got: [kind], spots: [[kind, x, y, z, 'mood,mood']], named: [id], done: 1 }
   got(key) { return new Set(this.worlds[key]?.got); }
@@ -26,6 +26,9 @@ export class Survey {
     return Object.entries(this.worlds).filter(([, { got }]) => got?.length).map(([key, { name = '', page = '', last = 0 }]) => ({ key, name, last,
       sheet: page.split(',').filter(Boolean).map((line) => ({ line: line.replace('*', ''), stated: line.endsWith('*') })) })).sort((a, b) => b.last - a.last);
   }
+
+  /** Standing that came some other way than by a picture: once for each id. */
+  grant(id, points) { if (this.granted.includes(id)) return false; this.granted.push(id); this.standing += points; this.#save(); return true; }
 
   /** What was photographed on a world beyond the lines of its page. */
   beyond(key, sheet) { const on = new Set(sheet.flatMap(({ line }) => fills(line))); return inOrder((this.worlds[key]?.got ?? []).filter((kind) => !on.has(kind))); }

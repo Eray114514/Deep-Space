@@ -13,6 +13,7 @@ export const PREF_DEFAULTS = Object.freeze({
     cameraShake: true,      // cockpit throttle and atmosphere shake
     dimLightning: false,
     giantExit: true,
+    asks: true,             // somebody may ask for something on the way
     autosave: true,
   }),
   display: Object.freeze({

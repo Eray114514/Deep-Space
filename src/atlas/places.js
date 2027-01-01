@@ -3,7 +3,7 @@
 // those of the planet itself, so a mark stays on its hill whatever the hour.
 import { HOME_SYSTEM_ID } from '../galaxy-layout.js';
 
-const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90, NEAR_SAME = 4e-4;
+const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90, NEAR_SAME = 4e-4, NAMED = .004;
 export const FIRST = 5;       // how many a world begins with
 
 // The home world begins with places that were picked by eye.
@@ -27,7 +27,7 @@ export class Places {
 
   #save() { try { this.store?.setItem(KEY, JSON.stringify({ worlds: this.worlds, goal: this.goal })); } catch { /* private mode */ } }
 
-  // { first: [...], met: [...], kept: [...], been: true }, each [kind, figure, x, y, z]
+  // { first: [...], met: [...], kept: [...], been: true }, each [kind, figure, x, y, z]; named: [[name, x, y, z]]
   #world(key) { const w = this.worlds[key] ??= {}; if (PICKED[key]) w.first = PICKED[key]; return w; }
 
   /** Still without its first few places, or looked over before runs were looked for. */
@@ -46,6 +46,7 @@ export class Places {
   of(key) {
     const w = this.#world(key), out = [];
     for (const sort of ['first', 'met', 'kept']) (w[sort] ?? []).forEach(([kind, figure, ...d], i) => out.push({ id: `${sort}${i}`, sort, kind, figure, dir: unit(d) }));
+    (w.named ?? []).forEach(([name, ...d], i) => out.push({ id: `named${i}`, sort: 'named', kind: null, name, figure: null, dir: unit(d) }));
     if (this.near?.key === key) this.near.marks.forEach((m, i) => { if (!out.some((p) => p.kind === m.kind && angleTo(p.dir, m.dir) < NEAR_SAME)) out.push({ id: `near${i}`, sort: 'near', ...m }); });
     return out;
   }
@@ -56,6 +57,11 @@ export class Places {
     if (near(w.met, SAME) || near(w.first, APART) || (w.met?.length ?? 0) >= MOST) return false;
     (w.met ??= []).push([kind, figure ? Math.round(figure) : null, short(dir.x), short(dir.y), short(dir.z)]); this.#save(); return true;
   }
+
+  /** A place is given a name; what had one within `reach` is called that from now on. */
+  name(key, dir, name, reach = NAMED) { const named = this.#world(key).named ??= [], one = named.find(([, ...d]) => angleTo(unit(d), dir) < reach); if (one) one[0] = name; else named.push([name, short(dir.x), short(dir.y), short(dir.z)]); this.#save(); }
+  /** What the traveller called the place this is part of, or null. */
+  nameAt(key, dir, reach = NAMED) { return this.worlds[key]?.named?.find(([, ...d]) => angleTo(unit(d), dir) < reach)?.[0] ?? null; }
 
   /** Keep a place, or let it go again. True when it is kept now. */
   toggle(key, kind, figure, dir) {
@@ -74,6 +80,6 @@ export class Places {
   been(key) { return !!this.worlds[key]?.been; }
 
   /** Where the traveller is bound: { key, kind, dir: [x, y, z], event }, or null. event: what is to be seen there, and when. */
-  setGoal(goal) { this.goal = goal && { key: goal.key, kind: goal.kind ?? null, dir: [goal.dir.x, goal.dir.y, goal.dir.z].map(short), ...(goal.event && { event: goal.event }) }; this.#save(); }
+  setGoal(goal) { this.goal = goal && { key: goal.key, kind: goal.kind ?? null, ...(goal.name && { name: goal.name }), dir: [goal.dir.x, goal.dir.y, goal.dir.z].map(short), ...(goal.event && { event: goal.event }) }; this.#save(); }
   goalOn(key) { return this.goal?.key === key ? unit(this.goal.dir) : null; }
 }

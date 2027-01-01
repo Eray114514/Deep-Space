@@ -1,4 +1,4 @@
-// Title-screen -> A01 hand-off regression.
+// Title-screen -> one's own bed: the hand-off.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,7 +57,7 @@ try {
         shot: arrival?.shot,
         time: arrival?.time,
         state: NMS.state,
-        z: departure?.eye.z,
+        inBed: departure?.stay?.lying === true,
         cover: Number(document.querySelector('#arrival-cut')?.style.opacity || 0),
         offset: NMS._internals.ship.introOffset.length(),
         heroActive: document.body.classList.contains('hero-active'),
@@ -87,11 +87,11 @@ try {
   }));
   const frames = result.frames;
   const stages = [...new Set(frames.map(f => f.shot).filter(s => s && !['threshold','done'].includes(s)))];
-  check(stages.join(',') === 'orbit,stores', 'the title cuts straight to the stores');
+  check(stages.join(',') === 'orbit,stores', 'the title cuts straight to the cabin');
   check(frames.some(f => f.shot === 'orbit' && f.elapsed < 600 && f.cover > 0), 'the picture starts closing at once');
   const indoor = frames.filter(f => f.state === 'hangar');
   check(indoor[0]?.cover > .94 && indoor.at(-1)?.cover === 0, 'change of reference frame is covered');
-  check(indoor.length > 0 && indoor.every(f => f.z === -205), 'the player stands still while the picture opens');
+  check(indoor.length > 0 && indoor.every(f => f.inBed), 'the player lies in bed while the picture opens');
   check(frames.every(f => !f.shot || f.heroActive), 'HUD stays hidden throughout arrival');
   console.log('Arrival ms', Math.round(frames.at(-1).elapsed), 'longest RAF interval',
     Math.round(Math.max(...frames.slice(1).map((f,i) => f.elapsed-frames[i].elapsed))));

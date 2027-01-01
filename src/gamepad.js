@@ -479,9 +479,15 @@ function menuFrame(s, dt, now, { scope = menuScope(), consumed = null, sticks = 
 }
 
 // ---- play -------------------------------------------------------------------
+// The browser takes its time to answer, and may refuse: one question at a time, and a moment before the next.
+let lockAsked = false, lockAgain = 0;
 function ensureLock() {
   const canvas = gameCanvas();
-  if (canvas && !document.pointerLockElement) canvas.requestPointerLock();
+  if (!canvas || document.pointerLockElement || lockAsked || performance.now() < lockAgain) return;
+  lockAsked = true;
+  Promise.resolve(canvas.requestPointerLock())
+    .catch(() => { lockAgain = performance.now() + 300; })
+    .finally(() => { lockAsked = false; });
 }
 
 // A key held on behalf of an analog axis past a threshold (flight W and S,
@@ -541,7 +547,7 @@ function playFrame(s, dt, now, ctx) {
   // one button to the next, the shoulders from place to place, X sets the course and
   // clears it. The traveller stands still for as long.
   const { wrist } = pad.surfaces;
-  if (ctx === 'foot' && wrist?.up()) {
+  if ((ctx === 'foot' || ctx === 'flight') && wrist?.up()) {
     if (s.edge(I.B) || s.edge(btn('map'))) { wrist.close(); suppressHeld(s); return; }
     const touch = s.pressed[I.A];
     if (touch !== wristTouch) { wristTouch = touch; wrist.press(touch); }

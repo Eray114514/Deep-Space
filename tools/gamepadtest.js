@@ -47,7 +47,7 @@ try {
     return { context: pad.context, active: pad.active, family: pad.family, move: { ...pad.move } };
   });
 
-  await page.goto(`http://127.0.0.1:${port}/?quality=performance`);  // it is about the controls: open quickly
+  await page.goto(`http://127.0.0.1:${port}/?quality=performance&home=0`);  // it is about the controls: open quickly
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 }).catch(() => {});
   await page.waitForSelector('#hero-splash:not(.hidden)', { timeout: 60000 });

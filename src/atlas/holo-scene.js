@@ -6,7 +6,7 @@ import { compass } from './chart-tiles.js';
 
 export const KIND = { ink: 0, ring: 1, line: 2, spot: 3, beam: 4, lozenge: 5, ticks: 6, arrow: 7, sight: 8 };
 export const GLOBE = 0.096, TABLE = 0.118;     // radius of the globe, and of the table of land it opens into
-const STRIDE = 20, MOST = 220, NONE = [0, 0, 0, 0], WHITE = [1, 1, 1, 1];
+const STRIDE = 20, MOST = 340, NONE = [0, 0, 0, 0], WHITE = [1, 1, 1, 1];
 const { min, max, sin, cos, tan, sqrt, hypot } = Math;
 const smooth = (a, b, v) => { const t = min(1, max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const _v = new Vector3(), _w = new Vector3(), _o = new Vector3(), _d = new Vector3(), _q = new Quaternion(), _m = new Matrix4();

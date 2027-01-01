@@ -43,13 +43,16 @@ export class WristInGame {
         const key = (name) => buttonLabel(name, pad.family);
         return t('wrist.hintPad', { turn: key('L'), out: key('LT'), in: key('RT'), pick: key('A'), course: key('X') });
       },
-      bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: goalName(c.kind) }) : t('wrist.unbound')); },
-      radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
+      bound: (c) => { this.offered = null; this.word = () => (c ? t(g.wrist.place() === 'seat' ? 'wrist.boundSeat' : 'wrist.boundFor', { name: goalName(c.kind, c.name) }) : t('wrist.unbound')); },
+      // (aboard it is the ship's own set that is worked from here)
+      radio: () => { const s = g.radio.getState(); return { on: (this.suitRadio || g.aboard()) && s.powerOn, title: s.track?.title ?? '' }; },
       do: {
+        shore: (id) => { const goes = g.shore.press(id); return goes; }, name: () => { this.then = g.name; },
         map: () => g.starMap(), photo: () => { this.then = g.photo; }, album: () => { this.then = g.album; }, ship: () => g.callShip(), gear: (id) => g.callGear(id), wait: (kind) => g.wait(kind),
         radio: (id) => {
           const { radio } = g;
-          if (id === 'list') { this.suitRadio = true; return g.radioPanel(); }
+          if (id === 'list') { if (!g.aboard()) this.suitRadio = true; return g.radioPanel(); }
+          if (id === 'power' && g.aboard()) { g.hearRadio(); return radio.setPower(!radio.getState().powerOn); }
           if (id === 'power') { const on = this.suitRadio && radio.getState().powerOn; this.suitRadio = !on; if (!on) { g.hearRadio(); radio.setPower(true); radio.play(); } return; }
           radio[id]();
         },
@@ -82,6 +85,9 @@ export class WristInGame {
   /** The key of the map, on foot. True when it is answered here. */
   key(mode = null, event = null) { if (!this.map.wanted && !this.map.raise()) return false; this.raisedBy = event; if (mode) this.map.mode = mode; return true; }
 
+  /** Done once the arm is down again. False if it is not up, and there is nothing to wait for. */
+  after(go) { if (!this.map.awake) return false; this.map.close(); this.then = go; return true; }
+
   /** The mouse was let go: with the map up that only puts it away. Unless the reader has gone to
       another window: then the game stops with the map as it is. Which it was shows a moment later. */
   released() {
@@ -93,10 +99,10 @@ export class WristInGame {
     return true;
   }
 
-  /** Ahead of the walker's step: the eyes stay where the arm can follow them. */
-  steady(walk, dt) {
+  /** Ahead of the walker's step: the eyes stay where the arm can follow them. `of` is whose: what has the angle, by the name `as`. */
+  steady(of, dt, as = 'pitch') {
     if (!this.map.wanted) return;
-    const p = walk.pitch, to = Math.max(-0.5, Math.min(0.4, p)); walk.pitch = p + (to - p) * (1 - Math.exp(-9 * dt));
+    const p = of[as], to = Math.max(-0.5, Math.min(0.4, p)); of[as] = p + (to - p) * (1 - Math.exp(-9 * dt));
   }
 
   /** After the body has moved. `real` seconds on the wall. */
@@ -119,7 +125,7 @@ export class WristInGame {
   goal(goal, flown = false) {
     this.places.setGoal(goal); this.offered = flown ? this.places.goal : null; this.map.model = null;
     const here = goal && this.g.standing()?.planet;
-    if (!flown) this.g.say(() => (goal ? t(here && this.g.wrist.key(here) !== goal.key ? 'wrist.boundAbroad' : 'wrist.boundFor', { name: goalName(goal.kind) }) : t('wrist.unbound')));
+    if (!flown) this.g.say(() => (goal ? t(here && this.g.wrist.key(here) !== goal.key ? 'wrist.boundAbroad' : 'wrist.boundFor', { name: goalName(goal.kind, goal.name) }) : t('wrist.unbound')));
   }
 
   /** Bound for a place on this world or another of its system, and what is to be said of it. */
@@ -141,7 +147,7 @@ export class WristInGame {
     }
     // One that was picked on another world: the way there is flown first.
     else if (flying && places.goal && this.abroad === places.goal && this.offered !== places.goal) {
-      const world = this.g.world(places.goal.key); if (world) { this.offered = places.goal; this.g.course(world, places.goalOn(places.goal.key), placeName(places.goal.kind)); }
+      const world = this.g.world(places.goal.key); if (world) { this.offered = places.goal; this.g.course(world, places.goalOn(places.goal.key), placeName(places.goal.kind, places.goal.name)); }
     }
     if (this.look > 0) return;
     this.look = LOOK_ABOUT;
@@ -167,7 +173,7 @@ export class WristInGame {
   arrive() {
     const { goal } = this.places; if (!goal) return;
     const dir = this.places.goalOn(goal.key);
-    this.places.setGoal(null); this.map.model = null; this.g.say(() => t('wrist.arrived', { name: goalName(goal.kind) })); this.quiet = QUIET;
+    this.places.setGoal(null); this.map.model = null; this.g.say(() => t('wrist.arrived', { name: goalName(goal.kind, goal.name) })); this.quiet = QUIET;
     // (one that was only suggested is on the map from now on; a storm moves on)
     if (goal.kind && goal.kind !== 'storm' && dir) this.places.meet(goal.key, { kind: goal.kind }, dir);
   }
@@ -183,6 +189,6 @@ export class WristInGame {
     const { goal } = this.places, dir = this.places.goalOn(this.g.wrist.key(planet)); if (!dir) return null;
     if (this.stood !== goal) { this.stood = goal; this.ground = planet.surfaceRadius(_dir.set(dir.x, dir.y, dir.z)); }
     planet.localPositionToWorld(_dir.set(dir.x, dir.y, dir.z).multiplyScalar(this.ground), _place);
-    const metres = _place.distanceTo(from); return { name: goalName(goal.kind), at: _place, metres, text: distanceText(metres) };
+    const metres = _place.distanceTo(from); return { name: goalName(goal.kind, goal.name), at: _place, metres, text: distanceText(metres) };
   }
 }

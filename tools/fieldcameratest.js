@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchTestBrowser, openTestGame } from './test-renderer.js';
+import { launchTestBrowser, openTestGame, patience } from './test-renderer.js';
 
 const out = 'test-results/field-camera', B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 await mkdir(out, { recursive: true });
@@ -28,7 +28,7 @@ try {
   const camera = () => page.evaluate(() => { const c = NMS._internals.fieldCamera, s = NMS._internals.surveyor; return { wanted: c.wanted, up: c.up, phase: c.phase, lens: c.lens, ev: c.ev, near: c.near, review: c.review && { id: c.review.id, of: c.review.of ?? 0, told: !!c.review.told },
     seen: c.seen.map(({ kind }) => kind), standing: s.survey.standing, context: NMS._internals.pad?.context }; });
   const roll = () => page.evaluate(async () => (await NMS._internals.surveyor.film.list()).map(({ id, things, world, width, height, thumb, size }) => ({ id, things: things.map(({ kind }) => kind), world, width, height, thumb: thumb?.size, size })));
-  const until = async (what, fn, arg, ms = 20000) => { try { await page.waitForFunction(fn, arg, { timeout: ms }); } catch { await page.screenshot({ path: `${out}/failed.jpg` }); throw new Error(`waited in vain: ${what}; ${JSON.stringify(await camera())}`); } };
+  const until = async (what, fn, arg, ms = 20000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * patience }); } catch { await page.screenshot({ path: `${out}/failed.jpg` }); throw new Error(`waited in vain: ${what}; ${JSON.stringify(await camera())}`); } };
   const raised = () => until('the camera up', () => NMS._internals.fieldCamera.risen >= 1), lowered = () => until('the camera away', () => !NMS._internals.fieldCamera.up);
   const taken = () => until('a picture on the roll', () => { const c = NMS._internals.fieldCamera; return c.phase === 'live' && c.review?.told && c.review.id != null; });
   const picture = (name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 88, type: 'jpeg' }).catch(() => console.log('no picture', name));
@@ -67,7 +67,7 @@ try {
   const wrist = () => page.evaluate(() => { const m = NMS.wrist.map; return { wanted: m.wanted, open: m.open, tiles: m.model?.tiles.map(({ id, note }) => [id, note ?? null]), card: m.model?.card }; });
   await wait(400); await press('Tab'); await until('the wrist', () => NMS.wrist.map.open >= 1);
   await page.evaluate(() => { const m = NMS.wrist.map; m.mode = 'book'; m.model = null; }); await wait(500); await picture('06-wrist'); const book = await wrist();
-  assert.equal(book.tiles.length, 7); assert.match(book.tiles.find(([id]) => id === 'book')[1], /\d+ \/ \d+/); assert.ok(book.card.facts.length >= 4, 'the page is read out');
+  assert.equal(book.tiles.length, 8); assert.match(book.tiles.find(([id]) => id === 'book')[1], /\d+ \/ \d+/); assert.ok(book.card.facts.length >= 4, 'the page is read out');
   await page.evaluate(() => { const m = NMS.wrist.map, s = m.scene, at = s.hits.find(({ hit }) => hit === 'act:album').at.clone().sub(s.centre); m.pointer.x = at.dot(s.x); m.pointer.y = at.dot(s.y); m.down(); m.up(); });
   await until('the album', () => !!document.querySelector('#album:not(.hidden) .album-slot')); await wait(700); await picture('07-survey'); assert.equal(await page.evaluate(() => NMS.paused), true);
   await press('KeyQ'); await until('the photographs', () => document.querySelectorAll('.album-photo img[src]').length === 1); await wait(300); await picture('08-photos');

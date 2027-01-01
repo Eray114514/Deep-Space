@@ -166,7 +166,9 @@ const LIFT = '<svg class="wh-wrist" width="40" height="34" viewBox="0 0 44 37"><
 // A helmet seen from the side, its lamp, and what that throws.
 const LAMP = '<svg class="wh-wrist" width="34" height="25" viewBox="0 0 34 25"><g fill="currentColor"><path fill-rule="evenodd" d="M9.6 4.600C5 4.600 2 7.800 2 12.200V18.800C2 21.400 3.600 23 6 23H12.200C15.400 23 17.400 21.200 17.400 18.200V12.200C17.400 7.600 14.400 4.600 9.600 4.600zM10.200 11.400H17.400V17H12C10.900 17 10.200 16.300 10.200 15.200z"/><path d="M12.400 3.600L17.800 1.200L19.300 4.600L14.800 6.700z"/><path d="M20.200 .800L32.600 0V11.600L21.800 4.700z" opacity=".5"/></g></svg>';
 const GOAL = '<svg class="wm-goal" width="15" height="15" viewBox="0 0 15 15"><path d="M7.5 1.4l6.1 6.1-6.1 6.1-6.1-6.1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1.7" fill="currentColor"/></svg>';
-const CALL = { wrist: WRIST, rover: shape('rover', SIZE.rover, 42), lift: LIFT, ship: shape('ship', SIZE.ship, 74), lamp: LAMP, gun: shape('gun-1', SIZE.guns[0], 66) };
+// The two blades of a gate, and who goes through.
+const RACE = '<svg class="wh-wrist" width="36" height="32" viewBox="0 0 36 32"><g fill="currentColor"><path d="M10.600 1C4.600 6.200 1.600 12.600 1.800 19.400c.1 4 1.500 7.800 4 11.200h4.600C7.600 26.600 6.400 22.600 6.400 18.400 6.400 12.400 7.900 6.600 10.600 1zM25.400 1c6 5.200 9 11.600 8.800 18.400-.1 4-1.500 7.800-4 11.200h-4.600c2.800-4 4-8 4-12.200 0-6-1.500-11.800-4.200-17.400z"/><circle cx="19.200" cy="9.400" r="2.500"/><path d="M15.600 12.600l4.600.2 2.400 4.200 2.800 1.200-.7 1.500-3.700-1.200-1.200-1.800-1.100 3 2.700 3-.7 4.700h-1.900l.3-3.900-3.700-3.300 1.300-4.700-2.700 1.900-.9 2.900-1.600-.5.9-3.700z"/><path d="M10.600 27.200l14.600 2.600-.3 1.500-14.600-2.600z"/></g></svg>';
+const CALL = { race: RACE, wrist: WRIST, rover: shape('rover', SIZE.rover, 42), lift: LIFT, ship: shape('ship', SIZE.ship, 74), lamp: LAMP, gun: shape('gun-1', SIZE.guns[0], 66) };
 const PICK_TIME = 1.7;
 const USED = 'deepspace.called.v1';
 
@@ -198,7 +200,7 @@ export class WalkHud {
     this.field = host.querySelector('.wh-marks');
     this.falls = { l: host.querySelector('.wh-fall-l'), r: host.querySelector('.wh-fall-r') };
     this.items = {};
-    for (const [id, side] of [['wrist', 'l'], ['rover', 'l'], ['lift', 'l'], ['ship', 'l'], ['lamp', 'l'], ['gun', 'r']]) {
+    for (const [id, side] of [['wrist', 'l'], ['rover', 'l'], ['lift', 'l'], ['race', 'l'], ['ship', 'l'], ['lamp', 'l'], ['gun', 'r']]) {
       const node = html(`<div class="wh-call is-off" data-call="${id}"><span class="wh-key"></span>${CALL[id]}<span class="wh-word"><span></span></span></div>`);
       host.querySelector('.wh-' + side).append(node);
       this.items[id] = { node, key: node.querySelector('.wh-key'), word: node.querySelector('.wh-word > span') };
@@ -277,7 +279,7 @@ export class WalkHud {
       if (put(word, 'html', call.say)) word.textContent = call.say;
     }
     // Under a caption the corner is dark already.
-    this.falls.l.classList.toggle('is-on', !!(calls.wrist || calls.rover || calls.lift || calls.ship) && !this.captions.sides.l);
+    this.falls.l.classList.toggle('is-on', !!(calls.wrist || calls.rover || calls.lift || calls.race || calls.ship) && !this.captions.sides.l);
     this.falls.r.classList.toggle('is-on', !!calls.gun);
   }
 

@@ -133,7 +133,7 @@ export class Wrist {
   }
 
   /** Where both arms have to be; the rig takes them there joint by joint. */
-  aim(pose, body, origin, { pitch, yaw, eye, fov, dt }) {
+  aim(pose, body, origin, { pitch, yaw, eye, ahead = 0, fov, dt }) {
     const { external } = body, g = body.gait, t = body.time;
     const view = _view.setFromAxisAngle(Y, yaw);
     if (external) {
@@ -143,7 +143,7 @@ export class Wrist {
     } else {
       // as main.js moves the camera with the stride
       const bob = .013 * body.wMove * (1 - body.wSlide) * (1 - body.wAir) * body.rise;
-      _eye.set(0, eye + bob, 0);
+      _eye.set(0, eye + bob, ahead);      // (in a seat the eyes are before what the body is told from)
       view.multiply(_q.setFromAxisAngle(X, clamp(pitch, -1.2, 1.2)));
     }
     // The arm comes after the eyes by a hair, and breathes.

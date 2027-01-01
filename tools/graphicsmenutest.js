@@ -148,7 +148,8 @@ try {
   await press('KeyE');
   await press('KeyE');
   await press('ArrowRight');
-  await Promise.all([page.waitForEvent('load'), press('KeyF')]);
+  // (it begins afresh at once; how long it takes to load is ready()'s to wait for)
+  await Promise.all([page.waitForEvent('framenavigated'), press('KeyF')]);
   await ready();
   const after = await page.evaluate(() => NMS.stats());
   assert.equal(after.quality, 'high');

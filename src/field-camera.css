@@ -26,6 +26,9 @@
 .fc-thing { display: inline-flex; align-items: center; font-size: 1.12em; white-space: nowrap; opacity: .86; }
 .fc-thing.is-new { color: #ffe9b8; opacity: 1; }
 .fc-thing.is-new::before { content: ''; width: .34em; height: .34em; margin-right: .55em; background: currentColor; rotate: 45deg; box-shadow: 0 0 8px rgba(0, 8, 12, .7); }
+.fc-job { display: inline-flex; align-items: center; font-weight: 600; font-size: 1.12em; white-space: nowrap; color: #ffe9b8; }
+.fc-job::before { content: ''; width: .22em; height: 1em; margin-right: .6em; background: currentColor; box-shadow: 0 0 8px rgba(0, 8, 12, .7); }
+.fc-sent { font-weight: 600; color: #ffe9b8; }
 .fc-optics { position: absolute; right: calc(40 * var(--u)); bottom: calc(38 * var(--u)); display: grid; grid-template-columns: auto auto; justify-content: end; align-items: baseline; gap: calc(8 * var(--u)) 1.2em; line-height: 1; }
 .fc-optics b { font: 600 1.5em/1 var(--font-hud); }
 .fc-ev { color: #ffe9b8; }

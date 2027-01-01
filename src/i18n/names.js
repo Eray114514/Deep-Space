@@ -30,6 +30,12 @@ function convert(name) {
   return kind === '星系' && !suffix ? t('name.system', { name: latin }) : latin + suffix;
 }
 
+/** The same as it is written on the boards of a port, whatever language the player reads. */
+export function latinName(name) {
+  const m = GENERATED.exec(name ?? ''), latin = m && (LATIN.get(m[1]) ?? designationLatin(m[1]));
+  return latin ? latin + m[3] : name ?? '';
+}
+
 /** A world, star, system or place name in the player's language. */
 export function localName(name) {
   if (!name || isChinese()) return name;

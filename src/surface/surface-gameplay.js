@@ -1404,6 +1404,9 @@ export class SurfaceGameplay {
           localPos: [0, flightDeckY, drivingZ],
           yaw: 0,
           pitch: cockpit ? shipView.freePitch : pitch - .045 + .017 * Math.sin(time * 1.45),
+          fov: this.camera.fov,
+          wrist: cockpit && !external ? wrist : null,
+          eyeAt: [(dims.eyeY ?? 1.50) - flightDeckY, (dims.eyeZ ?? -7.70) - drivingZ],
           seatPose: {
             pivot: [0, seatY, drivingZ],
             yaw: 0,
@@ -1469,6 +1472,16 @@ export class SurfaceGameplay {
         return;
       }
 
+      // In the living ring one stands in a frame of its own (home.js).
+      const stay = onPad && departure.stay?.bodyFrame(navPos);
+      if (stay) {
+        this.fpBody.setLighting({ indoor: true, deckFill: 0, cabinLight: departure.stay.lit, daylight: 0, inCockpit: false, envMap, envMapRotation: _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(stay.quat).invert()), envMapIntensity: .6 * departure.stay.lit });
+        this.fpBody.update(paused ? 0 : dt, { state: 'shipwalk', external, frameQuat: stay.quat, frameSpace: stay.armsOnly ? 'bed' : 'home', frameOrigin: stay.origin, localPos: stay.local.toArray(), velocity: departure.stay.velocity, eyeHeight: SHIP_WALK_EYE_HEIGHT,
+          yaw: departure.yaw, pitch: departure.pitch, fov: this.camera.fov, wrist, onGround: true, grounded: true, groundHeight: () => 0 });
+        const { fpBody } = this; fpBody.mesh.visible = !stay.armsOnly; if (stay.armsOnly) fpBody.pack.visible = fpBody.upper.visible = false; if (stay.hidden) fpBody.root.visible = false;
+        this.fpBodyMode = fpBody.root.visible ? 'home' : 'hidden'; return;
+      }
+      this.fpBody.mesh.visible = true;
       const p = onPad ? departure.bodyPos : shipView.walkPos;
       const floorY = onPad ? p.y : shipDeckFloorY(shipView, p.z);
       const eyeHeight = onPad ? SHIP_WALK_EYE_HEIGHT
@@ -1528,6 +1541,7 @@ export class SurfaceGameplay {
         yaw: onPad ? departure.yaw : shipView.walkYaw,
         pitch: onPad ? departure.pitch : shipView.walkPitch,
         fov: this.camera.fov,
+        wrist: skydiveCtl?.inFront ? null : wrist,
         onGround: !onPad || departure.grounded,
         vy: onPad ? departure.verticalSpeed : 0,
         sprint: shipView.running ?? Boolean(sprinting),

@@ -15,6 +15,8 @@ import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/d
 import { berthCourse } from './voyage-berth.js';
 import { restBerth, wakeBerth } from './station/berth-buffers.js';
 import { portPulseRange } from './station/contact.js';
+import { homeStay } from './station/home.js';
+import { HomeSounds } from './station/home-sounds.js';
 import { StationArrival, SHIFT_HOURS, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
 import { FleetViewer } from './station/fleet.js';
@@ -118,6 +120,11 @@ import { WalkHud } from './walk-hud.js';
 import { WristInGame } from './atlas/in-game.js';
 import { FieldCamera } from './field-camera.js';
 import { Surveyor, subjectName } from './survey/surveyor.js';
+import { falling } from './survey/sight.js';
+import { HOME_SYSTEM_ID } from './galaxy-layout.js';
+import { Farshore } from './farshore/in-game.js';
+import { office } from './station/dispatch-office.js';
+import { wear } from './halcyon/ship/livery.js';
 import { Album } from './album.js';
 import { sightOf } from './survey/sight.js';
 import { goalName, placeName, wayTo } from './atlas/wrist.js';
@@ -157,6 +164,13 @@ import { surfaceInteraction } from './surface-interaction.js';
 import { groundTracks } from './ground-tracks.js';
 import { MotorPool } from './rover/rover.js';
 import { BoardRun } from './surface/board/run.js';
+import { BoardRace } from './surface/race/race.js';
+import { Planner } from './surface/race/planner.js';
+import { Records } from './surface/race/records.js';
+import { RaceShow } from './surface/race/show.js';
+import { RaceHud } from './surface/race/race-hud.js';
+import { RaceSound } from './surface/race/race-sound.js';
+import { regulars } from './surface/race/regulars.js';
 import { Outings } from './surface/outings.js';
 import { treadGround } from './tread-ground.js';
 import { SuitPlumes, SuitWash } from './surface/suit-plumes.js';
@@ -178,8 +192,8 @@ import { atmosphereBody } from './cloud/atmosphere-body.js';
 import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
 import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
 import { cropRect, photoFileName, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
-import { onLanguageChange, say, t, words } from './i18n/index.js';
-import { localName } from './i18n/names.js';
+import { isChinese, onLanguageChange, say, t, words } from './i18n/index.js';
+import { latinName, localName } from './i18n/names.js';
 
 window.deepSpaceBoot?.begun();
 // Phones and tablets stop here for good (#mobile-gate in index.html).
@@ -1486,6 +1500,9 @@ let timeWarp = null;
 let photoEntry = null;
 // The lens at the walker's own eye, and whoever keeps what either lens takes (below, by the wrist's map)
 let fieldCamera = null, surveyor = null, album = null;
+// The board every ship carries a copy of, and where one means to go once the ship flies: { star, bodyId, destination, port, label }
+let farshore = null, flightPlan = null;
+const screenUp = () => !!radioUI?.isOpen || !!farshore?.isOpen;      // a page lies over the picture, and the game goes on behind it
 const _photoCamWorld = new THREE.Vector3();
 const _photoCamQuat = new THREE.Quaternion();
 let boostVisual = 0;
@@ -1830,6 +1847,10 @@ function updateBerthMarker(port) {
 const fleet = new FleetViewer({ ship, onClose() {
   clearFlightInput();
   if (!document.hidden && !fleetEscHeld) void requestGameplayPointerLock();
+}, paints: {
+  worn: () => farshore?.record.look.ship ?? 'works', wear: (id) => farshore?.wear('ship', id),
+  can: (livery) => !!farshore?.may(livery),
+  why: ({ needs }) => (needs.job ? t('fleet.lockedSandpiper') : t('fleet.locked', { n: needs.standing })),
 } });
 
 // Escape also releases the browser's pointer lock. Reacquire only after
@@ -1854,9 +1875,19 @@ function jumpOnDeck() {
 }
 
 function openDispatch() {
-  if (arrival || paused || fleet.isOpen || state !== 'hangar' || !departure.atDispatch()) return;
+  if (arrival || paused || fleet.isOpen || screenUp() || state !== 'hangar' || !departure.atDispatch()) return;
+  departure.velocity.setScalar(0); farshore.open('work');
+}
+// The bed to get out of, the lift to be sent for: true if there was something.
+function useHome() {
+  if (state !== 'hangar' || arrival || paused || fleet.isOpen || screenUp() || homeNight) return false;
+  const offer = departure.offer(); if (!offer) return false; offer.do(departure); return true;
+}
+function dockRamp() {
+  shipView.toggleRamp(departure.bodyPos);
+}
+function openShipFile() {
   clearFlightInput();
-  departure.velocity.setScalar(0);
   dispatchMarker.hidden = true;
   fleet.open(departure.port);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1930,6 +1961,7 @@ portalView = new PortalView({
 portalView.setSize(window.innerWidth, window.innerHeight, renderDpr);
 const weapons = new ShipWeapons(scene);
 const audio = new FlightAudio();
+const homeSounds = new HomeSounds(audio);
 const shipAudio = new ShipAudio(audio);
 const music = new BackgroundMusic();
 const radio = new ShipRadio();
@@ -1944,7 +1976,7 @@ function unlockAudio() {
   if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
 // ARGALI and its hoist (?rover=0 leaves them in orbit)
-let motorPool = null, boardRun = null;
+let motorPool = null, boardRun = null, boardRace = null, raceHud = null;
 // All that is sent down for whoever walks, and ridden: what is asked of any of them is asked here (surface/outings.js)
 const outings = new Outings();
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
@@ -2342,13 +2374,13 @@ spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked &&
 function canUseViewZoom() {
   return !paused && !fleet.isOpen
     && !starMap?.isOpen
-    && !radioUI?.isOpen
+    && !screenUp()
     && !pendingRoute
     && !document.body.classList.contains('hero-active')
     && state !== 'warp'
     && state !== 'boarding';
 }
-shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !radioUI?.isOpen && (
+shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !screenUp() && !wristMap.map.wanted && (
   state === 'space'
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
@@ -2778,6 +2810,10 @@ if (qs.get('rover') !== '0') {
     const out = boardRun.spot(walkCtl.planet), at = full || out ? boardRun.about() : {};
     return { name: t('board.name'), label: t(out && at.can ? 'board.putAway' : 'board.name'), note: at.why === 'board.coming' ? t('wrist.coming') : at.why ? t(at.why) : out ? far(boardRun) : t('wrist.inOrbit'), can: !!at.can };
   } });
+  const records = new Records(), keyOf = (planet) => Places.key(universe.system?.star?.id, planet.bodyId);
+  boardRace = new BoardRace({ run: boardRun, records, keyOf, audio, nameOf: (planet) => planet.name, show: new RaceShow(scene, { front: SHIP_FOREGROUND_LAYER }),
+    planner: new Planner({ rocks: rockField, flora: farFlora, keyOf, known: (planet) => worldPlaces.runs(keyOf(planet)), ridden: (planet) => records.on(keyOf(planet)) }) });
+  boardRace.who = regulars; boardRace.sounds = new RaceSound(audio).tells; raceHud = new RaceHud(boardRace);
 }
 window.addEventListener('keydown', (e) => {
   unlockAudio();
@@ -2790,11 +2826,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyM' || e.code === 'Tab') {
     e.preventDefault();
-    if (departure) return;
     if (starMap?.isOpen) closeStarMap();
-    else if (!paused && state === 'walk' && !outings.aboard) {
-      // on foot the map is on the wrist; with no hand free for it, M still opens the chart
-      if (!e.repeat && !wristMap.key(null, e) && e.code === 'KeyM') openStarMap();
+    else if (!paused && (e.code === 'Tab' ? wristPlace() : wristPlace() && wristPlace() !== 'seat') && !outings.aboard) {
+      // It is worn wherever one is. In the seat M is the ship's chart; with no hand free for the wrist, it is that everywhere.
+      if (!e.repeat && !wristMap.key(null, e) && (e.code === 'KeyM' || !wristWorld())) openStarMap();
     }
     else if (!paused && !['warp', 'landing', 'takeoff', 'skydive'].includes(state)) openStarMap();
     return;
@@ -2808,7 +2843,8 @@ window.addEventListener('keydown', (e) => {
     radioUI.handleKey(e);
     return;
   }
-  if (!e.repeat && e.code === 'KeyN' && state === 'walk' && !paused && !outings.aboard && !photoMode.active && !radioUI.isOpen && wristMap.key('radio')) return;
+  if (farshore?.isOpen) return;
+  if (!e.repeat && e.code === 'KeyN' && (state === 'walk' && !outings.aboard || state === 'hangar') && !paused && !photoMode.active && wristMap.key('radio')) return;
   if (!e.repeat && e.code === 'KeyN' && !pendingRoute && !photoMode.active && canUseRadio()) {
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
     if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
@@ -2888,8 +2924,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (!e.repeat && e.code === 'KeyF' && !paused) {
     if (state === 'walk' && outings.use()) return;
+    if (useHome()) return;
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
-    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
+    if (state==='hangar' && departure.nearRamp()) dockRamp();
     else if (state === 'space' && spaceCtl.voyage) {
       ui.setHint(() => t('voyage.noLeaveSeat'), false);
     } else if (state === 'space' && (shipView.isCockpit() || spaceCtl.program)) {
@@ -2913,8 +2950,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (!e.repeat && e.code === 'KeyX') requestBrake();
   if (!e.repeat && e.code === 'KeyG' && pressDrive()) return;
+  if (!e.repeat && e.code === 'KeyG' && state === 'walk' && !paused && boardRun?.aboard) boardRace.press();
   if (!e.repeat && e.code === 'KeyE' && !paused) {
-    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
+    if (state==='hangar' && departure.nearRamp()) dockRamp();
     else if (state === 'walk' && !outings.aboard && isNearExteriorRamp()) shipView.toggleRamp();
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) requestCabinRamp();
   }
@@ -3060,8 +3098,9 @@ starMap = new StarMap({
   onRequestClose: () => closeStarMap(),
   onPortTarget: id => {
     const port = findPort(universe.system.ports, id);
-    if (!port || state !== 'space') return;
+    if (!port) return;
     closeStarMap();
+    if (state !== 'space') return setPlan({ star: universe.system.star, port, label: `${port.site.name} · ${port.bay.id}` });
     setCourse({ port });
   },
   charts: worldCharts, places: worldPlaces,
@@ -3069,30 +3108,48 @@ starMap = new StarMap({
     tuning: (starId, bodyId) => universe.bodyTuning?.(starId, bodyId) }),
   getHere: () => wristMap.standing(),
   onGoal: (goal, flown) => wristMap.goal(goal, flown),
-  getCourse: () => voyageNav.goal,
+  getCourse: () => voyageNav.goal ?? planned(),
   onClearCourse: () => {
-    voyageNav.clear();
-    ui.setHint(spaceControlHint, false);
+    voyageNav.clear(); flightPlan = null;
+    if (state === 'space') ui.setHint(spaceControlHint, false);
   },
   onWarpTarget: (star, bodyId = null, destination = null) => {
-    const local = star.id === universe.system.star.id;
-    closeStarMap(local || !manualCrossing);
-    if (local) {
-      const system = universe.system;
-      let target = system.bodyById.get(bodyId);
-      if (!target && bodyId) {
-        target = system.buildBody(bodyId, { deferRoots: true });
-        if (target && !target.isBlackHole) {
-          target.group.visible = false;
-          deferredSystemWarmQueue.push({ system, body: target });
-        }
-      }
-      if (target) setCourse(target.isBlackHole ? { hole: target } : { body: target, destination });
-      return;
-    }
-    setPendingRoute(star, bodyId, destination);
+    closeStarMap(star.id === universe.system.star.id || !manualCrossing);
+    if (state === 'space') headFor(star, bodyId, destination); else setPlan({ star, bodyId, destination });
   },
 });
+/** The ship is flying: her course is set, or laid out where there is a choice of ways. */
+function headFor(star, bodyId = null, destination = null) {
+  const { system } = universe;
+  if (star.id !== system.star.id) return setPendingRoute(star, bodyId, destination);
+  let target = system.bodyById.get(bodyId);
+  if (!target && bodyId) {
+    target = system.buildBody(bodyId, { deferRoots: true });
+    if (target && !target.isBlackHole) {
+      target.group.visible = false;
+      deferredSystemWarmQueue.push({ system, body: target });
+    }
+  }
+  if (target) setCourse(target.isBlackHole ? { hole: target } : { body: target, destination });
+}
+
+// ---- where one means to go, chosen before the ship flies --------------------------
+/** plan: { star, bodyId, destination } or { star, port }. It becomes her course once she is under way. */
+function setPlan(plan) {
+  const spec = generateSystemSpec(SEED, plan.star), body = plan.bodyId && [...spec.bodies].find(({ bodyId }) => bodyId === plan.bodyId);
+  flightPlan = { ...plan, name: plan.port?.site.name ?? body?.name ?? spec.name, label: plan.label ?? [body?.name ?? spec.name, plan.destination?.label].filter(Boolean).join(' · ') };
+  ui.setHint(() => t('course.planned', { name: localName(flightPlan?.label ?? '') }), false); farshore?.redraw();
+}
+// The same as the star map asks for a course
+function planned() {
+  if (!flightPlan) return null; const { star, bodyId, destination, port, label } = flightPlan, here = star.id === universe.system.star.id;
+  return { label, destination, ...(port ? { port } : here ? { body: { bodyId } } : { star, bodyId }) };
+}
+/** In a frame of flight with the helm one's own. */
+function followPlan() {
+  if (!flightPlan || state !== 'space' || departure || arrival || !spaceCtl.enabled || pendingRoute || riftRoute || voyageNav.goal || shipView.helm) return;
+  const { star, bodyId, destination, port } = flightPlan; flightPlan = null; if (port) setCourse({ port }); else headFor(star, bodyId, destination); farshore?.redraw();
+}
 function requestBrake() {
   if (state !== 'space' || paused || starMap?.isOpen || pendingRoute) return;
   if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
@@ -3148,36 +3205,41 @@ function canUseRadio() {
     && !arrival && !fleet.isOpen && !starMap?.isOpen && !photoMode.active
     && (isShipRadioState(state) || atRoverWheel() || state === 'walk' && wristMap.suitRadio);
 }
+const MOUSE_STATES = ['space', 'hangar', 'walk', 'skydive', 'shipwalk', 'landed'];
 let radioEscHeld = false;
 const radioUI = new ShipRadioUI({
   radio,
   onUserGesture: unlockAudio,
-  onOpen: () => {
-    if (paused) {
-      paused = false;
-      presentedFrames.setPaused(false, performance.now());
-      pauseOverlay.classList.add('hidden');
-      ui.showGraphicsSettings?.(false);
-      audio.setPaused(false);
-      music.setPaused(false);
-      radio.setGamePaused(false);
-    }
-    clearFlightInput();
-    spaceCtl.enabled = false;
-    shipView.clearFreeLook();
-    ui.setCrosshair(false);
-    if (document.pointerLockElement) document.exitPointerLock();
-  },
-  onClose: async ({ restoreInput = true } = {}) => {
-    clearFlightInput();
-    spaceCtl.enabled = state === 'space' && !paused && !starMap?.isOpen;
-    ui.setCrosshair(state === 'space' || state === 'walk' || state === 'skydive');
-    if (restoreInput && !paused && !radioEscHeld && !window.NMS_NOLOCK && pointerLockInput
-      && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
-      try { await renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
-    }
-  },
+  onOpen: () => pageRaised(),
+  onClose: ({ restoreInput = true } = {}) => pageLowered(restoreInput && !radioEscHeld),
 });
+/** A page has been laid over the picture: the hands are the reader's, and the game goes on. */
+function pageRaised() {
+  if (paused) {
+    paused = false;
+    presentedFrames.setPaused(false, performance.now());
+    pauseOverlay.classList.add('hidden');
+    ui.showGraphicsSettings?.(false);
+    audio.setPaused(false);
+    music.setPaused(false);
+    radio.setGamePaused(false);
+  }
+  clearFlightInput();
+  spaceCtl.enabled = false;
+  shipView.clearFreeLook();
+  ui.setCrosshair(false);
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+async function pageLowered(restoreInput = true) {
+  clearFlightInput();
+  spaceCtl.enabled = state === 'space' && !paused && !starMap?.isOpen;
+  ui.setCrosshair(state === 'space' || state === 'walk' || state === 'skydive');
+  if (restoreInput) await takeMouse();
+}
+async function takeMouse() {
+  if (document.hidden || paused || window.NMS_NOLOCK || !pointerLockInput || document.pointerLockElement || !MOUSE_STATES.includes(state)) return;
+  try { await renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
+}
 // Escape also releases browser pointer lock; hold recovery until keyup so
 // closing the radio drawer with Esc never leaks into pauseGame().
 window.addEventListener('keydown', (e) => {
@@ -3190,11 +3252,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Escape' || !radioEscHeld) return;
   radioEscHeld = false;
-  if (!document.hidden && !paused && !radioUI.isOpen && !starMap?.isOpen && !fleet.isOpen
-    && !window.NMS_NOLOCK && pointerLockInput
-    && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
-    try { renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
-  }
+  if (!screenUp() && !starMap?.isOpen && !fleet.isOpen) void takeMouse();
 }, true);
 window.addEventListener('blur', () => { radioEscHeld = false; });
 radioButton?.addEventListener('click', () => {
@@ -3369,12 +3427,13 @@ function worldAbout() {
   if (!['space', 'landed', 'shipwalk'].includes(state)) return null;
   const planet = state === 'space' ? nearest : ship.parkedPlanet || nearest;
   if (!planet?.bodyId || planet.isBlackHole || nearestAlt >= Math.max(planet.atmoHeight || 0, planet.R * .02)) return null;
-  return { bodyId: planet.bodyId, dir: wristMap.standing()?.up ?? null };
+  return { bodyId: planet.bodyId, dir: wristMap.standing()?.self ?? null };
 }
 
 function openStarMap() {
-  if (pendingRoute || departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'skydive'].includes(state)) return;
+  if (pendingRoute || departure && !['hangar', 'landed'].includes(state) || arrival || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'skydive'].includes(state)) return;
   if (radioUI.isOpen) radioUI.close({ restoreInput: false });
+  if (farshore?.isOpen) farshore.close();
   if (riftRoute) cancelRiftRoute();
   cancelTimeWarp();
   clearFlightInput();
@@ -3395,10 +3454,7 @@ async function closeStarMap(restoreInput = true) {
   audio.setPaused(false);
   spaceCtl.enabled = state === 'space';
   ui.setCrosshair(state === 'space' || state === 'walk' || state === 'skydive');
-  if (restoreInput && !window.NMS_NOLOCK && pointerLockInput
-    && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
-    try { await renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
-  }
+  if (restoreInput) await takeMouse();
 }
 
 window.addEventListener('ui-sound', (event) => audio.playUi?.(event.detail));
@@ -3571,6 +3627,7 @@ function openVisit() {
 
 /** On foot the eye is the lens, and one walks with it; anywhere else, or asked for by name, it flies free. */
 function takePictures(event = null) {
+  if (!paused && wristMap?.after(() => takePictures())) return true;
   if (!fieldCamera || !onFootWithHands()) return enterPhotoMode();
   if (paused) { void resumeGame().then((ok) => { if (ok) fieldCamera.raise(); }); return true; }
   return fieldCamera.key(event) || enterPhotoMode();
@@ -3708,6 +3765,7 @@ function enterPhotoMode() {
     return false;
   }
   if (radioUI.isOpen) radioUI.close({ restoreInput: false });
+  if (farshore?.isOpen) farshore.close();
   if (paused) {
     ui.showGraphicsSettings?.(false);
     pauseOverlay.classList.add('hidden');
@@ -3909,6 +3967,7 @@ function pauseGame({ overlay = true } = {}) {
   // other.  Wait until the hand-off to flight is complete.
   if (document.body.classList.contains('hero-active')) return;
   if (radioUI.isOpen) radioUI.close({ restoreInput: false });
+  if (farshore?.isOpen) farshore.close();
   if (pulseBurst?.charging) cancelPulseBurst();
   cancelTimeWarp();
   paused = true;
@@ -4260,7 +4319,7 @@ function updateTimeWarp() {
 }
 
 document.addEventListener('pointerlockchange', () => {
-  if (fleet.isOpen || fleetEscHeld || radioUI.isOpen || radioEscHeld) return;
+  if (fleet.isOpen || fleetEscHeld || screenUp() || radioEscHeld || boardEscHeld) return;
   if (!document.pointerLockElement && !window.NMS_NOLOCK && !document.hidden && (wristMap.released() || fieldCamera?.released())) return;
   if (document.pointerLockElement === renderer.domElement && !paused && !starMap?.isOpen) {
     spaceCtl.enabled = state === 'space' && !arrival;
@@ -4279,7 +4338,7 @@ document.addEventListener('visibilitychange', () => {
     // hidden.  The star map is already an input-gated, audio-paused mode, so
     // closing it and opening the flight pause screen destroys the player's
     // navigation context for no safety benefit.
-    if (starMap?.isOpen || fleet.isOpen || radioUI.isOpen) {
+    if (starMap?.isOpen || fleet.isOpen || screenUp()) {
       clearFlightInput();
       return;
     }
@@ -4321,7 +4380,7 @@ function spaceControlHint() {
   const rmb = shipView.isCockpit()
     ? t('hint.lookCockpit')
     : t('hint.lookChase');
-  return t('hint.flight', { look: rmb });
+  return t('hint.flight', { look: rmb }) + (shipView.isCockpit() ? t('hint.wrist') : '');
 }
 
 let landedRequireKeyRelease = false;
@@ -5558,13 +5617,14 @@ function updateMotorPool(dt) {
   outings.tell(state === 'walk' && fieldCamera?.wanted ? 'camera' : null);
 }
 // It is fetched once there is snow under one's boots, and is on the card before it is asked for.
-let boardWarm = false;
+let boardWarm = false, raceWarm = false;
 function updateBoard(dt, c) {
   if (!boardRun.loading && state === 'walk' && !paused && walkCtl.sunk > .012) boardRun.load();
   if (boardRun.ready && !boardWarm) boardWarm = boardRun.roots.every(prepareExterior);
+  else if (boardWarm && !raceWarm) { void boardRace.show.load(); if (boardRace.show.ready) raceWarm = boardRace.roots.every(prepareExterior); }
   boardRun.update(dt, c);
   c.mounted = state === 'walk' ? boardRun.mount(nav) : null;
-  boardVeil(boardRun.black);
+  boardVeil(Math.max(boardRun.black, boardRace.black));
 }
 // The blink of an eye on the way up the hill, for whoever would rather be there.
 let blink = null;
@@ -7162,7 +7222,7 @@ function updateWalkHud(dt) {
       : shipFar > BOARD_DISTANCE ? callShip : shipLeft && !aboard && !riding ? { say: t('walk.boardRamp') } : null,
     rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
       : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
-    lift: boardRun?.lift(t) ?? null,
+    lift: boardRun?.lift(t) ?? null, race: boardRun?.aboard ? boardRace.call(t) : null,
     // (offered once it is dark, and there while it burns)
     lamp: walkCtl.swimming || riding && !boardRun?.aboard || !lampOn() && envDay > .16 ? null : { key: 'L', say: t(lampOn() ? 'walk.lampOff' : 'walk.lampOn') },
     gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
@@ -7190,7 +7250,7 @@ function updateWalkHud(dt) {
     goalMark.act = bound.name;
     marks.goal = seenFromLens(goalMark, 6);
   }
-  if (wrist) for (const id in marks) delete marks[id];
+  if (wrist || boardRace?.on) for (const id in marks) delete marks[id];      // (in a race there is one place to go)
 
   let gun = null;
   if (surfaceWeapons.armed && !aboard && !walkCtl.swimming) {
@@ -7204,6 +7264,7 @@ function updateWalkHud(dt) {
   const { elements } = camera.projectionMatrix;
   walkHud.update(dt, { place: walkGround.place, light: envDay * envInAtmo, calls, marks, lens: [elements[0], elements[5]], gun,
     hold: cab || picking || wrist || surfaceWeapons.ads || surfaceGameplay.hud.hurt || document.getElementById('location-card')?.classList.contains('is-shown') });
+  raceHud?.update(dt, camera, nav);
 }
 const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
 
@@ -7216,13 +7277,33 @@ function emptyHands() {
   if (surfaceWeapons.armed) surfaceWeapons.toggleHolster();
   return !surfaceWeapons.armed && (!vm || vm.isHolstered());
 }
+/** Where whoever wears it stands: on the ground, in port, in the cabin or in the seat; null with no arm to raise. */
+function wristPlace() {
+  if (state === 'walk') return walkCtl.planet ? 'ground' : null;
+  if (state === 'hangar') return departure ? 'port' : null;
+  if (state === 'shipwalk') return shipView.shipwalk && shipView.seatT >= 1 && !sleeping ? 'cabin' : null;
+  return (state === 'space' || state === 'landed') && shipView.isCockpit() && shipView.seatT >= 1 ? 'seat' : null;
+}
+/** The world that is on it: the one stood on, or the solid one that is nearest. It does not change while it is looked at. */
+let wristShows = null;
+function wristWorld() {
+  const place = wristPlace(), solid = (planet) => !!planet?.height && !planet.isGasGiant && !planet.isBlackHole; if (!place) return null;
+  if (place === 'ground') return walkCtl.planet; if (departure) return departure.port.planet;
+  if (state === 'landed' || !shipView.helm && ship.parkedPosUniv) return solid(ship.parkedPlanet) ? ship.parkedPlanet : null;
+  if (wristMap?.map.wanted && universe.planets().includes(wristShows)) return wristShows;
+  let least = Infinity; wristShows = null;
+  for (const planet of universe.planets()) if (solid(planet)) { const far = nav.pos.distanceTo(planet.posUniv) - planet.R; if (far < least) { least = far; wristShows = planet; } }
+  return wristShows;
+}
+const wristFree = () => !paused && !arrival && loadingCleared && !starMap?.isOpen && !screenUp() && !fleet.isOpen && !album?.isOpen && !photoMode.active && !pendingRoute && !riftRoute && !pulseBurst && !timeWarp;
 function handsBusy() { keys.ShiftLeft = keys.ShiftRight = false; surfaceWeapons.releaseInput(); shipView.fpZoomTarget = 1; }
 const wristMap = new WristInGame({
   charts: worldCharts, places: worldPlaces,
   starMap: () => openStarMap(), photo: () => takePictures(), album: () => openAlbum('survey'), callShip: () => recallShip(), callGear: (id) => outings.call(id) ?? false,
+  shore: { press: (id) => farshore.press(id) }, name: () => farshore.name(), aboard: () => isShipRadioState(),
   wait: (kind) => (kind === 'eclipse' ? waitForEclipse() : waitForSolarEvent(kind)),
   radio, hearRadio: unlockAudio, radioPanel: () => { unlockAudio(); radioUI.open(); },
-  holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
+  holdMouse: () => { if (!screenUp() && !starMap?.isOpen && !album?.isOpen) void takeMouse(); },
   say: (words) => ui.setHint(words, false),
   world: (key) => universe.system?.planets.find((planet) => planet.height && !planet.isGasGiant && Places.key(universe.system.star?.id, planet.bodyId) === key) ?? null,
   shown: (scene) => nodePipeline.post?.holo.ahead(scene),
@@ -7245,18 +7326,29 @@ const wristMap = new WristInGame({
   wrist: {
     stopped: () => paused,
     key: (planet) => Places.key(universe.system?.star?.id, planet.bodyId),
-    planet: () => (state === 'walk' ? walkCtl.planet : null),
-    here: () => wristHere.copy(walkCtl.posLocal).normalize(),
+    place: wristPlace,
+    planet: wristWorld,
+    here: () => (state === 'walk' ? wristHere.copy(walkCtl.posLocal) : wristWorld()?.worldPositionToLocal(nav.pos, wristHere) ?? wristHere.set(1, 0, 0)).normalize(),
+    high: () => { const planet = wristWorld(); return planet ? Math.max(0, nav.pos.distanceTo(planet.posUniv) - planet.R) : 0; },
     facing() {
+      if (state !== 'walk') {
+        const planet = wristWorld(); if (!planet) return wristFacing.set(0, 0, 1); planet.worldPositionToLocal(nav.pos, wristUp).normalize();
+        return wristFacing.set(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(_wristTurn.copy(planet.frameOrientation).invert()).projectOnPlane(wristUp).normalize();
+      }
       walkCtl.frame(wristHere.copy(walkCtl.posLocal).normalize(), wristSide, wristFacing);
       return wristFacing.multiplyScalar(Math.cos(walkCtl.yaw)).addScaledVector(wristSide, Math.sin(walkCtl.yaw));
     },
-    ready: () => state === 'walk' && !paused && !departure && !arrival && !starMap?.isOpen && !radioUI.isOpen && !photoMode.active
-      && !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded && !fieldCamera?.active,
-    holds: () => state === 'walk' && !paused && !starMap?.isOpen && !radioUI.isOpen && !photoMode.active && !outings.aboard && !boardRun?.stage && !outings.picking
-      && !walkCtl.swimming && !walkCtl.sliding && !walkCtl.running && walkCtl.vR > -7,
+    ready() {
+      const place = wristPlace(); if (!place || !wristFree() || fieldCamera?.active || !wristWorld()) return false;
+      return place === 'ground' ? !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && walkCtl.grounded : place !== 'port' || departure.grounded;
+    },
+    holds() {
+      const place = wristPlace(); if (!place || !wristFree()) return false;
+      return place !== 'ground' || !outings.aboard && !boardRun?.stage && !outings.picking && !walkCtl.swimming && !walkCtl.sliding && !walkCtl.running && walkCtl.vR > -7;
+    },
+    shore: { first: () => !!farshore?.first(wristPlace()), card: () => farshore.card(), tile: () => farshore?.tile() ?? '', turn: () => !!farshore?.turn() },
     empty: emptyHands,
-    raised: handsBusy,
+    raised: () => { handsBusy(); departure?.stay?.light(); },
     arm: () => surfaceGameplay.fpBody?.wrist ?? null,
     gain: () => 1 / Math.max(renderer.toneMappingExposure, 1e-3),
     // when each thing that can be waited for comes: { id, note, dim }
@@ -7270,11 +7362,13 @@ const wristMap = new WristInGame({
     cue: (kind) => audio.playUi?.(kind === 'hover' ? 'ui_hover' : 'ui_click'),
     name: (planet) => localName(planet.name), kind: worldKind,
     weather(dir) {
-      const planet = walkCtl.planet, at = wristUp.set(dir.x, dir.y, dir.z), here = at.distanceTo(_v.copy(walkCtl.posLocal).normalize()) * planet.R < 9000;
+      const planet = wristWorld(); if (!planet) return null;
+      const at = wristUp.set(dir.x, dir.y, dir.z), here = planet === nearest && nearestAlt < 9000 && at.distanceTo(planet.worldPositionToLocal(nav.pos, _v).normalize()) * planet.R < 9000;
       const air = here ? skyHere(planet) : planet.weatherAt?.(at); if (!air) return null;
       const { value, unit } = celsius(air.temperatureK ?? planet.temperatureK ?? 273); return [`${value} ${unit}`, skyName(planet, air)].filter(Boolean).join(' · ');
     },
     ship() {
+      if (state !== 'walk') return {};
       if (recallInFlight) return { note: t('wrist.coming') };
       if (ship.orbitalStandby || !ship.parkedPosUniv) return { note: t('wrist.inOrbit'), can: true };
       const far = parkedShipDistance(); if (ship.parkedPlanet !== walkCtl.planet || !ship.parkedLocal) return { can: true };
@@ -7282,10 +7376,11 @@ const wristMap = new WristInGame({
     },
     // the page of this world in the survey: what has been photographed, and what is still to be
     book() {
-      const page = surveyor.page(), { got, all, lines } = surveyor.survey.page(page?.key, page?.sheet ?? []);
+      const world = wristWorld(), key = world && Places.key(universe.system.star?.id, world.bodyId);
+      const page = surveyor.page(world && { key, planet: world, system: universe.system, marks: worldPlaces.of(key), raw: worldPlaces.needsSurvey(key) }), { got, all, lines } = surveyor.survey.page(page?.key, page?.sheet ?? []);
       return { name: localName(page?.name ?? ''), got, all, standing: surveyor.survey.standing, lines: lines.filter(({ stated }) => stated).map(({ line, by }) => ({ name: subjectName(by ?? line), got: !!by })) };
     },
-    gear: (full) => outings.gear(walkCtl.planet, t, full),
+    gear: (full) => (state === 'walk' ? outings.gear(walkCtl.planet, t, full) : []),
   },
 }, { camera, canvas: renderer.domElement });
 
@@ -7313,14 +7408,17 @@ surveyor = new Surveyor({
 // to on foot, from the pause menu to the menu.
 let albumFrom = null;
 function openAlbum(tab) {
-  if (album.isOpen || photoMode.active || starMap?.isOpen || radioUI.isOpen || !loadingCleared || document.body.classList.contains('hero-active')) return;
+  if (album.isOpen || photoMode.active || starMap?.isOpen || screenUp() || !loadingCleared || document.body.classList.contains('hero-active')) return;
   albumFrom = paused ? 'pause' : 'game';
   if (!paused) pauseGame({ overlay: false });
   clearFlightInput(); if (document.pointerLockElement) document.exitPointerLock();
   album.open(tab);
 }
 album = new Album({
-  closed(byEscape) {
+  canPost: () => !!state && ['hangar', 'walk', 'shipwalk', 'landed', 'space'].includes(state), posted: (id) => farshore.forum.posted(id), post: (photo) => farshore.post(photo),
+  closed(byEscape, then) {
+    // (what opens in its place has the game go on)
+    if (then) { then(); return; }
     if (albumFrom === 'pause') { ui.pauseMenu?.reset({ focus: true }); return; }
     const on = () => resumeGame().then((ok) => { if (!ok && paused) { pauseOverlay.classList.remove('hidden'); ui.pauseMenu?.reset({ focus: true }); } });
     // (the mouse is not to be had again while Escape is down)
@@ -7334,25 +7432,96 @@ album = new Album({
 }, { surveyor });
 fieldCamera = new FieldCamera({
   stopped: () => paused, stop: () => pauseGame(),
-  ready: () => onFootWithHands() && !paused && !starMap?.isOpen && !radioUI.isOpen && !wristMap.map.awake,
-  holds: () => onFootWithHands() && !starMap?.isOpen && !radioUI.isOpen && !pendingRoute,
-  empty: emptyHands, raised: handsBusy,
+  ready: () => onFootWithHands() && !paused && !starMap?.isOpen && !screenUp() && !wristMap.map.awake,
+  holds: () => onFootWithHands() && !starMap?.isOpen && !screenUp() && !pendingRoute,
+  empty: emptyHands, raised: () => { handsBusy(); departure?.stay?.light(); },
   settled: () => photoReady(),        // (the ground has all it asked for; it does not move while nothing does)
   freeLens: () => enterPhotoMode(),
   gun: (index) => (index < 0 ? surfaceWeapons.toggleHolster() : surfaceWeapons.take(index)),
   key: (code) => { if (!wristMap.key(code === 'KeyN' ? 'radio' : null) && code === 'KeyM') openStarMap(); },
   holdMouse: () => { if (state === 'walk' && !paused && !document.pointerLockElement && !window.NMS_NOLOCK && pointerLockInput) renderer.domElement.requestPointerLock()?.catch?.(() => {}); },
-  told: () => surveyor.g.told(),
+  told: () => surveyor.g.told(), would: (seen) => farshore.would(surveyor.page()?.key, seen),
   share: (fov) => shareScenery(false, fov),
   fileName: () => photoFileName({ system: localName(universe.system?.name || ''), body: localName(surveyBody()?.name || '') }, new Date()),
   say: (words) => ui.setHint(words, false),
   cue: (kind) => audio.playUi?.(kind === 'shutter' ? 'shutter' : kind === 'hover' ? 'ui_hover' : 'ui_click'),
 }, { canvas: renderer.domElement, surveyor });
 
+// ---- Farshore: what is asked of one, and what is done about it (src/farshore/) ----------
+const bodyKey = (body) => (body?.bodyId ? Places.key(universe.system.star?.id, body.bodyId) : null);
+const whereabout = () => (state === 'walk' ? walkCtl.planet : departure?.port.planet ?? ((state === 'landed' || state === 'shipwalk') && ship.parkedPlanet || bodyHere()));
+/** What is meant by a place of a kind on a world: the one that is named, or the nearest that is known. */
+function placeFor({ star, body, kind = null, dir = null }) {
+  if (dir) return Array.isArray(dir) ? { x: dir[0], y: dir[1], z: dir[2] } : dir; if (!kind) return null;
+  const key = Places.key(star, body), stood = wristMap.standing(), up = stood?.key === key ? stood.self : null, far = ({ dir: d }) => (up ? -(d.x * up.x + d.y * up.y + d.z * up.z) : 0);
+  return worldPlaces.of(key).filter((place) => place.kind === kind).sort((a, b) => far(a) - far(b))[0]?.dir ?? null;
+}
+let boardEscHeld = false;
+window.addEventListener('keyup', (e) => { if (e.key === 'Escape' && boardEscHeld) { boardEscHeld = false; if (!screenUp() && !starMap?.isOpen && !fleet.isOpen) void takeMouse(); } }, true);
+window.addEventListener('blur', () => { boardEscHeld = false; });
+const NEVER = { grass: false, falling: null, night: false, low: false, still: false, up: false, homeward: false, lamp: false };
+farshore = new Farshore({
+  seed: SEED, home: Places.key(HOME_SYSTEM_ID, 'planet-0'), star: () => universe.system?.star ?? null, spec: () => universe.system?.spec ?? null,
+  starById: (id) => universe.catalog.getSystem(id), nearest: (cells, n) => universe.catalog.nearestSystems(cells, n),
+  asks: () => gamePrefs.get().game.asks !== false, idle: () => walkCtl.grounded && !walkCtl.running && !walkCtl.sliding && !walkCtl.swimming,
+  when: (hour) => fromNow(hour - farshore.record.hours + celestialClock.hours), far: distanceText,      // (Farshore counts its own hours)
+  around() {
+    const planet = walkCtl.planet, at = state === 'walk' && planet && skyOverMe(); if (!at) return null; const next = skyWatch.eclipse(at, 2); if (next === undefined) return undefined;
+    const now = celestialClock.hours, key = bodyKey(planet), up = _v.copy(walkCtl.posLocal).normalize(), until = (hour) => (hour == null ? null : hour - now);
+    return { key, star: universe.system.star.id, body: planet.bodyId, world: planet.name, hours: farshore.record.hours, eclipse: next.here ? until(next.here.deep) : null, sunset: until(skyWatch.horizon(at, 'sunset')), sunrise: until(skyWatch.horizon(at, 'sunrise')),
+      falling: falling(skyHere(planet)), near: worldPlaces.of(key).filter(({ kind }) => kind).map(({ kind, dir }) => ({ kind, dir, far: Math.acos(clamp(dir.x * up.x + dir.y * up.y + dir.z * up.z, -1, 1)) * planet.R })) };
+  },
+  live: () => loadingCleared && !paused && !arrival && !document.body.classList.contains('hero-active'), hours: () => celestialClock.hours,
+  // a word would not be in the way: not with the hands full, nor in the last of a landing
+  calm: () => !wristMap.map.awake && !screenUp() && !fieldCamera?.active && !photoMode.active && !outings.aboard && !boardRun?.stage && !surfaceWeapons.armed && !spaceCtl.voyage && !timeWarp && !sleeping
+    && ['hangar', 'walk', 'shipwalk', 'landed', 'space'].includes(state) && !(state === 'space' && nearestAlt < 400),
+  say: (words) => ui.setHint(words, false), wristUp: () => wristMap.map.awake,
+  // (in the dark, against the shelf, it is louder than it means to be)
+  cue: (kind) => (kind === 'dm' ? homeSounds.play(departure?.stay?.lying && !homeRang ? (homeRang = true, 'ring') : 'message') : audio.playUi?.(kind === 'done' ? 'ui_click' : 'ui_hover')),
+  key: () => bodyKey(whereabout()), near: whereabout, foot: () => state === 'walk' && !!walkCtl.planet && !outings.aboard,
+  standing() {
+    const planet = walkCtl.planet; if (!planet || state !== 'walk') return NEVER;
+    const dir = _v.copy(walkCtl.posLocal).normalize(), high = planet.height(dir, planet.fullMaxFreq), dry = !planet.hasLiquid || high > planet.seaLevel + .2, biome = planet.biomeAt?.(dir, high);
+    // (the high country goes by the name of rock, and has grass on it well above where that begins)
+    const grows = dry && (['grass', 'forest', 'dryland'].includes(biome) || biome === 'rock' && ['lush', 'ocean'].includes(planet.type) && planet.landT(high) < .56 && planet.groundAt(dir).rock < .2);
+    const home = universe.catalog.getSystem(HOME_SYSTEM_ID)?.positionCells, { positionCells: from } = universe.system.star; let homeward = false;
+    if (home && from && universe.system.star.id !== HOME_SYSTEM_ID) homeward = _v2.set(home[0] - from[0], home[1] - from[1], home[2] - from[2]).normalize().dot(camera.getWorldDirection(_v)) > .985;
+    return { grass: grows, falling: falling(skyHere(planet)), night: envDay < .1, low: walkCtl.crouching, still: walkCtl.grounded && walkCtl.hSpeed.length() < .12, up: walkCtl.pitch > .42, homeward, lamp: lampOn() };
+  },
+  canGo(at) {
+    if (!farshore.worlds.body(at.star, at.body)) return false; const here = at.star === universe.system.star.id && whereabout()?.bodyId === at.body;
+    return !here || !!placeFor(at);
+  },
+  go(at) {
+    const star = universe.starById(at.star), key = Places.key(at.star, at.body), dir = placeFor(at), kind = dir ? at.kind ?? null : null, here = at.star === universe.system.star.id && whereabout()?.bodyId === at.body; if (!star) return;
+    const label = placeName(kind), destination = dir && { kind: 'coordinates', label, place: true, latitude: Math.asin(clamp(dir.y, -1, 1)) * 180 / Math.PI, longitude: Math.atan2(-dir.z, dir.x) * 180 / Math.PI };
+    if (dir) wristMap.goal({ key, kind, dir }, !here || state === 'space');
+    if (here && state !== 'space') return; if (state === 'space') headFor(star, at.body, destination || null); else setPlan({ star, bodyId: at.body, destination: destination || null });
+  },
+  // at: a job, or null for anywhere at all
+  bound(at) {
+    if (!at) return !!(worldPlaces.goal || voyageNav.goal || flightPlan); const { goal } = voyageNav, key = Places.key(at.star, at.body);
+    return worldPlaces.goal?.key === key || flightPlan?.star.id === at.star && flightPlan.bodyId === at.body
+      || !!goal && (goal.star?.id ?? universe.system.star.id) === at.star && (goal.star ? goal.bodyId : goal.body?.bodyId) === at.body;
+  },
+  opened: () => pageRaised(),
+  // (what is opened in its place wants the mouse left free)
+  closed(byEscape, then) { boardEscHeld = byEscape && !window.NMS_NOLOCK; void pageLowered(!byEscape && !then); then?.(); },
+  file: () => (state === 'hangar' && departure?.atDispatch() ? { label: t('dock.shipFile'), run: () => farshore.close(false, openShipFile) } : null),
+  boards: (what) => { departure?.port.stay?.rename(); office.tell({ ...what, to: flightPlan ? latinName(flightPlan.name).toUpperCase() : '' }); },
+  // the place one stands at, to be called something
+  spot() { const stood = state === 'walk' && wristMap.standing(); return stood ? { key: stood.key, dir: { x: stood.self.x, y: stood.self.y, z: stood.self.z }, world: walkCtl.planet.name } : null; },
+}, { surveyor, places: worldPlaces });
+boardRace?.onFinish((told) => farshore.raced({ ...told, world: walkCtl.planet?.name ?? boardRace.planet?.name ?? '', long: boardRace.course?.long ?? 0 }));
+
+let shipDressed = false;
 function updateWrist(dt) {
+  if (!shipDressed && ship.ext?.group) { shipDressed = true; const { ship: chosen } = farshore.record.look; if (chosen && chosen !== 'works') wear(ship, chosen); }
   camera.updateMatrixWorld();
   wristMap.update(dt);
   const up = wristMap.map.wanted || wristMap.map.active;
+  farshore.update(dt);
+  followPlan();
   document.body.classList.toggle('wrist-up', up);
   if (nodePipeline.post) nodePipeline.post.hologram = wristMap.map.active && !photoMode.active ? wristMap.map.scene : null;
 }
@@ -8138,7 +8307,7 @@ function stageOutside(world, port) {
 function stageHall(world, port) {
   const budget = Math.min(2 * 1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
-  for (const root of [port.hall, port.services?.root, port.structure?.root, ship.group]) {
+  for (const root of [port.stay?.ring, port.hall, port.services?.root, port.structure?.root, ship.group]) {
     if (!stageStaticMesh(world, root, budget)) return;
   }
 }
@@ -8162,6 +8331,45 @@ function prewarmHomePort(port) {
     });
 }
 
+// Out of the port at once, by no door: for what sets one down somewhere else.
+function quitPort() {
+  if (!departure) return;
+  departure.port.aperture = 0; departure.port.padZ = null;
+  shipView.stationRampLimit = null; ship.gearOffsets = [0, 0, 0]; departure = null;
+}
+
+// ---- the cabin in the ring, and the lift between it and A01 (src/station/home.js) ----------
+let homeNight = null, homeRang = false, homeCame = false;
+function openHome(port) {
+  // (&home=0: straight to the stores, for whoever tests the deck)
+  return port.homeReady ??= (port.rooms && port.bay.id === 'A01' && qs.get('home') !== '0' ? homeStay(port, {
+    sound(kind) { homeSounds.play(kind); if (kind === 'cabin-open') farshore.forum.hasten('hello-survey'); },
+    awake: () => loadingCleared, changed: () => nodePipeline.invalidateTemporalHistory('lift'), sleep: sleepAtHome, photos: () => surveyor.film.list(), plate: () => ({ name: farshore.forum.name === '2291' ? '' : farshore.forum.name, english: !isChinese() }),
+    left() { nodePipeline.invalidateTemporalHistory('lift'); if (!homeCame) { homeCame = true; showBerth(departure.port); } },
+  }) : Promise.resolve(null)).then((stay) => { if (stay) prewarmHome(stay); return stay; }, (error) => { console.warn('The living ring is not to be had', error); return null; }).then((stay) => { port.homeCame = true; return stay; });
+}
+function prewarmHome(stay) {
+  if (!nodePipeline.prewarm) return; const was = [stay.ring.visible, stay.home.root.visible]; stay.ring.visible = stay.home.root.visible = true;
+  nodePipeline.prepare(() => nodePipeline.prewarm(stay.ring, camera))?.catch?.((error) => console.warn('Home prewarm failed', error)); [stay.ring.visible, stay.home.root.visible] = was;
+}
+function showBerth({ site, bay, planet }) {
+  ui.showLocation({ title: () => localName(site.name), sub: () => t('berth.sub', { bay: bay.id, planet: localName(planet?.name || ''), system: localName(universe.system?.name || '') }) });
+}
+// A night's sleep: the sky goes on, and what is written meanwhile is there in the morning.
+function sleepAtHome() {
+  if (homeNight || !departure?.stay) return; homeNight = { at: performance.now(), stage: 'dark' }; ui.fadeTo(1, '#000', 1100);
+}
+function updateHome(dt) {
+  const stay = departure?.port.stay ?? null, inside = state === 'hangar' && !!stay?.inside;
+  if (ship.homeHidden !== !!stay?.away) { ship.homeHidden = !!stay?.away; ship.debugHidden = ship.homeHidden; }
+  homeSounds.update(paused || !inside ? 0 : stay.bed ? .8 : 1, { shut: inside ? 1 - stay.doors.cabin * .7 : 1, speed: inside ? stay.speed : 0 });
+  if (!homeNight) return; const over = performance.now() - homeNight.at;
+  if (homeNight.stage === 'dark' && over > 1250) {
+    if (stay?.inside) { celestialClock.set(celestialClock.hours + 8); stay.liedown(departure, { night: .8, slept: 8 }); nodePipeline.invalidateTemporalHistory('slept'); }
+    homeNight = { at: performance.now(), stage: 'waking' };
+  } else if (homeNight.stage === 'waking' && over > 500) { ui.fadeTo(0, '#000', 1500); homeNight = null; }
+}
+
 function startDeparture(port) {
   clearFlightInput();
   nav.vel.set(0, 0, 0);
@@ -8176,7 +8384,10 @@ function startDeparture(port) {
 }
 
 function frameArrival() {
-  if (arrival.shot === 'threshold') {
+  // (the cabin is waited for in the dark, but not for ever)
+  if (arrival.shot === 'threshold' && !arrival.port.homeCame && (arrival.waited = (arrival.waited ?? performance.now())) > performance.now() - 15000) {
+    openHome(arrival.port); arrival.pose(nav, camera.aspect);
+  } else if (arrival.shot === 'threshold') {
     // Both changes of reference frame are hidden by the closed picture.
     // The title preview must never write its lighting time to the save.
     referenceBodyFrameValid = false;
@@ -8185,6 +8396,8 @@ function frameArrival() {
       universe.system.updateCelestial(SHIFT_HOURS);
     }
     startDeparture(arrival.port);
+    const { stay } = arrival.port, new_ = farshore.record.hours < .02;
+    if (stay) { stay.first = new_; stay.liedown(departure, { night: new_ ? 2.6 : .7 }); homeRang = !new_; homeCame = false; }
     arrival.enter(departure);
   }
   if (arrival.shot === 'stores') {
@@ -8195,11 +8408,7 @@ function frameArrival() {
     arrival = null;
     heroTransitionActive = false;
     ui.revealChrome();
-    const { site, bay, planet } = departure.port;
-    ui.showLocation({
-      title: () => localName(site.name),
-      sub: () => t('berth.sub', { bay: bay.id, planet: localName(planet?.name || ''), system: localName(universe.system?.name || '') }),
-    });
+    if (!departure.stay) showBerth(departure.port);
   } else {
     arrival.pose(nav, camera.aspect);
   }
@@ -9038,7 +9247,7 @@ const PLAYABLE_FPS = 30;
 let sampleSeconds = 0, slowSeconds = 0, fastSeconds = 0, recommendationGiven = false;
 function observePreset(ms) {
   if (recommendationGiven || paused || photoMode.active || document.hidden || !loadingCleared
-      || (!inFlight() && !['walk', 'hangar'].includes(state)) || arrival || transitHoldsQuality()) return;
+      || (!inFlight() && !['walk', 'hangar'].includes(state)) || arrival || departure?.stay || transitHoldsQuality()) return;
   const tiers = hardwareTiers, index = tiers.indexOf(QUALITY_PROFILE.id);
   const seconds = Math.min(ms, 250) / 1000;
   sampleSeconds += seconds;
@@ -9056,7 +9265,7 @@ function observePreset(ms) {
     try { localStorage.setItem(measurementKey, tiers[next]); } catch {}
   }
   if (next < index) ui.setHint(() => t(QUALITY_PROFILE.automatic ? 'perf.nextPreset' : 'perf.lowerPreset',
-    { tier: QUALITY_PROFILES[tiers[next]].label }), true);
+    { tier: QUALITY_PROFILES[tiers[next]].label }), false);
 }
 
 function resetAdaptiveQuality() {
@@ -9181,7 +9390,7 @@ function renderWorldFrame() {
       // Both ports have an opaque shutter. Only cull the outside once it has
       // actually closed around the eye, and restore the scene before simulation.
       closedBay = state === 'hangar' && !photoActive && !arrival
-        && !!departure?.port.inBay && departure.port.aperture === 0;
+        && !!departure?.port.inBay && !departure.port.away && departure.port.aperture === 0;
       if (closedBay) {
         nodePipeline.post.closedBay = true;
         for (const body of universe.system.planets) {
@@ -9756,6 +9965,7 @@ function updateFrame(rafTs) {
     if (spaceCtl.voyage?.flying) spaceCtl.voyage.absorb(_v.copy(nav.pos).sub(voyageStep), dt);
   } else if (!paused && !arrival && state==='hangar') {
     const wasGrounded=departure.grounded;
+    wristMap.steady(departure, dt);
     const boarded=departure.walk(dt,keys);
     if (!wasGrounded && departure.grounded) surfaceGameplay.onWalkLand();
     if (boarded) {
@@ -9779,7 +9989,9 @@ function updateFrame(rafTs) {
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
-      if (!shipView.isCockpit() && tutorialHintsEnabled()) {
+      // The first time out of the gate has the name of the game over it.
+      if (!farshore.record.out) { farshore.record.out = 1; farshore.record.save(); ui.showLocation({ eyebrow: () => 'DEEP SPACE', title: () => t('app.name'), sub: '' }); }
+      else if (!shipView.isCockpit() && tutorialHintsEnabled()) {
         ui.setHint(() => t('hint.launched'));
       }
     }
@@ -9801,7 +10013,7 @@ function updateFrame(rafTs) {
     cancelPulseBurst();
     // (with the radio's panel open its keys are not the car's: she rolls on by herself)
     wristMap.steady(walkCtl, dt);
-    const minded = !radioUI.isOpen && !starMap?.isOpen; if (!outings.carry(dt, minded ? keys : NO_KEYS, minded)) walkCtl.update(dt);
+    const minded = !screenUp() && !starMap?.isOpen; if (!outings.carry(dt, minded ? keys : NO_KEYS, minded)) walkCtl.update(dt);
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
     boardedViaRamp = !outings.aboard && tryEnterShipFromRamp();
@@ -9812,6 +10024,7 @@ function updateFrame(rafTs) {
   // frame behind the rendered camera, misclassifying nearby trees into 8.5x
   // far foliage cards that slice through the cabin and dither-flicker with dt.
   const shipLanded = !ship.orbitalStandby && !!ship.parkedPosUniv && ship.parkAmt > 0.98;
+  if (!paused && state === 'shipwalk') wristMap.steady(shipView, dt, 'walkPitch');
   shipView.tick(paused ? 0 : dt, {
     nav,
     boardedViaRamp,
@@ -9910,7 +10123,7 @@ function updateFrame(rafTs) {
       + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? .8 : 1.9) : 0);
     const rawTargetFov = state === 'hangar' ? BASE_FOV
       : BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
-    const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) : rawTargetFov;
+    const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) * wristMap.map.lens() : rawTargetFov;
     if (fpLens && (shipView.isFirstPersonZoomed() || (state !== 'space' && Math.abs(targetFov - camera.fov) > .35))) {
       fovResponse = Math.max(fovResponse, 16);
     }
@@ -10567,6 +10780,7 @@ function updateFrame(rafTs) {
     lightingFrame);
   ship.updateLighting(sceneRadiance);
   if (departure) departure.illuminate();
+  updateHome(dt);
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
   updateWaterInteraction(dt);
@@ -10727,7 +10941,7 @@ function updateFrame(rafTs) {
   updateWrist(paused ? 0 : dt);
   updateWalkHud(dt);
   const interactText = paused ? ''
-    : state === 'hangar' ? departure.prompt()
+    : state === 'hangar' ? homeNight ? '' : [departure.stay?.lying && farshore.rung && !wristMap.map.awake ? t('home.wrist') : '', departure.prompt()].filter(Boolean).join('     ')
     : departure && state==='takeoff' ? departure.flightPrompt()
     : berthAction ? '[L] '+framePort.bay.id+'  ·  '+berthAction
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
@@ -11068,6 +11282,7 @@ function updateFrame(rafTs) {
     t.heading = (Math.atan2(_shipFwd.x, -_shipFwd.z) * 180 / Math.PI + 360) % 360;
     t.shield = ringEncounter.shield.level; t.gun = t.hull = 1;
     t.body = telemetryBody?.name || '';
+    t.mail = office.state.news; t.jobs = farshore.forum.taken.length;
     t.system = universe.system?.name || '';
     t.mode = shipView.helm ? 'auto' : state;
     t.gear = ship.gearT || 0;
@@ -11447,6 +11662,7 @@ if (SHOW_HERO) {
       if (port.hall && port.structure && !ship.heroLoadFailed) {
         prewarmHomePort(port);
         arrival.ready = true;
+        void openHome(port);
       } else {
         arrival = null;
         dossier.classList.remove('orbital');
@@ -11936,13 +12152,7 @@ window.NMS = {
   teleport(i, altFactor = 2.5, opts = {}) {
     const p = universe.system.planets[i];
     if (!p) return false;
-    if (departure) {
-      departure.port.aperture=0;
-      departure.port.padZ=null;
-      shipView.stationRampLimit=null;
-      ship.gearOffsets=[0,0,0];
-      departure=null;
-    }
+    quitPort();
     abortTransits();
     nodePipeline.invalidateTemporalHistory('teleport');
     tweens.length = 0;
@@ -12254,6 +12464,7 @@ window.NMS = {
   landAt(i, dirArray, forwardArray = null) {
     const p = universe.system.planets[i];
     if (!p || p.isGasGiant || p.landable === false || !Array.isArray(dirArray)) return false;
+    quitPort();
     abortTransits();
     nodePipeline.invalidateTemporalHistory('teleport');
     window.NMS_NOLOCK = true;
@@ -12396,6 +12607,7 @@ window.NMS = {
   },
   get rover() { return motorPool; },
   get snowboard() { return boardRun; },
+  get race() { return boardRace; },
   get outings() { return outings; },
   /** Sets ARGALI down by the walker at once: metres ahead, metres to the right, turned by degrees from where they look. */
   parkRover({ ahead = 9, right = 0, turn = 90 } = {}) {
@@ -13591,6 +13803,8 @@ window.NMS = {
     return {
       worldPlaces,
       worldSights,
+      farshore,
+      fleet,
       worldCharts,
       arrival,
       fieldCamera,
@@ -13635,7 +13849,13 @@ if (qs.get('scene') === 'walk') {
 if (DEV_SERVER && qs.get('scene') === 'hangar') {
   const port=(qs.has('port') && findPort(universe.system.ports,qs.get('port'))) || universe.system.homePort;
   await port.prepare();
-  if (port.hall && port.structure) startDeparture(port);
+  if (port.hall && port.structure) { startDeparture(port); void openHome(port); }
+}
+// &fresh=1: as on the first morning.
+if (DEV_SERVER && qs.get('scene') === 'home') {
+  const port = universe.system.homePort, first = qs.get('fresh') === '1';
+  await port.prepare(); const stay = await openHome(port); startDeparture(port);
+  if (stay) { stay.first = first; homeRang = !first; stay.liedown(departure, { night: first ? 2.6 : .7 }); }
 }
 if (DEV_SERVER && qs.get('scene') === 'station') {
   const id=qs.get('port');

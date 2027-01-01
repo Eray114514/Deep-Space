@@ -10,20 +10,25 @@ import { subjectName, subjectText } from './survey/surveyor.js';
 import { focusEl, initialFocus, spatialTarget } from './gamepad.js';
 import { clock } from './hud-readings.js';
 import { decorateStaticKeys } from './key-glyphs.js';
+import { glaze, slab } from './liquid-glass.js';
 import { lang, onLanguageChange, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
 const el = (tag, name = '', text = null) => { const e = document.createElement(tag); if (name) e.className = name; if (text != null) e.textContent = text; if (tag === 'button') e.type = 'button'; return e; };
-const key = (name) => el('kbd', '', name);
+const key = (name) => el('kbd', '', name), draw = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+// A few prints in a pile
+const SIGNS = {
+  app: 'M7.400 8h11.200A2.400 2.400 0 0 1 21 10.400v7.200A2.400 2.400 0 0 1 18.600 20H7.400A2.400 2.400 0 0 1 5 17.600v-7.200A2.400 2.400 0 0 1 7.400 8ZM5.400 17l4-3.800 3 2.800 3.400-3.600 5 4.800M3 15V7.400A3.400 3.400 0 0 1 6.400 4H16',
+};
 const cue = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
 const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8.6 6.3 12.2 13.4 4.2"/></svg>';
 
 export class Album {
-  /** g: { closed(byEscape), bound(key, line) -> bool: sets out for a place of that kind } */
+  /** g: { closed(byEscape, then: what is opened in its place), canPost(), posted(id), post(photo), canGo(key, line), go(key, line): sets out for a place of that kind } */
   constructor(g, { surveyor }) {
     this.g = g; this.surveyor = surveyor; this.isOpen = false; this.tab = 'photos'; this.urls = new Map(); this.roll = [];
-    const root = this.root = el('section', 'album hidden'), shell = el('div', 'album-shell'); root.id = 'album'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'album-title');
-    root.append(shell); document.body.append(root); this.shell = shell; this.#frame();
+    const root = this.root = el('section', 'album device hidden'), shell = el('div', 'album-shell device-shell'); root.id = 'album'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'album-title');
+    this.slab = slab(); root.append(shell); document.body.append(root); this.shell = shell; this.#frame();
     onLanguageChange(() => { this.#frame(); if (this.isOpen) this.#fill(); });
     window.addEventListener('keydown', (e) => { if (this.isOpen && this.#key(e) !== false) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     window.addEventListener('keyup', (e) => { if (this.isOpen) e.stopImmediatePropagation(); }, true);
@@ -35,11 +40,11 @@ export class Album {
     this.roll = []; this.#fill(); await this.#read(); if (this.isOpen) { this.#fill(); focusEl(initialFocus(this.body)); }
   }
 
-  close(byEscape = false) {
+  close(byEscape = false, then = null) {
     if (!this.isOpen) return;
     this.isOpen = false; this.root.classList.add('hidden'); document.body.classList.remove('album-open'); this.shut();
     this.body.replaceChildren(); for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); this.roll = [];
-    cue('ui_click'); this.g.closed(byEscape);
+    cue('ui_click'); this.g.closed(byEscape, then);
   }
 
   async #read() { this.roll = await this.surveyor.film.list().catch(() => []); }
@@ -47,14 +52,13 @@ export class Album {
   // ---- the frame of it --------------------------------------------------------------------
 
   #frame() {
-    const head = el('header', 'album-head'), name = el('div'), eyebrow = el('small', 'album-eyebrow'), stripe = el('i', 'brand-stripe'); stripe.setAttribute('aria-hidden', 'true');
-    eyebrow.append(stripe, 'FIELD SURVEY'); const title = el('h2', '', t('album.title')); title.id = 'album-title'; name.append(eyebrow, title);
-    const standing = el('div', 'album-standing'); this.standing = el('strong'); standing.append(el('small', '', t('album.standing')), this.standing); head.append(name, standing);
-    const tabs = el('nav', 'album-tabs'); this.tabs = {}; tabs.append(key('Q'));
-    for (const id of ['photos', 'survey']) { const b = this.tabs[id] = el('button'); b.append(el('span', '', t('album.' + id)), el('b')); b.addEventListener('click', () => { cue('ui_click'); this.#turn(id); }); tabs.append(b); }
-    tabs.append(key('E')); this.note = el('span', 'album-note'); tabs.append(this.note);
-    this.body = el('div', 'album-body'); const foot = el('footer', 'album-foot'), back = el('button'); back.append(key('Esc'), t('menu.back')); back.addEventListener('click', () => (this.shown ? this.shut() : this.close()));
-    this.foot = el('span', 'album-tip'); foot.append(back, this.foot); this.shell.replaceChildren(head, tabs, this.body, foot); decorateStaticKeys(this.shell);
+    const head = el('header', 'device-head'), name = el('div', 'device-app'), title = el('h2', '', t('album.title')); title.id = 'album-title'; name.innerHTML = draw(SIGNS.app); name.append(title);
+    const standing = el('div', 'album-standing'); this.standing = el('strong'); standing.append(el('small', '', t('album.standing')), this.standing);
+    const tabs = el('nav', 'device-tabs'), row = el('div'); this.tabs = {}; tabs.append(key('Q'), row, key('E')); head.append(name, tabs, standing);
+    for (const id of ['photos', 'survey']) { const b = this.tabs[id] = el('button'); b.append(el('span', '', t('album.' + id)), el('b')); b.addEventListener('click', () => { cue('ui_click'); this.#turn(id); }); row.append(b); }
+    this.note = el('span', 'album-tip');
+    this.body = el('div', 'album-body'); const foot = el('footer', 'album-foot device-foot'), back = el('button'); back.append(key('Esc'), t('menu.back')); back.addEventListener('click', () => (this.shown ? this.shut() : this.close()));
+    this.foot = el('span', 'album-tip'); foot.append(back, this.note, this.foot); this.shell.replaceChildren(...this.slab, head, this.body, foot); decorateStaticKeys(this.shell);
   }
 
   #turn(tab) { if (this.shown) this.shut(); if (tab === this.tab) return; this.tab = tab; this.#fill(); focusEl(initialFocus(this.body)); }
@@ -73,6 +77,7 @@ export class Album {
     if (code === 'KeyQ' || code === 'KeyE') { if (view) this.#step(code === 'KeyE' ? 1 : -1); else if (!e.repeat) { cue('ui_click'); this.#turn(this.tab === 'photos' ? 'survey' : 'photos'); } return true; }
     if (view && (code === 'ArrowLeft' || code === 'ArrowRight')) { this.#step(code === 'ArrowRight' ? 1 : -1); return true; }
     if (view && !e.repeat && code === 'KeyF') { this.#save(); return true; }
+    if (view && !e.repeat && code === 'KeyR') { this.#post(); return true; }
     if (view && !e.repeat && (code === 'Delete' || code === 'Backspace')) { this.#drop(); return true; }
     if (e.repeat && /Enter$|^Space$/.test(code)) return true;
     if (code.startsWith('Arrow')) {
@@ -97,7 +102,7 @@ export class Album {
   #hang(img, photo) { img.alt = ''; img.decoding = 'async'; this.#thumb(photo).then((url) => { if (url) img.src = url; }, () => {}); return img; }
 
   #photos() {
-    if (!this.roll.length) return [this.#empty('album.none', 'album.noneHow')];
+    if (!this.roll.length) return [this.#empty('album.none')];
     const groups = new Map(); for (const photo of this.roll) { const of = photo.key ?? photo.world ?? ''; if (!groups.has(of)) groups.set(of, []); groups.get(of).push(photo); }
     return [...groups.values()].map((list) => {
       const part = el('section', 'album-roll'), name = el('h3', '', localName(list[0].world) || t('album.elsewhere')); name.append(el('span', '', String(list.length)));
@@ -110,7 +115,7 @@ export class Album {
     });
   }
 
-  #empty(what, how) { const e = el('div', 'album-empty'); e.append(el('strong', '', t(what)), el('p', '', t(how))); return e; }
+  #empty(what, how) { const e = el('div', 'album-empty'); e.append(el('strong', '', t(what))); if (how) e.append(el('p', '', t(how))); return e; }
 
   // ---- one of them ------------------------------------------------------------------------
 
@@ -119,15 +124,16 @@ export class Album {
     this.from ??= document.activeElement; this.shown = photo; this.among = among; this.sure = 0; this.view?.remove();
     const view = this.view = el('div', 'album-view'), stage = el('figure'), img = el('img'), side = el('aside'), at = among.indexOf(photo);
     img.alt = ''; this.#hang(img, photo); stage.append(img);
-    for (const [by, name] of [[-1, 'album-before'], [1, 'album-after']]) if (among[at + by]) { const b = el('button', name); b.setAttribute('aria-label', t(by < 0 ? 'album.before' : 'album.after')); b.addEventListener('click', () => this.#step(by)); stage.append(b); }
+    for (const [by, name] of [[-1, 'album-before'], [1, 'album-after']]) if (among[at + by]) { const b = el('button', name); b.setAttribute('aria-label', t(by < 0 ? 'album.before' : 'album.after')); b.addEventListener('click', () => this.#step(by)); b.classList.add('device-glass'); stage.append(glaze(b, { band: 12, reach: 22 })); }
     const things = el('div', 'album-things'); for (const thing of photo.things ?? []) things.append(el('span', '', subjectText(thing)));
     if (!things.childNodes.length) things.append(el('span', '', localName(photo.world) || t('album.elsewhere')));
     const facts = el('dl'), when = new Date(photo.at ?? NaN);
     for (const [label, value] of [['album.where', [localName(photo.world), photo.place].filter(Boolean).join(' · ')], ['wrist.localTime', photo.hours == null ? '' : clock(photo.hours)],
       ['album.taken', isNaN(when) ? '' : when.toLocaleString(lang(), { dateStyle: 'medium', timeStyle: 'short' })], ['album.size', photo.width ? `${photo.width} × ${photo.height}` : ''], ['album.standing', photo.gained ? `+${photo.gained}` : '']]) if (value) facts.append(el('dt', '', t(label)), el('dd', '', value));
-    const save = this.saveButton = el('button', 'album-act is-main'), drop = this.dropButton = el('button', 'album-act'); save.append(el('span', '', t('album.download')), key('F')); drop.append(el('span', '', t('album.delete')), key('Del'));
+    const save = this.saveButton = el('button', 'album-act device-act is-main'), drop = this.dropButton = el('button', 'album-act device-act'); save.append(el('span', '', t('album.download')), key('F')); drop.append(el('span', '', t('album.delete')), key('Del'));
+    const put = this.g.canPost?.() ? el('button', 'album-act device-act') : null; if (put) { put.append(el('span', '', t(this.g.posted(photo.id) ? 'album.posted' : 'album.post')), key('R')); put.disabled = this.g.posted(photo.id); put.addEventListener('click', () => this.#post()); }
     save.addEventListener('click', () => this.#save()); drop.addEventListener('click', () => this.#drop());
-    side.append(el('small', '', `${at + 1} / ${among.length}`), things, facts, el('i', 'album-gap'), save, drop); view.append(stage, side); this.shell.append(view); decorateStaticKeys(view); this.body.inert = true; focusEl(save);
+    side.append(el('small', '', `${at + 1} / ${among.length}`), things, facts, el('i', 'album-gap'), save, ...(put ? [put] : []), drop); view.append(stage, side); this.shell.append(view); decorateStaticKeys(view); this.body.inert = true; focusEl(save);
     const whole = await this.surveyor.film.original(photo.id).catch(() => null); if (!whole || this.shown !== photo) return;
     const big = new Image(), url = big.src = URL.createObjectURL(whole); try { await big.decode(); } catch { /* the small one stays */ URL.revokeObjectURL(url); return; }
     if (this.shown === photo) { big.alt = ''; img.replaceWith(big); } setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -143,6 +149,9 @@ export class Album {
     const photo = this.shown, blob = await this.surveyor.film.original(photo.id).catch(() => null); if (!blob) return;
     saveAs(blob, photo.fileName || 'deep-space.png'); if (this.shown === photo) this.saveButton.firstChild.textContent = t('camera.saved');
   }
+
+  /** It is put up on Farshore: which lines go with it is asked there. */
+  #post() { const photo = this.shown; if (!photo || !this.g.canPost?.() || this.g.posted(photo.id)) return; this.close(false, () => this.g.post(photo)); }
 
   // (there is no getting it back: it is asked for twice)
   async #drop() {

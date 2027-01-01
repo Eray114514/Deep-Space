@@ -717,7 +717,7 @@ export class WebGPUFramePipeline {
           surface: inputs.lightingImages[0], depth: inputs.baseImages[3], lights: this.world.lightsBuffer } : null);
         if (present) this.post.mist.follow({ world: this.world, planet: this.post.atmosphere.activePlanet, underwater,
           valid: state.valid, time: state.current.deformationTime });
-        const hdr = this.post.run(this.scene, target, drawForeground, present, resolve, temporal ? state.current : null);
+        const hdr = this.post.run(this.scene, target, drawForeground, present, resolve, temporal ? state.current : null, this.foregroundPass);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.
         if (!present) renderer.copyTextureToTexture(hdr.texture, this.composer.readBuffer.texture);

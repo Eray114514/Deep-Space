@@ -19,6 +19,10 @@ import { StarMap } from '../src/starmap.js';
 import { PhotoMode } from '../src/photo-mode.js';
 import { Album } from '../src/album.js';
 import { Surveyor } from '../src/survey/surveyor.js';
+import { Forum } from '../src/farshore/forum.js';
+import { Record as Farshore } from '../src/farshore/record.js';
+import { ForumView } from '../src/farshore/forum-view.js';
+import { subjectName } from '../src/survey/surveyor.js';
 import { Survey } from '../src/survey/record.js';
 import { ShipRadio } from '../src/radio.js';
 import { ShipRadioUI } from '../src/radio-ui.js';
@@ -273,9 +277,27 @@ async function album(tab, { empty = false, one = false } = {}) {
     if (far) survey.enter('b', seen([shots[i - 4]]), sheet.slice(0, 8), '居里星'); else survey.enter('a', things, sheet, '瑞亚星');
     roll.push({ id: i + 1, blob, thumb: blob, width: map.width, height: map.height, key: far ? 'b' : 'a', world: far ? '居里星' : '瑞亚星', place: '河岸', hours: 9 + i, at: 1.79e12 + i * 4e6, things, gained: i % 3 ? 0 : 20, fileName: 'x.png' });
   }
-  const book = new Album({ closed() {}, canGo: () => true, go() {} }, { surveyor: Object.assign(new Surveyor({ world: () => null }, { survey, roll: { list: async () => [...roll].reverse(), original: async id => roll.find(p => p.id === id)?.blob, remove: async () => {} } }),
+  const book = new Album({ closed() {}, canGo: () => true, go() {}, canPost: () => true, posted: () => false, post() {} }, { surveyor: Object.assign(new Surveyor({ world: () => null }, { survey, roll: { list: async () => [...roll].reverse(), original: async id => roll.find(p => p.id === id)?.blob, remove: async () => {} } }),
     { page: () => ({ key: 'a', name: '瑞亚星', sheet }) }) });
   await book.open(tab); if (one) book.look(book.roll[3]);
+}
+
+// Farshore as a reader finds it. at: how far they have come with it.
+async function farshore(leaf, { id = null, name = said('阿树', 'Ash'), done = [], hours = 0, pressed = null } = {}) {
+  const roll = []; for (const [i, name] of PICTURES.slice(0, 4).entries()) { const reply = await fetch(`/.github/readme/${name}.webp`); if (reply.ok) { const thumb = await reply.blob(); roll.push({ id: i + 1, thumb, key: '0,0,0/planet-0', world: '瑞亚星', things: [{ kind: i ? 'sunset' : 'falls' }] }); } }
+  const marks = ['falls', 'cliff', 'marsh', 'slope'].map((kind, i) => ({ kind, dir: { x: i & 1, y: i & 2, z: 1 } })), body = (id, name, type, more = {}) => ({ body: id, name, type, giant: false, landable: true, air: true, wet: type === 'lush', moon: false, marks: null, touched: false, near: false, ...more });
+  const home = { star: '0,0,0', starName: '法拉第星系', worlds: [body('planet-0', '瑞亚星', 'lush', { marks, near: true }), body('planet-0-moon-0', '萨莫斯', 'exotic', { moon: true }), body('planet-1', '居里星', 'lush'), body('planet-3', '开尔文星', 'ice')] };
+  const around = [{ star: 'MW-0903', starName: '比邻星系', worlds: [body('planet-0', '贝格尔星', 'ocean', { locked: true }), body('planet-2', '前进星', 'gasGiant', { giant: true, landable: false, rings: true })] }, { star: 'MW-0925', starName: '天苑四星系', worlds: [body('planet-2', '维斯塔星', 'lush')] }];
+  const forum = new Forum({ i: () => (isChinese() ? 0 : 1), say: subjectName, name: localName, here: () => home, around: () => around }, new Farshore(null)); forum.sign(name);
+  const live = (n) => { for (let t = 0; t < n; t += .05) forum.tick(.05); };
+  for (const job of done) { forum.take(job); const about = forum.about(job); for (let n = 0; n < 3 && forum.state(job) === 'taken'; n++) { const key = `${about.star}/${about.body}`; for (const want of about.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] ?? 'falls' }], { photo: 1 }); if (want.land) forum.jobs.land(key); if (want.name) forum.jobs.named(key, { name: said('第一个', 'The First One') }); if (want.race) forum.jobs.raced(key, { place: 2 }); if (want.stay) forum.jobs.stay(200, key, { grass: 1, falling: 'rain', night: 1, low: 1, still: 1, up: 1, homeward: 1, lamp: want.lamp }); } } if (forum.state(job) === 'seen') forum.answer(job, 0); live(9); }
+  live(hours);
+  const view = new ForumView({ closed() {}, standing: () => 340, film: { list: async () => roll }, place: (at) => ({ text: [said({ falls: '瀑布', slope: '雪坡' }[at.kind], { falls: 'Falls', slope: 'Snow run' }[at.kind]), localName(at.world ?? { 'planet-0': '瑞亚星', 'planet-2': '维斯塔星', 'planet-0-moon-0': '萨莫斯' }[at.body] ?? at.body)].filter(Boolean).join(' · '), away: at.star === '0,0,0' ? t('farshore.sameStar') : t('farshore.lightYears', { n: 11 }) }), canGo: () => true, go() {} }, { forum });
+  if (pressed === 'take') forum.take(id); if (pressed === 'stay') { forum.take(id); forum.jobs.stay(200, 'x', { grass: 1, falling: 'rain', night: 1, low: 1, still: 1, up: 1, homeward: 1, lamp: false }); }
+  if (pressed === 'place') { view.openName({ was: '', where: localName('萨莫斯'), named() {} }); return; }
+  if (pressed === 'notes') { const { Notes } = await import('/src/farshore/notes.js'), notes = new Notes(); for (const text of isChinese() ? ['醒了没！！', '老周说船批给你了！！真的吗！！！', '等一下，你论坛上怎么还叫 2291'] : ['are you up', 'Zhou says they gave you the ship!! really?', 'wait why are you still 2291 on the forum']) notes.push({ by: 'bantang', text }); return; }
+  if (pressed === 'say') { await view.open(leaf, id); await new Promise((done) => setTimeout(done, 300)); view.says?.[0]?.click(); live(.06); view.pulse(); return; }
+  if (pressed === 'post') { view.post(roll[0]); return; } await view.open(leaf, id);
 }
 
 function radio() {
@@ -335,6 +357,8 @@ const states = {
   starmap: () => starMap(false),
   'starmap-body': () => starMap(true),
   ...Object.fromEntries(['lens', 'color', 'frame', 'director'].map(tab => ['photo-' + tab, () => photo(tab)])),
+  'farshore-name': () => farshore('dm', { id: 'bantang', name: '2291', hours: .1 }), 'farshore-talk': () => farshore('talk', { id: 'marsh-dawn' }), 'farshore-work': () => farshore('work'), 'farshore-taken': () => farshore('work', { id: 'first-wall', pressed: 'take' }),
+  'farshore-letter': () => farshore('dm', { id: 'thirdwatch', done: ['first-wall', 'watch-1'], hours: 30 }), 'farshore-chat': () => farshore('dm', { id: 'bantang', done: ['first-race', 'watch-1'], hours: 12 }), 'farshore-said': () => farshore('dm', { id: 'bantang', done: ['first-race', 'watch-1'], hours: 12, pressed: 'say' }), 'farshore-place': () => farshore('talk', { pressed: 'place' }), 'farshore-notes': () => farshore('dm', { pressed: 'notes' }), 'farshore-watch': () => farshore('dm', { id: 'thirdwatch', done: ['first-wall', 'watch-1', 'watch-2'], hours: 30 }), 'farshore-tell': () => farshore('talk', { id: 'watch-1', done: ['first-wall'], pressed: 'stay' }), 'farshore-mine': () => farshore('mine', { done: ['first-wall', 'first-name', 'watch-1'], hours: 3 }), 'farshore-post': () => farshore('talk', { pressed: 'post' }),
   'album-photos': () => album('photos'), 'album-photo': () => album('photos', { one: true }), 'album-survey': () => album('survey'), 'album-empty': () => album('photos', { empty: true }),
   radio,
   'ship-file': () => new FleetViewer({ ship: { def: HALCYON } }).open(),

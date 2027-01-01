@@ -56,10 +56,11 @@ export class Surveyor {
     if (!whole) throw new Error('Failed to encode PNG');
     const { id, kept } = await this.film.add({ blob: whole, thumb, width, height, fileName, view, at: Date.now(), key: page?.key ?? null, ...about,
       things: told.items.map(({ kind, figure }) => (figure ? { kind, figure } : { kind })), gained: told.gain });
-    for (const hear of this.listeners) hear();
-    return { ...told, id, kept, blob: whole };
+    // (whoever had been waiting for it says so: the titles of what it settled)
+    const sent = [...this.listeners].flatMap((hear) => hear({ id, key: page?.key ?? null, seen, gain: told.gain }) ?? []);
+    return { ...told, id, kept, sent, standing: this.survey.standing, blob: whole };
   }
 
-  /** hear() after every picture. */
+  /** hear({ id, key, seen, gain }) after every picture. */
   onKept(hear) { this.listeners.add(hear); }
 }

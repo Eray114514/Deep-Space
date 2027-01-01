@@ -1,0 +1,178 @@
+/* 远岸（src/farshore/forum-view.js）。主角自己设备上的软件：玻璃板、标签和按钮在 src/device.css。世界不暂停，从后面透过来。 */
+.farshore.hidden { display: none; }
+body:has(#farshore:not(.hidden)) #pause-overlay { visibility: hidden; }
+.farshore :is(h2, h3, p, ul, dl, dd) { margin: 0; }
+
+.fs-me { justify-self: end; display: flex; align-items: center; gap: 12px; text-align: right; }
+.fs-me strong { display: block; font: 600 clamp(14px, 1.02vw, 17px)/1.3 var(--font-latin); }
+.fs-me small { color: var(--soft); font: 500 var(--small)/1.3 var(--font-latin); }
+
+/* 左边一列名目，右边一页；中间一道线 */
+.fs-body { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(286px, 27vw, 420px) minmax(0, 1fr); }
+.fs-list, .fs-page, .fs-chat { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(222, 234, 242, .24) transparent; }
+.fs-list { display: flex; flex-direction: column; background: var(--screen); border-right: 1px solid var(--line); }
+.fs-list h3 { flex: none; padding: 18px var(--gutter) 7px; color: var(--soft); font: 500 var(--small)/1.3 var(--font-latin); }
+.fs-none { padding: 20px var(--gutter); color: var(--soft); font-size: clamp(14px, 1vw, 17px); line-height: 1.6; }
+.farshore .fs-row { position: relative; flex: none; display: grid; grid-template: auto auto / auto minmax(0, 1fr) auto; align-items: center; gap: 2px 13px; padding: clamp(10px, 1.4vh, 14px) var(--gutter); border-bottom: 1px solid rgba(222, 234, 242, .07); transition: background .1s; }
+.fs-row > span { display: contents; }
+.fs-row .fs-face { grid-row: 1 / 3; }
+.fs-row strong { align-self: end; font: 600 clamp(14px, 1.02vw, 17.5px)/1.36 var(--font-latin); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-row small { grid-area: 2 / 2 / 3 / 3; align-self: start; color: var(--soft); font: 400 var(--small)/1.4 var(--font-latin); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-row > b { grid-area: 1 / 3; align-self: end; color: var(--soft); font: 500 var(--small)/1.5 var(--font-latin); }
+.fs-row.is-new::after { content: ''; grid-area: 2 / 3; justify-self: end; width: 8px; height: 8px; border-radius: 50%; background: var(--me); }
+.fs-row.is-new small { color: var(--ink); }
+.fs-row.is-taken > b { color: var(--me); }
+.fs-row.is-done > :not(::before) { opacity: .58; }
+.farshore .fs-row:hover { background: rgba(222, 234, 242, .05); }
+.farshore .fs-row.is-selected { background: rgba(222, 234, 242, .12); }
+.fs-row.is-selected::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--me); }
+.farshore .fs-row:focus-visible { outline-offset: -2px; }
+.farshore .fs-row.is-selected:focus-visible { outline: none; background: rgba(222, 234, 242, .18); }
+
+.fs-face { flex: none; width: clamp(36px, 2.7vw, 45px); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; color: #fbfaf5; font: 600 clamp(15px, 1.1vw, 19px)/1 var(--font-latin); font-style: normal; background: var(--tint, #55606a); }
+.fs-face svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.fs-face.is-me { color: var(--me-ink); background: var(--me, #ecdfbd); }
+
+/* 一篇帖子 */
+.fs-page { padding: clamp(22px, 3.8vh, 42px) clamp(24px, 3.2vw, 60px); background: rgba(10, 13, 16, .8); }
+.fs-page > * { max-width: 45em; font-size: clamp(15px, 1.08vw, 18.5px); }
+.fs-page > .fs-tag { display: block; color: var(--me); font: 500 var(--small)/1.35 var(--font-latin); }
+.fs-page > h2 { margin: 6px 0 clamp(16px, 2.6vh, 28px); font: 600 clamp(22px, 1.85vw, 33px)/1.34 var(--font-latin); letter-spacing: .01em; text-wrap: balance; }
+.fs-page header { display: flex; align-items: center; gap: 12px; }
+.fs-page header strong { font: 600 clamp(14px, 1vw, 17px)/1.3 var(--font-latin); }
+.fs-page header small { margin-left: .7em; color: var(--soft); font: 400 var(--small)/1.3 var(--font-latin); }
+.fs-page time { margin-left: auto; color: var(--soft); font: 400 var(--small)/1.3 var(--font-latin); }
+.fs-text p { margin: 0; line-height: 1.76; letter-spacing: .01em; text-wrap: pretty; }
+.fs-text p.is-gap { height: .8em; }
+.fs-lead .fs-text { margin-top: 16px; }
+.fs-page img { display: block; width: 100%; margin-top: 16px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; background: rgba(0, 0, 0, .3); }
+.fs-lead.is-new img { max-height: 40vh; }
+.fs-page img.is-gone { display: none; }
+.fs-replies { margin-top: clamp(24px, 3.6vh, 42px); border-top: 1px solid var(--line); }
+.fs-post { --own: clamp(28px, 2.05vw, 34px); padding: clamp(14px, 2vh, 20px) 0; border-bottom: 1px solid rgba(222, 234, 242, .07); }
+.fs-post .fs-face { width: var(--own); font-size: 14px; }
+.fs-post .fs-text { margin: 3px 0 0 calc(var(--own) + 12px); color: #dbe2e5; line-height: 1.66; }
+.fs-post img { width: calc(100% - var(--own) - 12px); margin-left: calc(var(--own) + 12px); }
+.fs-post.is-mine header strong { color: var(--me); }
+
+.fs-where { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 24px; padding: 14px 0; border-block: 1px solid var(--line); }
+.fs-where strong { display: block; font-weight: 600; }
+.fs-where small, .fs-errand dd small { display: block; margin-top: 2px; color: var(--soft); font: 400 var(--small)/1.35 var(--font-latin); }
+.fs-errand { margin-top: clamp(20px, 3vh, 32px); padding: clamp(15px, 2.1vh, 21px) clamp(17px, 1.5vw, 24px); border-radius: var(--corner); background: var(--up); }
+.fs-errand ul { list-style: none; padding: 0; }
+.fs-errand li { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-weight: 600; line-height: 1.45; }
+.fs-errand li i { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px; border: 1.5px solid var(--soft); box-sizing: border-box; }
+.fs-errand li svg { display: none; width: 12px; height: 12px; fill: none; stroke: var(--me-ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.fs-errand li.is-got { color: var(--soft); }
+.fs-errand li.is-got i { border: 0; background: var(--me); }
+.fs-errand li.is-got svg { display: block; }
+.fs-errand dl { display: grid; grid-template-rows: auto auto; grid-auto-flow: column; grid-auto-columns: max-content; gap: 1px clamp(28px, 3vw, 54px); margin: 12px 0 0 30px; }
+.fs-errand :is(dt, dd) { line-height: 1.4; }
+.fs-errand dt { color: var(--soft); font-size: var(--small); }
+.fs-errand dd { font-weight: 500; }
+.fs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 17px; }
+.farshore .fs-act.is-main { min-width: 148px; }
+.farshore .fs-act.is-quiet { background: none; color: var(--soft); font-weight: 500; }
+.farshore .fs-act.is-quiet:hover { color: #fff; background: var(--up); }
+.fs-bound { padding: 0 12px 0 30px; color: var(--me); }
+.fs-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 18px; }
+.fs-strip small { grid-column: 1 / -1; color: var(--soft); font: 400 var(--small)/1.4 var(--font-latin); }
+.fs-strip img { margin: 0; aspect-ratio: 3 / 2; transition: filter .14s; }
+.fs-strip button:hover img { filter: brightness(1.16); }
+
+/* 能说的话：还没说出口的气泡，说了就变成实的 */
+.fs-says { display: flex; flex-wrap: wrap; gap: 8px; margin-top: clamp(22px, 3.4vh, 36px); }
+.fs-says h3 { flex: 1 0 100%; color: var(--soft); font: 500 var(--small)/1.4 var(--font-latin); }
+.farshore .fs-say { max-width: 100%; display: flex; align-items: baseline; gap: 11px; padding: clamp(9px, 1.25vh, 12px) 17px clamp(9px, 1.25vh, 12px) 13px; border-radius: 15px 15px 4px 15px; color: var(--me); box-shadow: inset 0 0 0 1px rgba(236, 223, 189, .4); line-height: 1.5; box-sizing: border-box; transition: background .12s, color .12s; }
+.farshore .fs-say kbd:not(.kc) { color: inherit; box-shadow: inset 0 0 0 1px rgba(236, 223, 189, .36); }
+.farshore .fs-say.device-glass { color: #fff8e4; background: linear-gradient(rgba(236, 223, 189, .2), rgba(236, 223, 189, .11)); box-shadow: 0 6px 22px rgba(0, 0, 0, .26); }
+.farshore .fs-say:is(:hover, :focus-visible) { color: var(--me-ink); background: var(--me); }
+.farshore .fs-say:is(:hover, :focus-visible) kbd:not(.kc) { box-shadow: inset 0 0 0 1px rgba(27, 24, 16, .34); }
+
+/* 私信：话都在气泡里，所以页面透亮；抬头和能说的话是浮在上面的玻璃，说过的话从下面滚过去 */
+.fs-page.is-chat { position: relative; overflow: hidden; padding: 0; background: linear-gradient(rgba(10, 13, 16, .42), rgba(10, 13, 16, .3)); }
+.fs-page.is-chat > * { max-width: none; }
+.fs-page .fs-with { position: absolute; z-index: 2; top: 14px; left: var(--gutter); gap: 13px; padding: 8px 22px 8px 9px; border-radius: 14px; }
+.fs-with .fs-face { width: clamp(38px, 2.8vw, 46px); }
+.fs-with strong, .fs-page .fs-with small { display: block; margin: 0; }
+.fs-with strong { font-size: clamp(15px, 1.08vw, 18.5px); }
+.fs-page .fs-with small { color: rgba(232, 238, 241, .76); }
+.fs-chat { height: 100%; display: flex; flex-direction: column; gap: clamp(12px, 1.7vh, 18px); padding: var(--over, 90px) var(--gutter) var(--under, 24px); box-sizing: border-box; }
+.fs-chat > * { flex: none; }
+.fs-chat > :first-child, .fs-page .fs-chat > time:first-child { margin-top: auto; }
+.fs-page .fs-chat > time { align-self: center; margin: 4px 0 0; color: rgba(232, 238, 241, .78); text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.fs-turn { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 10px; }
+.fs-turn > .fs-face { width: clamp(29px, 2.1vw, 35px); font-size: 14px; }
+.fs-turn > div { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.fs-turn.is-mine { grid-template-columns: minmax(0, 1fr); }
+.fs-turn.is-mine > div { align-items: flex-end; }
+.fs-said { max-width: min(80%, 34em); padding: clamp(9px, 1.2vh, 12px) 16px clamp(9px, 1.3vh, 12px); border-radius: 15px 15px 15px 4px; background: color-mix(in oklab, var(--tint, #55606a) 86%, #0c1013); box-sizing: border-box; }
+.fs-said.is-more { border-top-left-radius: 4px; }
+.fs-said .fs-text p { line-height: 1.6; }
+.is-mine > div > .fs-said { color: var(--me-ink); background: var(--me); border-radius: 15px 15px 4px 15px; }
+.is-mine > div > .fs-said.is-more { border-top-right-radius: 4px; }
+.fs-said img { width: min(100%, 30em); margin: 3px -7px; border-radius: 9px; }
+.fs-said .fs-text + img { margin-top: 10px; }
+.fs-said.is-fresh { animation: fs-said .3s cubic-bezier(.2, 1, .35, 1) backwards; transform-origin: 0 100%; }
+.is-mine > div > .fs-said.is-fresh { transform-origin: 100% 100%; }
+@keyframes fs-said { from { opacity: 0; transform: translateY(12px) scale(.94); } }
+.fs-sent { align-self: flex-end; margin-top: -10px; color: rgba(232, 238, 241, .72); font: 400 var(--small)/1.3 var(--font-latin); }
+.fs-chat .fs-errand { width: min(100%, 30em); margin: 4px 0 2px; background: rgba(13, 17, 21, .82); box-sizing: border-box; }
+.is-typing { display: flex; gap: 6px; padding: 17px 18px; }
+.is-typing i { width: 7px; height: 7px; border-radius: 50%; background: #e6ecef; animation: fs-typing 1.1s infinite; }
+.is-typing i:nth-child(2) { animation-delay: .16s; }
+.is-typing i:nth-child(3) { animation-delay: .32s; }
+@keyframes fs-typing { 0%, 60%, 100% { opacity: .28; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+.is-chat .fs-says { position: absolute; z-index: 2; inset: auto var(--gutter) clamp(14px, 2vh, 20px); justify-content: flex-end; margin: 0; pointer-events: none; }
+.is-chat .fs-says > * { pointer-events: auto; }
+.is-chat .fs-says h3 { text-align: right; text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.fs-says.is-names > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.fs-write { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; margin-top: 4px; padding: 5px 5px 5px 18px; border-radius: 14px; box-sizing: border-box; }
+.farshore .fs-write input { flex: 1; min-width: 0; height: clamp(38px, 4.6vh, 46px); padding: 0; color: #fff; background: none; border: 0; outline: none; font: inherit; user-select: text; }
+.fs-write input::placeholder { color: rgba(232, 238, 241, .7); }
+.fs-write:focus-within::after { background: rgba(236, 223, 189, .8); }
+.farshore .fs-write .fs-send { flex: none; width: clamp(38px, 4.6vh, 46px); height: clamp(38px, 4.6vh, 46px); display: grid; place-items: center; border-radius: 9px; color: var(--me-ink); background: var(--me); }
+.farshore .fs-write .fs-send:hover { background: #fbf2d8; }
+.fs-send svg { width: 46%; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.fs-some { display: flex; flex-wrap: wrap; gap: 7px; padding: 4px 0 clamp(12px, 1.8vh, 18px); }
+.fs-copy { margin-left: auto !important; color: var(--soft); font-size: var(--small); }
+
+/* 给地点起名：一块小玻璃 */
+.fs-shell.is-sheet { width: min(100%, 580px); height: auto; max-height: 100%; }
+.fs-sheet { display: flex; flex-direction: column; padding: clamp(20px, 3.2vh, 32px) clamp(22px, 2vw, 34px); background: var(--screen); border-radius: 7px; font-size: clamp(15px, 1.05vw, 18px); }
+.fs-sheet header small { color: var(--soft); font: 500 var(--small)/1.3 var(--font-latin); }
+.fs-sheet h2 { margin-top: 4px; font: 600 clamp(22px, 1.7vw, 29px)/1.25 var(--font-latin); }
+.farshore .fs-sign input { width: 100%; height: clamp(50px, 6.4vh, 62px); margin: clamp(10px, 1.6vh, 16px) 0 16px; padding: 0; color: #fff; background: none; border: 0; border-bottom: 2px solid rgba(222, 234, 242, .34); border-radius: 0; outline: none; font: 600 clamp(20px, 1.6vw, 28px)/1 var(--font-latin); box-sizing: border-box; user-select: text; }
+.farshore .fs-sign input:focus { border-color: var(--me); }
+.fs-sign input::selection { background: rgba(236, 223, 189, .4); color: #fff; }
+.fs-sheet .fs-some .fs-act { min-height: 36px; padding-inline: 14px; font-weight: 500; }
+.fs-sheet .fs-acts .is-main { flex: 1; }
+
+/* 画面里的一行：正在照着做的事（站着、听雨、看星）。HUD 语言：没有底板，细进度条。 */
+#errand-line { position: fixed; z-index: 40; left: 50%; bottom: clamp(108px, 15.5vh, 172px); display: grid; justify-items: center; gap: 5px; transform: translateX(-50%); opacity: 0; transition: opacity .5s; pointer-events: none; color: #f4f8fa; font-family: var(--font-latin); text-align: center; text-shadow: 0 0 10px rgba(8, 18, 26, .7), 0 1px 3px rgba(8, 18, 26, .6); }
+#errand-line.is-on { opacity: 1; }
+#errand-line small { font: 500 clamp(12px, .84vw, 15px)/1.3 var(--font-latin); letter-spacing: .08em; opacity: .8; }
+#errand-line span { font: 500 clamp(15px, 1.12vw, 20px)/1.4 var(--font-latin); letter-spacing: .04em; }
+#errand-line i { width: clamp(150px, 12vw, 230px); height: 2px; margin-top: 3px; background: rgba(226, 238, 246, .3); overflow: hidden; }
+#errand-line b { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: 0 50%; }
+body:is(.wrist-up, .hide-hud, .farshore-open, .starmap-open) #errand-line { opacity: 0; }
+
+@media (max-width: 1100px) { .fs-copy { display: none; } }
+@media (max-width: 900px) { .fs-me span { display: none; } .fs-body { grid-template-columns: minmax(200px, 36%) minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .fs-said.is-fresh, .is-typing i { animation: none; } }
+
+/* 收到的私信：同一种气泡，是浮在景上的玻璃，在手环那一侧，看过就散。 */
+#shore-notes { position: fixed; z-index: 41; left: clamp(28px, 3.4vw, 72px); bottom: clamp(150px, 21vh, 250px); display: grid; justify-items: start; gap: 3px; max-width: min(30em, 40vw); color: #f8fbfc; font: 500 clamp(15px, 1.06vw, 19px)/1.5 var(--font-latin); pointer-events: none; }
+#shore-notes.is-hushed, body:is(.hide-hud, .starmap-open) #shore-notes { visibility: hidden; }
+.sn-note { display: flex; align-items: flex-end; gap: 10px; animation: sn-in .34s cubic-bezier(.2, 1, .35, 1) backwards; transform-origin: 0 100%; transition: opacity .3s, transform .3s; }
+.sn-note:not(.is-more):not(:first-child) { margin-top: 9px; }
+.sn-note.is-going { opacity: 0; transform: translateY(-6px); }
+.sn-note .fs-face { width: clamp(33px, 2.4vw, 40px); }
+.sn-note:has(+ .is-more) .fs-face { visibility: hidden; height: 1px; }
+.sn-note > span { padding: 9px 18px 10px; border-radius: 15px 15px 15px 4px; }
+.sn-note > .device-glass { background: rgba(20, 27, 33, .26); backdrop-filter: blur(2px) var(--lens, blur(12px)) saturate(1.3) brightness(.56); }
+.sn-note.is-more > span { border-top-left-radius: 4px; }
+.sn-note strong { display: block; color: rgba(232, 238, 241, .78); font: 500 .78em/1.4 var(--font-latin); }
+.sn-note p { margin: 0; overflow-wrap: anywhere; }
+@keyframes sn-in { from { transform: translateY(14px) scale(.94); } }

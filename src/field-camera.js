@@ -86,7 +86,7 @@ export class FieldCamera {
     if (!this.job && this.since > .45) { this.since = 0; this.job = this.surveyor.look(this.#tan()); }
     if (!this.job) return;
     const seen = workOn(this.job, .8); if (!seen) return;
-    this.job = null; this.seen = seen; this.#name(this.surveyor.weigh(seen).items);
+    this.job = null; this.seen = seen; this.for = this.g.would?.(seen) ?? []; this.#name(this.surveyor.weigh(seen).items);
   }
   #tan() { const half = slope(this.fov); return [half * this.canvas.width / this.canvas.height, half]; }
 
@@ -234,9 +234,11 @@ export class FieldCamera {
 
   // New ones first, and no more of them than can be read at a glance.
   #name(items) {
-    const news = items.filter(({ fresh }) => fresh), rest = items.filter(({ fresh }) => !fresh), list = [...news, ...rest].slice(0, 5), key = list.map((i) => i.kind + (i.fresh ? '+' : '') + (i.figure ?? '')).join();
-    this.at.classList.toggle('has-news', news.length > 0); if (key === this.named) return; this.named = key;
-    this.found.replaceChildren(...list.map((item) => { const e = el('fc-thing' + (item.fresh ? ' is-new' : ''), '', 'span'); e.textContent = subjectText(item); return e; }));
+    const news = items.filter(({ fresh }) => fresh), rest = items.filter(({ fresh }) => !fresh), list = [...news, ...rest].slice(0, 5), asked = this.for ?? [], key = [...asked, ...list.map((i) => i.kind + (i.fresh ? '+' : '') + (i.figure ?? ''))].join();
+    this.at.classList.toggle('has-news', news.length + asked.length > 0); if (key === this.named) return; this.named = key;
+    // (somebody has asked for just this)
+    const jobs = asked.slice(0, 2).map((title) => { const e = el('fc-job', '', 'span'); e.textContent = t('camera.asked', { title }); return e; });
+    this.found.replaceChildren(...jobs, ...list.map((item) => { const e = el('fc-thing' + (item.fresh ? ' is-new' : ''), '', 'span'); e.textContent = subjectText(item); return e; }));
   }
 
   #hang(picture) {
@@ -253,11 +255,12 @@ export class FieldCamera {
     if (gain) { const e = el('fc-gain'); e.textContent = t('camera.gain', { n: gain }); foot.append(e); }
     if (told?.filled?.length) { const e = el('fc-page'); e.textContent = t(told.done ? 'camera.pageDone' : 'camera.page', { got: told.page.got, all: told.page.all, name: localName(this.g.told().world) }); foot.append(e); }
     if (review.of) { const e = el('fc-when'); e.textContent = [localName(record.world), record.place, record.hours == null ? '' : clock(record.hours)].filter(Boolean).join('  ·  '); foot.append(e); }
+    for (const title of told?.sent ?? []) { const e = el('fc-sent'); e.textContent = t('camera.sent', { title }); lines.push(e); }
     const last = el('fc-last'); last.textContent = review.saved ? t('camera.saved') : review.of ? `${review.n} / ${review.of}` : told ? t(told.kept ? 'camera.kept' : 'camera.full') : ''; foot.append(last);
     at.replaceChildren(...lines, foot); at.classList.toggle('is-in', !!(told || record));
   }
   /** It was put away before the picture had been entered: what came of it is said all the same. */
-  #murmur(told) { if (told.gain) this.#say(() => [told.items.filter(({ fresh }) => fresh).map(({ kind }) => subjectName(kind)).join(' · '), t('camera.gain', { n: told.gain })].filter(Boolean).join('  ·  ')); }
+  #murmur(told) { if (told.gain || told.sent?.length) this.#say(() => [...(told.sent ?? []).map((title) => t('camera.sent', { title })), told.items.filter(({ fresh }) => fresh).map(({ kind }) => subjectName(kind)).join(' · '), told.gain ? t('camera.gain', { n: told.gain }) : ''].filter(Boolean).join('  ·  ')); }
 
   // While it is up it is said over its keys, and otherwise where everything is.
   #say(words) {

@@ -75,7 +75,7 @@ function exitEstimate(distance, speed, ctl) {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 const REDUCED_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
-const HUD_HIDDEN_CLASSES = ['hero-active', 'ui-walk', 'ui-shipwalk', 'ui-skydive', 'ui-cinematic-landing', 'travel-cinematic', 'hide-hud', 'starmap-open', 'route-choice-active'];
+const HUD_HIDDEN_CLASSES = ['hero-active', 'ui-walk', 'ui-shipwalk', 'ui-skydive', 'ui-cinematic-landing', 'travel-cinematic', 'hide-hud', 'starmap-open', 'route-choice-active', 'wrist-up', 'farshore-open'];
 
 export class ShipHUD {
   constructor({ externalTick = false } = {}) {

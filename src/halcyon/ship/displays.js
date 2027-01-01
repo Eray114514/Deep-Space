@@ -635,7 +635,7 @@ function comms(g, W, H, s = IDLE) {
       text(g, f, W * 0.42, y, 5.0 * u, on ? WHITE : col, 'right', 600);
       for (let b = 0; b < 5; b++) { g.fillStyle = b < bars ? col : GRID; g.fillRect(W * 0.46 + b * 2.0 * u, y + 2 * u - b * 0.9 * u, 1.3 * u, (1 + b * 0.9) * u); }
     });
-  const x0 = W * 0.62, w = W * 0.35, y0 = 13 * u, h = H - 26 * u;
+  const x0 = W * 0.62, w = W * 0.35, y0 = 13 * u, h = 40 * u;
   brackets(g, x0, y0, w, h, 2.2 * u);
   text(g, 'RX  248.900', x0 + 1.6 * u, y0 + 3.0 * u, 2.7 * u, AMBER, 'left', 600);
   g.strokeStyle = AMBER; g.lineWidth = Math.max(1.5, 0.4 * u); g.beginPath();
@@ -645,6 +645,13 @@ function comms(g, W, H, s = IDLE) {
     i ? g.lineTo(x, y) : g.moveTo(x, y);
   }
   g.stroke();
+  // what has come in on the board every ship carries a copy of (src/farshore/)
+  const y1 = y0 + h + 4 * u, h1 = H - 13 * u - y1, mail = s.mail || 0;
+  brackets(g, x0, y1, w, h1, 2.2 * u);
+  text(g, 'FARSHORE', x0 + 1.6 * u, y1 + 3.0 * u, 2.7 * u, mail ? AMBER : INK, 'left', 600);
+  text(g, String(mail), x0 + 1.8 * u, y1 + 14.0 * u, 11 * u, mail ? WHITE : DIM, 'left', 600);
+  text(g, 'UNREAD', x0 + w - 1.8 * u, y1 + 11.4 * u, 2.8 * u, DIM, 'right', 600);
+  text(g, `${s.jobs || 0} TAKEN`, x0 + w - 1.8 * u, y1 + 16.4 * u, 2.8 * u, DIM, 'right', 600);
 }
 
 /* Over the pressure door, a page on each side of the bulkhead: where it leads,

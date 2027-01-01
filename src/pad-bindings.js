@@ -59,7 +59,7 @@ export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse', 'rov
 // Default codes the quick wheel also offers (pad-wheel-items.js): a prompt
 // for one with no button of its own names the wheel button.
 export const WHEEL_CODES = new Set(['KeyT', 'KeyY', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'KeyP', 'KeyH', 'KeyG', 'KeyX', 'KeyV',
-  'KeyL', 'BracketLeft', 'BracketRight', 'Backspace']);
+  'KeyL', 'BracketLeft', 'BracketRight', 'Backspace', 'Tab']);
 export const PAD_ACTIONS = {
   flight: [
     ['throttle', 'KeyW', 'RT'],
@@ -108,6 +108,7 @@ export const PAD_RIDES = {
     ['map', 'KeyM', 'VIEW', 'foot.map'],
     ['wheel', WHEEL, 'LB', 'foot.wheel'],
     ['top', 'KeyR', 'X'],
+    ['race', 'KeyG', 'UP'],
     ['jets', 'ShiftLeft', 'RT'],
     ['brake', 'KeyS', 'LT'],
   ],
@@ -214,7 +215,7 @@ export function actionLabel(context, action) {
 // Default code (or mouse button) -> the button that sends it in a context.
 // Prompts written for the keyboard name codes; this finds their button.
 const ALIASES = {
-  flight: { [RMB]: 'KeyW', ShiftLeft: 'KeyW', ShiftRight: 'KeyW', Tab: 'KeyM' },
+  flight: { [RMB]: 'KeyW', ShiftLeft: 'KeyW', ShiftRight: 'KeyW' },      // (the map button is the ship's chart: the wrist is on the wheel)
   foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
   board: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
   rover: { ShiftRight: 'ShiftLeft', Tab: 'KeyM' },

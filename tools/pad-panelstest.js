@@ -20,6 +20,8 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
+    // (nothing here is done with a mouse: one that moves is the owner's of this machine)
+    for (const type of ['mousemove', 'pointermove', 'wheel']) window.addEventListener(type, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
     const pad = {
       id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', index: 0, connected: true,
       mapping: 'standard', timestamp: 0,
@@ -32,10 +34,12 @@ try {
     navigator.getGamepads = () => [pad, null, null, null];
   });
   const tap = async (i, hold = 90) => {
+    // (held for two pictures at the least: on a busy machine one of them takes longer than a finger does)
+    const drawn = async (ms) => { const from = await page.evaluate(() => window.NMS?.frame?.() ?? 0); await wait(ms); await page.waitForFunction((n) => (window.NMS?.frame?.() ?? 1e9) >= n + 2, from, { timeout: 4000 }).catch(() => {}); };
     await page.evaluate((b) => window.__padSet(b, true), i);
-    await wait(hold);
+    await drawn(hold);
     await page.evaluate((b) => window.__padSet(b, false), i);
-    await wait(240);
+    await drawn(240);
   };
   const holdButton = async (i, ms) => {
     await page.evaluate((b) => window.__padSet(b, true), i);
@@ -61,7 +65,7 @@ try {
   const padFocused = (selector) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} .pad-focus`)]
     .filter((el) => el.tagName !== 'CANVAS').map((el) => el.outerHTML.slice(0, 60)), selector);
 
-  await page.goto(`http://127.0.0.1:${port}/`);
+  await page.goto(`http://127.0.0.1:${port}/?home=0`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 }).catch(() => {});
   await page.waitForSelector('#hero-splash:not(.hidden)', { timeout: 60000 });
@@ -103,7 +107,18 @@ try {
   const interact = await bound('KeyF', 'foot');
   assert.ok(interact != null, 'on foot some button interacts');
   await tap(interact);
-  await page.waitForFunction(() => document.querySelector('dialog.fleet')?.open, null, { timeout: 10000 });
+  // the desk has the board first; the ship's file is at the foot of it
+  await page.waitForFunction(() => document.querySelectorAll('.fs-foot button').length > 1, null, { timeout: 10000 });
+  await wait(400);
+  await tap(B.Y, 200);
+  await page.waitForFunction(() => document.querySelector('dialog.fleet')?.open, null, { timeout: 20000 }).catch(async (e) => {
+    await page.screenshot({ path: `${out}/no-file.png` });
+    console.log('no file', await page.evaluate(async () => {
+      const { pad } = await import('/src/pad-state.js'), { farshore, departure } = window.NMS._internals;
+      return { context: pad.context, board: farshore.isOpen, file: farshore.view.file?.textContent ?? null, foot: document.querySelector('.fs-foot')?.textContent, desk: departure.atDispatch(), frame: window.NMS.frame() };
+    }));
+    throw e;
+  });
   await page.waitForFunction(() => document.querySelector('dialog.fleet [data-status]')?.hidden, null, { timeout: 30000 });
   await wait(900);
   const viewer = (src) => page.evaluate(async (code) => {

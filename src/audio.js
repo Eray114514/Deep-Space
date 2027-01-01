@@ -32,6 +32,7 @@ const FOOTSTEP_SURFACE_MAP = {
   sand:     { sound: 'step_sand',     gain: 0.96 },
   snow:     { sound: 'step_snow',     gain: 0.96 },
   water:    { sound: 'step_water',    gain: 1.14 },
+  rug:      { sound: 'step_concrete', gain: 0.46, soft: 900 },
 };
 
 export class FlightAudio {
@@ -554,7 +555,7 @@ export class FlightAudio {
       gain: baseGain * entry.gain * gainScale * speedWeight * footGain * jitterGain,
       pitch: basePitch * footPitch * jitterPitch,
       pan,
-      lowpass: crouching ? 2400 : 0,
+      lowpass: entry.soft ?? (crouching ? 2400 : 0),
     });
   }
 

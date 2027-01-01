@@ -921,7 +921,7 @@ export class StarMap {
 
   handleKey(event) {
     if (event.code === 'Escape') { this.goBack(); return; }
-    if (!this.els.ports.hidden && this.getState() === 'space') {
+    if (!this.els.ports.hidden && this.canPlan()) {
       const buttons = [...this.els.portList.children];
       const index = buttons.indexOf(document.activeElement);
       if (event.code === 'ArrowDown' || event.code === 'ArrowUp') {
@@ -1920,9 +1920,9 @@ export class StarMap {
     portList.replaceChildren();
     ports.hidden = !local?.length;
     if (ports.hidden) return;
-    const flying = this.getState() === 'space';
+    const flying = this.canPlan();
     say(ports.querySelector('.portHead span'), t(away ? 'map.homeward' : 'map.stations'));
-    portAction.textContent = flying ? t('map.lock') : t('map.afterTakeoff');
+    portAction.textContent = flying ? this.lockWord() : t('map.afterTakeoff');
     for (const { site, planet, bay, home } of local) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -1942,7 +1942,7 @@ export class StarMap {
       button.querySelector('b').textContent = bay.id;
       button.addEventListener('pointerenter', () => { if (!button.disabled) playMapSound('ui_hover'); });
       button.addEventListener('click', () => {
-        if (this.getState() !== 'space') return;
+        if (!this.canPlan()) return;
         playMapSound('ui_click');
         if (home) this.onWarpTarget?.(home, 'planet-0', null); else this.onPortTarget(site.id);
       });
@@ -2115,7 +2115,7 @@ export class StarMap {
     const isCurrent = this.selectedStar && this.selectedStar.id === this.getUniverse().system.star.id;
     const hasTarget = !!this.selectedPlanet;
     // Another star is a destination of its own.
-    const canWarp = (hasTarget || this.selectedStar && !isCurrent) && this.getState() === 'space';
+    const canWarp = (hasTarget || this.selectedStar && !isCurrent) && this.canPlan();
     const label = this.els.routeAction.querySelector('.routeActionLabel');
     if (this.canMark()) {
       this.els.routeAction.disabled = false; say(label, t(this.markedAlready() ? 'wrist.unsetGoal' : 'wrist.setGoal'));
@@ -2123,13 +2123,18 @@ export class StarMap {
     }
     this.els.routeAction.disabled = !canWarp;
     say(label, isCurrent && !hasTarget ? t('map.pickPlanet')
-      : this.getState() !== 'space' ? t('map.backToShip')
-        : !hasTarget ? t('map.lockNearStar')
-          : this.selectedPlanet.type === 'blackHole' ? t('map.lockSafe') : t('map.lock'));
+      : !this.canPlan() ? t('map.backToShip')
+        : !hasTarget ? this.planning() ? t('map.plan') : t('map.lockNearStar')
+          : this.selectedPlanet.type === 'blackHole' && !this.planning() ? t('map.lockSafe') : this.lockWord());
     if (canWarp && this.courseSelected()) label.textContent = t('map.cancelCourse');
     delete this.els.routeAction.dataset.i18nAria;
     this.els.routeAction.setAttribute('aria-label', label.textContent);
   }
+
+  // Before the ship flies, what is chosen here is where she will make for; under way it is her course.
+  planning() { return this.getState() !== 'space'; }
+  canPlan() { return ['space', 'hangar', 'walk', 'shipwalk', 'landed'].includes(this.getState()); }
+  lockWord() { return t(this.planning() ? 'map.plan' : 'map.lock'); }
 
   // On foot a place of the world one stands on can be marked, to walk, drive or fly to.
   canMark() { return !!this.place && this.getState() !== 'space' && this.getHere?.()?.key === this.worldKey(); }
@@ -2156,7 +2161,7 @@ export class StarMap {
       playMapSound('ui_click'); this.sightsDrawn = null; this.updateSights(); this.updateRouteAction(); return;
     }
     if (this.selectedStar.id === this.getUniverse().system.star.id && !this.selectedPlanet) return;
-    if (this.getState() !== 'space') return;
+    if (!this.canPlan()) return;
     if (this.courseSelected()) {
       this.onClearCourse?.();
       this.updateRouteAction();

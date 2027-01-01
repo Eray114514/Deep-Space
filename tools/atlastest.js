@@ -5,6 +5,7 @@ import { hourAt, wayTo, whereabouts } from '../src/atlas/wrist.js';
 import { HoloScene } from '../src/atlas/holo-scene.js';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { reached } from '../src/atlas/in-game.js';
+import { Shelves } from '../src/atlas/shelves.js';
 import { KINDS } from '../src/atlas/notable.js';
 import { compass, sheetDirection, faceDirection, faceOf } from '../src/atlas/chart-tiles.js';
 import zh from '../src/i18n/zh-CN.js';
@@ -86,4 +87,17 @@ assert.ok(there(4000, 1500, false, false) && there(2500, 900, false, true), 'fro
 assert.ok(there(800, 0, true, false) && !there(1400, 0, true, false) && there(500, 0, true, true), 'on foot a point on a globe is reached within a kilometre');
 assert.ok(!there(3000, 9000, false, false) && !there(9000, 200, false, false), 'it is not reached from far above, nor from far off');
 assert.ok(!there(700, 0, true, false, 720) && there(250, 0, true, false, 720) && !there(300, 0, true, false, 310), 'one picked close by is walked to first');
+// Plates change their size all day long: none lies on another or over the edge, and what is left is used again
+{
+  const shelves = new Shelves(2048, 2048), held = []; let sizes = 7, laid = 0;
+  const next = (n) => (sizes = (sizes * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 4000; i++) {
+    if (held.length > 30) shelves.give(held.splice(next(held.length), 1)[0]);
+    const w = 60 + next(860), h = 40 + next(80), place = shelves.take(w, h); if (!place) { shelves.clear(); held.length = 0; laid++; continue; }
+    assert.ok(place.w >= w && place.h >= h && place.x + place.w <= 2048 && place.y + place.h <= 2048, 'a plate lies on the canvas');
+    assert.ok(held.every((o) => o.x >= place.x + place.w || o.x + o.w <= place.x || o.y >= place.y + place.h || o.y + o.h <= place.y), 'no plate lies on another');
+    held.push(place);
+  }
+  assert.ok(laid < 40, `laid out anew ${laid} times in 4000`);
+}
 console.log('atlas ok');

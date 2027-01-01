@@ -32,21 +32,23 @@ struct Scene {
 @group(0) @binding(0) var<uniform> S: Scene;
 @group(0) @binding(1) var tDepth: texture_depth_2d;
 @group(0) @binding(2) var smooth_: sampler;
+@group(0) @binding(7) var tNear: texture_depth_2d;   // of what is drawn over the scene in a depth of its own: the flight deck
 const CYAN = vec3f(0.62, 0.82, 0.96);
 
 // What stands nearer than the light hides it: a hand, a wall. (metres ahead)
-fn sceneAhead(uv: vec2f) -> f32 {
-  let dims = vec2f(textureDimensions(tDepth, 0));
+fn nearness(map: texture_depth_2d, uv: vec2f) -> f32 {
+  let dims = vec2f(textureDimensions(map, 0));
   let at = uv * dims - 0.5; let base = vec2i(floor(at)); let f = fract(at); let most = vec2i(dims) - 1;
   var sum = 0.0;
   for (var i = 0; i < 4; i++) {
-    let o = vec2i(i & 1, i >> 1); let d = textureLoad(tDepth, clamp(base + o, vec2i(0), most), 0);
+    let o = vec2i(i & 1, i >> 1); let d = textureLoad(map, clamp(base + o, vec2i(0), most), 0);
     let w = mix(1.0 - f.x, f.x, f32(o.x)) * mix(1.0 - f.y, f.y, f32(o.y));
     // (mixed as nearness, which a plane has a straight line of)
     sum += w * -(S.depth.z * d + S.depth.w) / min(S.depth.x * d + S.depth.y, -1e-9);
   }
-  return 1.0 / max(sum, 1e-6);
+  return sum;
 }
+fn sceneAhead(uv: vec2f) -> f32 { return 1.0 / max(max(nearness(tDepth, uv), nearness(tNear, uv)), 1e-6); }
 fn uncovered(uv: vec2f, ahead: f32) -> f32 {
   let seen = sceneAhead(uv);
   return smoothstep(ahead - 0.006, ahead + 0.002, seen);

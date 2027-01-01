@@ -2,18 +2,20 @@
 // one canvas, a piece for each plate, and a piece is drawn again only when it changes.
 // Lengths are millimetres here. All of it lies on one sheet of light that bends a little
 // about the reader, with the globe in the middle: places to the left, what is chosen to
-// the right, what one can do along the foot. White lines with a cold edge, cream for what
-// is chosen, over a world that has gone dim and out of focus.
+// the right, what one can do along the foot. It is drawn as an instrument draws: hard thin
+// lines, a corner cut off and a mark in it, a bright stroke where a part begins; cream for
+// what is chosen, over a world that has gone dim and out of focus.
 import { Vector3 } from 'three';
 import { GLOBE, KIND } from './holo-scene.js';
+import { Shelves } from './shelves.js';
 
 const PX = 5, WIDE = 2048, HIGH = 2048;           // pixels to a millimetre; the canvas
-const WHITE = '#f6f9fb', CREAM = '#fff0d0', COOL = '#cfe4f2', DIM = 'rgba(214,226,234,.72)', LINE = 'rgba(222,236,246,.46)', INK = '#0b1116';
+const WHITE = '#f6f9fb', CREAM = '#fff0d0', COOL = '#bfe2f8', DIM = 'rgba(214,226,234,.72)', LINE = 'rgba(206,230,246,.34)', INK = '#0b1116';
 const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGHT = [0.86, 0.94, 1.0];
 // The sheet: how it bends, half its width, and from the middle of the globe the lines
 // it hangs between and the row at its foot, in metres.
 export const BEND = 1.9, SHEET = { half: 0.31, top: 0.122, foot: -0.124, row: -0.1455 };
-const SIDE = 185, INNER = 125, MOST_FACTS = 5;    // a column at the side, and where it begins
+const SIDE = 185, INNER = 125, MOST_FACTS = 5, TILES = 8, TALK = 36, CHAT = 88;    // a column at the side, and where it begins
 const hud = (weight, size) => `${weight} ${size}px "Barlow Semi Condensed", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif`;
 const { min, max, PI, round } = Math;
 const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -30,6 +32,8 @@ const ICONS = {
   photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
   radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
   wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },
+  // two shores, and the light of one seen from the other
+  shore(c) { c.moveTo(2.4, 19.6); c.bezierCurveTo(5.4, 17.4, 8.2, 21.2, 11.6, 19.4); c.bezierCurveTo(15, 17.6, 18, 21, 21.6, 19); c.moveTo(3, 14.2); c.lineTo(21, 14.2); c.moveTo(14.4, 14.2); c.lineTo(15.4, 7.4); c.lineTo(17.6, 7.4); c.lineTo(18.6, 14.2); c.moveTo(16.5, 7.4); c.lineTo(16.5, 5.4); c.moveTo(13.4, 5.2); c.lineTo(9.6, 3.6); c.moveTo(13.2, 7.4); c.lineTo(5.4, 8.8); c.moveTo(19.6, 5.2); c.lineTo(21.4, 4.4); },
   // a field book: its spine, its strap, and a line of hills on the cover
   book(c) { c.rect(4.6, 3, 15.4, 18); c.moveTo(8, 3); c.lineTo(8, 21); c.moveTo(16.8, 3); c.lineTo(16.8, 21); c.moveTo(9.4, 14.6); c.lineTo(11.4, 11); c.lineTo(12.7, 13); c.lineTo(13.7, 11.8); c.lineTo(15.4, 14.6); },
   // a crate on two slings under a hook
@@ -39,7 +43,7 @@ const ICONS = {
 export class WristView {
   constructor(scene) {
     this.scene = scene; this.canvas = document.createElement('canvas'); this.canvas.width = WIDE; this.canvas.height = HIGH;
-    this.ctx = this.canvas.getContext('2d'); this.pieces = new Map(); this.shelf = { x: 0, y: 0, h: 0 }; this.serial = 0; this.warm = new Map(); this.shapes = {}; this.allow = Infinity; this.owed = 0;
+    this.ctx = this.canvas.getContext('2d'); this.pieces = new Map(); this.shelves = new Shelves(WIDE, HIGH); this.serial = 0; this.warm = new Map(); this.shapes = {}; this.allow = Infinity; this.owed = 0;
     for (const name of ['ship', 'rover']) { const image = new Image(); image.onload = () => { this.shapes[name] = image; for (const p of this.pieces.values()) p.key = null; }; image.src = `/assets/ui/shapes/${name}.webp`; }
     document.fonts?.load(hud(600, 40)).then(() => { for (const p of this.pieces.values()) p.key = null; });
   }
@@ -48,27 +52,39 @@ export class WristView {
   #piece(id, w, h, key, draw) {
     let p = this.pieces.get(id); const pw = Math.ceil(w * PX), ph = Math.ceil(h * PX);
     if (!p || p.pw !== pw || p.ph !== ph) {
-      const s = this.shelf; if (s.x + pw + 4 > WIDE) { s.x = 0; s.y += s.h + 4; s.h = 0; } if (s.y + ph > HIGH) console.warn('wrist: no room for', id);
-      p = { x: s.x, y: s.y, pw, ph, key: null }; s.x += pw + 4; s.h = max(s.h, ph); this.pieces.set(id, p);
+      let place = p?.place; if (place && (place.w < pw || place.h < ph)) { this.shelves.give(place); place = null; }
+      place ??= this.shelves.take(pw, ph); if (!place) { this.pieces.delete(id); return [1, 1, 1, 1]; }       // (nothing, for one picture)
+      p = { x: place.x, y: place.y, pw, ph, key: null, place }; this.pieces.set(id, p);
       p.uv = [p.x / WIDE, p.y / HIGH, (p.x + pw) / WIDE, (p.y + ph) / HIGH];
     }
     if (p.key !== key && this.allow <= 0) this.owed++;     // (so many at a frame while it is only being got ready)
     else if (p.key !== key) {
       this.allow--;
-      const c = this.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(p.x, p.y, pw, ph); c.beginPath(); c.rect(p.x, p.y, pw, ph); c.clip();
-      c.setTransform(PX, 0, 0, PX, p.x, p.y); c.textBaseline = 'alphabetic'; draw(c, w, h); c.restore(); p.key = key; this.serial++; this.scene.fresh.push([p.x, p.y, pw, ph]);
+      const c = this.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(p.x, p.y, p.place.w, p.place.h); c.beginPath(); c.rect(p.x, p.y, pw, ph); c.clip();
+      c.setTransform(PX, 0, 0, PX, p.x, p.y); c.textBaseline = 'alphabetic'; draw(c, w, h); c.restore(); p.key = key; this.serial++; this.scene.fresh.push([p.x, p.y, p.place.w, p.place.h]);
     }
     return p.uv;
+  }
+
+  // Everything in its place again, once the canvas has run full
+  #tidy() {
+    if (!this.shelves.full) return; this.shelves.clear(); this.pieces.clear();
+    this.ctx.clearRect(0, 0, WIDE, HIGH); this.scene.fresh.length = 0; this.scene.fresh.push([0, 0, WIDE, HIGH]); this.serial++;
   }
 
   // Eased 0 to 1 while something is pointed at
   #heat(id, on, dt) { const v = ease(this.warm.get(id) ?? 0, on ? 1 : 0, 16, dt); this.warm.set(id, v); return v; }
 
-  #glass(c, w, h, { chosen = false, corner = 2.4, strong = 0.44 } = {}) {
-    const p = new Path2D(); p.moveTo(corner, 0.25); p.lineTo(w - 0.25, 0.25); p.lineTo(w - 0.25, h - corner); p.lineTo(w - corner, h - 0.25); p.lineTo(0.25, h - 0.25); p.lineTo(0.25, corner); p.closePath();
-    if (chosen) { c.fillStyle = CREAM; c.fill(p); return; }
-    c.fillStyle = `rgba(9,14,19,${strong})`; c.fill(p); c.strokeStyle = LINE; c.lineWidth = 0.36; c.stroke(p);
+  // A plate with a corner cut off, and a small mark where the corner was. What is chosen is lit right through.
+  #glass(c, w, h, { chosen = false, cut = 5.4, strong = 0.5, lit = 0.3 } = {}) {
+    const p = new Path2D(), a = 0.25, r = w - a, b = h - a; p.moveTo(a, a); p.lineTo(r, a); p.lineTo(r, b - cut); p.lineTo(r - cut, b); p.lineTo(a, b); p.closePath();
+    c.fillStyle = chosen ? CREAM : `rgba(7,13,19,${strong})`; c.fill(p); if (!chosen) { c.strokeStyle = LINE; c.lineWidth = 0.36; c.stroke(p); }
+    const k = cut * 0.56; c.fillStyle = chosen ? CREAM : 'rgba(226,241,250,.9)'; c.beginPath(); c.moveTo(w, h); c.lineTo(w - k, h); c.lineTo(w, h - k); c.closePath(); c.fill();
+    if (!chosen && lit) { c.fillRect(0, 0, w * lit, 0.8); }
   }
+
+  // A line under the head of a part: fine, and heavy where it begins
+  #under(c, y, w, head = 15) { c.fillStyle = LINE; c.fillRect(0, y, w, 0.4); c.fillStyle = WHITE; c.fillRect(0, y - 0.35, head, 1.1); }
 
   #text(c, text, x, y, size, { weight = 500, colour = WHITE, align = 'left', space = 0, most = 1e3 } = {}) {
     c.font = hud(weight, size); c.fillStyle = colour; c.textAlign = align; if ('letterSpacing' in c) c.letterSpacing = `${space}px`;
@@ -98,16 +114,32 @@ export class WristView {
   // A fine line across the sheet, brighter at its ends
   #rule(y, light, lit = 0) {
     const n = lit ? 28 : 12, at = (i) => { const p = this.#on((i / n * 2 - 1) * SHEET.half * 1e3, y * 1e3); return this.scene.at(p.x, p.y, p.z); }, shown = min(1, max(0, this.open * 2 - 0.6)) * light;
-    for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0011 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62 + lit * Math.exp(-11.6 * ((i + 0.5) / n * 2 - 1) ** 2))]);
+    for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0014 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62 + lit * Math.exp(-11.6 * ((i + 0.5) / n * 2 - 1) ** 2))]);
+  }
+
+  // The frame it all hangs in: the corners bright, the sides fine between them, and a cold
+  // outline of each part a little way behind, that slides against it as the arm moves
+  #rig(parts) {
+    const { scene } = this, shown = min(1, max(0, this.open * 2 - 0.7)), to = (x, y, z = 0) => { const p = this.#on(x, y, z); return scene.at(p.x, p.y, p.z); }; if (!shown) return;
+    const line = (a, b, wide, light, tint = LINE_LIGHT) => scene.line(a, b, wide, [...tint, light * shown]), X = SHEET.half * 1e3 + 13, top = SHEET.top * 1e3 + 50, foot = SHEET.row * 1e3 - 27, notch = 9, arm = 34, tall = 20;
+    for (const s of [-1, 1]) for (const [y, v] of [[top, -1], [foot, 1]]) { // (each corner is cut)
+      line(to(s * (X - notch), y), to(s * X, y + v * notch), 0.0012, 1.5); line(to(s * (X - notch), y), to(s * (X - notch - arm), y), 0.0012, 1.5); line(to(s * X, y + v * notch), to(s * X, y + v * (notch + tall)), 0.0012, 1.5);
+    }
+    for (const s of [-1, 1]) { line(to(s * X, top - notch - tall), to(s * X, foot + notch + tall), 0.0005, 0.5); for (let i = -2; i <= 2; i++) line(to(s * X, i * 24 - 6), to(s * (X - (i ? 2.6 : 5)), i * 24 - 6), 0.0006, 0.8); }
+    for (const [x, w, y, h] of parts) {
+      const L = x - 4, R = x + w + 4, T = y + 4, B = y - h - 4, back = -9, k = 6, blue = [0.34, 0.66, 1.0];
+      for (const [a, b] of [[[L, T], [R, T]], [[R, T], [R, B + k]], [[R, B + k], [R - k, B]], [[R - k, B], [L, B]], [[L, B], [L, T]]]) line(to(...a, back), to(...b, back), 0.0007, 1.5, blue);
+    }
   }
 
   #tile(tile, i, n, hot, dt) {
-    const gap = 5, w = (SHEET.half * 2e3 - gap * (n - 1)) / n, h = 33, heat = this.#heat('tile:' + tile.id, hot, dt), chosen = hot || tile.on, look = `${tile.label}|${tile.note ?? ''}|${chosen}|${tile.dim ? 1 : 0}`;
+    // (as many as eight in a row; fewer stand in the middle of it, no wider)
+    const gap = 4, w = (SHEET.half * 2e3 - gap * (TILES - 1)) / TILES, h = 33, heat = this.#heat('tile:' + tile.id, hot, dt), chosen = hot || tile.on, look = `${tile.label}|${tile.note ?? ''}|${chosen}|${tile.dim ? 1 : 0}`;
     const uv = this.#piece('tile' + i, w, h, look, (c) => {
       this.#glass(c, w, h, { chosen }); const ink = chosen ? INK : tile.dim ? 'rgba(214,226,234,.42)' : WHITE;
-      this.#icon(c, tile.icon, 6.5, 8.5, 16, chosen ? INK : tile.dim ? 'rgba(214,226,234,.42)' : COOL);
-      this.#text(c, tile.label, 28, tile.note ? 14.6 : 19.4, 8.6, { weight: 600, colour: ink, most: w - 31 });
-      if (tile.note) this.#text(c, tile.note, 28, 25.4, 6.6, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 31 });
+      this.#icon(c, tile.icon, 5, 9.2, 14.6, chosen ? INK : tile.dim ? 'rgba(214,226,234,.42)' : COOL);
+      this.#text(c, tile.label, 24, tile.note ? 14.6 : 19.4, 8.6, { weight: 600, colour: ink, most: w - 27 });
+      if (tile.note) this.#text(c, tile.note, 24, 25.4, 6.6, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 27 });
     });
     const rise = max(0, min(1, 1.5 - this.open * 2.4 + i * 0.09)), p = this.#on((i - (n - 1) / 2) * (w + gap), SHEET.row * 1e3 - 14 * rise, 5 * heat);
     this.scene.plate({ ...p, w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(1 - rise, chosen ? 1.0 : 1.9 + 0.2 * heat), hit: 'tile:' + tile.id });
@@ -125,13 +157,13 @@ export class WristView {
 
   // The places one may go to, down the left
   #list({ title, rows }, hot, dt) {
-    const w = SIDE, x = -INNER - w / 2, h = 21, each = 23.4, first = SHEET.top * 1e3 - 9;
-    const uv = this.#piece('list', w, 14, title, (c) => this.#text(c, title, 0.5, 9.4, 7, { weight: 600, colour: COOL, space: 0.3, most: w }));
+    const w = SIDE, x = -INNER - w / 2, h = 21, each = 21.4, first = SHEET.top * 1e3 - 9;
+    const uv = this.#piece('list', w, 14, title, (c) => { this.#text(c, title, 0, 8.6, 7, { weight: 600, colour: COOL, space: 0.3, most: w }); this.#under(c, 12.6, w); });
     this.scene.plate({ ...this.#on(x, first - 7), w: w / 1e3, h: 0.014, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9) });
     rows.forEach((row, i) => {
       const id = 'mark:' + row.id, over = hot === id, heat = this.#heat('list:' + row.id, over, dt), chosen = over || row.on;
       const face = this.#piece('list' + i, w, h, [row.label, row.note, row.sort, chosen].join('|'), (c) => {
-        this.#glass(c, w, h, { chosen, strong: 0.26 }); const ink = chosen ? INK : row.warm ? CREAM : WHITE; c.save(); c.translate(11, h / 2); c.rotate(PI / 4);
+        if (chosen) this.#glass(c, w, h, { chosen }); else { c.fillStyle = `rgba(7,13,19,${i % 2 ? 0.2 : 0.36})`; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(206,230,246,.2)'; c.fillRect(0, h - 0.4, w, 0.4); c.fillStyle = 'rgba(226,241,250,.55)'; c.fillRect(0, 0, 0.9, h - 0.4); } const ink = chosen ? INK : row.warm ? CREAM : WHITE; c.save(); c.translate(11, h / 2); c.rotate(PI / 4);
         c.strokeStyle = c.fillStyle = ink; c.lineWidth = 0.7; if (row.sort === 'first') c.strokeRect(-2.4, -2.4, 4.8, 4.8); else c.fillRect(-2.4, -2.4, 4.8, 4.8); c.restore();
         const wide = this.#text(c, row.note ?? '', w - 6, 13.4, 6.8, { align: 'right', colour: chosen ? 'rgba(11,17,22,.78)' : DIM }); this.#text(c, row.label, 21, 13.7, 8.4, { weight: 600, colour: ink, most: w - 32 - wide });
       });
@@ -142,7 +174,7 @@ export class WristView {
 
   #button(id, label, { slot, x, y, w, hot, on, dt, main }) {
     const h = 19, heat = this.#heat(id, hot, dt), chosen = hot || on;
-    const uv = this.#piece(slot, w, h, `${label}|${chosen}|${main ? 1 : 0}`, (c) => { this.#glass(c, w, h, { chosen, corner: 2 }); this.#text(c, label, w / 2, 12.6, 8.2, { weight: 600, align: 'center', colour: chosen ? INK : main ? CREAM : WHITE, most: w - 5 }); });
+    const uv = this.#piece(slot, w, h, `${label}|${chosen}|${main ? 1 : 0}`, (c) => { this.#glass(c, w, h, { chosen, cut: 4.6, lit: 0 }); if (main && !chosen) { c.fillStyle = CREAM; c.fillRect(0, 0, 1.6, h); } this.#text(c, label, w / 2, 12.6, 8.2, { weight: 600, align: 'center', colour: chosen ? INK : main ? CREAM : WHITE, most: w - 5 }); });
     this.scene.plate({ ...this.#on(x, y, 4 * heat), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, chosen ? 1.0 : 1.9), hit: id });
   }
 
@@ -150,26 +182,70 @@ export class WristView {
   #row(row, { slot, x, y, w, hot, dt }) {
     const h = 29, id = 'row:' + row.id, heat = this.#heat(id, hot, dt), chosen = hot && !row.dim, faint = 'rgba(214,226,234,.46)';
     const uv = this.#piece(slot, w, h, `${row.label}|${row.note}|${chosen}|${row.dim ? 1 : 0}`, (c) => {
-      this.#glass(c, w, h, { chosen, corner: 2 }); this.#text(c, row.label, 7, 12.4, 8.6, { weight: 600, colour: chosen ? INK : row.dim ? faint : WHITE, most: w - 14 });
-      this.#text(c, row.note, 7, 22.8, 6.8, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 14 });
+      this.#glass(c, w, h, { chosen }); this.#text(c, row.label, 9, 12.4, 8.6, { weight: 600, colour: chosen ? INK : row.dim ? faint : WHITE, most: w - 14 });
+      this.#text(c, row.note, 9, 22.8, 6.8, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 14 });
     });
     this.scene.plate({ ...this.#on(x, y, 4 * heat), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, chosen ? 1.0 : 1.9), hit: id });
   }
 
+  // Words that take more than a line: broken where a word ends, or anywhere in Chinese
+  #lines(text, wide, size, most) {
+    const c = this.ruler ??= document.createElement('canvas').getContext('2d'), out = []; let line = ''; c.font = hud(500, size);
+    for (const bit of text.match(/\n|[A-Za-z0-9'’,.:;?!-]+ ?|[^]/g) ?? []) {
+      if (bit === '\n') { out.push(line); line = ''; continue; }
+      if (line && !/^[，。、？！：；,.]$/.test(bit) && c.measureText(line + bit).width > wide) { out.push(line.trimEnd()); line = ''; } line += bit;
+    }
+    if (line) out.push(line); if (out.length > most) { out.length = most; out[most - 1] = out[most - 1].slice(0, -1) + '…'; } return out;
+  }
+
+  // What has been said between two, as it stands on the page of it: each in a bubble of its
+  // own, the reader's in cream on the right. As many of the last as there is room for.
+  #chat(card) {
+    const { by, tint, mark, said } = card.chat, w = SIDE, size = 7.6, each = 10.6, from = 21, c = this.ruler ??= document.createElement('canvas').getContext('2d'), list = []; let low = 0;
+    for (let n = said.length - 1; n >= 0; n--) {
+      const { own, text } = said[n], lines = this.#lines(text, w - from - 30, size, said.length > 1 ? 3 : 6); c.font = hud(500, size);
+      const wide = Math.ceil(max(...lines.map((line) => c.measureText(line).width))) + 15, high = lines.length * each + 6.4, gap = !list.length ? 0 : list[0].own === own ? 1.6 : 5; if (low + high + gap > CHAT) break;
+      low += high + gap; list.unshift({ own, lines, wide, high, gap });
+    }
+    const all = TALK + CHAT, uv = this.#piece('chat', w, all, JSON.stringify([by, card.eyebrow, card.title, said]), (c) => {
+      const face = (x, y, r) => { const k = r * 0.5; c.fillStyle = tint; c.beginPath(); c.moveTo(x - r, y - r); c.lineTo(x + r, y - r); c.lineTo(x + r, y + r - k); c.lineTo(x + r - k, y + r); c.lineTo(x - r, y + r); c.closePath(); c.fill(); c.strokeStyle = LINE; c.lineWidth = 0.5; c.stroke(); c.save(); c.translate(x - r * 0.6, y - r * 0.6); c.scale(r / 20, r / 20); c.strokeStyle = WHITE; c.lineWidth = 1.7; c.lineCap = c.lineJoin = 'round'; c.stroke(new Path2D(mark)); c.restore(); };
+      face(11.6, 16, 11.2); this.#text(c, card.title, 31, 16.4, 12.6, { weight: 600, most: w - 31 }); this.#text(c, card.eyebrow, 31.4, 26.4, 6.8, { colour: DIM, most: w - 31 });
+      this.#under(c, TALK - 5, w); let y = TALK;
+      list.forEach(({ own, lines, wide, high, gap }, n) => {
+        const next = list[n + 1], x = own ? w - wide : from, last = next?.own !== own, k = 4.4; y += n ? list[n - 1].high + gap : 0;
+        // (the light of the sheet is laid on afterwards, and takes these up to what they are)
+        c.fillStyle = own ? 'rgb(198,186,158)' : tint; c.globalAlpha = own ? 1 : 0.72; c.beginPath(); if (own) { c.moveTo(x + k, y); c.lineTo(x + wide, y); c.lineTo(x + wide, y + high); c.lineTo(x, y + high); c.lineTo(x, y + k); } else { c.moveTo(x, y); c.lineTo(x + wide, y); c.lineTo(x + wide, y + high - k); c.lineTo(x + wide - k, y + high); c.lineTo(x, y + high); } c.closePath(); c.fill(); c.globalAlpha = 1;
+        lines.forEach((line, i) => this.#text(c, line, x + 7.5, y + 10.7 + i * each, size, { colour: own ? INK : WHITE })); if (!own && last) face(7.8, y + high - 7.6, 7.4);
+      });
+    });
+    return { uv, all, h: TALK + low };
+  }
+
   // On the right: what is chosen, or what may be chosen from
   #card(card, hot, dt) {
-    const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, h = head + (facts.length ? facts.length * 13.6 + 6 : 2), top = SHEET.top * 1e3 - 9;
-    const all = head + MOST_FACTS * 13.6 + 6, uv = this.#piece('card', w, all, JSON.stringify([card.eyebrow, card.title, card.figure, card.unit, facts]), (c) => {
+    if (card.chat) {
+      const { uv, all, h } = this.#chat(card), w = SIDE, x = INNER + w / 2, top = SHEET.top * 1e3 - 5, rows = card.rows ?? [], list = card.actions ?? [], half = (w - 4) / 2, c = this.ruler;
+      this.scene.plate({ ...this.#on(x, top - all / 2), w: w / 1e3, h: all / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9), hit: 'card' });
+      // what there is to say, two side by side where they are short; and the page itself under them
+      c.font = hud(600, 8.2); const pair = rows.length > 1 && rows.every(({ label }) => c.measureText(label).width < half - 10), lines = (pair ? Math.ceil(rows.length / 2) : rows.length) + (list.length ? 1 : 0), lie = (i, n) => ({ x: INNER + half / 2 + (i % 2) * (half + 4), y: top - h - 17 - (n + (i >> 1)) * 22, w: half });
+      this.deep = h + 4 + lines * 22;
+      rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: (pair ? 'half' : 'row') + i, ...(pair ? lie(i, 0) : { x, y: top - h - 17 - i * 22, w }), dt, main: true, hot: hot === 'row:' + row.id, on: row.on }));
+      const under = pair ? Math.ceil(rows.length / 2) : rows.length; list.forEach((a, i) => this.#button('act:' + a.id, a.label, { slot: 'act' + i + (list.length > 1 ? '' : 'wide'), ...(list.length > 1 ? lie(i, under) : { x, y: top - h - 17 - under * 22, w }), dt, main: a.main && !rows.length, hot: hot === 'act:' + a.id, on: a.on })); return;
+    }
+    const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, said = card.text ? 5 : 0, told = said ? this.#lines(card.text, w, 7.6, said) : [], low = told.length ? told.length * 11.2 + 3 : 0, h = head + low + (facts.length ? facts.length * 13.6 + 6 : 2), top = SHEET.top * 1e3 - 9;
+    const all = head + MOST_FACTS * 13.6 + 6, uv = this.#piece('card', w, all, JSON.stringify([card.eyebrow, card.title, card.figure, card.unit, card.text, facts]), (c) => {
       this.#text(c, card.eyebrow, 0.5, 9.4, 7, { weight: 600, colour: COOL, space: 0.3, most: w });
       const unit = card.unit ? this.#text(c, card.unit, w, 31, 8, { align: 'right', colour: DIM }) + 2 : 0;
       const figure = card.figure ? this.#text(c, card.figure, w - unit, 31, 15.5, { weight: 600, align: 'right', colour: CREAM }) : 0;
       this.#text(c, card.title, 0, 31, 15.5, { weight: 600, most: w - figure - unit - 6 });
-      c.strokeStyle = LINE; c.lineWidth = 0.36; c.beginPath(); c.moveTo(0, head - 2.5); c.lineTo(w, head - 2.5); c.stroke();
-      facts.forEach(({ label, value }, i) => { const y = head + 9.6 + i * 13.6; this.#text(c, label, 0.5, y, 7.2, { colour: DIM }); this.#text(c, value, w - 0.5, y, 8.2, { weight: 600, align: 'right', most: w - 46 }); });
+      this.#under(c, head - 2.9, w);
+      told.forEach((line, i) => this.#text(c, line, 0.5, head + 9 + i * 11.2, 7.6, { most: w }));
+      facts.forEach(({ label, value }, i) => { const y = head + low + 9.6 + i * 13.6; this.#text(c, label, 0.5, y, 7.2, { colour: DIM }); this.#text(c, value, w - 0.5, y, 8.2, { weight: 600, align: 'right', colour: COOL, most: w - 46 }); if (i < facts.length - 1) { c.fillStyle = 'rgba(206,230,246,.14)'; c.fillRect(0, y + 3.9, w, 0.35); } });
     });
     this.scene.plate({ ...this.#on(x, top - all / 2), w: w / 1e3, h: all / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9), hit: 'card' });
     if (rows[0]?.note) rows.forEach((row, i) => this.#row(row, { slot: 'gear' + i, x, y: top - h - 17 - i * 32, w, dt, hot: hot === 'row:' + row.id }));
     else rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: 'row' + i, x, y: top - h - 12 - i * 22, w, dt, hot: hot === 'row:' + row.id, on: row.on }));
+    this.deep = h + (rows[0]?.note ? rows.length * 32 : rows.length * 22) + (card.actions?.length ? 23 : 2);
     const list = card.actions ?? [], each = list.length ? (w - (list.length - 1) * 4) / list.length : 0;
     list.forEach((a, i) => this.#button('act:' + a.id, a.label, { slot: 'act' + i + (list.length > 1 ? '' : 'wide'), x: INNER + each / 2 + i * (each + 4), y: top - h - 13 - rows.length * 22, w: each, dt, main: a.main, hot: hot === 'act:' + a.id, on: a.on }));
   }
@@ -224,11 +300,12 @@ export class WristView {
 
   /** Lay the whole of it. open: 0 to 1; hot: what is pointed at; pointer: { x, y, press } in metres. */
   lay(model, { open, hot, pointer, busy = false }, dt) {
-    const { scene } = this; this.open = open; scene.amount = min(1, max(0, open * 1.35 - 0.2));
+    const { scene } = this; this.#tidy(); this.open = open; scene.amount = min(1, max(0, open * 1.35 - 0.2));
     scene.veil = { half: SHEET.half + 0.035, top: SHEET.top + 0.085, foot: SHEET.row - 0.02, amount: open * open * (3 - 2 * open) };
     scene.beam([0.56, 0.70, 0.82, open]);
     // (the lower one runs across over the glass, and takes light from it)
     this.#rule(SHEET.top, 1.9); this.#rule(SHEET.foot, 1.6, 1.7);
+    const { list } = model, high = SHEET.top * 1e3 - 9, parts = []; if (list?.rows.length) parts.push([-INNER - SIDE, SIDE, high, 14 + list.rows.length * 21.4]); if (model.card && this.deep) parts.push([INNER, SIDE, high, this.deep]); this.#rig(parts);
     scene.behind();
     this.days = ease(this.days ?? 0, model.day ? 1 : 0, 9, dt); if (model.day) this.lastDay = model.day;
     if (this.days > 0.02 && this.lastDay) this.#day(this.lastDay, this.days * open);

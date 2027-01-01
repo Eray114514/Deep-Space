@@ -1497,9 +1497,10 @@ export class PhotoMode {
         const entry = { url: URL.createObjectURL(blob), fileName, width: rect.w, height: rect.h, blob, view: meta.view };
         this.totalCaptured += 1;
         this._addCaptureEntry(entry);
-        this.host.keep?.({ canvas: out, blob, fileName, view: meta.view, seen }).then(({ id, kept: stored, items, gain }) => {
+        this.host.keep?.({ canvas: out, blob, fileName, view: meta.view, seen }).then(({ id, kept: stored, items, gain, sent = [] }) => {
           entry.id = id;
           this._showToast([
+            ...sent.map((title) => t('camera.sent', { title })),
             ...items.filter(({ fresh }) => fresh).map(({ kind }) => subjectName(kind)),
             gain ? t('camera.gain', { n: gain }) : '', t(stored ? 'photo.saved' : 'camera.full'),
           ].filter(Boolean).join(' · '));
