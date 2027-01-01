@@ -2445,7 +2445,6 @@ spaceCtl.forecast = (ctl, pose = ctl.nav) => {
   }
 };
 spaceCtl.canSteer = () => !shipView.freeLookActive();
-spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
 // While the ship's program has the stick, the mouse is for looking out.
 shipView.handsOff = () => state === 'space' && !!spaceCtl.program;
 // And seen from behind, the eye keeps the edge of the world in the picture, which sinks as she
@@ -4432,10 +4431,7 @@ function spaceControlHint() {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
     return t('hint.cruise', { fast });
   }
-  const rmb = shipView.isCockpit()
-    ? t('hint.lookCockpit')
-    : t('hint.lookChase');
-  return t('hint.flight', { look: rmb }) + (shipView.isCockpit() ? t('hint.wrist') : '');
+  return t('hint.flight', { look: t('hint.look') }) + (shipView.isCockpit() ? t('hint.wrist') : '');
 }
 
 let landedRequireKeyRelease = false;

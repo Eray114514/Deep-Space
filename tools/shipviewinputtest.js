@@ -94,46 +94,54 @@ for (const state of ['walk', 'skydive', 'boarding', 'shipwalk', 'hangar']) {
   lens.updateProjectionMatrix();
   assert.equal(reveal(0, 3, -620), 1, 'optical zoom resolves the flight deck again');
 }
-controls.canSteer = () => !view.rmbLookActive();
-controls.canMouseBoost = () => !view.rmbLookActive();
+controls.canSteer = () => !view.freeLookActive();
 controls.onWheel = (e) => view.consumeWheel(e);
 view.viewMode = 'cockpit';
+// The right button boosts from the seat as it does from outside.
 const down = dispatch('pointerdown');
 assert.equal(down.defaultPrevented, true, 'real flight handler cancels pointerdown');
 assert.equal(documentSurface.pointerLockElement, canvas);
-assert.equal(view.rmbLookActive(), true, 'RMB needs no compatibility mousedown');
-dispatch('mousemove', { movementX: 100, movementY: 80 }, documentSurface);
+assert.equal(view.freeLookActive(), false, 'RMB does not look about');
+controls.update(0.1);
+assert.ok(nav.vel.length() > 0, 'cockpit RMB boosts');
+dispatch('pointerup', { buttons: 0 });
+nav.vel.set(0, 0, 0);
+// The middle one looks about, and leaves the ship alone.
+const middle = { button: 1, buttons: 4 };
+dispatch('pointerdown', middle);
+assert.equal(view.freeLookActive(), true, 'MMB needs no compatibility mousedown');
+dispatch('mousemove', { movementX: 100, movementY: 80, buttons: 4 }, documentSurface);
 assert.equal(view.freeYaw, -0.3);
 assert.equal(view.freePitch, -0.24);
 assert.deepEqual(controls.steerInput, { x: 0, y: 0 }, 'free-look does not feed hull steering');
 controls.update(0.1);
-assert.equal(nav.vel.length(), 0, 'RMB free-look does not propel the ship');
+assert.equal(nav.vel.length(), 0, 'free-look does not propel the ship');
 assert.equal(nav.quat.angleTo(new THREE.Quaternion()), 0, 'free-look leaves flight attitude untouched');
 keys.ShiftLeft = true;
 controls.update(0.1);
 assert.ok(nav.vel.length() > 0, 'keyboard boost remains available while looking');
 keys.ShiftLeft = false;
-dispatch('pointerup', { buttons: 0 });
-assert.equal(view.rmb, false);
+dispatch('pointerup', { button: 1, buttons: 0 });
+assert.equal(view.freeLookActive(), false);
 
 for (const release of ['pointercancel', 'blur', 'pointerlockchange']) {
   documentSurface.pointerLockElement = canvas;
-  dispatch('pointerdown');
+  dispatch('pointerdown', middle);
   if (release === 'pointerlockchange') documentSurface.pointerLockElement = null;
   dispatch(release, {}, release === 'blur' ? windowSurface : documentSurface);
-  assert.equal(view.rmb, false, `${release} releases stale free-look`);
+  assert.equal(view.freeLookActive(), false, `${release} releases stale free-look`);
 }
 documentSurface.pointerLockElement = null;
-dispatch('pointerdown', {}, ui);
-assert.equal(view.rmb, false, 'unlocked UI right-click does not claim flight input');
+dispatch('pointerdown', middle, ui);
+assert.equal(view.mmb, false, 'an unlocked click on the interface does not claim flight input');
 dispatch('pointerdown', { pointerType: 'touch' });
-assert.equal(view.rmb, false, 'touch does not masquerade as RMB');
+assert.equal(view.mmb, false, 'touch does not masquerade as a mouse');
 
 view.viewMode = 'chase';
 nav.vel.set(0, 0, 0);
 documentSurface.pointerLockElement = canvas;
 dispatch('pointerdown');
-assert.equal(view.rmbLookActive(), false, 'chase RMB is not cockpit look');
+assert.equal(view.freeLookActive(), false);
 controls.update(0.1);
 assert.ok(nav.vel.length() > 0, 'chase RMB still boosts');
 dispatch('pointerup', { buttons: 0 });
@@ -152,13 +160,12 @@ assert.ok(view.walkYaw < before[0] && view.walkPitch < before[1], 'standing cabi
 assert.equal(view.freeYaw, before[2], 'standing cabin does not change cockpit free-look');
 dispatch('pointerup', { buttons: 0 });
 // Browsers cancel a pointer without reporting a released mouse button.
-// It must not convert cockpit look into a latched chase-style boost.
+// It must not leave the boost latched.
 view.shipwalk = false;
 view.viewMode = 'cockpit';
 documentSurface.pointerLockElement = canvas;
 dispatch('pointerdown');
 dispatch('pointercancel', { button: -1, buttons: 0 });
-assert.equal(view.rmb, false);
 assert.equal(controls.boosting, false, 'pointer cancellation clears held boost');
 assert.equal(controls.pointers.size, 0, 'document cancellation releases the captured gesture');
 dispatch('pointerdown', { pointerType: 'touch', button: 0, buttons: 1 });

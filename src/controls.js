@@ -229,7 +229,6 @@ export class SpaceControls {
     // ShipView replaces these after construction. They keep free-look from also
     // steering or mouse-boosting, and route canvas wheel input to view zoom.
     this.canSteer = () => true;
-    this.canMouseBoost = () => true;
     this.steerScale = () => 1;
     this.onWheel = null;
     this.focus = null;               // planet in view
@@ -416,7 +415,7 @@ export class SpaceControls {
     const key = (code) => keys[code] && !pad.stickKeys.has(code);
     return (key('KeyW') ? 1 : 0) | (key('KeyS') ? 2 : 0) | (key('KeyD') ? 4 : 0)
       | (key('KeyA') ? 8 : 0) | (keys.KeyR ? 16 : 0) | (keys.KeyC ? 32 : 0)
-      | (keys.ShiftLeft || keys.ShiftRight || (this.boosting && this.canMouseBoost()) ? 64 : 0);
+      | (keys.ShiftLeft || keys.ShiftRight || this.boosting ? 64 : 0);
   }
 
   // Everything a hand does at the controls but for the stick, which looks about

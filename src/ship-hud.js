@@ -96,7 +96,6 @@ export class ShipHUD {
     this.pulseRecharging = false;
     this.boost = 0;
     this.cockpitView = false;
-    this.rmbHeld = false;
     this.drive = document.getElementById('flight-drive');
     this.mark = { ...NO_MARK };          // where the mark of where she is bound is, from the middle of the screen
     this.track = document.getElementById('flight-track');
@@ -335,20 +334,13 @@ export class ShipHUD {
   bindInput() {
     window.addEventListener('pointerdown', (event) => {
       if (event.button === 0) document.getElementById('ship-hud-key-lmb')?.classList.add('is-on');
-      if (event.button === 2) {
-        this.rmbHeld = true;
-        document.getElementById('ship-hud-key-rmb')?.classList.add('is-on');
-      }
+      if (event.button === 2) document.getElementById('ship-hud-key-rmb')?.classList.add('is-on');
     }, { capture: true });
     window.addEventListener('pointerup', (event) => {
       if (event.button === 0) document.getElementById('ship-hud-key-lmb')?.classList.remove('is-on');
-      if (event.button === 2) {
-        this.rmbHeld = false;
-        document.getElementById('ship-hud-key-rmb')?.classList.remove('is-on');
-      }
+      if (event.button === 2) document.getElementById('ship-hud-key-rmb')?.classList.remove('is-on');
     }, { capture: true });
     window.addEventListener('blur', () => {
-      this.rmbHeld = false;
       document.getElementById('ship-hud-key-lmb')?.classList.remove('is-on');
       document.getElementById('ship-hud-key-rmb')?.classList.remove('is-on');
     });
@@ -411,8 +403,7 @@ export class ShipHUD {
       ? '∞'
       : String(Math.ceil(this.pulseFuelValue));
     if (this.pulseFuel.textContent !== fuelText) this.pulseFuel.textContent = fuelText;
-    document.getElementById('ship-hud-key-rmb')?.classList.toggle('is-on',
-      this.cockpitView ? this.rmbHeld : this.boost > .12 && this.boostHeld !== false);
+    document.getElementById('ship-hud-key-rmb')?.classList.toggle('is-on', this.boost > .12 && this.boostHeld !== false);
     document.getElementById('ship-hud-key-space')?.classList.toggle('is-on', this.pulse > .12);
     this.stage?.classList.toggle('is-boosting', !this.cockpitView && this.boost > .12);
     this.stage?.classList.toggle('is-pulsing', this.pulse > .12);
@@ -538,11 +529,11 @@ export class ShipHUD {
   /** The key glyphs changed. */
   redrawDrive() { if (this.driveNote) this.driveNote.dataset.said = ''; }
 
-  // The boost key does something else on the flight deck, and at cruise.
+  // The boost key does something else at cruise.
   nameBoost() {
     if (!this.boostLabel) return;
     // (over a world it asks for all that her height allows)
-    const key = this.cockpitView ? 'hud.lookAround' : this.driveCall?.tone !== 'on' ? 'hud.boost' : this.driveCall.over ? 'hud.full' : 'hud.fast';
+    const key = this.driveCall?.tone !== 'on' ? 'hud.boost' : this.driveCall.over ? 'hud.full' : 'hud.fast';
     if (this.boostLabel.dataset.i18n === key) return;
     this.boostLabel.dataset.i18n = key;
     this.boostLabel.textContent = t(key);
@@ -552,7 +543,6 @@ export class ShipHUD {
     const leaving = this.cockpitView && !active;
     this.cockpitView = !!active;
     this.stage?.classList.toggle('on-flight-deck', this.cockpitView);
-    this.nameBoost();
     if (leaving) this.layoutControlLabels();
   }
 

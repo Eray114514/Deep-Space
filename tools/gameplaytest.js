@@ -161,7 +161,6 @@ try {
       telemetry: shipHUD.getTelemetry(),
       speedScale: NMS._internals.spaceCtl.speedScale,
       boosting: NMS._internals.spaceCtl.boosting,
-      canMouseBoost: NMS._internals.spaceCtl.canMouseBoost(),
       view: NMS.shipViewState(),
       velocity: NMS._internals.nav.vel.toArray(),
     })));

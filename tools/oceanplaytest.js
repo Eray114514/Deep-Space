@@ -37,7 +37,7 @@ const snapshot = async (label) => {
         quaternion: nav.quat.toArray() },
       camera: { position: camera.position.toArray(), quaternion: camera.quaternion.toArray() },
       pointerEvents: window.oceanPlayerPointerEvents || [],
-      freeLook: { yaw: shipView.freeYaw, pitch: shipView.freePitch, rmb: shipView.rmb,
+      freeLook: { yaw: shipView.freeYaw, pitch: shipView.freePitch, held: shipView.freeLookKey || shipView.mmb,
         pointerLocked: document.pointerLockElement === NMS._renderer.domElement },
       shipOffset: ship.group.position.toArray(), eye: eye.toArray(), hull: hull.toArray(),
       radialAtmosphereHeight: eye.length() - p.R,
@@ -160,34 +160,34 @@ try {
   });
   await page.mouse.move(mx, my);
   await page.keyboard.down('KeyW');
-  await page.mouse.down({ button: 'right' });
+  await page.mouse.down({ button: 'middle' });
   try {
     await page.waitForFunction(() => document.pointerLockElement === NMS._renderer.domElement,
       null, { timeout: 10000 });
     await snapshot('04a-first-lock-input-state');
     // A fresh press after acquiring lock separates lock-entry input clearing
     // from the established-lock gesture. Both are real trusted input events.
-    await page.mouse.up({ button: 'right' });
-    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'middle' });
+    await page.mouse.down({ button: 'middle' });
     await snapshot('04a-second-press-input-state');
     await page.mouse.move(mx + 450, my + 180, { steps: 12 });
     await page.waitForTimeout(500);
-    const side = await capture('04a-rmb-side-down');
-    check('RMB pointer-lock side look operates', side.freeLook.pointerLocked
+    const side = await capture('04a-look-side-down');
+    check('middle-button pointer-lock side look operates', side.freeLook.pointerLocked
       && Math.abs(side.freeLook.yaw) > 0.7 && side.freeLook.pitch < -0.2, side.freeLook);
     await page.mouse.move(mx + 750, my + 220, { steps: 8 });
     await page.waitForTimeout(500);
-    await capture('04b-rmb-aft-down');
+    await capture('04b-look-aft-down');
     await page.mouse.move(mx - 450, my + 180, { steps: 24 });
     await page.waitForTimeout(500);
-    await capture('04c-rmb-other-side-down');
+    await capture('04c-look-other-side-down');
   } finally {
-    await page.mouse.up({ button: 'right' });
+    await page.mouse.up({ button: 'middle' });
     await page.keyboard.up('KeyW');
   }
   await page.waitForTimeout(2000);
-  const restoredLook = await capture('04d-rmb-released');
-  check('RMB release restores centered view', Math.abs(restoredLook.freeLook.yaw) < 0.05
+  const restoredLook = await capture('04d-look-released');
+  check('letting go restores centered view', Math.abs(restoredLook.freeLook.yaw) < 0.05
     && Math.abs(restoredLook.freeLook.pitch) < 0.05, restoredLook.freeLook);
   await page.keyboard.press('KeyV');
   await page.waitForTimeout(3000);

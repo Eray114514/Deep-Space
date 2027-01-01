@@ -130,7 +130,7 @@ try {
     const [yaw, pitch, fov] = SEAT[name];
     await page.evaluate(([yaw, pitch, fov, baseFov]) => {
       const v = NMS._internals.shipView;
-      v.rmb = true; v.freeYaw = yaw; v.freePitch = pitch;
+      v.freeLookKey = true; v.freeYaw = yaw; v.freePitch = pitch;
       window.__shotFov = fov || null;
       const camera = NMS._internals.camera;
       if (camera && !camera.__shotHook) {
@@ -141,12 +141,12 @@ try {
       if (camera) { camera.fov = fov || baseFov; camera.updateProjectionMatrix(); }
     }, [yaw, pitch, fov, baseFov]);
     await settle(700);
-    await page.evaluate(([yaw, pitch]) => { const v = NMS._internals.shipView; v.rmb = true; v.freeYaw = yaw; v.freePitch = pitch; }, [yaw, pitch]);
+    await page.evaluate(([yaw, pitch]) => { const v = NMS._internals.shipView; v.freeLookKey = true; v.freeYaw = yaw; v.freePitch = pitch; }, [yaw, pitch]);
     await settle(500);
     await page.screenshot({ path: `${out}/${name}.png` });
     console.log('✓', name);
   }
-  await page.evaluate(() => { const v = NMS._internals.shipView; v.rmb = false; v.freeYaw = 0; v.freePitch = 0; window.__shotFov = null; });
+  await page.evaluate(() => { const v = NMS._internals.shipView; v.freeLookKey = false; v.freeYaw = 0; v.freePitch = 0; window.__shotFov = null; });
   const walks = wanted.filter((n) => WALK[n]);
   if (walks.length) {
     await page.keyboard.press('KeyF');

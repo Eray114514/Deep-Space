@@ -374,7 +374,7 @@ export class ShipView {
     this.pendingSurfaceExit = false;
     this.rampPush = 0;
 
-    /* unified flight free-look (Z / MMB in chase & cockpit; RMB also works in cockpit) */
+    /* unified flight free-look (Z / MMB, in chase and cockpit alike: RMB boosts in both) */
     this.freeYaw = 0;
     this.freePitch = 0;
     this.returnTime = 0;
@@ -382,7 +382,6 @@ export class ShipView {
     this.fpZoomTarget = 1;
     this._chaseZoom = 1;
     this.chaseZoomTarget = 1;
-    this.rmb = false;
     this.mmb = false;
     this._mmbDown = null;
     this.freeLookKey = false;
@@ -459,16 +458,12 @@ export class ShipView {
       }
     });
     // Flight consumes pointerdown (preventDefault suppresses compatibility
-    // mousedown). Capture the same physical event before its flight handler;
-    // otherwise cockpit free-look silently becomes mouse boost.
+    // mousedown). Capture the same physical event before its flight handler.
     document.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') return;
       const onCanvas = e.target === dom || document.pointerLockElement === dom;
       if (!onCanvas) return;
-      if (e.button === 2) {
-        this.rmb = true;
-        if (document.pointerLockElement !== dom) this._freeLookDrag = { x: e.clientX, y: e.clientY };
-      } else if (e.button === 1) {
+      if (e.button === 1) {
         e.preventDefault();
         const mmbCanFreeLook = !this.shipwalk && !(this.parkedSeated && !this.isCockpit()) && this.canFreeLook();
         if (!mmbCanFreeLook) {
@@ -487,7 +482,6 @@ export class ShipView {
       }
     }, true);
     document.addEventListener('pointerup', (e) => {
-      if (e.button === 2 || !(e.buttons & 2)) this.rmb = false;
       if (e.button === 1 || !(e.buttons & 4)) {
         if (this._mmbDown) {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -590,14 +584,11 @@ export class ShipView {
 
   isCockpit() { return this.viewMode === 'cockpit' && !this.shipwalk && !this.outside; }
   ownsCamera() { return this.shipwalk || this.viewMode === 'cockpit' && !this.outside; }
-  /** RMB means free look in the cockpit, so it must not also read as boost. */
-  rmbLookActive() { return this.isCockpit() && this.rmb; }
-
-  /** True whenever free-look owns mouse motion (cockpit RMB/Z/MMB or chase Z/MMB). */
+  /** True whenever free-look owns mouse motion (Z or MMB, from the seat and from outside). */
   freeLookActive() {
     if (this.shipwalk || !this.canFreeLook()) return false;
     if (this.handsOff?.() && (this.isCockpit() || this.viewMode === 'chase' && !this.parkedSeated)) return true;
-    if (this.isCockpit()) return this.rmb || this.mmb || this.freeLookKey || this.freeLookLocked;
+    if (this.isCockpit()) return this.mmb || this.freeLookKey || this.freeLookLocked;
     if (this.viewMode === 'chase' && !this.parkedSeated) {
       return this.mmb || this.freeLookKey || this.freeLookLocked;
     }
@@ -674,7 +665,6 @@ export class ShipView {
   }
 
   clearFreeLook({ resetAngles = false, resetZoom = false } = {}) {
-    this.rmb = false;
     this.mmb = false;
     this._mmbDown = null;
     this.freeLookKey = false;
