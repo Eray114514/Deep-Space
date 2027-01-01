@@ -229,7 +229,7 @@ export class BoardRace {
     return '';
   }
   /** The two keys in the corner. */
-  lift(t) { return this.state === 'lift' ? { say: t('board.liftComes'), coming: true } : this.state === 'run' || this.state === 'done' ? { key: 'R', say: t('race.again') } : null; }
+  lift(t) { return this.state === 'lift' ? this.mine ? { say: t('board.liftComes'), coming: true } : null : this.state === 'run' || this.state === 'done' ? { key: 'R', say: t('race.again') } : null; }
   call(t) {
     const { run } = this; if (run.stage !== 'ride' || run.due && !this.on) return null; if (this.seeking) return { key: KEY, say: t('race.seeking'), coming: true };
     return { key: KEY, say: t(this.on ? 'race.leave' : 'race.begin') };
