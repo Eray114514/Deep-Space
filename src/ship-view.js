@@ -587,8 +587,8 @@ export class ShipView {
     this.walkPitch = clamp(this.walkPitch - dy * scale, -1.45, 1.45);
   }
 
-  isCockpit() { return this.viewMode === 'cockpit' && !this.shipwalk; }
-  ownsCamera() { return this.shipwalk || this.viewMode === 'cockpit'; }
+  isCockpit() { return this.viewMode === 'cockpit' && !this.shipwalk && !this.outside; }
+  ownsCamera() { return this.shipwalk || this.viewMode === 'cockpit' && !this.outside; }
   /** RMB means free look in the cockpit, so it must not also read as boost. */
   rmbLookActive() { return this.isCockpit() && this.rmb; }
 
@@ -820,7 +820,7 @@ export class ShipView {
   }
 
   rampWalkable(landed = true) {
-    return Boolean(landed && this.rampTarget > 0.5 && this.rampT >= this.rampOpenThreshold());
+    return Boolean((landed || this.spaceBeyond?.()) && this.rampTarget > 0.5 && this.rampT >= this.rampOpenThreshold());
   }
 
   canBoardRamp(x, z) {
@@ -1641,6 +1641,11 @@ export class ShipView {
   applyShipPose(dt, nav, state = 'space') {
     const g = this.ship.group;
     if (this.ship.orbitalStandby && !this.ship.landingPose) return;
+    if (state === 'spacewalk') {
+      this.viewBlend = 1;
+      g.position.copy(this.anchorPos).sub(nav.pos); g.quaternion.copy(this.anchorQuat);
+      return;
+    }
     const scriptedOrParked = !!this.ship.landingPose
       || state === 'landing' || state === 'takeoff' || state === 'landed'
       || state === 'walk' || state === 'skydive' || state === 'boarding'
@@ -1751,6 +1756,7 @@ export class ShipView {
         }
         return t('prompt.openRamp');
       }
+      if (this.rampTarget > 0.5 && Math.cos(this.walkYaw) < -.2 && this.rampWalkable(false)) return t('cabin.stepOutside');
       return this.rampTarget > 0.5 ? t('cabin.closeRamp') : t('prompt.openRamp');
     }
     const near = this.nearestInteractable();

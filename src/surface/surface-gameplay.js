@@ -83,6 +83,7 @@ function buildDefaultGrenadeMesh() {
 }
 let constspoon;
 
+const _afloatQuat = new THREE.Quaternion(), _afloatAt = new THREE.Vector3();
 export class SurfaceGameplay {
   constructor({
     scene,
@@ -1213,6 +1214,8 @@ export class SurfaceGameplay {
     pilotOccluded = false,
     radiance = null,
     skydiveCtl = null,
+    spacewalk = null,
+    worldshine = null,
     state = 'space',
     paused = false,
     planet = null,
@@ -1252,6 +1255,16 @@ export class SurfaceGameplay {
       return;
     }
     const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
+    if (state === 'spacewalk' && spacewalk?.active) {
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.castShadow = true;
+      this.fpBody.setLighting({ envMap: radiance?.spaceEnvironment || radiance?.outdoorEnvironment || null, envMapIntensity: radiance?.environmentIntensity ?? 1, ...worldshine });
+      _afloatQuat.copy(shipView.anchorQuat).multiply(spacewalk.body);
+      this.fpBody.update(paused ? 0 : dt, { state: 'walk', external, pitch: spacewalk.lookUp, lookYaw: spacewalk.lookAside, frameQuat: _afloatQuat, frameOrigin: _afloatAt, localPos: [0, 0, 0], dive: spacewalk.floater });
+      spacewalk.watched = external;
+      this.fpBodyMode = state;
+      return;
+    }
     if (state === 'skydive' && skydiveCtl?.rig) {
       const { rig, eyeHeight, pitch, glideYaw, yaw } = skydiveCtl;
       // Seen from without all of it is in one view, so that lines go before and behind the helmet.

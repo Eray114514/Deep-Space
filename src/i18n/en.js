@@ -1792,6 +1792,12 @@ export default {
     'cabin.openJump': '[F] Open jump ramp',
     'cabin.dropOut': 'Ramp open · Jump down to the ground · [F] Close ramp',
     'cabin.walkOut': 'Ramp open · Walk down to leave · [F] Close ramp',
+    'cabin.stepOutside': 'Ramp open · Walk off its end to go outside · [F] Close ramp',
+    'eva.hint': '<b>WASD</b> Move · <b>Space / C</b> Up / down · <b>Shift</b> Faster · <b>F</b> Fly back to the ramp',
+    'eva.homing': 'The pack is taking you back to the ramp. Move to cancel.',
+    'eva.back': 'Returning to the ramp · [F] Cancel',
+    'eva.away': '{m} m from the ship · [F] Return to the ramp',
+    'eva.leash': 'That is as far as the pack can safely go',
     'cabin.closeRamp': '[F] Close rear ramp',
 
     'dive.keys': 'W Dive   /   SPACE Open chute',

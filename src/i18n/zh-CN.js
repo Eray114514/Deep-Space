@@ -1792,6 +1792,12 @@ export default {
     'cabin.openJump': '[F] 打开跳伞尾舱门',
     'cabin.dropOut': '尾舱门已开启 · 向前跳到地面 · [F] 关闭尾舱门',
     'cabin.walkOut': '尾舱门已开启 · 沿坡道步行离船 · [F] 关闭尾舱门',
+    'cabin.stepOutside': '尾舱门已开启 · 走出坡道即可太空行走 · [F] 关闭尾舱门',
+    'eva.hint': '<b>WASD</b> 移动 · <b>Space / C</b> 升降 · <b>Shift</b> 加速 · <b>F</b> 自动返回舱门',
+    'eva.homing': '背包正送你回舱门，按任意移动键取消',
+    'eva.back': '正在返回舱门 · [F] 取消',
+    'eva.away': '离飞船 {m} 米 · [F] 返回舱门',
+    'eva.leash': '已到背包的安全距离，不能再远了',
     'cabin.closeRamp': '[F] 关闭尾舱门',
 
     'dive.keys': 'W 俯冲   /   SPACE 开伞',
