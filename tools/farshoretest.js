@@ -106,7 +106,7 @@ forum.take('watch-5'); keep(12, { ...calm, night: true, lamp: true, homeward: tr
 
 // the rest of them can be done too, and then nothing of theirs is left on the board
 for (const { id, job } of LETTERS) if (job && forum.state(id) !== 'done') {
-  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); if (want.race) { assert.equal(forum.jobs.raced(key, { place: want.race + 1 }), 0, `${id}: not good enough`); forum.jobs.raced(key, { place: want.race }); } } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
+  live(8); assert.ok(forum.take(id), `${id} came`); const key = job.star ? `${job.star}/${job.body}` : RHEA; for (const want of job.want) { if (want.shot) forum.jobs.photo(key, [{ kind: want.shot[0] }], { photo: 11 }); if (want.stay) keep(want.stay + 1, calm, key); if (want.race) { const { sport } = want; assert.equal(forum.jobs.raced(key, { place: want.race + 1, sport }), 0, `${id}: not good enough`); assert.equal(forum.jobs.raced(key, { place: 1, sport: sport ? undefined : 'bike' }), 0, `${id}: ridden on something else`); assert.equal(forum.jobs.raced(key, { place: want.race, sport }), 1, id); } } if (forum.state(id) === 'seen') forum.answer(id, 0); assert.equal(forum.state(id), 'done', id);
 }
 live(10); assert.ok(!forum.board().some(({ letter }) => letter));
 

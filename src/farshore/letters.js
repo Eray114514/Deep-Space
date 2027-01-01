@@ -174,6 +174,22 @@ export const LETTERS = [
     ['cat', .8, ['左边第三扇。本喵擦的。', 'third from the left. this cat cleans it.']],
   ], job: { want: [{ shot: ['station'] }], pay: 30 },
   after: [['tower', 1.2, ['找到了，亮着灯的那扇。原来我在这么高的地方。\n打印出来贴在台面上了。', 'Found it. The one with the light on. I did not know I was so high up.\nI have printed it and put it on the desk.']], ['cat', .5, ['那扇是厨房。', 'that one is the kitchen.']], ['tower', .2, ['……', '...']]] },
+  // (on wheels: once at home, and once where there is hardly anything to hold on to)
+  { id: 'ask-wheels', by: 'lowfly', tag: 'job', needs: { job: 'first-race' }, wait: 2.5, title: ['瑞亚的断崖 有人骑车下去过吗', 'the cliffs on rhea. has anyone ridden down one'], posts: [
+    ['lowfly', 0, ['我骑了。没摔。好吧摔了一次。\n手环里叫一辆山地车下来，哪儿都能吊，不用等雪。坐上去按开赛，它自己找路。\n谁来一局，前四就算你赢', 'I did. did not fall. fine, fell once\ncall a mountain bike down from your wrist. it comes anywhere, no snow needed. get on, start a race, it finds a way down by itself\nsomebody come. top four and you win']],
+    ['snowline', .3, ['有轮子的不算', 'wheels dont count']],
+    ['lowfly', .1, ['你上次输给我了', 'you lost to me last time']],
+    ['snowline', .1, ['所以不算', 'thats why']],
+    ['laozhou', 1.4, ['车架我焊的，崖随便跳。链条记得上油。', 'I welded that frame. Jump what you like. Oil the chain.']],
+  ], job: { want: [{ race: 4, sport: 'bike' }], star: '0,0,0', body: 'planet-0', pay: 40 },
+  after: [['lowfly', .3, ['看到成绩了！！！\n最后那一下你是不是也闭眼了', 'saw your time!!!\nyou shut your eyes on the last one too, right']], ['laozhou', 1, ['车呢？', 'And the bike?']], ['lowfly', .2, ['他问你车呢', 'he is asking you where the bike is']]] },
+  { id: 'ask-light', by: 'tidal', tag: 'job', needs: { job: 'ask-wheels' }, wait: 4, title: ['征集：威德尔星上的一次骑行', 'Wanted: one bicycle ride on Weddell'], posts: [
+    ['tidal', 0, ['有人说那边骑车和在家里一样，只是跳得高。不一样。\n\n重力小，轮胎压不住地，能转多急的弯也跟着变小。在瑞亚能过的弯，照原样冲进去，会一直滑到外面。一旦离了地，方向就定了，要等很久才能改主意。\n\n请去骑完一场，第几名都行。骑完你会比看十页讲义更明白。', 'Somebody says it is the same as at home, only higher. It is not.\n\nWith so little gravity the tyres are hardly pressed down, and how hard you can turn goes down with it. Take a corner as you would on Rhea and you slide on until you are off the course. Once you leave the ground your way is settled, and it is a long time before you may change your mind.\n\nPlease go and finish one race. Any place will do. It will teach you more than ten pages of mine.']],
+    ['bantang', .4, ['我去过！我跳起来的时候还有空打了个喷嚏', 'I went! I had time to sneeze before I came down']],
+    ['lowfly', .2, ['落地了吗', 'have you come down yet']],
+    ['yuanlu', 5, ['弯前就要收。', 'Slow down before the corner.']],
+  ], job: { want: [{ race: 9, sport: 'bike' }], star: '0,0,0', body: 'planet-1-moon-0', pay: 50 },
+  after: [['tidal', 1.1, ['收到。你在第一个弯就明白了，从轨迹上看得出来。\n这张轨迹图我放进讲义了，没有写名字。', 'Received. You understood it at the first corner. The track shows it.\nIt is in my notes now. I left your name off.']], ['lowfly', .3, ['写上！！', 'put it ON']]] },
   { id: 'ask-rings', by: 'laozhou', tag: 'job', needs: { jobs: 3 }, wait: 1.5, title: ['拍张带环的星球给我看看', 'Get me a picture of a world with rings'], posts: [
     ['laozhou', 0, ['修了三十年船，船都去过，我没去过。\n比邻那颗前进星有环，据说很近。站哪儿拍都行，环得在里头。', 'Thirty years mending ships. They have all been there. I have not.\nFram, at Proxima, has rings, and I am told it is not far. Stand where you like. The rings have to be in it.']],
     ['bantang', .3, ['周师傅你自己去嘛！！', 'go yourself, Mr Zhou!!']],
