@@ -13,10 +13,15 @@ const out = 'test-results/gamepad';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 const browser = await launchTestBrowser();
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let page;
+// So long, and a few pictures too: on a slow machine one picture may take longer than the wait.
+const wait = async (ms) => {
+  await new Promise((ok) => setTimeout(ok, ms));
+  await page.evaluate((n) => new Promise((ok) => { const next = () => (n-- > 0 ? requestAnimationFrame(next) : ok()); next(); }), Math.min(5, Math.ceil(ms / 50))).catch(() => {});
+};
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 try {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   const errors = [];
   page.on('pageerror', (e) => { errors.push(e.message); console.log('pageerror', e.message); });
   await page.addInitScript(() => {
