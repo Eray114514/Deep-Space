@@ -28,7 +28,7 @@ export function hasVolumeMotion(source) {
   return source.includes('/* @motion');
 }
 
-export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false, water = false, lighting = false) {
+export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false, water = false, lighting = false, resolve = null) {
   // Comments sometimes contain example signatures or unmatched braces.
   if (lighting) source = lightingShader(source, water);
   // A ray-integrated material can supply the previous clip position,
@@ -137,15 +137,17 @@ export function temporalShader(source, vertex, transparent, streams = 0, attribu
   if (ray) masks = 'vec4f(motionSurface.y,0.0,0.0,c.a), vec4f(motionSurface.z,0.0,0.0,c.a)';
   const previous = ray ? 'motionClip' : 'prior';
   const sampleDepth = ray ? 'motionSurface.x' : customDepth ? 'shaded.depth' : fragPos + '.z';
-  extra.push('@diagnostic(off, derivative_uniformity) @fragment fn ' + (lighting ? 'lightingFragment' : 'temporalFragment') + '(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
-    + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
-    + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
-    + 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
-    + 'let motion = select(vec2f(0), ' + previous + '.xy / max(' + previous + '.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, ' + previous + '.w > 0.0);'
-    + 'return TemporalPixel(c, vec4f(clamp(motion,vec2f(-2),vec2f(2)),0.0,clamp(c.a,0.0,1.0)), '
+  const motion = 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
+    + 'let motion = select(vec2f(0), ' + previous + '.xy / max(' + previous + '.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, ' + previous + '.w > 0.0);';
+  const output = 'return TemporalPixel(c, vec4f(clamp(motion,vec2f(-2),vec2f(2)),0.0,clamp(c.a,0.0,1.0)), '
     + masks
     + ', ' + sampleDepth
     + (lighting ? ', coveredMaterial(' + (water ? '0.0' : 'c.a') + '), lightingEnvironment' : '')
-    + (customDepth ? ', shaded.depth' : '') + '); }');
+    + (customDepth ? ', shaded.depth' : '') + ');';
+  extra.push('@diagnostic(off, derivative_uniformity) @fragment fn ' + (lighting ? 'lightingFragment' : 'temporalFragment') + '(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
+    + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
+    + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
+    + motion + output + ' }');
+  if (resolve) extra.push(resolve(location, motion, output));
   return code + '\n' + extra.join('\n');
 }

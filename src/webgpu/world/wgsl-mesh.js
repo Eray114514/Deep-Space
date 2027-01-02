@@ -141,6 +141,7 @@ import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
 import { collectColorDraws, orderTerrain, takeCoveredGround } from './draw-groups.js';
 import { chunkBundle, chunkSlots, groundShade } from './chunk-bundle.js';
+import { distantView, groundHits, groundResolve, groundResolveWGSL } from './ground-resolve.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
 import { hasVolumeMotion, temporalFormats, temporalShader } from './temporal-material.js';
@@ -237,6 +238,8 @@ const STAGES = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
 const EMPTY_FORMATS = {
   float: 'rgba8unorm', 'unfilterable-float': 'r32float', depth: 'depth32float', sint: 'r32sint', uint: 'r32uint',
 };
+const HIT_TARGET = { format: 'rgba32uint' };
+const HIT_FORMATS = ['rgba32uint'];
 const INTEGER_FORMATS = new Set([THREE.RedIntegerFormat, THREE.RGIntegerFormat, THREE.RGBIntegerFormat, THREE.RGBAIntegerFormat]);
 const SIGNED_TYPES = new Set([THREE.ByteType, THREE.ShortType, THREE.IntType]);
 const EMPTY_SAMPLING = { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter };
@@ -451,6 +454,7 @@ export class WgslWorldRenderer {
     this.shadow.dispose();
     this.defaultVertexBuffer.destroy();
     this.dfg.destroy();
+    this.groundHits?.texture.destroy();
     this.colorLists = null;
   }
 
@@ -1056,6 +1060,8 @@ export class WgslWorldRenderer {
     // Do not let a fully hidden ring or background keep rejecting cloud
     // history. A participating medium supplies alpha for both mask targets.
     const volumeMotion = temporal && hasVolumeMotion(this.sources.get(module));
+    // Two frame textures and one additional array for the winning samples.
+    const resolve = temporal && desc.fromOrbit && state.sampleTypes.length + 3 <= this.device.limits.maxSampledTexturesPerShaderStage;
     if (temporal) {
       // One text serves every material that shares the program.
       let texts = this.motions.get(module);
@@ -1063,7 +1069,7 @@ export class WgslWorldRenderer {
       const text = motionKey(state, layout, desc, entryPoint, kind);
       if (!texts.has(text)) {
         const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'),
-          streamMask, state.attributes, layout.points, desc.temporalWater, lighting);
+          streamMask, state.attributes, layout.points, desc.temporalWater, lighting, resolve ? groundResolveWGSL : null);
         texts.set(text, this.shaderModule(code, material.name + '.motion'));
       }
       module = texts.get(text);
@@ -1162,6 +1168,7 @@ export class WgslWorldRenderer {
         );
       }
       if (desc.distantLand) { variants.source = descriptor; variants.forms = {}; }
+      if (resolve) variants.canResolve = true;
       return variants;
     };
     // Whoever's driver turns the whole program of the ground down is given its short form to
@@ -2126,7 +2133,7 @@ export class WgslWorldRenderer {
   // The depth pass has already prepared the objects and validated every
   // binding. Keep its batch out of the pool until colour is submitted.
   // Streamed-in tiles without bundles stay in their exact draw positions.
-  #shadeGround(encoder, pass, paired) {
+  #shadeGround(pass, paired) {
     const { objects, runs } = paired;
     let activePipeline, activeMaterial, activeFrame;
     for (const run of runs) {
@@ -2145,8 +2152,6 @@ export class WgslWorldRenderer {
       }
     }
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
-    objects.pool.push(objects);
   }
 
   #drawItems(items, scene, camera, target, phase, clipDepth, temporal,
@@ -2157,7 +2162,10 @@ export class WgslWorldRenderer {
     else if (!paired || ahead) {
       items.sort((a, b) => a.renderOrder - b.renderOrder);
       if (phase === 'opaque') orderTerrain(items, camera, this.terrainRun ??= []);
-      if (paired && ahead) visibleGround(items, camera);
+      if (paired && ahead) {
+        visibleGround(items, camera);
+        paired.distant = distantView(items, camera);
+      }
     }
 
     const colorTexture = this.gpuTexture(target.texture);
@@ -2172,6 +2180,14 @@ export class WgslWorldRenderer {
     const rigid = clusters ? this.rigid.prepare(this, encoder, items, camera, target, occlusion ? depthTexture : null) : null;
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
+    const visible = !ahead && paired?.visible;
+    if (visible) {
+      const maps = groundHits(this, colorTexture);
+      const mark = encoder.beginRenderPass({ label: 'Land visibility', colorAttachments: maps.attachments,
+        depthStencilAttachment: { view: this.#attachmentView(depthTexture), depthLoadOp: 'load', depthStoreOp: 'store' },
+      });
+      this.#shadeGround(mark, visible);
+    }
     const pass = encoder.beginRenderPass({
       label: 'wgsl-world:' + (plants ? 'vegetation' : ahead ? 'ground depth' : label || phase),
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
@@ -2182,7 +2198,18 @@ export class WgslWorldRenderer {
     this.passId++;
     if (this.unfinished.size && !programsComing.count) this.unfinished.values().next().value();
     if (paired && !ahead) {
-      this.#shadeGround(encoder, pass, paired);
+      if (visible) {
+        pass.setPipeline(visible.resolve.read);
+        pass.setBindGroup(0, this.frameGroup);
+        pass.setBindGroup(1, visible.objectGroup, visible.objects.offsets, visible.slot, 1);
+        pass.setBindGroup(2, visible.material);
+        pass.setBindGroup(3, this.groundHits.group);
+        pass.draw(3);
+        this.stats.drawn++;
+      }
+      this.#shadeGround(pass, paired);
+      this.device.queue.submit([encoder.finish()]);
+      paired.objects.pool.push(paired.objects);
       return items.length;
     }
     const objects = this.#acquireObjects(items.length, temporal);
@@ -2196,7 +2223,7 @@ export class WgslWorldRenderer {
     const temporalKinds = temporal?.kinds[phase];
     // Terrain chunks share the material group, pipeline and temporal
     // variant for this pass. Keep per-chunk vertex bindings and history.
-    let gridDraw = null, shadeRun = null, preparedMaterial;
+    let gridDraw = null, preparedMaterial;
     const slots = phase === 'opaque' && !plants
       && chunkSlots(ahead ? (this.aheadSlots ??= {}) : temporal ? (this.temporalSlots ??= {}) : this, objects, items);
     for (let i = 0; i < items.length; i++) {
@@ -2265,13 +2292,21 @@ export class WgslWorldRenderer {
         const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead, mask);
         if (paired && own) {
           const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc, colorTexture.height) : own;
-          const shade = bundle && groundShade(this, entry, objects, pipeline, colorTexture, depthTexture, temporal.formats);
+          const v = this.depthVariants?.get(own);
+          const resolve = paired.distant && v?.canResolve && pipeline === v.forms.distantLand && camera.isPerspectiveCamera
+            && depthTexture.sampleCount === 1 && (!paired.visible || paired.visible.material === entry.materialGroup)
+            && groundResolve(this, v, pipeline);
+          const target = resolve ? (paired.visible ??= { runs: [], resolve, slot, objectGroup, material: entry.materialGroup, objects }) : paired;
+          const late = resolve ? resolve.mark : pipeline;
+          const shade = bundle && (resolve
+            ? groundShade(this, entry, objects, late, HIT_TARGET, depthTexture, HIT_FORMATS)
+            : groundShade(this, entry, objects, late, colorTexture, depthTexture, temporal.formats));
           if (shade) {
-            if (!shadeRun) paired.runs.push(shadeRun = []);
-            shadeRun.push(shade);
+            if (!target.batch) target.runs.push(target.batch = []);
+            target.batch.push(shade);
           } else {
-            shadeRun = null;
-            paired.runs.push({ mesh, layout, entry, objectGroup, slot, pipeline, mask, material: entry.materialGroup });
+            target.batch = null;
+            target.runs.push({ mesh, layout, entry, objectGroup, slot, pipeline: late, mask, material: entry.materialGroup });
           }
         }
         if (bundle) {
