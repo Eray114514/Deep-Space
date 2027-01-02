@@ -7423,7 +7423,7 @@ function showDestination(at, { name, metres, lightYears = 0, tail }) {
 // ---- where one looks is where one goes (src/sky-pick.js) -------------------------
 const pointing = new Pointing(), skyPickView = new SkyPickView(document.getElementById('destination-marker').parentElement);
 const pickLook = new THREE.Vector3(), pickWas = new THREE.Vector3(), pickLocal = new THREE.Vector3(), pickUp = new THREE.Vector3(), pickFree = new Map();
-let pickStars = null, picked = null, pickSkyAt = 0, pickSky = true, pickTurn = 0;
+let pickStars = null, picked = null, pickTurn = 0;
 
 /** The stars that are not too far to be thought of from here. */
 function starsAbout() {
@@ -7437,12 +7437,12 @@ function* skyThings(stars) {
   for (const body of [...system.planets, ...system.compactObjects]) if (body !== under) yield { id: body.bodyId, goal: body.isBlackHole ? { hole: body } : { body }, at: body.posUniv, wide: body.R, colour: '#eaf1f2' };
   for (const port of system.ports) yield { id: 'port:' + port.site.id, goal: { port }, at: port.posUniv, colour: '#ece8d4' };
 }
-// Is anything of the ground before it? One at a time: what is asked of the ground adds up.
-function beforeGround(thing, planet, local) {
+// Is a cloud before it, or anything of the ground? One at a time: what is asked of the ground adds up.
+function outOfSight(thing, planet, local) {
   const known = pickFree.get(thing.id), now = performance.now(); if (known && now - known.at < 4000) return known.hidden;
   if (pickTurn) return known?.hidden ?? true;
   pickTurn = 1; const way = planet.worldPositionToLocal(thing.at, pickUp).sub(local).normalize(), fine = Math.min(planet.fullMaxFreq, 16384);
-  const hidden = groundAlong(local, way, (dir) => planet.R + planet.height(dir, fine) - 1, planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3)) !== null; pickFree.set(thing.id, { hidden, at: now }); return hidden;
+  const hidden = cloudBefore(walkCtl, way) > .9 || groundAlong(local, way, (dir) => planet.R + planet.height(dir, fine) - 1, planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3)) !== null; pickFree.set(thing.id, { hidden, at: now }); return hidden;
 }
 const handsFree = () => !surfaceWeapons.armed && !outings.aboard && !outings.picking && !astride()?.stage && !fieldCamera?.active && !walkCtl.swimming && !isNearExteriorRamp();
 
@@ -7463,17 +7463,13 @@ function updateSkyPick(dt) {
   const on = pointing.update(dt, { free: calm, turned, held });
   if (!on) { if (picked || skyPickView.on) { picked = null; pickFree.clear(); skyPickView.on = false; skyPickView.draw(false); } return; }
   skyPickView.on = true; pickTurn = 0;
-  const local = planet?.worldPositionToLocal(nav.pos, pickLocal), now = performance.now();
-  if (now - pickSkyAt > 600) {
-    pickSkyAt = now; const way = planet && !aboard && _v2.copy(pickLook).applyQuaternion(_q.copy(planet.frameOrientation).invert());
-    pickSky = envInAtmo < .5 || envDay < .28 && !(way && cloudBefore(walkCtl, way) > .6);
-  }
-  const things = []; for (const thing of skyThings(pickSky)) { const way = _v.copy(thing.at).sub(nav.pos), d = way.length(); if (thing.goal.port && aboard && d < 14e4) continue; way.divideScalar(d); const wide = thing.wide ? Math.asin(Math.min(1, thing.wide / d)) : 0;
+  const local = planet?.worldPositionToLocal(nav.pos, pickLocal), dark = envInAtmo < .5 || envDay < .28;
+  const things = []; for (const thing of skyThings(dark)) { const way = _v.copy(thing.at).sub(nav.pos), d = way.length(); if (thing.goal.port && aboard && d < 14e4) continue; way.divideScalar(d); const wide = thing.wide ? Math.asin(Math.min(1, thing.wide / d)) : 0;
     // (by day one sees no more of the sky than the moons in it)
-    if (way.dot(pickLook) < .8 || !aboard && !pickSky && wide < .004) continue; things.push({ ...thing, d, way: way.clone(), wide }); }
+    if (way.dot(pickLook) < .8 || !aboard && !dark && wide < .004) continue; things.push({ ...thing, d, way: way.clone(), wide }); }
   // (what is behind the world one is at is not in the sky)
   if (planet) { const to = _v2.copy(planet.posUniv).sub(nav.pos), d = to.length(), half = Math.asin(Math.min(1, planet.R / d)); to.divideScalar(d); for (let k = things.length; k--;) if (things[k].goal.body !== planet && things[k].d > d && things[k].way.angleTo(to) < half) things.splice(k, 1); }
-  const { chosen, shown } = inSight(things, pickLook, pointing.chosen), seen = aboard ? shown : shown.filter((thing) => !beforeGround(thing, planet, local));
+  const { chosen, shown } = inSight(things, pickLook, pointing.chosen), seen = aboard ? shown : shown.filter((thing) => !outOfSight(thing, planet, local));
   pointing.chosen = chosen; picked = seen.find(({ id }) => id === chosen) ?? null;
   // From the ship, what is no star and no world is the ground below.
   if (!picked && aboard && planet && !planet.isGasGiant && planet.landable !== false && nearestAlt < planet.R * 1.2) {
