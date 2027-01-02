@@ -27,9 +27,9 @@ const off = (km, about = U(.3, .5, .4)) => from.clone().applyAxisAngle(about.clo
 // ---- the program: there and stopped over it, by the law, clear of the hills, in the time it said
 function sail(km, { hz = 30, high = 80, body = home, start = from, place = off(km), slack = 26, wide = 60 } = {}) {
   const rig = new Rig(body, start, { high, hz }), p = rig.bound(place), told = timeThere(Math.max(0, start.angleTo(place) * body.R - p.end.short), rig.nav.pos.length(), 0, p.end);
-  let low = Infinity, most = 0, tip = 0, was = rig.pitch, over = 0;
+  let low = Infinity, most = 0, tip = 0, was = rig.pitch, over = 0, lit = null, turns = 0, kicks = 0;
   while (!p.done && rig.seconds < 900) {
-    rig.step(); const v = rig.ctl.speed; most = Math.max(most, v); over = Math.max(over, v / worldPace(rig.high, body.R));
+    rig.step(); const v = rig.ctl.speed, burns = rig.ctl.throttleInput > .03; if (lit !== null && burns !== lit) turns++; lit = burns; if (rig.ctl.boostKick === 1) kicks++; most = Math.max(most, v); over = Math.max(over, v / worldPace(rig.high, body.R));
     if (rig.seconds > 4) low = Math.min(low, rig.clear); tip = Math.max(tip, Math.abs(rig.pitch - was) * hz); was = rig.pitch;
   }
   assert.ok(p.done, `${km} km: there within a quarter of an hour`);
@@ -37,6 +37,7 @@ function sail(km, { hz = 30, high = 80, body = home, start = from, place = off(k
   assert.ok(p.left < wide && rig.clear > 220 && rig.clear < 1000 && rig.ctl.speed < 3, `${km} km: it stops over the place (${p.left.toFixed(0)} m, ${rig.clear.toFixed(0)} m up, ${rig.ctl.speed.toFixed(1)} m/s)`);
   assert.ok(over < 1.12, `${km} km: no faster than a hand could have her (${over.toFixed(2)})`);
   assert.ok(tip < .2, `${km} km: no jerk of the nose`);
+  assert.ok(turns <= 12 && kicks <= 5, `${km} km: the engines burn steadily and do not stutter (on and off ${turns} times, ${kicks} kicks)`);
   assert.ok(Math.abs(told - rig.seconds) < slack, `${km} km: told ${told.toFixed(0)} s, took ${rig.seconds.toFixed(0)}`);
   return { seconds: rig.seconds, most, rig, p };
 }

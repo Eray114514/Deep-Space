@@ -751,7 +751,7 @@ export class SpaceControls {
     const air = clamp(this.atmosphereFactor, 0, 1);
     const held = program ? program.mask : this.enabled ? this.thrustMask() : 0;
     this.blockedInputs &= program ? 0 : held;
-    const input = held & ~this.blockedInputs;
+    const input = held & ~this.blockedInputs, eased = program && !this.cruise ? program.push : 1;
     const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
     this.wheelImpulse = 0;
     const { throttle: padThrottle, strafe: padStrafe, lift: padLift } = this.padAxes();
@@ -762,9 +762,9 @@ export class SpaceControls {
     }
     if ((this.cruise || this.fieldSpeed > 0) && !this.braking && !this.clearCorridor(this)) this.cruise = false;
     this.charge = this.cruise ? Math.min(1, this.charge + dt / DRIVE.spoolTime) : 0;
-    const throttle = this.cruise ? 0 : input & 2 ? -1 : clamp((input & 1) + pinch + padThrottle, -1, 1);
+    const throttle = this.cruise ? 0 : input & 2 ? -1 : clamp((input & 1) * eased + pinch + padThrottle, -1, 1);
     const right = clamp(((input >> 2) & 1) - ((input >> 3) & 1) + padStrafe, -1, 1);
-    const up = clamp(((input >> 4) & 1) - ((input >> 5) & 1) + padLift, -1, 1);
+    const up = clamp(((input >> 4) & 1) - ((input >> 5) & 1) * eased + padLift, -1, 1);
     this.strafeCommand = right;
     this.liftCommand = up;
     const boosting = !this.braking && ((Boolean(input & 64) && throttle >= 0) || this.charge >= 1);
@@ -816,7 +816,7 @@ export class SpaceControls {
       const jet = boosting ? DRIVE.boost : DRIVE.main;
       const share = burnShare(age, this.burnFresh, boosting ? BURN.boost : BURN.main) * room;
       // (in the blink before the boost catches the drives still give what they gave)
-      const forward = boosting ? Math.max(jet * share, DRIVE.main * .7 * room)
+      const forward = boosting ? Math.max(jet * share, DRIVE.main * .7 * room) * eased
         : throttle * (throttle < 0 ? DRIVE.reverse : jet * share);
       applyFlightThrusters(nav.vel, nav.quat, forward, right, up, dt,
         this.gravityPower, this.navigationPower, throttle < 0 ? 65 : powered ? limit : Infinity,
@@ -840,10 +840,10 @@ export class SpaceControls {
     const vector = powered ? vectorAuthority(speed, boosting) : 0;
     this.strafeInput = clamp(localDrive.x / (right || !vector ? DRIVE.lateral : vector), -1, 1);
     this.liftInput = clamp(localDrive.y / (up || !vector ? DRIVE.lift : vector), -1, 1);
-    const load = .8 + .2 * clamp((1 - speed / Math.max(1, limit)) * 8, 0, 1);
+    const load = (.8 + .2 * clamp((1 - speed / Math.max(1, limit)) * 8, 0, 1)) * (boosting ? eased : 1);
     this.boostLevel = boosting ? load : 0;
     // (carried by the field the drives work on, whatever the hull's own speed)
-    this.working = powered ? Math.max(room, smoothstep(0, 1500, this.fieldSpeed) * .6) : 0;
+    this.working = powered ? Math.max(room * eased, smoothstep(0, 1500, this.fieldSpeed) * .6) : 0;
     if (powered) this.throttleInput = boosting ? load : throttle * load;
     else if (throttle < 0) this.throttleInput = throttle;
 

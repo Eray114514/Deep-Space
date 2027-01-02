@@ -124,7 +124,8 @@ export class WorldPilot {
   constructor({ body, place, end, goal = null }) {
     this.body = body; this.place = place.clone().normalize(); this.end = end; this.goal = goal;
     this.stick = { x: 0, y: 0 };
-    this.mask = 0;            // the keys held, as in SpaceControls.thrustMask
+    this.mask = 0;            // the keys held, as in SpaceControls.thrustMask,
+    this.push = 1;            // and how far down: a trigger and no switch, or the engines would stutter all the way in
     this.gear = false;        // the high-speed drive
     this.brake = false;
     this.ceiling = Infinity;  // m/s
@@ -202,8 +203,18 @@ export class WorldPilot {
     this.ceiling = want;
     this.gear = !/turn|near|there|sink|face/.test(this.phase) && want > DRIVE.boostLimit * 1.02 && !(this.phase === 'down' && high < 13000);
     // Over 500 m/s takes the boosters, under it the main engines do
-    const slow = speed < .97 * want;
-    this.mask = lower ? slow ? 32 : 0 : this.gear || this.brake || want <= 0 ? 0 : slow ? want > DRIVE.normalLimit ? 65 : 1 : 0;
+    this.mask = lower ? 32 : this.gear || this.brake || want <= 0 ? 0 : want > DRIVE.normalLimit ? 65 : 1;
+    this.presses(dt, want, speed, lower ? DRIVE.lift : want > DRIVE.normalLimit ? DRIVE.boost : DRIVE.main);
     return this;
+  }
+
+  /** As much as it takes to keep to `want`: what the air took of the last push is made up for, and so is how fast that changes. */
+  presses(dt, want, speed, jet) {
+    const was = this.was, soft = 1 - exp(-4 * dt); this.was = { speed, want, jet, mask: this.mask };
+    if (!this.mask) { this.push = 0; return; }
+    if (!was || !was.mask) { this.push = clamp((want - speed) / jet, .04, 1); this.lost = this.eases = 0; return; }
+    if (was.jet !== jet) this.push = min(1, this.push * was.jet / jet);
+    this.lost += (this.push * jet - (speed - was.speed) / dt - this.lost) * soft; this.eases += (clamp((want - was.want) / dt, -90, 90) - this.eases) * soft;
+    const takes = this.eases + 1.4 * (.985 * want - speed) + clamp(this.lost, 0, jet); this.push += (clamp(takes / jet, .04, 1) - this.push) * (1 - exp(-6 * dt));
   }
 }
