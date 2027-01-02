@@ -56,6 +56,8 @@ async function take(job) {
     if (!up) return 'never on: ' + told.join(' / '); const R = planet.surfaceRadius(at); const { begin } = job;
     // (begun in the middle of a ride: at the place, and with the speed, that it has there on paper)
     __shot.start = !begin ? () => it.put(at.clone().multiplyScalar(R), on) : () => { const { ride } = it, p = at.clone().fromArray(begin.at); it.put(p.multiplyScalar(planet.surfaceRadius(p)), on); ride.vel.copy(ride.travel).multiplyScalar(begin.speed); ride.speed = begin.speed; if (ride.wheels) { ride.charge = begin.charge; for (const w of ride.wheels) w.rate = begin.speed / .37; } else ride.fuel = begin.charge; };
+    // (no mark is left on the ground of a ride that went wrong: where there is no air it would stay there for good, beside the next)
+    const put = __shot.start; __shot.start = () => { NMS.bike?.tracks?.clear?.(); put(); };
     __shot.start(); return 'on';
   }, job); if (up !== 'on') throw Error(up);
   await ride(job);
@@ -77,7 +79,7 @@ async function ride(job) {
   await page.evaluate((job) => {
     const { it, way, from, Stunts } = __shot, { ride, ground } = it, { begin } = job, rider = __shot.rider = new Stunts({ ...job, ride, ground, way, from: begin?.i ?? from, sport: job.sport, script: begin?.script ?? job.script ?? [] }); if (begin) rider.turn = begin.turn; __shot.air = []; __shot.pace = []; __shot.t = -job.lead;
     it.__rides = ride.update.bind(ride); ride.update = (dt, input) => { if (Math.abs(dt - __shot.long) < .005) dt = __shot.long; if (it.stage === 'ride' && dt > 2e-3) { const was = ride.grounded; rider.drive(dt, input); it.__rides(dt, input); if (__shot.pace.length < 40 && __shot.t >= -job.lead + __shot.pace.length * .25) __shot.pace.push(`${ride.speed.toFixed(0)}${ride.grounded ? '' : '^'}${ride.down ? '!' : ''}`); if (was && !ride.grounded) __shot.up = [__shot.t, (ride.pos ?? ride.mass).y]; else if (!was && ride.grounded && __shot.up) { const [t, y] = __shot.up; if (__shot.t - t > .8) __shot.air.push([+t.toFixed(1), +(__shot.t - t).toFixed(2), Math.round(y - (ride.pos ?? ride.mass).y)]); } } else it.__rides(dt, input); };
-    it.beganAt = it.time - 99; document.getElementById('dev-fps')?.remove(); if (!document.getElementById('no-zoom-note')) { const css = document.createElement('style'); css.id = 'no-zoom-note'; css.textContent = '#zoom-indicator{display:none}'; document.head.append(css); } document.getElementById('bare')?.remove();      // (somebody who knows the keys)
+    it.beganAt = it.time - 99; document.getElementById('dev-fps')?.remove(); if (!document.getElementById('no-zoom-note')) { const css = document.createElement('style'); css.id = 'no-zoom-note'; css.textContent = '#zoom-indicator{display:none}'; document.head.append(css); } document.getElementById('bare')?.remove(); if (job.bare) { const css = document.createElement('style'); css.id = 'bare'; css.textContent = 'body *{visibility:hidden!important}#app canvas{visibility:visible!important}'; document.head.append(css); }      // (somebody who knows the keys)
     if (job.zoom) it.eye.zoomTo = job.zoom;
     // the wheel and the mouse, as a hand would move them: [[second, how far off, degrees round, degrees down on them], ...]
     const cam = job.cam; __shot.hand = !cam ? null : (t) => {
@@ -103,7 +105,7 @@ async function ride(job) {
   const t0 = Date.now(), frames = Math.round(job.seconds * fps), type = video && job.png !== false ? 'png' : 'jpeg'; let drawn = 0, stepped = 0, fell = null;
   for (let k = 0; k < frames; k++) {
     const s0 = Date.now(), stage = await step(dt, k / fps); stepped += Date.now() - s0; if (stage === 'down' && fell === null) { fell = k / fps; console.log(name, 'falls at', fell.toFixed(2)); if (job.tries > 1) break; } else if (stage !== 'ride' && stage !== 'down') { console.log(name, 'off it at', (k / fps).toFixed(2)); break; }
-    if (k % every) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: video ? 97 : 92 } : {}), timeout: 60000 }); drawn++; if (video && drawn % 200 === 0) console.log(name, `${drawn} of ${frames / every}, ${((Date.now() - t0) / drawn).toFixed(0)} ms each, ${(stepped / (k + 1)).toFixed(0)} a step`);
+    if (k % every || (job.when && (k / fps < job.when[0] || k / fps > job.when[1]))) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: video ? 97 : 92 } : {}), timeout: 60000 }); drawn++; if (video && drawn % 200 === 0) console.log(name, `${drawn} of ${frames / every}, ${((Date.now() - t0) / drawn).toFixed(0)} ms each, ${(stepped / (k + 1)).toFixed(0)} a step`);
     if (video) { if (!video.stdin.write(picture)) await new Promise((ok) => video.stdin.once('drain', ok)); } else writeFileSync(`${dir}/shots/${name}-${(k / fps).toFixed(2).padStart(5, '0')}.jpg`, picture);
     if (errors() - failed > 1e6) throw Error('the page keeps failing');
   }
