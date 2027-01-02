@@ -34,11 +34,11 @@ fn snowCell(at: vec2f, tile: vec2f, a: vec2i, b: vec2i) -> SandCell {
 // pixel. It is short and steep where it meets the wind and runs out behind to nothing, and lies in two beds.
 struct SnowCut { slope: vec2f, low: f32 }
 fn snowCut(f: f32, rise: vec2f, wind: vec2f, much: f32, tall: f32, fine: f32) -> SnowCut {
-  let steep = max(length(rise), 1e-3); let edge = max(mix(0.50, 0.16, smoothstep(-0.2, 0.8, dot(rise, wind) / steep)), 1.3 * fine * steep);
+  let steep = max(length(rise), 1e-3); let edge = max(mix(0.46, 0.15, smoothstep(-0.2, 0.7, dot(rise, wind) / steep)), 1.3 * fine * steep);
   let held = f - mix(0.50, -0.25, much); let u = saturate(held / edge); let v = saturate((held - 0.22) / edge); let whole = smoothstep(0.15, 0.45, much);   // (no crumb of it lies alone)
   return SnowCut(rise * (whole * tall * 6.0 * (0.6 * u * (1.0 - u) + 0.4 * v * (1.0 - v)) / edge), whole * (1.0 - u) * smoothstep(-0.22, 0.0, held));
 }
-const SNOW_LONG = array<vec2i, 3>(vec2i(1, 1), vec2i(2, 3), vec2i(7, 5)); const SNOW_WIDE = array<vec2i, 3>(vec2i(-3, 3), vec2i(-7, 5), vec2i(-12, 16)); const SNOW_WIND = vec2f(0.70710678, 0.70710678);
+const SNOW_LONG = array<vec2i, 3>(vec2i(1, 1), vec2i(3, 2), vec2i(6, 7)); const SNOW_WIDE = array<vec2i, 3>(vec2i(-2, 2), vec2i(-4, 4), vec2i(-11, 10)); const SNOW_WIND = vec2f(0.70710678, 0.70710678);
 
 fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
   var out: Snow; let tile = spot.tile; let a = length(spot.dx); let b = length(spot.dy); let long = max(max(a, b), 1e-5); let foot = pow(max(min(a, b), 1e-5), 0.35) * pow(long, 0.65);
@@ -65,7 +65,7 @@ fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
       let show = select(1.0, sandShows(0.12, foot), i == 2); if (show <= 0.0) { continue; }
       let r = snowRoll(snowCell(at + vec2f(0.3 * f), tile, SNOW_LONG[i], SNOW_WIDE[i]), 111u + u32(i)) * (show * select(select(0.24, 0.55, i == 1), 1.0, i == 0)); f += r.z; rise += (r.x * vec2f(SNOW_LONG[i]) + r.y * vec2f(SNOW_WIDE[i])) / SAND_TILE;
     }
-    let c = snowCut(f, rise, SNOW_WIND, much, 0.045, foot); slope += c.slope * bigK; cut = c.low * bigK;
+    let c = snowCut(f, rise, SNOW_WIND, 0.8 * much - 0.07, 0.032, foot); slope += c.slope * bigK; cut = c.low * bigK;
   }
   let lost = much * 0.022 * (1.0 - bigK * bigK);
   // ---- its own grain: crystals lying as they fell, never quite smooth
