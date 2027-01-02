@@ -17,11 +17,11 @@ struct ROut { @builtin(position) position: vec4f, @location(0) v: vec3f }
 @vertex fn vs(@location(0) position: vec3f, @location(1) aAt: vec4f) -> ROut {
   var o: ROut; let L = ${BOX}.0; let p = U.uEye.xyz + (fract(aAt.xyz - U.uPast.xyz / L) - .5) * L; let long = U.uWay.xyz * U.uWay.w;
   let to = p - U.uEye.xyz; let far = length(to); let fast = length(long); let along = select(vec3f(0.0, 1.0, 0.0), long / max(fast, 1e-5), fast > 1e-4); let side = normalize(cross(along, to) + vec3f(1e-5));
-  let wide = (.0016 + .0032 * aAt.w) * (1.0 + far * .10); let at = p + along * (position.y * .5 * (fast + 2.0 * wide)) + side * (position.x * wide);
+  let wide = (.0042 + .0060 * aAt.w) * (1.0 + far * .08); let at = p + along * (position.y * .5 * (fast + 2.0 * wide)) + side * (position.x * wide);
   o.position = frame.projectionMatrix * frame.viewMatrix * vec4f(at, 1.0);
-  o.v = vec3f(position.xy, U.uEye.w * smoothstep(.9, 2.6, far) * (1.0 - smoothstep(L * .34, L * .5, far)) * (.35 + .65 * aAt.w) / (1.0 + fast * 2.2)); return o;
+  o.v = vec3f(position.xy, U.uEye.w * smoothstep(.9, 2.6, far) * (1.0 - smoothstep(L * .34, L * .5, far)) * (.35 + .65 * aAt.w) * .24 / (1.0 + fast * 2.2)); return o;
 }
-@fragment fn fs(in: ROut) -> @location(0) vec4f { let a = in.v.z * (1.0 - in.v.x * in.v.x) * (1.0 - in.v.y * in.v.y); if (a < .002) { discard; } return vec4f(U.uKey.rgb * a, a * .7); }`;
+@fragment fn fs(in: ROut) -> @location(0) vec4f { let soft = (1.0 - in.v.x * in.v.x) * (1.0 - in.v.y * in.v.y); let a = in.v.z * soft * soft; if (a < .001) { discard; } return vec4f(U.uKey.rgb * a, a * .7); }`;
 
 /** Dust in the air: still, so that the air is seen to go by. */
 export class Rush {
@@ -33,7 +33,7 @@ export class Rush {
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 31; scene.add(this.mesh);
   }
   /** past: where the eye is in the air itself, if `eye` does not say that; open: how much of the sun they have. */
-  update(eye, velocity, much, light, past = eye, open = 1) { const { uWay, uEye, uKey, uPast } = this.uniforms; for (const k of ['x', 'y', 'z']) uPast.value[k] = past[k] % (BOX * 64); uWay.value.set(velocity.x, velocity.y, velocity.z, 1 / 130); uEye.value.set(eye.x, eye.y, eye.z, much); uKey.value.set(light.key.r * .30 * open + light.sky.r * .16, light.key.g * .29 * open + light.sky.g * .16, light.key.b * .27 * open + light.sky.b * .16, 1); this.mesh.visible = much > .01; }
+  update(eye, velocity, much, light, past = eye, open = 1) { const { uWay, uEye, uKey, uPast } = this.uniforms; for (const k of ['x', 'y', 'z']) uPast.value[k] = past[k] % (BOX * 64); uWay.value.set(velocity.x, velocity.y, velocity.z, 1 / 420); uEye.value.set(eye.x, eye.y, eye.z, much); uKey.value.set(light.key.r * .30 * open + light.sky.r * .16, light.key.g * .29 * open + light.sky.g * .16, light.key.b * .27 * open + light.sky.b * .16, 1); this.mesh.visible = much > .01; }
 }
 
 export class IbexFx {

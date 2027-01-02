@@ -9,7 +9,7 @@ export const TRACK_CAP = 240, TRACK_SIDE = 16, TRACK_CELL = 0.8, TRACK_SLOTS = 8
 // a length of rut is told in steps of half its length, metres; from how many on the number says which ends are open; how far one lies over the next; and the radius of the wheel that made it
 export const RUT_STEP = 0.02, RUT_ENDS = 128, RUT_LAP = 0.03, WHEEL = 0.62;
 // Half as wide as this is what presses it in: a tyre, with its lugs, or one of the smooth ones a board leaves
-export const RUT_WIDE = [0.185, 0.040, 0.075, 0.125, 0.19, 0.30, 0.46, 0.66], RUT_KIND = 4 * RUT_ENDS, RUT_NEXT = 8 * RUT_KIND;     // (as wide as the one at its beginning, as the other at its end)
+export const RUT_WIDE = [0.185, 0.040, 0.075, 0.125, 0.19, 0.30, 0.46, 0.66], RUT_KIND = 4 * RUT_ENDS, RUT_NEXT = 8 * RUT_KIND, RUT_KNOBS = 8 * RUT_NEXT;     // (as wide as the one at its beginning, as the other at its end; and with the knobs of a bicycle's tyre in it)
 // and the smooth ones go over into each other: how far past each other they lie, how much of that they fade in, and how much more to a metre of width
 export const RUT_FADE = 0.10, RUT_LEAN = 0.2;
 export const TRACK_LAYOUT = [
@@ -72,6 +72,17 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
       let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
       floor_ = 0.74 + 0.42 * smoothstep(0.13, 0.13 + mix(0.22, 0.07, crisp), row) * smoothstep(0.004, 0.004 + mix(0.03, 0.010, crisp), gap);
       floor_ = mix(floor_, 0.92, smoothstep(0.03, 0.09, max(wide, length(vec2f(dot(on, gTrackDx), dot(on, gTrackDy)))))); if (trackSmooth(kind)) { floor_ = 1.0; }
+      // a bicycle's: blocks down the middle and others at the shoulders. Some have taken well and some not at all, and the
+      // ground has run back at the edges: every one of them as sharp as the next, it was the chain of a machine
+      if (u32(kind - 4.0) >= ${RUT_KNOBS}u) {
+        crisp = min(crisp, 0.52); let soft = mix(0.30, 0.18, crisp); let seen = 1.0 - smoothstep(0.011, 0.030, max(wide, length(vec2f(dot(on, gTrackDx), dot(on, gTrackDy)))));
+        let side = abs(v); let a = u / 0.056 + 1.6 * side; let b = u / 0.056 + 0.5 + 0.18 * step(0.0, v);
+        let took = fract(sin(vec2f(floor(a), floor(b) + select(23.0, 57.0, v > 0.0)) * 12.9898) * 43758.5453);
+        let mid = smoothstep(0.14, 0.14 + soft, 0.5 - abs(fract(a) - 0.5)) * (1.0 - smoothstep(0.011, 0.021, side)) * (0.25 + 0.75 * smoothstep(0.12, 0.5, took.x));
+        let out_ = smoothstep(0.16, 0.16 + soft, 0.5 - abs(fract(b) - 0.5)) * (0.2 + 0.8 * smoothstep(0.2, 0.6, took.y)); let shoulder = smoothstep(0.017, 0.027, side);
+        floor_ = mix(0.90, 0.82 + 0.24 * max(mid, out_ * shoulder), seen); edge += seen * 0.006 * (1.0 - out_) * shoulder;
+        edge += 0.0052 * sin(31.0 * u + 2.0 * own) * sin(12.7 * u - own) + 0.0034 * sin(71.0 * u + 11.0 * own) * sin(23.0 * u + 5.0 * own) + 0.0016 * sin(139.0 * u + 31.0 * v); deep *= 0.86 + 0.22 * sin(4.3 * u) * sin(11.0 * u);
+      }
       // in deep snow the lugs are no deeper, and lumps have come down off the walls
       let sunk = smoothstep(0.045, 0.09, deep); floor_ = mix(floor_, 1.0 + (floor_ - 1.0) * 0.032 / max(deep, 0.032), sunk);
       edge += sunk * (0.012 * sin(9.0 * u + own) * sin(17.0 * v + 2.0 * own) + 0.006 * sin(41.0 * u - 23.0 * v + own));

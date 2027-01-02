@@ -1,7 +1,7 @@
 // What has been pressed into the ground: the last steps of whoever walks here, and
 // where a ship has stood. Nothing is drawn for them: the shaders of sand, snow and
 // dust take them into the height of the ground (webgpu/world/materials/track-wgsl.js).
-import { RUT_ENDS, RUT_FADE, RUT_KIND, RUT_LAP, RUT_LEAN, RUT_NEXT, RUT_STEP, RUT_WIDE, TRACK_CAP, TRACK_CELL, TRACK_SIDE, TRACK_SLOTS, WHEEL } from './webgpu/world/materials/track-wgsl.js';
+import { RUT_ENDS, RUT_FADE, RUT_KIND, RUT_KNOBS, RUT_LAP, RUT_LEAN, RUT_NEXT, RUT_STEP, RUT_WIDE, TRACK_CAP, TRACK_CELL, TRACK_SIDE, TRACK_SLOTS, WHEEL } from './webgpu/world/materials/track-wgsl.js';
 
 const SHOE = 0.24, MARGIN = 0.07, FAR = 90, CLOSE = 12, LAST = 16;   // metres round a print that it changes, more for the way a look slides, how far off they are told of, and how far off first; and how many of the oldest fade before they are given up
 // How deep a step goes, metres; how sharp its edge stays; and in how many seconds it has sunk to a third
@@ -47,14 +47,14 @@ export class GroundTracks {
   /**
    * A length of rut: from a planet-local place on the ground, along a level direction. half: half its width.
    * open: whether it runs out, before its start and past its end, as round as the wheel that stood there (a board's: up to there), or is
-   * gone on with by another. mark: one laid before, that has got longer or deeper since. wide, next: which of RUT_WIDE at its beginning and at its end; press: how deep, if it is known.
+   * gone on with by another. mark: one laid before, that has got longer or deeper since. wide, next: which of RUT_WIDE at its beginning and at its end; press: how deep, if it is known; knobs: with what a bicycle's tyre has on it.
    */
-  rut({ from, way, long, open = [false, false], half = 0.19, ground = 'sand', rise = Infinity, slip = 0, sunk = 0, wide = 0, next = wide, press = 0, mark = null }) {
+  rut({ from, way, long, open = [false, false], half = 0.19, ground = 'sand', rise = Infinity, slip = 0, sunk = 0, wide = 0, next = wide, press = 0, knobs = false, mark = null }) {
     const wet = typeof ground === 'number' ? Math.min(Math.max(ground, 0), 1) : 0, a = typeof ground === 'number' ? GROUND.sand : GROUND[ground]; if (!a) return null; const ends = [wide, next].map((k) => RUT_WIDE[k]); if (wide) half = Math.max(...ends);
     const mix = (k) => a[k] + (GROUND.damp[k] - a[k]) * wet, deep = press ? press : sunk > 0.045 ? sunk * (1.06 + 0.3 * slip) : Math.min(mix('deep') * (1.45 + 0.8 * slip), 0.041);
     // (told in whole steps: what is over goes to the far end, and the near one stays where it is)
     const [back, on] = open.map((v, i) => v ? wide ? 0 : Math.sqrt(2 * WHEEL * deep) : wide ? RUT_FADE + RUT_LEAN * ends[i] : RUT_LAP), whole = Math.min(Math.max(Math.ceil((long + back + on) / 2 / RUT_STEP), 1), RUT_ENDS - 1) * RUT_STEP, mid = whole - back;
-    const now = { place: [from.x + way.x * mid, from.y + way.y * mid, from.z + way.z * mid], point: [way.x, way.y, way.z], kind: 0, long: whole, open: [...open], half, wide, next, deep, crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: whole + half };
+    const now = { place: [from.x + way.x * mid, from.y + way.y * mid, from.z + way.z * mid], point: [way.x, way.y, way.z], kind: 0, long: whole, open: [...open], half, wide, next, knobs, deep, crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: whole + half };
     if (!(mark?.gone < 4)) return this.press(now);
     this.revision++; return Object.assign(mark, now, { age: 0, gone: 0 });
   }
@@ -85,7 +85,7 @@ export class GroundTracks {
       const k = n++; at[k * 4] = u; at[k * 4 + 1] = v;
       if (m.long) {
         const a = m.point[0] * e[0] + m.point[1] * e[1] + m.point[2] * e[2], b = m.point[0] * e[3] + m.point[1] * e[4] + m.point[2] * e[5], l = Math.hypot(a, b) || 1;
-        at[k * 4 + 2] = a / l * deep; at[k * 4 + 3] = b / l * deep; kind[k] = 4 + Math.round(m.long / RUT_STEP) + RUT_ENDS * (m.open[0] + 2 * m.open[1]) + RUT_KIND * (m.wide || 0) + RUT_NEXT * (m.next || 0) + 0.9 * Math.max(m.crisp * Math.exp(-0.6 * m.gone), 0.1);
+        at[k * 4 + 2] = a / l * deep; at[k * 4 + 3] = b / l * deep; kind[k] = 4 + Math.round(m.long / RUT_STEP) + RUT_ENDS * (m.open[0] + 2 * m.open[1]) + RUT_KIND * (m.wide || 0) + RUT_NEXT * (m.next || 0) + (m.knobs ? RUT_KNOBS : 0) + 0.9 * Math.max(m.crisp * Math.exp(-0.6 * m.gone), 0.1);
         // only the cells it truly crosses: a rut is long and thin
         const r = m.long + m.half + MARGIN, reach = 0.75 * TRACK_CELL;
         for (let cy = Math.floor((v - r) / TRACK_CELL); cy <= Math.floor((v + r) / TRACK_CELL); cy++) for (let cx = Math.floor((u - r) / TRACK_CELL); cx <= Math.floor((u + r) / TRACK_CELL); cx++) {

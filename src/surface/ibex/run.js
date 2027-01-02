@@ -396,7 +396,7 @@ export class IbexRun {
     const at = ground.toLocal(w.point, new V()), up = _a.copy(at).normalize(), now = this.track; tracks.setPlanet(ground.planet.bodyId || ground.planet.seed);
     if (!now) { this.track = { from: at, long: 0, way: null, mark: null, first: true }; return; }
     const way = _b.subVectors(at, now.from); way.addScaledVector(up, -way.dot(up)); const long = way.length(); if (long < now.long + .16) return; way.divideScalar(long);
-    const snow = ground.under === 'snow', press = snow ? .020 + .045 * ground.surface.sunk : 0, tell = (open) => { now.mark = tracks.rut({ from: now.from, way: now.way, long: now.long, open: [now.first, open], ground: ground.under, wide: 1, press: press || (ground.under === 'dust' ? .014 : .012), rise: ground.rise, slip: ride.skid, mark: now.mark }); };
+    const snow = ground.under === 'snow', press = snow ? .020 + .045 * ground.surface.sunk : 0, tell = (open) => { now.mark = tracks.rut({ from: now.from, way: now.way, long: now.long, open: [now.first, open], ground: ground.under, wide: 1, knobs: true, press: press || .0115, rise: ground.rise, slip: ride.skid, mark: now.mark }); };
     if (now.way && (now.long > 2.6 || now.way.angleTo(way) * long > .035)) { tell(false); this.track = { from: _c.copy(now.from).addScaledVector(now.way, now.long).clone(), long: 0, way: null, mark: null, first: false }; return; }
     now.way = (now.way || new V()).copy(way); now.long = long; tell(true);
   }
