@@ -401,6 +401,22 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 :is(#destination-marker, #sight-marker).is-right { padding: 0 26px 0 0; text-align: right; transform: translate(calc(-100% + 9px), -50%); }
 :is(#destination-marker, #sight-marker).is-right i { left: auto; right: 2px; }
 
+/* (pointed out in the sky: a point of light in the colour of the star, and round the one that is meant a ring: sky-pick.js) */
+#sky-pick { position: fixed; z-index: 12; inset: 0; pointer-events: none; opacity: 0; transition: opacity .35s ease; }
+#sky-pick.is-on { opacity: 1; }
+#sky-pick i { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+#sky-pick i::before, #sky-pick i::after { content: ''; position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
+#sky-pick i::before { width: 4px; height: 4px; background: var(--star, #fff); box-shadow: 0 0 5px 1px var(--star, #fff), 0 0 2px 1px rgba(0, 8, 12, .6); opacity: .8; }
+#sky-pick i::after { width: 34px; height: 34px; border: 1.5px solid #ece8d4; opacity: 0; transition: opacity .18s ease, width .24s cubic-bezier(.2, .8, .3, 1), height .24s cubic-bezier(.2, .8, .3, 1); filter: drop-shadow(0 0 1px rgba(0, 8, 12, .95)); }
+#sky-pick i.is-meant::before { opacity: 1; }
+#sky-pick i.is-meant::after { width: 20px; height: 20px; opacity: 1; }
+#sky-pick div { position: absolute; left: 0; top: 0; margin: -11px 0 0 20px; opacity: 0; transition: opacity .18s ease; white-space: nowrap; color: #f0f6f7; font: 500 14px/1.3 var(--font-latin); letter-spacing: .12em; text-shadow: 0 0 2px rgba(0, 8, 12, .95), 0 0 5px rgba(0, 8, 12, .85), 0 0 14px rgba(0, 8, 12, .7); }
+#sky-pick div.is-on { opacity: 1; }
+#sky-pick div.is-left { width: 0; margin-left: -20px; direction: rtl; }
+#sky-pick div.is-left > * { direction: ltr; unicode-bidi: plaintext; }
+#sky-pick span, #sky-pick small { display: block; }
+#sky-pick small { font: 500 13px/1.3 var(--font-hud); font-variant-numeric: tabular-nums; letter-spacing: .05em; color: #ece8d4; }
+
 /* Route protocol dialog: MENU visual language (solid charcoal plate, top rule,
    white inverse active card, geometric trajectory schematics). */
 #route-choice {
@@ -498,7 +514,7 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 .route-choice-footer kbd { min-width: 18px; padding: 2px 4px; margin: 0 1px; font-size: 9px; color: var(--menu-dim); }
 
 body.route-choice-active #brand,
-body.route-choice-active #destination-marker, body.route-choice-active #sight-marker,
+body.route-choice-active #destination-marker, body.route-choice-active #sight-marker, body.route-choice-active #sky-pick,
 body.route-choice-active #resource-strip,
 body.route-choice-active #bottom,
 body.route-choice-active #compass,
@@ -559,7 +575,7 @@ body.route-choice-active #dev-fps {
 .wh-wrist { flex: none; color: #fff8e6; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .8)) drop-shadow(0 1px 4px rgba(0, 8, 12, .55)); }
 .wm-goal { flex: none; color: #ffd9a0; }
 /* The map on the wrist has the picture to itself. */
-:is(.wrist-up, .farshore-open) :is(#destination-marker, #sight-marker, #crosshair, #hint, #interact-prompt, #dispatch-marker, #berth-marker, .wh-marks) { opacity: 0; transition: opacity .25s ease; }
+:is(.wrist-up, .farshore-open) :is(#destination-marker, #sight-marker, #sky-pick, #crosshair, #hint, #interact-prompt, #dispatch-marker, #berth-marker, .wh-marks) { opacity: 0; transition: opacity .25s ease; }
 .wh-word { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns .6s var(--ease-out), opacity .4s ease; }
 .wh-word > span { min-width: 0; overflow: hidden; line-height: 1.7; }
 .wh-word > span::before { content: ''; display: inline-block; width: 13px; }
@@ -766,7 +782,7 @@ body.hero-active #network-notice { display: none; }
 .travel-cinematic, .travel-cinematic #app canvas { cursor: none !important; }
 .travel-cinematic #brand, .travel-cinematic #compass, .travel-cinematic #flight-telemetry,
 .travel-cinematic #hud, .travel-cinematic #ship-integrity,
-.travel-cinematic #destination-marker, .travel-cinematic #sight-marker, .travel-cinematic #route-choice,
+.travel-cinematic #destination-marker, .travel-cinematic #sight-marker, .travel-cinematic #sky-pick, .travel-cinematic #route-choice,
 .travel-cinematic #resource-strip, .travel-cinematic #walk-hud,
 .travel-cinematic #bottom,
 .travel-cinematic #crosshair, .travel-cinematic #stats, .travel-cinematic #dev-fps,
@@ -783,7 +799,7 @@ body.hero-active #network-notice { display: none; }
   transition: opacity .8s cubic-bezier(.22, .61, .36, 1);
 }
 body.hud-cloaked #brand,
-body.hud-cloaked #destination-marker, body.hud-cloaked #sight-marker, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
+body.hud-cloaked #destination-marker, body.hud-cloaked #sight-marker, body.hud-cloaked #sky-pick, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
 body.hud-cloaked #bottom, body.hud-cloaked #crosshair,
 body.hud-cloaked #stats, body.hud-cloaked #dev-fps, body.hud-cloaked #version,
 body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
@@ -912,7 +928,7 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
 /* While the start page is up, every piece of flight chrome stays out of the
    frame — the menu owns the screen, the live planet owns the backdrop. */
 body.hero-active #brand,
-body.hero-active #destination-marker, body.hero-active #sight-marker, body.hero-active #route-choice,
+body.hero-active #destination-marker, body.hero-active #sight-marker, body.hero-active #sky-pick, body.hero-active #route-choice,
 body.hero-active #walk-hud, body.hero-active #bottom,
 body.hero-active #crosshair, body.hero-active #stats,
 body.hero-active #performance-notice,
@@ -1508,7 +1524,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
    The star map, radio and menus are reached through keys and the pause menu;
    the build tag only belongs on the title screens. */
 #brand, #version { display: none !important; }
-.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker, #sight-marker,
+.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker, #sight-marker, #sky-pick,
   #dispatch-marker, #berth-marker, #crosshair, #ship-radio-mini) {
   filter: opacity(var(--hud-opacity, 1));
 }

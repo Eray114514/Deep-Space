@@ -132,6 +132,7 @@ import { falling } from './survey/sight.js';
 import { HOME_SYSTEM_ID, lightYearsBetween } from './galaxy-layout.js';
 import { Farshore } from './farshore/in-game.js';
 import { screenMark } from './screen-mark.js';
+import { PICK, Pointing, SkyPickView, groundAlong, inSight } from './sky-pick.js';
 import { firstMorning } from './farshore/record.js';
 import { office } from './station/dispatch-office.js';
 import { wear } from './halcyon/ship/livery.js';
@@ -1606,11 +1607,12 @@ let snowAcc = 0;
 let currentWalkSnowWeight = 0;
 // How much of the sun a cloud takes from where the walker stands. The shade
 // itself is laid over the picture; what is mirrored in it has to be told.
-function cloudBeforeSun({ planet, posLocal }) {
+const cloudBeforeSun = (walker) => cloudBefore(walker, walker.planet?.sunDirLocal);
+function cloudBefore({ planet, posLocal }, way) {
   const clouds = nodePipeline.cloudPass;
-  if (!planet?.sunDirLocal || !clouds?.enabled || clouds.activePlanet !== planet) return 0;
-  const rise = _v4.copy(posLocal).normalize().dot(planet.sunDirLocal);
-  const over = clouds.weatherSampleAt(_v4.copy(posLocal).addScaledVector(planet.sunDirLocal, 1500 / Math.max(rise, .2)));
+  if (!way || !clouds?.enabled || clouds.activePlanet !== planet) return 0;
+  const rise = _v4.copy(posLocal).normalize().dot(way);
+  const over = clouds.weatherSampleAt(_v4.copy(posLocal).addScaledVector(way, 1500 / Math.max(rise, .2)));
   return over ? smoothstep(.35, .70, over.cover) : 0;
 }
 
@@ -3000,10 +3002,10 @@ window.addEventListener('keydown', (e) => {
       skydiveCtl.deployParachute({ automatic: false });
     } else if (state === 'walk' && isNearExteriorRamp()) {
       shipView.toggleRamp();
-    }
+    } else if (state === 'walk') takePicked();
   }
   if (!e.repeat && e.code === 'KeyX') requestBrake();
-  if (!e.repeat && e.code === 'KeyG' && pressDrive()) return;
+  if (!e.repeat && e.code === 'KeyG' && holdDrive()) return;
   if (!e.repeat && e.code === 'KeyG' && state === 'walk' && !paused && astride()?.aboard) racing().press();
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) dockRamp();
@@ -3223,6 +3225,20 @@ function requestBrake() {
 // ahead at cruise. True when the navigator answered it.
 const driveTeller = new DriveTeller();
 const driveClear = () => driveClearance(nearest, nearestAlt);
+// A short press is for the drive; held down, what one looks at becomes the destination (below). Where there
+// is nothing to choose it does not wait to see which of them it is.
+let driveDown = 0;
+function holdDrive() {
+  if (state !== 'space' || paused || !spaceCtl.enabled || spaceCtl.voyage || spaceCtl.program || spaceCtl.fieldSpeed > 0 || pulseBurst || riftRoute || pendingRoute || arrival) return pressDrive();
+  driveDown = performance.now();
+  return false;
+}
+window.addEventListener('keyup', (e) => {
+  if (e.code !== 'KeyG' || !driveDown) return;
+  const held = pointing.held; driveDown = 0;
+  if (held) takePicked(); else pressDrive();
+});
+window.addEventListener('blur', () => { driveDown = 0; });
 function pressDrive() {
   if (state !== 'space' || paused || !spaceCtl.enabled || pulseBurst || riftRoute || pendingRoute) return false;
   worldCourse.release('taken');
@@ -7388,6 +7404,87 @@ function showDestination(at, { name, metres, lightYears = 0, tail }) {
 }
 
 // Where a place in the world is on the screen, or at the edge of it one has to turn to.
+// ---- where one looks is where one goes (src/sky-pick.js) -------------------------
+const pointing = new Pointing(), skyPickView = new SkyPickView(document.getElementById('destination-marker').parentElement);
+const pickLook = new THREE.Vector3(), pickWas = new THREE.Vector3(), pickLocal = new THREE.Vector3(), pickUp = new THREE.Vector3(), pickFree = new Map();
+let pickStars = null, picked = null, pickSkyAt = 0, pickSky = true, pickTurn = 0;
+
+/** The stars that are not too far to be thought of from here. */
+function starsAbout() {
+  const { system, nearStarsList } = universe;
+  if (pickStars?.system !== system) pickStars = { system, list: nearStarsList.map((star) => ({ id: 'star:' + star.id, goal: { star }, far: lightYearsBetween(system.star, star), colour: '#' + star.color.getHexString() })).sort((a, b) => a.far - b.far).slice(0, 110) };
+  return pickStars.list;
+}
+function* skyThings(stars) {
+  const { system } = universe, under = state === 'walk' ? walkCtl.planet : nearest && nearestAlt < nearest.R * 1.2 ? nearest : null;
+  if (stars) for (const star of starsAbout()) yield { ...star, at: star.goal.star.pos };
+  for (const body of [...system.planets, ...system.compactObjects]) if (body !== under) yield { id: body.bodyId, goal: body.isBlackHole ? { hole: body } : { body }, at: body.posUniv, wide: body.R, colour: '#eaf1f2' };
+  for (const port of system.ports) yield { id: 'port:' + port.site.id, goal: { port }, at: port.posUniv, colour: '#ece8d4' };
+}
+// Is anything of the ground before it? One at a time: what is asked of the ground adds up.
+function beforeGround(thing, planet, local) {
+  const known = pickFree.get(thing.id), now = performance.now(); if (known && now - known.at < 4000) return known.hidden;
+  if (pickTurn) return known?.hidden ?? true;
+  pickTurn = 1; const way = planet.worldPositionToLocal(thing.at, pickUp).sub(local).normalize(), fine = Math.min(planet.fullMaxFreq, 16384);
+  const hidden = groundAlong(local, way, (dir) => planet.R + planet.height(dir, fine) - 1, planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3)) !== null; pickFree.set(thing.id, { hidden, at: now }); return hidden;
+}
+const handsFree = () => !surfaceWeapons.armed && !outings.aboard && !outings.picking && !astride()?.stage && !fieldCamera?.active && !walkCtl.swimming && !isNearExteriorRamp();
+
+// Said on the first few flights, once one has been under way for a while with nowhere to go.
+const PICK_TOLD = 'deepspace.pick-told.v1'; let pickIdle = 0, pickTold = false;
+function tellPick(dt) {
+  if (pickTold) return; pickIdle = state === 'space' && !paused && spaceCtl.enabled && !spaceCtl.voyage && !voyageNav.goal && !flightPlan && !boundHere(nearest) && !screenUp() && !ui.titleUp && nearestAlt > 3000 ? pickIdle + dt : 0;
+  if (pickIdle < 25) return; pickTold = true; let times = 0; try { times = Number(localStorage.getItem(PICK_TOLD)) || 0; if (times < 3) localStorage.setItem(PICK_TOLD, String(times + 1)); } catch { /* private mode */ }
+  if (times < 3) ui.setHint(() => t('pick.hint', { key: keyText('KeyG') }), false);
+}
+
+function updateSkyPick(dt) {
+  tellPick(dt);
+  const aboard = state === 'space', planet = aboard ? nearest : walkCtl.planet, held = aboard && driveDown && !paused && performance.now() - driveDown > PICK.hold * 1000;
+  if (state !== 'walk' && !held && !pointing.on) return;
+  pickLook.set(0, 0, -1).applyQuaternion(aboard ? camera.quaternion : nav.quat); const turned = pickLook.angleTo(pickWas); pickWas.copy(pickLook);
+  const calm = state === 'walk' && !!planet && !paused && !departure && !photoMode.active && !wristMap.map.awake && !screenUp() && !timeWarp && !starMap?.isOpen && !ui.titleUp && walkCtl.hSpeed.length() < 1.2 && walkCtl.pitch > .09 && handsFree();
+  const on = pointing.update(dt, { free: calm, turned, held });
+  if (!on) { if (picked || skyPickView.on) { picked = null; pickFree.clear(); skyPickView.on = false; skyPickView.draw(false); } return; }
+  skyPickView.on = true; pickTurn = 0;
+  const local = planet?.worldPositionToLocal(nav.pos, pickLocal), now = performance.now();
+  if (now - pickSkyAt > 600) {
+    pickSkyAt = now; const way = planet && !aboard && _v2.copy(pickLook).applyQuaternion(_q.copy(planet.frameOrientation).invert());
+    pickSky = envInAtmo < .5 || envDay < .28 && !(way && cloudBefore(walkCtl, way) > .6);
+  }
+  const things = []; for (const thing of skyThings(pickSky)) { const way = _v.copy(thing.at).sub(nav.pos), d = way.length(); if (thing.goal.port && aboard && d < 14e4) continue; way.divideScalar(d); const wide = thing.wide ? Math.asin(Math.min(1, thing.wide / d)) : 0;
+    // (by day one sees no more of the sky than the moons in it)
+    if (way.dot(pickLook) < .8 || !aboard && !pickSky && wide < .004) continue; things.push({ ...thing, d, way: way.clone(), wide }); }
+  // (what is behind the world one is at is not in the sky)
+  if (planet) { const to = _v2.copy(planet.posUniv).sub(nav.pos), d = to.length(), half = Math.asin(Math.min(1, planet.R / d)); to.divideScalar(d); for (let k = things.length; k--;) if (things[k].goal.body !== planet && things[k].d > d && things[k].way.angleTo(to) < half) things.splice(k, 1); }
+  const { chosen, shown } = inSight(things, pickLook, pointing.chosen), seen = aboard ? shown : shown.filter((thing) => !beforeGround(thing, planet, local));
+  pointing.chosen = chosen; picked = seen.find(({ id }) => id === chosen) ?? null;
+  // From the ship, what is no star and no world is the ground below.
+  if (!picked && aboard && planet && !planet.isGasGiant && planet.landable !== false && nearestAlt < planet.R * 1.2) {
+    const way = _v2.copy(pickLook).applyQuaternion(_q.copy(planet.frameOrientation).invert()), t = groundAlong(local, way, (dir) => Math.max(planet.surfaceRadius(dir), planet.seaRadius || 0), planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3));
+    if (t !== null) { const spot = local.clone().addScaledVector(way, t); picked = { id: 'ground', goal: { ground: planet, dir: spot.clone().normalize() }, d: t, at: planet.localPositionToWorld(spot, new THREE.Vector3()), colour: '#ece8d4' }; seen.unshift(picked); }
+  }
+  const marks = seen.map((thing) => ({ ...onScreen(thing.at), colour: thing.colour, chosen: thing === picked })).filter(({ out }) => !out);
+  skyPickView.draw(true, marks, picked && { ...onScreen(picked.at), ...pickedWords(picked) });
+}
+function pickedWords({ goal, d, far }) {
+  const to = flightPlan ?? voyageNav.goal, sameStar = (to?.star?.id ?? universe.system.star.id) === (goal.star?.id ?? universe.system.star.id), chosen = !!to && sameStar && (goal.star ? !to.bodyId && !!to.star : goal.port ? to.port === goal.port : !goal.ground && (to.bodyId ?? (to.body ?? to.hole)?.bodyId) === (goal.body ?? goal.hole)?.bodyId);
+  const act = chosen ? t('pick.taken') : state === 'space' ? t('pick.release') : t('pick.take', { key: keyText('KeyF') });
+  if (goal.ground) return { name: t('pick.ground'), note: [localName(goal.ground.name), distanceText(d)].join(' · '), act };
+  const { star } = goal, spec = star && farshore.worlds.spec(star.id), words = star && !spec ? { name: localName(star.name ?? star.id), kind: '' } : goalWords(star ? { star, spec } : goal);
+  return { name: words.name, note: [words.kind, star ? starDistanceText(far) : distanceText(Math.max(0, d - (goal.body?.R || goal.hole?.R || 0)))].filter(Boolean).join(' · '), act };
+}
+/** What is meant becomes the destination. */
+function takePicked() {
+  if (!picked || !pointing.on && !pointing.held) return false;
+  const { star, body, hole, port, ground, dir } = picked.goal, here = universe.system.star; audio.playUi?.('ui_click');
+  picked = null; pointing.stop(); pointing.held = false; skyPickView.on = false; skyPickView.draw(false);
+  if (ground) bindPlace(ground, { latitude: Math.asin(clamp(dir.y, -1, 1)) * 180 / Math.PI, longitude: Math.atan2(-dir.z, dir.x) * 180 / Math.PI });
+  else if (port) { if (state === 'space') setCourse({ port }); else setPlan({ star: here, port, label: `${port.site.name} · ${port.bay.id}` }); }
+  else if (state === 'space') headFor(star ?? here, star ? null : (body ?? hole).bodyId); else setPlan({ star: star ?? here, bodyId: star ? null : (body ?? hole).bodyId });
+  return true;
+}
+
 function onScreen(at) {
   const way = at.clone().sub(nav.pos).normalize().applyQuaternion((state === 'space' ? camera.quaternion : nav.quat).clone().invert());
   const { x, y, out, turn } = screenMark(way, Math.tan(camera.fov * Math.PI / 360), camera.aspect);
@@ -10427,6 +10524,7 @@ function updateFrame(rafTs) {
   updateRiftRoute(dt);
   updateDestinationMarker();
   updateSightMarker(dt);
+  updateSkyPick(dt);
 
   // The ship reactor recharges pulse energy after a short thermal cooldown.
   // Recharge continues while landed so pulse fuel can never become a dead-end
