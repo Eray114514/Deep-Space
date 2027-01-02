@@ -23,6 +23,7 @@ const LIES = .012, ALONG = [-.74, -.34, 0, .36, .76];  // how high over the snow
 export const APART = .125, LAID = .24;              // half of what lies between the two: as they are ridden, and as they lie ready
 /** A pole: from its point to the middle of the grip, and where that lies in a shut hand; where it is clipped along the outside of a ski. */
 export const POLE = { long: 1.0, hold: new V(0, -.030, -.092), clip: { out: .082, high: .034, grip: -.30 } };
+const LEANS = .13;                                  // no farther than this over the tips or the tails
 const SLANT = .215;                                 // the shaft lies so much aslant in the hand
 
 // What is shown in the air (ride.js): the hips, how high and where; how far the back is folded, turned and let down to a side; of each
@@ -113,6 +114,7 @@ export class Skier {
 
     // the world, as the body has it
     const body = _all.copy(ride.turn); _inv.copy(body).invert(); _up.copy(ride.up).applyQuaternion(_inv); _grav.copy(Y).applyQuaternion(_inv);
+    if (on) this.#square(1 - clamp(this.falls.x, 0, 1));
     // A turn goes through them from the top down; `ahead` is what of it is asked for and not there yet (right is more than nothing)
     const cross = clamp(cos(ride.slip) * 1.2, -1, 1), leans = on * ride.lean.x * cross, wants = on * ride.wish * part(speed), side = abs(sin(ride.slip)) * sign(ride.slip || 1);
     const ahead = this.ahead.to(clamp(wants - leans, -1.3, 1.3) * (1 - still), dt), bends = this.turns.to(clamp(leans / PAIR.lean + .8 * brake * side, -1, 1), dt), knees = this.knees.to(bends, dt), much = abs(bends);
@@ -169,6 +171,14 @@ export class Skier {
     if (prop > .001) handTo(pose, this.side > 0 ? 1 : 0, _a.set(.74 * this.side, .03, .42), prop, { fingers: _b.set(.5 * this.side, -.25, .85), back: _c.set(0, 1, .2), curl: .5 });
     this.#points(dt, ride, pose, { fly, tuck, skate, phase, show, body, round: round_, air, prop });
     return pose;
+  }
+
+  /**
+   * Skis that are thrown across hold by their edges, and an edge pushes straight to its side: so that is the way one
+   * leans on them, however they run over the snow. (Leant by the way they run, somebody in a skid sat down behind his own boots.)
+   */
+  #square(much) {
+    const along = lerp(_up.z, LEANS * tanh(_up.z / LEANS), much), aside = lerp(abs(_up.x), sqrt(max(0, 1 - _up.y * _up.y - along * along)), .45); _up.x = lerp(_up.x, aside * tanh(_up.x / .10), much * smoothstep(abs(_up.z), .04, .16)); _up.z = along; _up.normalize();
   }
 
   /** A pole goes in at the beginning of a turn, on the inside of it. */
