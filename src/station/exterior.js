@@ -3,7 +3,7 @@
 // packed for every view. The ports themselves are tianque.js and zhenhai.js.
 import * as THREE from 'three';
 import { stationAsset, parseStation } from './read-mesh.js';
-import { eclipseFraction } from '../astronomy.js';
+import { eclipseFraction, seenStarRadius } from '../astronomy.js';
 import { geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { farLit, LIT_TWICE } from './far-lamps.js';
@@ -142,7 +142,7 @@ export function lightExterior(port, stars) {
   for (const star of stars) {
     const d = tmp.copy(star.positionUniv).sub(port.posUniv);
     const power = star.spec.luminositySolar / d.lengthSq();
-    const light = eclipseFraction(port.posUniv,star.positionUniv,star.spec.radiusRender,port.blockers);
+    const light = eclipseFraction(port.posUniv,star.positionUniv,seenStarRadius(star.spec,Math.sqrt(d.lengthSq())),port.blockers);
     u.sun.value.addScaledVector(d.normalize(),power);
     const {r,g,b} = star.light.color;
     u.flux.value.addScaledVector(tmp.set(r,g,b),power*light);

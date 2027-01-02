@@ -10,8 +10,10 @@ import { SkyWatch } from '../src/sky-watch.js';
 const V = THREE.Vector3, SEED = 'MILKY-038', catalog = new GalaxyCatalog(SEED), solid = (b) => !/iant/.test(b.type);
 /** What is left of the sun over a place, and how high it stands: every body of the system asked. */
 const plain = (sky, id, up, h) => {
-  const spec = sky.bodies.get(id), at = sky.at(id, h), eye = up.clone().applyQuaternion(orientationAt(spec, h, new THREE.Quaternion())).multiplyScalar(spec.radius + 2).add(at), sun = sky.star(sky.sunOf(at, h), h), star = sky.stars[sky.sunOf(at, h)];
-  return { left: eclipseFraction(eye, sun, seenStarRadius(star, eye.distanceTo(sun)), sky.system.bodies.filter((b) => b !== spec).map((b) => ({ position: sky.at(b.bodyId, h), radius: b.radius }))), high: sun.sub(eye).normalize().dot(eye.sub(at).normalize()) };
+  const spec = sky.bodies.get(id), at = sky.at(id, h), eye = up.clone().applyQuaternion(orientationAt(spec, h, new THREE.Quaternion())).multiplyScalar(spec.radius + 2).add(at), n = eye.clone().sub(at).normalize(), before = sky.system.bodies.filter((b) => b !== spec).map((b) => ({ position: sky.at(b.bodyId, h), radius: b.radius }));
+  let all = 0, left = 0; const main = sky.sunOf(at, h), high = sky.star(main, h).sub(eye).normalize().dot(n);
+  sky.stars.forEach((star, i) => { const sun = sky.star(i, h), far = eye.distanceTo(sun); if (i !== main && sun.clone().sub(eye).dot(n) < 0) return; const l = star.luminositySolar / far ** 2; all += l; left += l * eclipseFraction(eye, sun, seenStarRadius(star, far), before); });
+  return { left: left / all, high };
 };
 let seen = 0, away = 0, other = 0, rises = 0, never = 0;
 for (const [n, name] of [HOME_SYSTEM_ID, 'MW-0700', 'MW-0010', 'MW-0177', 'MW-0400'].entries()) {
@@ -29,9 +31,9 @@ for (const [n, name] of [HOME_SYSTEM_ID, 'MW-0700', 'MW-0010', 'MW-0177', 'MW-04
     // ---- the eclipse is one, and none that is as good was passed over
     const next = finish(sky.eclipse(id, up, from)), { here } = next;
     if (here) {
-      seen++; const deep = plain(sky, id, up, here.deep); assert.ok(1 - deep.left > .1 && deep.high > .04, `${of}: hidden ${(1 - deep.left).toFixed(2)}, the sun at ${deep.high.toFixed(2)}`); assert.ok(Math.abs(1 - deep.left - here.hidden) < .05, `${of}: as much as it says`);
+      seen++; const deep = plain(sky, id, up, here.deep); assert.ok(1 - deep.left > sky.least - .02 && deep.high > .04, `${of}: hidden ${(1 - deep.left).toFixed(2)}, the sun at ${deep.high.toFixed(2)}`); assert.ok(Math.abs(1 - deep.left - here.hidden) < .05, `${of}: as much as it says`);
       assert.ok(here.arrive >= from && here.arrive <= here.deep + 1e-6 && here.deep - here.arrive < .7);
-      const step = Math.max(.1, (here.begin - from) / 3000); for (let h = from; h < here.begin - .1; h += step) { const now = plain(sky, id, up, h); assert.ok(now.high < .06 || now.left > .85, `${of}: one is missed at +${(h - from).toFixed(1)} of ${(here.begin - from).toFixed(1)}`); }
+      const step = Math.max(.1, (here.begin - from) / 3000); for (let h = from; h < here.begin - .1; h += step) { const now = plain(sky, id, up, h); assert.ok(now.high < .06 || now.left > (sky.stars.length > 1 ? 1.05 - sky.least : .85), `${of}: one is missed at +${(h - from).toFixed(1)} of ${(here.begin - from).toFixed(1)}`); }
     }
     const go = next.away ?? (here ? null : finish(sky.elsewhere(id, from, { fits: solid }))); if (!go) continue;
     if (next.away) away++; else other++; const there = plain(sky, go.id ?? id, go.dir, go.deep); assert.ok(1 - there.left > .1 && there.high > .1, `${of}: seen from where it sends one: ${(1 - there.left).toFixed(2)}, ${there.high.toFixed(2)}`); assert.ok(go.deep > from + 7);

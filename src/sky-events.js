@@ -9,6 +9,7 @@ import { dayLength } from './time-warp.js';
 const { abs, acos, asin, atan2, cos, max, min, sin, sqrt, PI } = Math;
 const clamp = (v, a, b) => max(a, min(b, v));
 const LEAST = .12;                       // of the sun, for it to be called an eclipse
+const OF_TWO = .7;                       // and of all the light there is where two suns shine: with one of them left it stays day
 const UP = .05;                          // sine of the least height at which the sun is seen over the land
 const WELL = .22;                        // and of the least that is looked for, where one can choose where to stand
 const NEAR_FULL = .66;                   // hours before the deepest of it that one is brought to
@@ -19,6 +20,7 @@ export class SkyEvents {
   constructor(system) {
     this.system = system; this.bodies = new Map(system.bodies.map((b) => [b.bodyId, b]));
     this.stars = system.isBlackHoleSystem ? system.stars.filter((s) => s.orbit) : system.stars;
+    this.least = this.stars.length > 1 ? OF_TWO : LEAST;
   }
 
   // ---- where things are, from the middle of the system ----------------------------------
@@ -91,9 +93,14 @@ export class SkyEvents {
     return out;
   }
 
-  /** How far the middle of the shadow of `k` falls beside the middle of the body, and whether it is behind it at all. */
-  #shadow(id, k, hours) {
-    const P = this.at(id, hours, new Vector3()), L = this.star(this.sunOf(P, hours), hours, new Vector3()), K = this.at(k.spec.bodyId, hours, new Vector3());
+  /** The middle of the light of all suns, as a place sees it. */
+  #light(point, hours) {
+    const out = new Vector3(); let all = 0; for (let i = 0; i < this.stars.length; i++) { const at = this.star(i, hours, _d), l = this.stars[i].luminositySolar / max(1, at.distanceToSquared(point)); out.addScaledVector(at, l); all += l; } return out.divideScalar(all || 1);
+  }
+
+  /** How far the middle of the shadow of `k` falls beside the middle of the body, and whether it is behind it at all. both: that of all suns together. */
+  #shadow(id, k, hours, both = false) {
+    const P = this.at(id, hours, new Vector3()), L = both ? this.#light(P, hours) : this.star(this.sunOf(P, hours), hours, new Vector3()), K = this.at(k.spec.bodyId, hours, new Vector3());
     const way = K.clone().sub(L), lit = way.length(); way.divideScalar(lit); const on = _a.subVectors(P, K).dot(way), aside = way.clone().multiplyScalar(on).add(K).sub(P);
     return { P, L, K, way, lit, on, aside, miss: aside.length() };
   }
@@ -121,12 +128,17 @@ export class SkyEvents {
     }
   }
 
-  /** Over a place of a body: how much of the sun is hidden, 0 to 1, and the sine of its height. */
+  /** Over a place of a body: how much of the light of its suns is hidden, 0 to 1, and the sine of the height of the brightest. */
   over(id, up, hours, hiders = this.hiders(id)) {
     const spec = this.bodies.get(id), P = this.at(id, hours, new Vector3()), n = _c.copy(up).applyQuaternion(orientationAt(spec, hours, _q)), eye = _b.copy(n).multiplyScalar(spec.radius + 2).add(P);
-    const i = this.sunOf(P, hours), L = this.star(i, hours, new Vector3()), high = _d.subVectors(L, eye).normalize().dot(n);
+    const main = this.sunOf(P, hours), L = this.star(main, hours, new Vector3()), high = _d.subVectors(L, eye).normalize().dot(n);
     if (high < -.1) return { hidden: 0, high };
-    return { hidden: 1 - eclipseFraction(eye, L, seenStarRadius(this.stars[i] ?? { radiusRender: 1 }, eye.distanceTo(L)), hiders.map((k) => ({ position: this.at(k.spec.bodyId, hours, new Vector3()), radius: k.spec.radius }))), high };
+    const before = hiders.map((k) => ({ position: this.at(k.spec.bodyId, hours, new Vector3()), radius: k.spec.radius })); let all = 0, gone = 0;
+    for (let i = 0; i < max(1, this.stars.length); i++) {
+      const at = i === main ? L : this.star(i, hours, new Vector3()), far = eye.distanceTo(at); if (i !== main && _d.subVectors(at, eye).dot(n) < 0) continue;      // (set already)
+      const l = (this.stars[i]?.luminositySolar ?? 1) / max(1, far * far); all += l; gone += l * (1 - eclipseFraction(eye, at, seenStarRadius(this.stars[i] ?? { radiusRender: 1 }, far), before));
+    }
+    return { hidden: gone / all, high };
   }
 
   /** What is seen of a pass at `up`: { begin, deep, hidden, high, by, arrive }, or null. */
@@ -135,9 +147,9 @@ export class SkyEvents {
     // (a sun that has just come up counts for half: it is waited for until it stands well over the land)
     const at = (h) => { const o = this.over(id, up, h, hiders); return o.high > UP ? o.hidden * (.5 + .5 * clamp((o.high - UP) / (WELL - UP), 0, 1)) : 0; };
     let most = 0, top = -1; const all = []; for (let i = 0; i <= n; i++) { const c = at(start + long * i / n); all.push(c); if (c > most) { most = c; top = i; } }
-    if (most < LEAST / 2) return null;
+    if (most < this.least / 2) return null;
     const h = (i) => start + long * i / n, when = (level, i) => { let k = i; while (k > 0 && all[k - 1] >= level) k--; if (!k) return h(0); let a = h(k - 1), b = h(k); for (let s = 0; s < 14; s++) { const m = (a + b) / 2; if (at(m) >= level) b = m; else a = m; } return b; };
-    const begin = when(.0075, top), deep = when(.97 * most, top), { hidden, high } = this.over(id, up, deep, hiders); if (hidden < LEAST) return null;
+    const begin = when(.0075, top), deep = when(.97 * most, top), { hidden, high } = this.over(id, up, deep, hiders); if (hidden < this.least) return null;
     return { begin, deep, hidden, high, by: pass.by, arrive: max(begin, deep - NEAR_FULL) };
   }
 
@@ -148,9 +160,10 @@ export class SkyEvents {
   place(id, pass, near, { after = -Infinity, land = null } = {}) {
     const spec = this.bodies.get(id), hiders = this.hiders(id), R = spec.radius, start = max(pass.start, after); if (start >= pass.end) return null;
     const k = hiders.find((o) => o.spec === pass.by), wide = min(.9, pass.by.radius / R), out = []; const e = new Vector3(), n = new Vector3(); let sun = null;
-    const offer = (dir, h) => { const o = this.over(id, dir, h, hiders); if (o.hidden >= LEAST && o.high >= WELL * .7) out.push({ dir: dir.clone(), sun, deep: h, ...o, by: pass.by, far: near ? acos(clamp(dir.dot(near), -1, 1)) : 0 }); };
-    for (let i = 0; i <= 12; i++) {
-      const h = start + (pass.end - start) * (i + .5) / 13, s = this.#shadow(id, k, h), turn = orientationAt(spec, h, new Quaternion()).invert();
+    const offer = (dir, h) => { const o = this.over(id, dir, h, hiders); if (o.hidden >= this.least && o.high >= WELL * .7) out.push({ dir: dir.clone(), sun, deep: h, ...o, by: pass.by, far: near ? acos(clamp(dir.dot(near), -1, 1)) : 0 }); };
+    const two = this.stars.length > 1, n_ = two ? 26 : 13;
+    for (let i = 0; i < n_; i++) {
+      const h = start + (pass.end - start) * (i + .5) / n_, s = this.#shadow(id, k, h, two), turn = orientationAt(spec, h, new Quaternion()).invert();
       const sunward = s.way.clone().negate().applyQuaternion(turn), inside = s.miss < R * .98, middle = (inside ? s.aside.clone().addScaledVector(s.way, -sqrt(R * R - s.miss ** 2)) : s.aside.clone().setLength(R * .95).addScaledVector(s.way, -R * .31)).applyQuaternion(turn).normalize();
       sun = sunward; offer(middle, h);
       e.crossVectors(Math.abs(middle.y) < .9 ? _a.set(0, 1, 0) : _a.set(1, 0, 0), middle).normalize(); n.crossVectors(middle, e);
