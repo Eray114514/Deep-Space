@@ -7428,7 +7428,7 @@ let pickStars = null, picked = null, pickSkyAt = 0, pickSky = true, pickTurn = 0
 /** The stars that are not too far to be thought of from here. */
 function starsAbout() {
   const { system, nearStarsList } = universe;
-  if (pickStars?.system !== system) pickStars = { system, list: nearStarsList.map((star) => ({ id: 'star:' + star.id, goal: { star }, far: lightYearsBetween(system.star, star), colour: '#' + star.color.getHexString() })).sort((a, b) => a.far - b.far).slice(0, 110) };
+  if (pickStars?.system !== system) pickStars = { system, list: nearStarsList.map((star) => ({ id: 'star:' + star.id, goal: { star }, far: lightYearsBetween(system.star, star), colour: '#' + star.color.getHexString() })).sort((a, b) => a.far - b.far).slice(0, 220) };
   return pickStars.list;
 }
 function* skyThings(stars) {

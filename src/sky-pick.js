@@ -5,9 +5,9 @@
 // (main.js); here is which of it is meant, and how it is drawn.
 
 export const PICK = {
-  cone: .17,          // radians about the middle within which the others are pointed out
-  catch: .024,        // and within which one is meant
-  keep: .010,         // one that is meant stays so until another is nearer by this
+  cone: .42,          // radians about the middle within which the others are pointed out: most of what is seen at once
+  catch: .05,         // and within which one is meant: the eye does not have to be on it to a hair
+  keep: .012,         // one that is meant stays so until another is nearer by this
   most: 14,
   still: .07,         // radians a second the look may wander while one only stands and looks
   dwell: .9,          // seconds of that, before anything is pointed out
