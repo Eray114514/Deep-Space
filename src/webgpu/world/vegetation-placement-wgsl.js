@@ -190,12 +190,17 @@ export const generatePlant = /* wgsl */`
   } else {
     // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
     // runs smoothly across cells, and every plant differs a little from it.
-    if (bank<0.0) { return; }
+    // (and it ends ragged: the corners of a cell tell to some metres where, and a line drawn
+    // between them is straight, so that from the air the rim was a row of triangles)
+    let fall=min(1.0,length(vec2f(mix(cell.twist.w-cell.dy.w,cell.tint.w-cell.up.w,t),mix(cell.up.w-cell.dy.w,cell.tint.w-cell.twist.w,s))));
+    var hem=bank;
+    if (abs(bank)<0.6*fall) { hem+=0.9*fall*(groundWear(root,u.coverPhase,u.lod.w)-0.53); }
+    if (hem<0.0) { return; }
     // Poor ground is never covered: the plants stand apart round the same
     // bare places the soil shows (groundWear in the terrain's shader).
     let poor=max(0.62*country.x*(1.0-country.y),0.80*country.z);
     // (nowhere does it stop short: toward sand, water and bare earth it grows lower and thinner)
-    var edge=smoothstep(0.0,0.10,bank);
+    var edge=smoothstep(0.0,0.10,hem);
     if (poor>0.01) { edge*=smoothstep(-0.11,0.20,1.02-0.62*poor-groundWear(root,u.coverPhase,u.lod.w)); }
     if (edge<=0.0 || randomLane(seed,22u)>0.34+0.90*edge) { return; }
     let depth=clamp(bank+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);

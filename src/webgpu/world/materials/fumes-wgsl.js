@@ -1,6 +1,7 @@
 // Smoke over open melt (src/fumes.js): a column that rises, bends over in the wind and
 // spreads, marched through the box around it. By day the sun and the sky light it, by
 // night the melt does from below, and that dies away within a few widths of the vent.
+// Steam (uSkyE.w below zero) begins on the ground itself, as that lies there, in one piece.
 import { sharedVolume } from './landing-wash-wgsl.js';
 
 export const FUME_LAYOUT = [
@@ -10,6 +11,7 @@ export const FUME_LAYOUT = [
   ['uGroundE', 'vec4f'],  // light off the ground; how fast the wind takes it, metres a second
   ['uGlow', 'vec4f'],     // light of the melt; how wide the column leaves it
   ['uSize', 'vec4f'],     // how high it goes, how far downwind, how far to either side; a number of its own
+  ['uFoot', 'vec4f'],     // how the ground rises under it, downwind and across; how much of the sun gets over the land to its foot, and to its top
 ];
 export const fumesWGSL = /* wgsl */`
 struct FumeUniforms {
@@ -20,7 +22,7 @@ ${FUME_LAYOUT.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
 @group(2) @binding(2) var uWrap: sampler;
 @group(3) @binding(0) var halfMinDepthTex: texture_2d<f32>;
 struct VOut { @builtin(position) position: vec4f, @location(0) world: vec3f }
-fn boxLow() -> vec3f { return vec3f(-2.2 * U.uGlow.w - 0.16 * U.uSize.x, -0.02 * U.uSize.x - 4.0, -U.uSize.z); }
+fn boxLow() -> vec3f { return vec3f(-2.2 * U.uGlow.w - 0.16 * U.uSize.x, -0.02 * U.uSize.x - 4.0 - 2.5 * U.uGlow.w * length(U.uFoot.xy), -U.uSize.z); }
 fn boxHigh() -> vec3f { return vec3f(U.uSize.y, 1.16 * U.uSize.x, U.uSize.z); }
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
   var out: VOut; let world = object.modelMatrix * vec4f(mix(boxLow(), boxHigh(), step(vec3f(0.0), position)), 1.0);
@@ -39,21 +41,29 @@ fn column(p: vec3f) -> vec3f {
   return vec3f(off - 1.75 * wide, wide, off / wide);
 }
 
+// How much of it is steam off a pool: that leaves the water in wisps all over, where a vent's stands as one stem
+fn off_water() -> f32 { return (1.0 - step(0.0, U.uSkyE.w)) * smoothstep(5.0, 8.0, U.uGlow.w); }
+fn curl() -> f32 { return mix(0.20, 0.12, off_water()) * U.uSize.x + mix(5.0, 1.0, off_water()) * U.uGlow.w; }
+
 // How thick the smoke is at p, a metre, and how its curls stand there
 fn smoke(p: vec3f, lod: f32, fine: bool) -> vec2f {
   let H = U.uSize.x; let own = U.uSize.w; let L = U.uSize.y * mix(0.45, 1.0, fract(own * 7.31)); let r0 = U.uGlow.w; let T = U.uSun.w;
   let y = max(p.y, 0.0); let x = max(p.x, 0.0); let c = column(p); let wide = c.y; let d = c.z;
   if (d > 1.75) { return vec2f(0.0); }
-  let tile = 0.20 * H + 5.0 * r0; let drift = vec3f(U.uGroundE.w * 0.8, 5.5, 0.0) * T;
-  let n = textureSampleLevel(uNoise, uWrap, (p - drift) / tile + own * vec3f(3.1, 1.7, 5.3), lod); var m = vec4f(0.5);
+  let pool = off_water(); let tile = curl(); let drift = vec3f(U.uGroundE.w * 0.8, 5.5, 0.0) * T;
+  let n = textureSampleLevel(uNoise, uWrap, (p - drift) * vec3f(1.0, mix(1.0, 0.5, pool), 1.0) / tile + own * vec3f(3.1, 1.7, 5.3), lod); var m = vec4f(0.5);
   if (fine) { m = textureSampleLevel(uNoise, uWrap, (p - drift * 1.15) * 3.3 / tile + vec3f(0.31, 0.7, 0.17), lod + 1.3); }
-  let lobe = n.r * 0.46 + n.b * 0.20 + n.g * 0.12 + m.r * 0.22; let gone = max(y / (1.1 * H), x / L); let torn = 1.3 + 1.6 * smoothstep(0.0, 0.8, gone);
+  let lobe = n.r * 0.46 + n.b * 0.20 + n.g * 0.12 + m.r * 0.22; let gone = max(y / (1.1 * H), x / L); let white = 1.0 - step(0.0, U.uSkyE.w); let torn = mix(1.3, 0.7, white) + mix(1.6, 2.2, white) * smoothstep(mix(0.0, 0.12, white), 0.8, gone) + 1.5 * pool * (1.0 - smoothstep(0.1, 0.8, gone));
   let shape = clamp((0.90 - d + (lobe - 0.5) * torn * 1.7) * mix(1.1, 0.7, gone), 0.0, 1.0);
   // it comes in breaths, and thins as it widens until the sky is all there is
-  let along = gone * 9.0 - U.uGroundE.w * T * 9.0 / L; let breath = 0.5 + 0.5 * sin(along + own * 57.0) * sin(0.61 * along + own * 23.0);
+  let along = gone * 9.0 - U.uGroundE.w * T * 9.0 / L; let breath = mix(0.5 + 0.5 * sin(along + own * 57.0) * sin(0.61 * along + own * 23.0), 0.6, white * (1.0 - smoothstep(0.05, 0.40, gone)));
   // (over melt it is hot gas at first, and smoke only as it cools)
-  let smoky = step(0.0, U.uSkyE.w); let ends = (1.0 - smoothstep(0.05, 0.95, gone)) * smoothstep(0.0, mix(1.0, 5.5, smoky) * r0, p.y + 0.8 * r0 * (lobe - 0.4)) * step(0.0, p.y) * mix(1.0, 0.75, smoky);
-  return vec2f(shape * shape * (3.0 - 2.0 * shape) * ends * mix(0.45, 1.25, breath) * mix(0.55, 1.25, fract(own * 5.93)) / r0 * pow(r0 / wide, 1.9), lobe);
+  let clear = p.y - dot(U.uFoot.xy, clamp(p.xz, vec2f(-2.5 * r0), vec2f(2.5 * r0)));
+  let begins = mix(smoothstep(0.0, 5.5 * r0, p.y + 0.8 * r0 * (lobe - 0.4)) * step(0.0, p.y) * 0.75, smoothstep(-0.45, 0.60, clear / r0 + 0.5 * (lobe - 0.5)) * smoothstep(0.0, 0.18 * r0, clear), white);
+  var ends = (1.0 - smoothstep(0.05, 0.95, gone)) * begins;
+  // (off the water in strands, each from a place of its own, that run together as they rise)
+  if (pool > 0.0) { let s = textureSampleLevel(uNoise, uWrap, vec3f(p.x - 0.5 * y, 0.16 * y - 0.5 * T, p.z) / (1.5 * r0) + own * 9.7, max(lod, 0.5)).r; ends *= mix(1.0, smoothstep(0.38, 0.66, s + 0.5 * smoothstep(0.15, 0.7, gone)), pool); }
+  return vec2f(shape * shape * (3.0 - 2.0 * shape) * ends * mix(0.45, 1.25, breath) * mix(0.55, 1.25, fract(own * 5.93)) * mix(1.0, 0.50, pool) / r0 * pow(r0 / wide, 1.9), lobe);
 }
 fn march(world: vec3f, opaque: f32, at: vec2f) -> HalfOut {
   let axes = mat3x3f(object.modelMatrix[0].xyz, object.modelMatrix[1].xyz, object.modelMatrix[2].xyz);
@@ -73,13 +83,13 @@ fn march(world: vec3f, opaque: f32, at: vec2f) -> HalfOut {
     if (at_ >= t1) { break; } let c = column(eye + dir * at_); let wide = c.y;
     // (past the empty air in strides, through the smoke by a fifth of its width)
     if (c.x > 0.0) { at_ += max(0.6 * c.x, 0.1 * wide); continue; }
-    let len = min(0.20 * wide, t1 - at_); let t = at_ + start * len; at_ += len; let p = eye + dir * t; let lod = clamp(log2((len * 0.7 + 0.004 * t) * 64.0 / (0.20 * H + 5.0 * r0)), 0.0, 4.0);
-    let s = smoke(p, lod, true); let stop = exp(-s.x * len); if (stop > 0.9998) { continue; }
+    let len = min(0.20 * wide, t1 - at_); let t = at_ + start * len; at_ += len; let p = eye + dir * t; let lod = clamp(log2((len * 0.7 + 0.004 * t) * 64.0 / curl()), 0.0, 4.0);
+    let s = smoke(p, lod, true); let stop = exp(-s.x * len * saturate((solid - t) / (0.35 * wide))); if (stop > 0.9998) { continue; }
     let ahead = smoke(p + S * (0.45 * wide), lod + 1.0, false); let beyond = smoke(p + S * (1.2 * wide), lod + 1.5, false);
     let sun = exp(-(ahead.x * 0.8 + beyond.x * 1.1) * wide * 1.3) * 0.85 + 0.15 * exp(-(ahead.x + beyond.x) * wide * 0.12);
     // (the melt is as wide as the column at its foot)
     let up_ = p.y + 0.6 * r0; let by = r0 * r0 / (r0 * r0 + up_ * up_ + p.x * p.x + p.z * p.z); let under = smoke(p - vec3f(0.0, 0.5 * wide, 0.0), lod + 1.0, false);
-    let here = albedo * (U.uSunE.rgb * (0.0796 * mix(1.9, 3.1, white) * phase * sun) + 0.3183 * (U.uSkyE.rgb * mix(0.45 + 0.35 * saturate(p.y / H), 0.92, white) + U.uGroundE.rgb * mix(0.25, 0.42, white)) + U.uGlow.rgb * by * (0.35 + 0.65 * exp(-under.x * wide)));
+    let here = albedo * (U.uSunE.rgb * (0.0796 * mix(1.9, 3.1, white) * phase * sun * mix(U.uFoot.z, U.uFoot.w, saturate(p.y / H))) + 0.3183 * (U.uSkyE.rgb * mix(0.45 + 0.35 * saturate(p.y / H), 0.92, white) + U.uGroundE.rgb * mix(0.25, 0.42, white)) + U.uGlow.rgb * by * (0.35 + 0.65 * exp(-under.x * wide)));
     let part = through * (1.0 - stop); light += part * here; depth += part * t; weight += part; through *= stop; if (through < 0.02) { break; }
   }
   if (weight < 2e-3) { discard; }

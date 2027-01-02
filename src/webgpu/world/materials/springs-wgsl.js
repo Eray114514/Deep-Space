@@ -13,6 +13,7 @@ struct Spring {
   colour: vec3f, cover: f32,   // what mats, crust and water look like there, and how much of the ground that hides
   lean: vec2f,      // rise a metre of the little steps of the sinter, along the chart
   wet: f32,
+  vent: f32,        // and on a hillside, where no water can lie, how near one is to where the steam comes out
 }
 fn springHash(x: i32, y: i32, key: i32) -> vec4f {
   var v = vec4u(u32(x), u32(y), u32(key), 77u) * 1664525u + 1013904223u; v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
@@ -55,7 +56,7 @@ fn springPool(s: ptr<function, Spring>, v: vec2f, r: f32, key: f32, kind: f32, d
 }
 // chart + rest: the place on the face, 0 to 1. down: how the ground falls there along the chart.
 fn springAt(face: i32, chart: vec2f, rest: vec2f, down: vec2f, metres: f32) -> Spring {
-  var s = Spring(0.0, 0.0, 0.0, vec3f(0.0), 0.0, vec2f(0.0), 0.0); let long = 1.5707963 * U.uPlanetR; let n = exp2(round(log2(long / ${CELL.toFixed(1)}))); let edge = long / n;
+  var s = Spring(0.0, 0.0, 0.0, vec3f(0.0), 0.0, vec2f(0.0), 0.0, 0.0); let long = 1.5707963 * U.uPlanetR; let n = exp2(round(log2(long / ${CELL.toFixed(1)}))); let edge = long / n;
   let q = chart * n; let r = rest * n; let c = clamp(floor(q + r), vec2f(0.0), vec2f(n - 1.0)); let a = (q - c) + r; let cell = vec2i(c); let home = cell / ${REGION};
   let region = springHash(home.x, home.y, face * 8 + 1); if (region.x > 0.34) { s.floor = 0.05 * smoothstep(500.0, 2200.0, metres); return s; }
   let origin = vec2f(home * ${REGION}); let middle = (region.yz - 0.5) * 4.0 + ${(REGION / 2).toFixed(1)}; let wide = 3.0 + 2.6 * region.w; let p = (c - origin) + a; let far = length(p - middle) / wide;
@@ -63,7 +64,7 @@ fn springAt(face: i32, chart: vec2f, rest: vec2f, down: vec2f, metres: f32) -> S
   s.floor = smoothstep(0.02, 0.30, 1.0 - far + 0.9 * uneven + 0.40 * fine); s.floor = mix(s.floor, 0.05, smoothstep(500.0, 2200.0, metres)); if (far > 1.4 || metres > 90.0) { return s; }
   let own = springHash(cell.x, cell.y, face * 8 + 2); var big = vec3f(0.0); let falls = down / max(length(down), 0.004) * smoothstep(0.0, 0.01, length(down));
   if (own.x < 0.62 * smoothstep(0.0, 0.45, 1.0 - length(c + 0.5 - origin - middle) / wide)) {
-    let br = 0.030 + 0.125 * pow(own.y, 2.2); big = vec3f(0.5 + (own.zw * 2.0 - 1.0) * (0.49 - 2.3 * br), br); springPool(&s, (a - big.xy) * edge, br * edge, own.y * 91.0, fract(own.z * 17.0), falls, metres);
+    let br = 0.030 + 0.125 * pow(own.y, 2.2); big = vec3f(0.5 + (own.zw * 2.0 - 1.0) * (0.49 - 2.3 * br), br); springPool(&s, (a - big.xy) * edge, br * edge, own.y * 91.0, fract(own.z * 17.0), falls, metres); s.vent = s.water * smoothstep(0.35, 0.97, s.depth);
   }
   let i = clamp(floor(a * ${SPLIT}.0), vec2f(0.0), vec2f(${SPLIT - 1}.0)); let id = cell * ${SPLIT} + vec2i(i); let small = springHash(id.x, id.y, face * 8 + 3); let mid = (i + 0.5) / ${SPLIT}.0;
   if (small.x < 0.36 * smoothstep(0.05, 0.5, 1.0 - length(c + mid - origin - middle) / wide) && (big.z == 0.0 || length(mid - big.xy) > 1.75 * big.z + 0.09)) {
@@ -78,11 +79,19 @@ export const SPRINGS_AT = {
   // (water lies level: on a slope there are none, nor by a river or the sea)
   ground: /* wgsl */`{
       gSpringAlong = groundSpot.along; gSpringOver = groundSpot.over; gSpring = springAt(groundSpot.face, groundSpot.chart, groundSpot.rest, -vec2f(dot(ground.slope, groundSpot.along), dot(ground.slope, groundSpot.over)), pixelMetres);
-      let level = (1.0 - smoothstep(0.05, 0.13, length(ground.slope))) * smoothstep(9.0, 16.0, hgt - U.uT0) * smoothstep(40.0, 110.0, ground.river) * (1.0 - smoothstep(0.1, 0.5, cover.rock));
+      let lie = length(ground.slope); let dry = smoothstep(9.0, 16.0, hgt - U.uT0) * smoothstep(40.0, 110.0, ground.river); let level = (1.0 - smoothstep(0.05, 0.13, lie)) * dry * (1.0 - smoothstep(0.1, 0.5, cover.rock));
       gSpring.floor *= level; gSpring.cover *= level; gSpring.water *= level; gSpring.wet *= level; gSpring.lean *= level; let laid = 0.88 * gSpring.floor;
       let stain = terrainField(vLocalPos * 0.0043 + 2.0); let crusted = mix(U.uLand[SALT], vec3f(0.49, 0.455, 0.41), 0.6) * mix(vec3f(0.80, 0.70, 0.56), vec3f(1.04), smoothstep(0.30, 0.66, stain)) * (0.84 + 0.32 * terrainField(vLocalPos.yzx * 0.027 + 5.0));
       cover.colour = mix(mix(cover.colour, crusted, laid), gSpring.colour, gSpring.cover); cover.earth = cover.colour; cover.rubble = mix(cover.rubble, cover.colour, laid);
       cover.crust = max(cover.crust * (1.0 - laid), laid * (1.0 - gSpring.cover)); cover.fine = mix(cover.fine, 1.0, laid); cover.scree *= 1.0 - laid; cover.rock *= 1.0 - laid; cover.bar *= 1.0 - laid;
+      // (what the steam of a vent has bleached, yellow where it comes out: fumes.js. It eats into the ground
+      // in patches and lets that show through: laid on in one piece it is a plate that leans on the hill)
+      let vent = gSpring.vent * dry * smoothstep(0.08, 0.15, lie) * (1.0 - smoothstep(0.65, 0.95, lie));
+      if (vent > 0.0) {
+        let patch_ = 1.9 * (terrainField(vLocalPos * 0.085 + 7.0) - 0.5) + 1.1 * (terrainField(vLocalPos * 0.37 + 3.0) - 0.5);
+        let eaten = 0.62 * smoothstep(0.0, 0.45, vent) * smoothstep(0.35, 1.25, vent + patch_); let sulphur = 0.60 * smoothstep(0.75, 1.35, vent + 0.8 * patch_);
+        cover.colour = mix(cover.colour, mix(mix(cover.colour, crusted, 0.75), vec3f(0.380, 0.290, 0.095), sulphur), eaten); cover.earth = cover.colour; cover.rubble = mix(cover.rubble, cover.colour, eaten);
+      }
       // (salt and sinter are the colour near by that they are from afar)
       gHoar = cover.colour;
     }`,

@@ -274,6 +274,13 @@ function cornerHeight(field,p,face,x,y,n,out) {
   return h;
 }
 
+// How steep the ground is about a corner, up over along.
+// (up one side of a rib and down the other is steep, though it leads nowhere)
+function lieAt(field,p,face,u,v,n,size) {
+  const beside=(i,k)=>cornerHeight(field,p,face,u+i,v+k,n,soilPoint), top=beside(0,0);
+  return Math.hypot(Math.abs(beside(1,0)-top)+Math.abs(top-beside(-1,0)),Math.abs(beside(0,1)-top)+Math.abs(top-beside(0,-1)))/(2*size);
+}
+
 // A cell of scrub-country.js says only how it lies: what grows on it goes by the
 // ground under each root (scrubRoots).
 function describeScrub(p,cell,field) {
@@ -425,19 +432,21 @@ export function describe(p,cell,field) {
     treeDensity*=rooted; openDensity*=rooted;
   }
   // A world with grass but no rivers has it in meadows (landform/bare.js), and none on its cliffs.
+  // (how steep it is goes by the corners as well: told by the cell, a meadow ended on a hillside in
+  // squares, whose corners from the air were a row of teeth)
   const turf=!wood && !shrub && p.bare?.turf ? [0,0,0,0] : null;
   let swathe=0;
   if (turf) {
-    const steep=1-Math.abs(dir.normalize().dot(centre));
-    if (steep>0.3) return null;
     const known=field.lands??=new Map();
     for (let j=0;j<4;j++) {
       const key=(face*2097152+y+(j>>1))*2097152+x+(j&1);
       let much=known.get(key);
-      if (much===undefined) { much=p.soilAt(direction(face,x+(j&1),y+(j>>1),n,dir),p.fullMaxFreq).grass; known.set(key,much); }
+      if (much===undefined) {
+        const lie=lieAt(field,p,face,x+(j&1),y+(j>>1),n,size);
+        much=p.soilAt(direction(face,x+(j&1),y+(j>>1),n,dir),p.fullMaxFreq).grass*(1-ramp(0.5,1.0,lie)); known.set(key,much);
+      }
       turf[j]=much; swathe+=much/4;
     }
-    swathe*=1-ramp(0.10,0.3,steep);
     if (swathe<0.03) return null;
   }
   const data=new Float32Array(CELL_FLOATS);
@@ -460,9 +469,7 @@ export function describe(p,cell,field) {
     const key=(face*2097152+y+(j>>1))*2097152+x+(j&1), lands=field.lands??=new Map();
     let at=lands.get(key);
     if (!at) {
-      const u=x+(j&1), v=y+(j>>1), beside=(i,k)=>cornerHeight(field,p,face,u+i,v+k,n,soilPoint), top=beside(0,0);
-      // (up one side of a rib and down the other is steep, though it leads nowhere)
-      const lie=Math.hypot(Math.abs(beside(1,0)-top)+Math.abs(top-beside(-1,0)),Math.abs(beside(0,1)-top)+Math.abs(top-beside(0,-1)))/(2*size);
+      const u=x+(j&1), v=y+(j>>1), top=cornerHeight(field,p,face,u,v,n,soilPoint), lie=lieAt(field,p,face,u,v,n,size);
       direction(face,u,v,n,dir);
       at={...countryAt(p,dir,top,lie),rel:p.groundAt(dir).rel};
       lands.set(key,at);
