@@ -77,7 +77,9 @@ export class HomeStay {
   whereabouts() { const { at, bed, ride } = this; return bed ? { bed: true } : { place: ride ? ride.down ? 'ring' : 'a01' : this.place, at: [at.x, at.z] }; }
   /** There again, by day, with everything still. */
   putBack(crew, { bed, place = 'ring', at = [0, -1] }) {
-    if (bed) return this.liedown(crew, { night: .8 });
+    if (bed) {                                                          // (awake, with the shade up, looking where one looked)
+      const { yaw, pitch } = crew; this.liedown(crew, { night: 0 }); this.bed.t = 3; this.shade = this.raise = this.wants.shade = 1; crew.yaw = yaw; crew.pitch = pitch; return this.walk(0, {}, crew);
+    }
     this.bed = this.ride = this.call = null; this.moving = {}; this.inside = true; this.walked = 0; this.#put(place); this.#turn(); this.at.set(at[0], 0, at[1]); this.velocity.setScalar(0); crew.velocity.setScalar(0);
     const open = +this.inCar; this.doors = { cabin: 0, landing: open, car: open }; this.lamps = { ceiling: 1, bed: 1, desk: 1 }; this.shade = this.raise = 1; this.wants = { shade: 1, lamps: 1 }; this.#car(place); this.#hang(); this.walk(0, {}, crew);
   }
