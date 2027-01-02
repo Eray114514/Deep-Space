@@ -14,6 +14,10 @@ const AT_HOME = /:[pm]:0,0,0:/;                   // (the home world is as it wa
 // A volcano or a mass of hard rock that stands alone in low country: on two worlds in five, one or two.
 function loneOn(seed, R) { const rng = makeRng(seed + ':lone:0'); return AT_HOME.test(seed) || R < 8e5 || rng() > 0.4 ? {} : { lone: rng() < 0.6 ? 1 : 2 }; }
 
+// A great volcano, its cone still whole: one on every third living world. Where it stands is asked of the map;
+// that of the home world has its place (world-config.js).
+function hillOn(seed, R, tuning) { const rng = makeRng(seed + ':landform:fire-hill:0'); return tuning?.volcano ? { hill: { dir: [...tuning.volcano.direction], high: tuning.volcano.high } } : AT_HOME.test(seed) || R < 8e5 || rng() > 0.34 ? {} : { hill: {} }; }
+
 export function landformSpec({ seed, R, type, formation, tuning }) {
   // acid stands in the lowest basins only, and what holds a slope is the rock
   if (type === 'toxic') return { seed, R, water: true, land: 0.85 + 0.08 * makeRng(seed + ':minerals')(), islands: 0.3,
@@ -25,7 +29,7 @@ export function landformSpec({ seed, R, type, formation, tuning }) {
     activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.2, 0.9), relief: 1,
     // the height of the snow line on the equator, as Planet's palette has it
     snow: Math.round(clamp(((formation?.climate?.meanK ?? 288) - 261) / 0.0061 * 0.78, 900, 4600)),
-    rain: clamp(formation?.climate?.rain ?? 0.5, 0, 1), ...(type === 'lush' ? loneOn(seed, R) : {}) };
+    rain: clamp(formation?.climate?.rain ?? 0.5, 0, 1), ...(type === 'lush' ? { ...loneOn(seed, R), ...hillOn(seed, R, tuning) } : {}) };
 }
 
 const keyOf = (spec) => JSON.stringify(spec);

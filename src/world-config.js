@@ -43,6 +43,8 @@ export const WORLD_CONFIG = Object.freeze({
           'planet-0': Object.freeze({
             alpineSurvey: true,
             belts: 'even',      // (where things grow: climate-belts.js)
+            // (on a plain by the sea where no river comes in from outside: landform/fire-hill.js)
+            volcano: Object.freeze({ direction: Object.freeze([0.50018, -0.7243, -0.47455]), high: 3820 }),
             estuarySite: Object.freeze({
               direction: Object.freeze([-0.289610982091806, -0.15724754005537944, 0.9441391265053849]),
               landward: Object.freeze([-0.9340368342676872, -0.16900839046615412, -0.31466070009334984]),

@@ -6,6 +6,7 @@
 import { LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, Vector4 } from 'three';
 import { position } from '../../landform/lattice.js';
 import { AXES, FINER, JOINTS, LATE } from '../../landform/landform.js';
+import { FOOT, WORDS } from '../../landform/fire-hill.js';
 import { GULLIES, LIST, MOST, NODE, REACH } from '../../landform/landform-wgsl.js';
 import { FIELD, GROUND_PASSES, JET, MARKS, PAGE, RIM, RING, SLOT, TILES } from './ground-pages-wgsl.js';
 
@@ -117,8 +118,8 @@ export class GroundPages {
     write(ground, packed, n, 4); write(flows, map.flow, n, 1); land.levels.forEach((a, l) => write(means, a, n >> l, 2, l)); write(climate, map.moist, map.m, 1);
     const perms = new Uint8Array(768); [land.noise, this.planet.nC, this.planet.nD].forEach((f, i) => perms.set(f.perm.subarray(0, 256), i * 256));
     const store = (label, data, usage) => { const b = device.createBuffer({ label, size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
-    const w = new ArrayBuffer(80), F = new Float32Array(w), I = new Int32Array(w);
-    F[0] = this.R; F[1] = land.cell; I[2] = n; I[3] = land.salt; I[4] = map.m; I[5] = land.levels.length; F[6] = 0; F[7] = 1; F[12] = this.planet.pal?.snowLine ?? 4000; F[13] = this.planet.pal?.capLat || 9; F[14] = land.snow; F.set(this.planet.belts, 16); F[15] = 0.1 * this.planet.hAmp;
+    const hill = land.hill, w = new ArrayBuffer(96 + 4 * WORDS), F = new Float32Array(w), I = new Int32Array(w);
+    F[0] = this.R; F[1] = land.cell; I[2] = n; I[3] = land.salt; I[4] = map.m; I[5] = land.levels.length; F[6] = 0; F[7] = 1; F[12] = this.planet.pal?.snowLine ?? 4000; F[13] = this.planet.pal?.capLat || 9; F[14] = land.snow; F.set(this.planet.belts, 16); F[15] = 0.1 * this.planet.hAmp; if (hill) { F.set([hill.x, hill.y, hill.z, 1], 20); F.set(hill.w, 24); }
     this.textures = [ground, flows, means, climate]; this.buffers = [store('landform noise', perms, GPUBufferUsage.STORAGE), store('landform world', w, GPUBufferUsage.UNIFORM)];
     this.tableTexture = device.createTexture({ label: 'ground page table', size: [6 * RING, this.levels * RING], format: 'rg32uint', usage });
     this.tableMap = { isCloudVolume: true, texture: this.tableTexture };
@@ -287,6 +288,8 @@ export class GroundPages {
       const at = (c[0] + T * a[0] + U * b[0]) / L * family[0] + (c[1] + T * a[1] + U * b[1]) / L * family[1] + (c[2] + T * a[2] + U * b[2]) / L * family[2], t = at * R / length, q = o + 40 + 12 * GULLIES + 4 * i + k;
       F[q] = t - Math.floor(t); I[q + 4 * JOINTS.length] = Math.floor(t);
     }));
+    // (how far off the volcano is, told from here: a place on the unit sphere is good to a third of a metre only)
+    const h = land.hill, e = o + 40 + 12 * GULLIES + 8 * JOINTS.length, near = h && [h.x, h.y, h.z].map((v, k) => (c[k] + T * a[k] + U * b[k]) / L - v); F[e + 3] = near && Math.hypot(...near) < FOOT / R + step * PAGE ? 1 : 0; if (near) F.set(near, e);
     I[o + 23] = points; if (told && (points > MARKS || grid.some((g) => g && Math.max(g[2], g[3]) >= MOST))) return null;
     if (points > MARKS) throw Error('ground points ' + points);
     const lines = (count) => [Math.ceil(count / 64)], square = (count) => [Math.ceil(count / 8), Math.ceil(count / 8)];

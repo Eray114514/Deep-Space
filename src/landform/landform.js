@@ -4,11 +4,12 @@
 import { makeRng } from '../rng.js';
 import { TerrainSimplex } from '../terrain-noise.js';
 import { cellIndex, hash3, JITTER, locate, place, STEP_I, STEP_J } from './lattice.js';
-import { NARROWEST, STEEPEST } from './build.js';
+import { NARROWEST, snowLineAt, STEEPEST } from './build.js';
 import { outcrop, parting, Stripes } from './relief.js';
 import { bankHeight, CLIFF, course, descent, DRIFT, EDGE, EDGES, facing, floorOf, inside, LAKES, LOOP, MARSH, MERGE, nearest, pond, profile, RIM, STEPS, TORRENT, UNSWEPT, whitewater, windings } from './channel.js';
 import { swampGround } from './swamp.js';
 import { fallOf, gorge, RUSH } from './falls.js';
+import { COVER, DRIES, FireHill } from './fire-hill.js';
 
 const TAU = Math.PI * 2;
 // how far apart joints lie, in metres, and which way their three families face
@@ -32,7 +33,7 @@ export const highland = (steep) => smooth(0.2, 0.42, steep);
 // every rib that ends on a snow slope would be a pyramid. All this only from such a part of the
 // height of the snow line up to such another: below it the ribs are what bears the crags.
 export const RIBS = [30, 1.2, 0.65, 1, 0.8, 0.65, 0.9];
-const snowedOver = (h, y, line) => { y = Math.abs(y); return smooth(RIBS[5], RIBS[6], h / (line * (1 - 0.65 * smooth(0.45, 0.95, y) - 0.33 * smooth(0.88, 0.99, y)))); };
+const snowedOver = (h, y, line) => smooth(RIBS[5], RIBS[6], h / snowLineAt(y, line));
 // how steeply such a side rises at that height, as a share of its slope at large
 const rises = (l, o, t, run, base, more) => { if (!more) return 1; const wet = l[o + 17] > 0, part = FACE[wet ? 2 : 3] / (run + FACE[wet ? 2 : 3]), past = wet || run < FACE[4] ? 0 : run / FACE[4] - 1; return base + more * (1 - part * part + past * (3 * past + 2)); };
 const hollowed = (run, wet, alpine) => run * (1 + alpine * (FACE[0] - 1 + FACE[1] * (run / (run + FACE[wet ? 2 : 3]) + (wet ? 0 : Math.max(0, run / FACE[4] - 1) ** 2))));
@@ -175,7 +176,7 @@ export class Landform {
     this._levels = map.averages ?? null;
     this.gullies = [];
     for (let k = 0, length = o.first * this.tiers[TIERS - 1].cell; k < o.octaves; k++, length *= 0.5) this.gullies.push(new Stripes(this.R, length, 0.72, this.salt + 7919 * (k + 1)));
-    this.noise = new TerrainSimplex(makeRng('landform:' + this.salt));
+    this.noise = new TerrainSimplex(makeRng('landform:' + this.salt)); this.hill = map.hill ? new FireHill(map.hill, this.R, this.noise) : null;
     this.here = {}; this.at = {}; this.at3 = {}; this.r = {}; this.t = {}; this.u = {};
   }
 
@@ -600,7 +601,8 @@ export class Landform {
   }
 
   // Everything together. `see` is the finest angular frequency wanted.
-  sample(x, y, z, see, out) {
+  sample(x, y, z, see, out) { this.plain(x, y, z, see, out); return this.hill ? this.heaped(x, y, z, see, out) : out.h; }
+  plain(x, y, z, see, out) {
     const o = this.options, R = this.R, here = locate(x, y, z, this.here), wide = 0.30 * this.n, use = admit(wide, see); let h = 0;
     if (use < 1) {
       const want = clamp(Math.log2(wide / Math.max(see, 1)), 0, this.levels.length - 1.001), l = Math.floor(want), t = want - l;
@@ -674,6 +676,16 @@ export class Landform {
       if (deep > DROWNS[0]) { const bed = out.h + Math.min(out.rel, 0) * smooth(DROWNS[0], DROWNS[1], deep); out.h = mix(bed, this.coastal(land + cut * part, here), smooth(DROWNS[2], DROWNS[3], deep)); }
     }
     out.wet = main.wet; out.crease = crease; out.steep = main.steep; out.floor = 1e3 + ((sunk < 1 ? r.floor : 0) - 1e3) * use;   // (out at sea nobody asked for its sides)
+    return out.h;
+  }
+
+  // A volcano stands on all that was there: the plain gives way under it, and its rivers end at its foot.
+  heaped(x, y, z, see, out) {
+    const H = this.hill, rise = H.at(x, y, z, see); if (rise <= 0) return out.h;
+    const cover = smooth(COVER[0], COVER[1], rise), dry = smooth(DRIES[0], DRIES[1], rise), more = (H.w[4] - out.h) * cover + rise;
+    out.h += more; out.shore += more; out.level += more; out.crease = mix(out.crease, H.rib, cover); out.rock = mix(out.rock, H.bare, cover); out.fell *= 1 - cover; out.floor = mix(out.floor, 1e3, cover);
+    out.gx = mix(out.gx, H.ex * H.gu + H.nx * H.gv, cover); out.gy = mix(out.gy, H.ny * H.gv, cover); out.gz = mix(out.gz, H.ez * H.gu + H.nz * H.gv, cover);
+    out.river += 90 * dry; out.rel = mix(out.rel, Math.max(out.rel, 1), dry); out.marsh *= 1 - dry; out.carr *= 1 - dry; out.fall *= 1 - dry; out.white *= 1 - dry; if (dry >= 1) { out.rel = 1e3; out.level = -1e9; out.half = 0; out.fx = out.fy = out.fz = 0; }
     return out.h;
   }
 

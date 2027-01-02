@@ -6,6 +6,7 @@ import { cellIndex, locate } from './lattice.js';
 import { course, DRIFT, TORRENT, windings } from './channel.js';
 import { strays, WANDER, WINDS } from './landform.js';
 import { fallOf } from './falls.js';
+import { DRIES } from './fire-hill.js';
 
 const STRIDE = 29, clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -47,7 +48,7 @@ export function fallsOfNode(L, node, out = []) {
   for (let q = 0, o = o0; q < 3; q++, o += STRIDE) {
     if (!(l[o + 6] > 0)) continue; const len = L.R / Math.sqrt(l[o + 6]);
     if (!fallOf(_f, Math.round(l[o + 24] * 1023), L.salt, len, len, -l[o + 8], l[o + 17] + 0.5 * l[o + 18], l[o + 7], l[o + 25] !== 0 || l[o + 27] !== 0).high) continue;
-    const place = placeOf(L, l, o, _f); if (place) { place.id = node * 3 + q; out.push(place); }
+    const place = placeOf(L, l, o, _f); if (place && !(L.hill?.at(...place.dir, 1e9) > DRIES[0])) { place.id = node * 3 + q; out.push(place); }
   }
   return out;
 }

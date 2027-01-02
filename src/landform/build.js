@@ -7,6 +7,7 @@ import { carve } from './carve.js';
 import { createCrustMap } from './crust-map.js';
 import { solveClimate } from './climate.js';
 import { layGreen } from '../climate-belts.js';
+import { heap, levelAbout, roomFor } from './fire-hill.js';
 
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const mix = (a, b, t) => a + (b - a) * t;
@@ -18,7 +19,10 @@ export function gridFor(R) {
   return clamp(n, 64, 512);
 }
 
-export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200, lone = 0, where = null, cold = null }) {
+// Where snow begins at a height of `line` on the equator: y is the sine of the latitude
+export const snowLineAt = (y, line) => { y = Math.abs(y); return line * (1 - 0.65 * smooth(0.45, 0.95, y) - 0.33 * smooth(0.88, 0.99, y)); };
+
+export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, activity = 0.6, water = true, islands = 0.5, rain = 0.5, snow = 3700, size = gridFor(R), depth = 4200, lone = 0, hill = null, where = null, cold = null }) {
   const nz = new TerrainSimplex(makeRng(seed + ':landform:N'));
   const map = createCrustMap({ seed, land, shelf, relief, activity, water, islands, lone, R });
   const salt = Math.floor(makeRng(seed + ':landform:jitter')() * 0x7fffffff);
@@ -51,7 +55,7 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
       const m = smooth(0.08, 0.25, u[i]), roll = smooth(-0.35, 0.45, nz.noise(P[k] * 9, P[k + 1] * 9, P[k + 2] * 9 + 40));
       const lean = 0.004 + u[i] * mix(0.35 + 1.5 * roll, 0.95, m);
       // soil and roots hold a slope only so steep; frost, higher up, leaves bare faces
-      const frost = smooth(0.50, 0.92, (H[i] + 0.35 * cell * Math.min(lean, 0.46)) / (snow * (1 - 0.65 * smooth(0.45, 0.95, Math.abs(P[k + 1])) - 0.33 * smooth(0.88, 0.99, Math.abs(P[k + 1])))));
+      const frost = smooth(0.50, 0.92, (H[i] + 0.35 * cell * Math.min(lean, 0.46)) / snowLineAt(P[k + 1], snow));
       S[i] = lean / (1 + (lean / mix(0.40, 0.62, frost)) ** 3) ** (1 / 3);
       W[i] = Math.min(3400, 60 + 21 * Math.sqrt(area[i])) * (1 - 0.5 * smooth(0.1, 0.45, u[i]));
     }
@@ -71,6 +75,14 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
   if (where) layGreen({ n, R, P, height: mean, sea, area, run, moist, noise: (x, y, z) => nz.noise(x + 31, y, z - 17), where, cold });
   const shared = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
   const packed = packMap({ n, R, salt, snow, H, S, W, code, sea }, shared ? SharedArrayBuffer : ArrayBuffer);
+  if (hill) {
+    const at = hill.dir ? hill : roomFor({ n, P, H, sea, code, cell, R, seed });
+    if (at) {
+      // (high enough to have snow on its top, where that can be)
+      const base = levelAbout({ P, H, sea, R }, at.dir), line = snowLineAt(at.dir[1], snow) - base;
+      packed.hill = heap({ seed, dir: at.dir, high: hill.high ?? Math.round(Math.max(at.high, Math.min(1.35 * line, 4600))), base, snow: line + base });
+    }
+  }
   if (!shared) return { ...packed, m, moist };
   const humidity = new Int8Array(new SharedArrayBuffer(moist.byteLength));
   humidity.set(moist);

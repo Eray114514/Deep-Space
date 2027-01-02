@@ -7,6 +7,8 @@ import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
 import { RUSH } from './falls.js';
+import { COVER, DRIES, WORDS } from './fire-hill.js';
+import { FIRE_HILL_WGSL } from './fire-hill-wgsl.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT, UNSWEPT } from './channel.js';
 import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, GORGED, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RIBS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
@@ -37,11 +39,13 @@ struct Page {
   latticeT: array<vec4f, ${GULLIES}>,
   block: array<vec4i, ${GULLIES}>,           // where a lattice's points are kept: start, cells to a row, first cell
   joint: array<vec4f, ${JOINTS.length}>, jointAt: array<vec4i, ${JOINTS.length}>,
+  hill: vec4f,                   // the page's middle from that of the volcano, on the unit sphere; w 1 if it is near
 }
 struct World {
   R: f32, cell: f32, n: i32, salt: u32,
   m: i32, levels: i32, sea: f32, landform: f32,
   climate: vec4f, cover: vec4f, zone: vec4f,
+  hillAt: vec4f, hill: array<vec4f, ${WORDS / 4}>,   // the one volcano, if it has one (fire-hill.js)
 }`;
 
 export const LANDFORM_WGSL = /* wgsl */`
@@ -329,6 +333,7 @@ fn valley(tier: i32, p: vec3f, up: vec3f, n: Near, ls: vec2f, bank: f32) -> Vall
 // river it is drawn wider.
 ${CHANNEL_WGSL}
 ${FALLS_WGSL}
+${FIRE_HILL_WGSL}
 fn strays(steep: f32) -> f32 { return min(150.0, 0.9 / (steep + 0.002)); }
 fn wildness(fall: vec3f) -> f32 { return smoothstep(${f(TORRENT[0])}, ${f(TORRENT[1])}, length(fall)); }
 struct Water { edge: f32, half_: f32, level: f32, rel: f32, fall: f32, white: f32, way: vec3f, off: f32, side: f32, seed: f32, meets: f32, from_: f32, ends: f32, far: f32, out_: f32, near_: f32, own: f32, still: f32, calm: f32, bog: f32, rag: f32, lay: vec3f, cut: f32, bare: f32 }
@@ -572,9 +577,21 @@ fn coastal(d: vec3f, st: vec2f, land: f32) -> f32 {
   return mix(h, 0.5 * (h + 1.2 + sqrt((h - 1.2) * (h - 1.2) + 0.64)), smoothstep(${f(COAST[0])}, ${f(COAST[1])}, seaward(st)));
 }
 
+// A volcano stands on all that was there: the plain gives way under it, and its rivers end at its foot.
+fn heaped(g: Ground, p: vec3f) -> Ground {
+  var out = g; if (page.hill.w < 0.5) { return out; }
+  let c = world.hillAt.xyz; let east = vec3f(-c.z, 0.0, c.x) / sqrt(c.x * c.x + c.z * c.z); let north = cross(east, c); let q = p + page.hill.xyz;
+  let at = vec2f(dot(q, east), dot(q, north)) * world.R; let H = heapAt(at, page.see); if (H.rise <= 0.0) { return out; }
+  let cover = smoothstep(${f(COVER[0])}, ${f(COVER[1])}, H.rise); let dry = smoothstep(${f(DRIES[0])}, ${f(DRIES[1])}, H.rise); let more = (world.hill[1].x - g.h) * cover + H.rise;
+  out.h += more; out.land += more; out.shore += more; out.open += more; out.crease = mix(g.crease, H.rib, cover); out.rock = mix(g.rock, H.bare, cover); out.fell = g.fell * (1.0 - cover); out.floor_ = mix(g.floor_, 1e3, cover); out.grad = mix(g.grad, east * H.climb.x + north * H.climb.y, cover);
+  out.river = g.river + 90.0 * dry; out.rel = mix(g.rel, max(g.rel, 1.0), dry); out.marsh = g.marsh * (1.0 - dry); out.carr = g.carr * (1.0 - dry); out.fall = g.fall * (1.0 - dry); out.white = g.white * (1.0 - dry); if (dry >= 1.0) { out.way = vec3f(0.0); out.rel = 1e3; }
+  return out;
+}
+
 // All of it at one texel: \`d\` the direction, \`p\` the same from the middle of
 // the page.
-fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
+fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground { return heaped(plainGround(d, p, texel, st), p); }
+fn plainGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
   var out = blank(); let R = world.R; let see = page.see; let wide = 0.30 * f32(world.n); let use_ = admit(wide, see); var h = 0.0;
   if (use_ < 1.0) {
     let want = clamp(log2(wide / max(see, 1.0)), 0.0, f32(world.levels) - 1.001); let l = i32(floor(want)); let t = want - f32(l);

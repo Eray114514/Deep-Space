@@ -120,14 +120,17 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
   }
   const low = best.get('basin'); if (low) { best.set('canyon', low.filter((p) => p.kind === 'canyon')); best.set('basin', low.filter((p) => p.kind === 'basin')); }
   const chosen = [], taken = keep.map(([x, y, z]) => ({ x, y, z }));
+  // (the one great volcano of a world is told of beside them, and where a climb of it ends: on its rim)
+  const hill = live ? field.landform.hill : null, rim = hill && [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ ...about(hill, 1.05 * hill.w[2], i * Math.PI / 4, field.R, _q) })).sort((p, q) => field.height(q, field.R / 30) - field.height(p, field.R / 30))[0];
   for (let round = 0; round < 3 && chosen.length < most; round++) for (const kind of KINDS) {
     if (chosen.length >= most) break;
-    const pick = (best.get(kind) ?? []).find((p) => !p.used && taken.every((t) => apart(t, p.dir) > 0.16));
+    const pick = (best.get(kind) ?? []).find((p) => !p.used && taken.every((t) => apart(t, p.dir) > 0.16) && !(hill && apart(hill, p.dir) < 0.012));
     if (pick) { pick.used = true; taken.push(pick.dir); chosen.push({ kind, figure: pick.figure, dir: [pick.dir.x, pick.dir.y, pick.dir.z] }); }
   }
   for (const pick of best.get('slope') ?? []) if (chosen.filter(({ kind }) => kind === 'slope').length < RUNS && taken.every((t) => apart(t, pick.dir) > 0.02)) {
     taken.push(pick.dir); chosen.push({ kind: 'slope', figure: pick.figure, dir: [pick.dir.x, pick.dir.y, pick.dir.z] });
   }
+  if (rim && !keep.some(([x, y, z]) => apart({ x, y, z }, rim) < 0.006)) chosen.push({ kind: 'peak', figure: field.height(rim, field.R / 30), dir: [rim.x, rim.y, rim.z] });
   return chosen;
 }
 
