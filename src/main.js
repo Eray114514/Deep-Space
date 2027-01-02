@@ -4280,9 +4280,19 @@ const backAgain = () => !comingBack || comingBack.since < performance.now() - (Q
 function returned() {
   const note = comingBack; comingBack = null; if (!note) return;
   if (note.place === 'flight') { const { pos, quat, vel } = recall(note, note.world); nav.pos.copy(pos); nav.quat.copy(quat); nav.vel.copy(vel); ship.shipQuat?.copy(quat); universe.updateRelative(nav.pos); prevNavPos.copy(nav.pos); }
-  afterReturn = true; pauseGame();
+  afterReturn = true; roundSince = roundBusy = performance.now(); pauseGame();
 }
 let afterReturn = false;
+// One comes back to a pause, and a pause is a picture that stands still. But the ground is still coming in
+// then, and the eye still opening: the picture goes on until both are done, and then it stands.
+let roundSince = null, roundBusy = 0;
+function comingRound() {
+  if (roundSince === null) return false;
+  const now = performance.now();
+  if (pendingChunks() > 0) roundBusy = now;
+  if (!afterReturn || !paused || now - roundBusy > 4000 || now - roundSince > 40000) roundSince = null;
+  return roundSince !== null;
+}
 
 // A save is only where the ship is; everything else regenerates from seeds.
 function captureProgress() {
@@ -9920,12 +9930,12 @@ function frame(rafTs) {
     && (paused || ui.els.graphicsPanel?.classList.contains('hidden') === false);
   if (!menu) menuFramesLeft = 2;
   else if (pendingViewportResize || pipelineResizePending) menuFramesLeft = 6;
-  else if (menuFramesLeft === 0) {
+  else if (menuFramesLeft === 0 && !comingRound()) {
     // Consume wall time so resuming at the next refresh is a normal step.
     clock.getDelta();
     requestAnimationFrame(frame);
     return;
-  } else menuFramesLeft--;
+  } else menuFramesLeft = Math.max(0, menuFramesLeft - 1);
   try {
     updateFrame(rafTs);
   } finally {
@@ -10813,7 +10823,7 @@ function updateFrame(rafTs) {
     if (plantField.planet || plantField.visit) plantField.clear();
   }
 
-  ambience(dt);
+  ambience(roundSince === null ? dt : clamp(realDt, .0001, .1));
   if (nearest && activeWeather && weatherHeight < nearest.atmoHeight * 0.22) {
     setWeatherWind(activeWeather.wind,
       clamp((activeWeather.wind?.speed || 0) / 11, 0, 1.8),
