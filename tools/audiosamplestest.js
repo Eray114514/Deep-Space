@@ -78,12 +78,10 @@ try {
       check(f.canopyOpen.src.buffer === buffers.get('chute'), 'chute');
       f.cue('chute-load');
       for (const [sound, take] of Object.entries({
-        tree_crack: 'crack', tree_thud: 'thud', kr7_shot: 'kr7', rover_gravel: 'rover',
+        tree_crack: 'crack', tree_thud: 'thud', rover_gravel: 'rover',
         step_snow: 'snow-1', swim_stroke: 'stroke-1',
       })) check(f.sfx.buffer(sound, 0) === buffers.get(take), sound);
       f.playFootstep({ surface: 'snow' });
-      f.weaponEvent('weapon:fire', { weaponId: 'KR7' });
-      check(f.sfx.played.kr7_shot === 1 && !f.sfx.played.rifle_tail_out, 'doubled shot');
       f.cue('water-splash');
       f.cue('touchdown');
       f.update({ ...flight, state: 'walk' });
@@ -95,8 +93,8 @@ try {
     at(11.9, () => {
       f.update({ ...flight, state: 'walk' });
       check(!f.samples.beds.has('boost'), 'boost kept playing');
-      buffers.delete('kr7');
-      check(f.sfx.buffer('kr7_shot', 0)?.length, 'fallback');
+      buffers.delete('crack');
+      check(f.sfx.buffer('tree_crack', 0)?.length, 'fallback');
     });
     const files = Array.from(buffers.keys()).sort();
     const [sound] = await Promise.all([ctx.startRendering(), ...scheduled]);

@@ -10,7 +10,7 @@ import { evidenceFingerprint } from './evidence-fingerprint.js';
 const verifier = 'tools/auxiliaryframeplaytest.js';
 const out = `test-results/auxiliary-frame-player/${new Date().toISOString().replace(/[:.]/g, '-')}`;
 await mkdir(out, { recursive: true });
-const report = { scope: 'Actual game walk/PAC-9/ADS/input, PMREM and scope draws in the shared frame ticket; vclouds=0, no performance or cloud-art acceptance',
+const report = { scope: 'Actual game walk/PAC-9/ADS/input, PMREM draws in the shared frame ticket; vclouds=0, no performance or cloud-art acceptance',
   before: await evidenceFingerprint(verifier), errors: [], driverWarnings: [] };
 const { server, port } = await startServer(0);let browser, page;
 try {
@@ -26,17 +26,16 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?nohero=1&nolock=1&quality=balanced&vclouds=0&farflora=0&post=1&freeze=1`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 120000 });
   await page.evaluate(async () => {
-    const { SurfaceWeapons } = await import('/src/surface-weapons.js');
     const { WeaponLighting } = await import('/src/weapon-lighting.js');
     const pipeline = NMS._pipeline, renderer = NMS._renderer, gl = renderer.getContext();
     const data = window.__auxiliaryObserver = { phase: 'unpaced', records: [], dropped: 0, outsideDraws: 0,
-      draws: 0, maintenanceDraws: 0, fences: 0, scopeCalls: 0, lightingCalls: 0, pmremTargets: 0, restored: false, naturalTimeouts: 0 };
+      draws: 0, maintenanceDraws: 0, fences: 0, lightingCalls: 0, pmremTargets: 0, restored: false, naturalTimeouts: 0 };
     const restores = [];let submission = null;
     const wrap = (object, name, factory) => {
       const original = object[name], wrapper = factory(original);object[name] = wrapper;
       restores.push(() => { if (object[name] !== wrapper) throw Error(`Observer restore conflict: ${name}`);object[name] = original; });
     };
-    const counters = () => ({ draws: data.draws, fences: data.fences, scopeCalls: data.scopeCalls, lightingCalls: data.lightingCalls,
+    const counters = () => ({ draws: data.draws, fences: data.fences, lightingCalls: data.lightingCalls,
       timeouts: data.naturalTimeouts, sequence: pipeline.frameState.sequence,
       preparations: pipeline.preparations.snapshot().stats.executed });
     for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) wrap(gl, name, original => function(...args) {
@@ -49,7 +48,6 @@ try {
     wrap(gl, 'clientWaitSync', original => function(...args) {
       const result = original.apply(this, args);if (result === gl.TIMEOUT_EXPIRED) data.naturalTimeouts++;return result;
     });
-    wrap(SurfaceWeapons.prototype, 'renderScopeView', original => function(...args) { data.scopeCalls++;return original.apply(this, args); });
     wrap(WeaponLighting.prototype, 'prepareEnvironment', original => function(...args) {
       data.lightingCalls++;const result = original.apply(this, args);
       if (this.skyProbe.target) data.pmremTargets++;return result;
@@ -84,7 +82,7 @@ try {
   await page.waitForTimeout(500);await page.keyboard.press('Escape');await page.waitForFunction(() => !NMS.stats().paused);
   report.result = await page.evaluate(() => {
     const pipeline = NMS._pipeline, pacer = pipeline.framePacer, gl = NMS._renderer.getContext();
-    const result = { observer: __auxiliaryObserver, scope: NMS.surfaceScopeSample(), state: NMS.surfaceWeaponState(), stats: NMS.stats(),
+    const result = { observer: __auxiliaryObserver, state: NMS.surfaceWeaponState(), stats: NMS.stats(),
       beforeStop: pacer.snapshot(), gl: gl.getError(), lost: gl.isContextLost() };
     pipeline.stopFramePacing();window.__retiredAuxiliaryPacer = pacer;__restoreAuxiliaryObserver();return result;
   });
@@ -98,14 +96,14 @@ try {
   assert.equal(data.restored, true);assert.equal(data.dropped, 0);assert.equal(data.outsideDraws, 0);
   assert.ok(data.pmremTargets > 0 && data.draws > 0 && rejected.length > 0 && paced.length > 0);
   assert.ok(rejected.every(row => row.after.draws === row.before.draws && row.after.fences === row.before.fences
-    && row.after.scopeCalls === row.before.scopeCalls && row.after.lightingCalls === row.before.lightingCalls
+    && row.after.lightingCalls === row.before.lightingCalls
     && row.after.sequence === row.before.sequence && row.after.timeouts > row.before.timeouts));
   assert.ok(paced.every(row => row.after.fences === row.before.fences + 1 && row.after.sequence === row.before.sequence + 1));
   assert.ok(preparations.every(row => !row.accepted && row.after.preparations === row.before.preparations + 1
-    && row.after.scopeCalls === row.before.scopeCalls && row.after.lightingCalls === row.before.lightingCalls
+    && row.after.lightingCalls === row.before.lightingCalls
     && (!row.paced || row.after.fences === row.before.fences + 1)));
   assert.ok(report.afterInput.pos.some((value, index) => Math.abs(value - report.beforeInput.pos[index]) > .1));
-  assert.ok(report.result.scope.litPixels > 0);assert.equal(report.result.gl, 0);assert.equal(report.result.lost, false);
+  assert.equal(report.result.gl, 0);assert.equal(report.result.lost, false);
   assert.equal(report.retired.owner.released, true);assert.equal(report.retired.owner.pending, 0);assert.equal(report.retired.owner.fault, null);
   assert.equal(report.retired.pacing, null);assert.equal(report.retired.gl, 0);assert.equal(report.retired.lost, false);
   assert.deepEqual(report.errors, []);assert.deepEqual(report.driverWarnings, []);

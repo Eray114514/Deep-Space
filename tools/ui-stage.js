@@ -147,14 +147,13 @@ function fly(readings, corner = CORNERS.cruise, deck = false, name = '') {
 const CRUISE = { speed: 420, pulseFuel: 96 };
 
 // On foot: the walking HUD's own module, fed the way main.js feeds it.
-const GUNS = ['PAC-9', 'KR-7', 'VANTAGE', 'VESPER 9', 'M12', 'STRIX 9'];
 const WRIST = { key: 'Tab', say: said('手环地图', 'Wrist map') };
 const CALL = { rover: { key: 'Y', say: said('呼叫全地形车', 'Call the rover') }, bring: { key: 'Y', say: said('叫全地形车过来', 'Bring the rover here') },
   roverComing: { say: said('全地形车正在过来', 'Rover on its way'), coming: true }, ship: { key: 'T', say: said('呼叫飞船', 'Call the ship') },
   shipComing: { say: said('飞船正在飞来', 'Ship on its way'), coming: true }, gun: { key: 'G', say: said('取出武器', 'Draw weapon') },
   lift: { key: 'R', say: said('吊上坡顶', 'Lift up the hill') }, lifted: { say: said('吊运艇正来接你', 'The hoist is coming for you'), coming: true } };
 const mark = (x, y, distance, act = '') => ({ eye: { x, y, z: -1 }, distance, act });
-const PISTOL = { index: 0, names: GUNS, ammo: 24, size: 30, load: null, frags: 3, maxFrags: 3, key: 'Q' };
+const PISTOL = { ammo: 24, size: 30, load: null };
 const country = (hours, weather = AIR, biome = 'grass') => groundPlace(world('瑞亚星', 'lush', { biomeAt: () => biome }), here(hours, weather));
 const WALKS = {
   out: { place: country(10.4), calls: { rover: CALL.rover, gun: CALL.gun } },
@@ -169,14 +168,12 @@ const WALKS = {
   lifted: { used: true, after: 2, calls: { wrist: null, lift: CALL.lifted, ship: CALL.ship } },
   dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship, lamp: { key: 'L', say: said('打开头灯', 'Helmet lamp on') } }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
   gun: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: PISTOL, sights: {} },
-  low: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, frags: 1, key: '' }, sights: {} },
-  reload: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, load: .62, key: '' }, sights: { reloading: true } },
-  pick: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, key: '' }, pick: { ...PISTOL, index: 3, size: 36, ammo: 36, key: '' }, sights: {} },
-  shells: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, index: 4, size: 8, ammo: 5, key: '' }, sights: { isShotgun: true, spread: .05 } },
-  hurt: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 17, frags: 1, key: '' }, sights: { shield: .62, spread: .03 }, blow: 2.05 },
+  low: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5 }, sights: {} },
+  reload: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, load: .62 }, sights: { reloading: true } },
+  hurt: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 17 }, sights: { shield: .62, spread: .03 }, blow: 2.05 },
 };
 
-function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun = null, pick, dawn, sights, blow }) {
+function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun = null, dawn, sights, blow }) {
   document.body.classList.toggle('weapon-out', !!gun);
   setPromptContext('foot');
   ui.setHudMode('walk');
@@ -191,11 +188,10 @@ function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun =
   if (dawn) for (let at = 0; at < 1; at += .5) hud.update(.5, view);
   const tick = now => {
     const dt = (now - last) / 1000;
-    hud.update(dt, pick ? { ...view, gun: pick } : view);
+    hud.update(dt, view);
     if (blow && !told) { told = true; combat.triggerDamage(blow, .3); combat.damageArcs[0].life = combat.damageArcs[0].max = 60; combat.vignette = 1; }
     if (blow) combat.vignette = .6;
     combat.update(dt, { active: true, holstered: !gun, ...sights });
-    if (pick) hud.gun.picked = 1;
     last = now;
     requestAnimationFrame(tick);
   };

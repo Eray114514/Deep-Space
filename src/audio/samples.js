@@ -4,7 +4,7 @@ import { download } from '../binary-asset.js';
 const names = [
   'pulse-thrust', 'pulse-charge', 'pulse-grains', 'ramp-open', 'ramp-close',
   'drive', 'boost', 'cabin', 'entry', 'voyage-charge', 'voyage-enter',
-  'splash', 'chute', 'kr7', 'crack', 'thud', 'stroke-1', 'stroke-2', 'stroke-3',
+  'splash', 'chute', 'crack', 'thud', 'stroke-1', 'stroke-2', 'stroke-3',
   'snow-1', 'snow-2', 'snow-3', 'snow-4', 'snow-5', 'snow-6',
   'rain', 'forest', 'forest-call', 'surf', 'falls', 'rover',
 ];
@@ -13,7 +13,7 @@ const names = [
 const replacements = {
   step_snow: ['snow-1', 'snow-2', 'snow-3', 'snow-4', 'snow-5', 'snow-6'],
   swim_stroke: ['stroke-1', 'stroke-2', 'stroke-3'],
-  tree_crack: ['crack'], tree_thud: ['thud'], kr7_shot: ['kr7'], rover_gravel: ['rover'],
+  tree_crack: ['crack'], tree_thud: ['thud'], rover_gravel: ['rover'],
 };
 
 export class Samples {

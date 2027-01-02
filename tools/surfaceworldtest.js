@@ -546,12 +546,12 @@ test('Explorer across perspectives, cockpit and harness poses', () => {
   fp.update(1 / 60, { state: 'walk', pos, up: planetUp, pitch: -.55 });
   assert.ok(fp.upper.visible && !drawn(fp.upper), 'the camera never sees the inside of its own helmet, the ground has its shadow');
   assert.ok(drawn(fp.arms) && fp.hands.gloves.every(drawn));
-  fp.update(1 / 60, { state: 'walk', pos, up: planetUp, external: true, hasScope: true, ads: 1 });
+  fp.update(1 / 60, { state: 'walk', pos, up: planetUp, external: true });
   assert.ok([fp.mesh, fp.arms, fp.upper, fp.pack].every(drawn) && fp.root.visible);
   fp.update(1 / 60, { state: 'walk', pos, up: planetUp, foregroundArms: true });
   assert.ok(!drawn(fp.arms) && !fp.hands.gloves.some(drawn));
 
-  // Auto-hide gates: cockpit, skydiving, non-walk flight state, magnified scope ADS
+  // Auto-hide gates: cockpit, skydiving, non-walk flight state
   fp.update(1 / 60, { state: 'walk', pos, inCockpit: true });
   assert.equal(fp.root.visible, false, 'hides inside cockpit seat');
 
@@ -561,11 +561,8 @@ test('Explorer across perspectives, cockpit and harness poses', () => {
   fp.update(1 / 60, { state: 'fly', pos });
   assert.equal(fp.root.visible, false, 'hides when game state !== walk');
 
-  fp.update(1 / 60, { state: 'walk', pos, ads: 0.75, hasScope: true });
-  assert.equal(fp.root.visible, false, 'hides when zoomed into magnified scope (ads > 0.6 && hasScope)');
-
-  fp.update(1 / 60, { state: 'walk', pos, ads: 0.75, hasScope: false });
-  assert.equal(fp.root.visible, true, 'stays visible during iron-sight/reflex ADS without magnified scope');
+  fp.update(1 / 60, { state: 'walk', pos });
+  assert.equal(fp.root.visible, true, 'is there again on foot');
 
   // Ship-local interior walking (`shipwalk`) & seated cockpit (`seatPose` + `seatBlend`)
   const shipOrigin = new THREE.Vector3(2.5, -1.2, -4.0);

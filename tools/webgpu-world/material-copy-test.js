@@ -5,9 +5,6 @@ import { portStandardMaterial } from '../../src/webgpu/world/standard-wgsl.js';
 import { portFurnitureSurface } from '../../src/webgpu/world/materials/furniture-wgsl.js';
 import { portSpaceRadiance } from '../../src/webgpu/world/space-radiance-wgsl.js';
 
-import { applyDetailShader } from '../../src/weapons/viewmodel-kit.js';
-import { portViewmodelDetail } from '../../src/webgpu/world/materials/viewmodel-wgsl.js';
-
 const source = new THREE.MeshPhysicalMaterial();
 source.userData.description = { parts: ['visor'] };
 source.userData.weather = { rain: { value: 0.4 } };
@@ -70,27 +67,6 @@ assert.equal(patchedDest.userData.wgslWorld.variant, 9);
 const shader = {};
 patchedDest.userData.wgslWorld.onCompile(patchedDest, shader);
 assert.deepEqual(shader, { tint: 'receiver' });
-
-// STRIX 9 and M12 hardware clones a detail material, replaces userData, then
-// applies kind -1. Compare both generated GL shaders as well as the WGSL kind.
-function hardware() {
-  const parent = applyDetailShader(new THREE.MeshStandardMaterial(), 1);
-  const piece = parent.clone();
-  piece.userData = { base: 2, wear: 3 };
-  applyDetailShader(piece, -1);
-  const program = { ...THREE.ShaderLib.standard, uniforms: {} };
-  piece.onBeforeCompile(program);
-  return { piece, program };
-}
-const reference = hardware();
-registerWebGPUPort('viewmodel-detail', portViewmodelDetail);
-const actual = hardware();
-assert.equal(actual.program.vertexShader, reference.program.vertexShader);
-assert.equal(actual.program.fragmentShader, reference.program.fragmentShader);
-assert.equal(actual.piece.customProgramCacheKey(), reference.piece.customProgramCacheKey());
-assert.equal(actual.program.vertexShader.match(/varying vec3 vVmObjP;/g).length, 1);
-assert.equal(actual.piece.userData.wgslWorld.uniforms.uVmDetailKind.value, -1);
-assert.equal(actual.program.uniforms.uVmDetailKind.value, -1);
 
 const velvet = new THREE.MeshPhysicalMaterial({ sheen: 0.6 });
 Object.defineProperty(velvet, 'ghUniforms', {

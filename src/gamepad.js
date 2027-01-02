@@ -31,7 +31,7 @@ import { giveMouse, installSoftPointer, keepMouse, mouseIsKept, mouseReadAs } fr
 import { currentLookContext, goOnLooking, injectButton, injectKey, injectLook } from './input-remap.js';
 import { installMouseEdge } from './mouse-edge.js';
 import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
-import { ANALOG_ACTIONS, BUTTON_INDEX as I, SWAP, WHEEL, familyOf, padLayout, padTable } from './pad-bindings.js';
+import { ANALOG_ACTIONS, BUTTON_INDEX as I, WHEEL, familyOf, padLayout, padTable } from './pad-bindings.js';
 import { pad } from './pad-state.js';
 import { closeWheel, holdRing, openWheel, padToast, wheelIsOpen, wheelPoint, wheelTurnPage } from './pad-ui.js';
 import { aimAssistPull, aimAssistScale } from './aim-assist.js';
@@ -653,10 +653,6 @@ function playFrame(s, dt, now, ctx) {
     const i = btn(action);
     let down = s.pressed[i] && !wheeling;
     if (mapHold.mode && i === I.RS) down = false;
-    if (code === SWAP) {
-      if (down && s.edge(i)) pad.surfaces.weapons?.swap?.();
-      continue;
-    }
     // Land: a tap lands or docks; held, the ship hovers and you drop out.
     if (ctx === 'flight' && action === 'land') {
       if (down && s.edge(i)) landHold = { down: true, at: now, fired: false };

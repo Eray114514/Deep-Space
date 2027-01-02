@@ -38,7 +38,6 @@ body.route-choice-active #nms-combat-hud {
 }
 .nms-sights .u { stroke: rgba(0, 8, 12, .42); stroke-width: 3.6; }
 .nms-sights .l { stroke: #f6fcfe; stroke-width: 1.7; }
-.nms-sights [data-ring] { stroke-dasharray: 17 8; stroke-dashoffset: 8.5; }
 .nms-sights [data-hit] { opacity: 0; stroke-linecap: round; }
 .nms-suit, .nms-dmg { stroke-linecap: round; }
 .nms-suit { opacity: 0; transition: opacity .7s ease; }
@@ -121,7 +120,6 @@ export class CombatHud {
         <g data-crosshair>
           <circle r="2.9" fill="rgba(0,8,12,.42)"/><circle r="1.6" fill="#f3fafc"/>
           <g data-ticks>${Object.entries(TICK).map(([side, d]) => `<g data-tick="${side}">${twice('path', `d="${d}"`)}</g>`).join('')}</g>
-          <g data-ring>${twice('circle', 'r="30" pathLength="100"')}</g>
         </g>
         <g data-hit><path d="M-10-10L-4-4M10-10L4-4M-10 10L-4 4M10 10L4 4" stroke="rgba(0,8,12,.42)" stroke-width="3.8"/>
           <path data-hit-line d="M-10-10L-4-4M10-10L4-4M-10 10L-4 4M10 10L4 4" stroke="#f6fcfe" stroke-width="1.8"/></g>
@@ -135,7 +133,7 @@ export class CombatHud {
     this.root = root;
     const el = name => root.querySelector(`[data-${name}]`);
     this.els = {
-      vignette: el('vignette'), crosshair: el('crosshair'), ticks: el('ticks'), ring: el('ring'), rings: [...el('ring').children],
+      vignette: el('vignette'), crosshair: el('crosshair'), ticks: el('ticks'),
       hit: el('hit'), hitLine: el('hit-line'), suitScale: el('suit-scale'), suit: el('suit'), suitLeft: el('suit-left'), jets: el('jets'), jetsLeft: el('jets-left'), blows: el('blows'),
       tick: Object.fromEntries(Object.keys(TICK).map(side => [side, root.querySelector(`[data-tick=${side}]`)])),
     };
@@ -171,7 +169,6 @@ export class CombatHud {
     reloading = false,
     ads = 0,
     spread = 0.015,
-    isShotgun = false,
     shield = 1,
     jets = 1,
   } = {}) {
@@ -187,13 +184,9 @@ export class CombatHud {
     this.cross += (wanted - this.cross) * Math.min(1, dt * 16);
     this.els.crosshair.style.opacity = this.cross.toFixed(3);
     const gapPx = Math.max(5, Math.min(54, 4 + Math.tan(Math.max(0.002, spread)) * 560));
-    const ring = Math.max(13, gapPx * 1.05);
-    this.els.ring.style.display = isShotgun ? '' : 'none';
-    this.els.ticks.style.display = isShotgun ? 'none' : '';
-    if (isShotgun) for (const circle of this.els.rings) circle.setAttribute('r', ring.toFixed(1));
-    else for (const [side, [x, y]] of Object.entries(WAY)) this.els.tick[side].setAttribute('transform', `translate(${(x * gapPx).toFixed(1)} ${(y * gapPx).toFixed(1)})`);
+    for (const [side, [x, y]] of Object.entries(WAY)) this.els.tick[side].setAttribute('transform', `translate(${(x * gapPx).toFixed(1)} ${(y * gapPx).toFixed(1)})`);
     // Clear of the sights however wide they stand.
-    this.els.suitScale.setAttribute('transform', `scale(${Math.max(1, ((isShotgun ? ring : gapPx + 8) + 10) / RADIUS).toFixed(3)})`);
+    this.els.suitScale.setAttribute('transform', `scale(${Math.max(1, (gapPx + 18) / RADIUS).toFixed(3)})`);
 
     if (this.hitTimer > 0) {
       this.hitTimer = Math.max(0, this.hitTimer - dt);

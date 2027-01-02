@@ -50,11 +50,10 @@ export const LMB = 0;
 export const RMB = 2;
 
 // [action, default code, default button]; names are under pad.action.*. Every assignable button
-// does exactly one thing per context. Codes that are not keys: WHEEL opens
-// the quick wheel, SWAP returns to the previous weapon. The flight throttle
+// does exactly one thing per context. A code that is not a key: WHEEL opens
+// the quick wheel. The flight throttle
 // and reverse are analog on a trigger and full on any other button.
 export const WHEEL = 'PadWheel';
-export const SWAP = 'PadSwap';
 export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse', 'rover.throttle', 'rover.reverse']);
 // Default codes the quick wheel also offers (pad-wheel-items.js): a prompt
 // for one with no button of its own names the wheel button.
@@ -83,11 +82,9 @@ export const PAD_ACTIONS = {
     ['jump', 'Space', 'Y'],
     ['crouch', 'KeyC', 'B'],
     ['reload', 'KeyR', 'X'],
-    ['grenade', 'KeyQ', 'RB'],
     ['aim', RMB, 'LT'],
     ['fire', LMB, 'RT'],
     ['sprint', 'ShiftLeft', 'LS'],
-    ['swap', SWAP, 'RS'],
     ['recall', 'KeyT', 'UP'],
     ['holster', 'KeyG', 'DOWN'],
     ['door', 'KeyE', 'LEFT'],
@@ -170,7 +167,7 @@ export const PAD_PRESETS = {
   classic: {
     get label() { return t('pad.preset.classic'); },
     bindings: {
-      'foot.jump': 'A', 'foot.interact': 'X', 'foot.swap': 'Y', 'foot.reload': 'RS',
+      'foot.jump': 'A', 'foot.interact': 'X', 'foot.reload': 'RS',
       'flight.pulse': 'A', 'flight.interact': 'Y',
     },
     interactReload: true,

@@ -1,5 +1,5 @@
 // The plain light shapes of the walking HUD, taken from the game's own models:
-// the six guns (muzzle to the left, one scale), the ship and the rover.
+// the gun (muzzle to the left), the ship and the rover.
 //   node tools/hud-shapes.mjs [outDir]
 // Run it again after one of them is rebuilt. Sizes are in src/walk-hud.js.
 import { writeFile, mkdir } from 'node:fs/promises';
@@ -22,7 +22,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/blank.html`);
   const shapes = await page.evaluate(async () => {
     const T = await import('three');
-    const { SurfaceWeapons, SURFACE_WEAPONS } = await import('/src/surface-weapons.js');
+    const { SurfaceWeapons } = await import('/src/surface-weapons.js');
     const { loadKit, Argali } = await import('/src/rover/model.js');
     const renderer = new T.WebGLRenderer({ preserveDrawingBuffer: true, alpha: true });
     renderer.setClearColor(0, 0);
@@ -70,8 +70,7 @@ try {
     scene.add(eye);
     const guns = new SurfaceWeapons(scene, eye, document.body, { canUse: () => true, renderer });
     const named = (o, words) => { for (let n = o; n; n = n.parent) if (words.test(n.name) || words.test(n.material?.name || '')) return true; return false; };
-    SURFACE_WEAPONS.forEach((def, i) => {
-      const { group } = guns.ensureModel(i);
+    guns.models.forEach(({ group }, i) => {
       group.visible = true;
       all['gun-' + (i + 1)] = draw(group, -1, 480, o => (o.material?.transparent || named(o, /glove|sleeve|fabric|suit|arm|hand/) ? 0 : 1));
     });

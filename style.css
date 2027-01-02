@@ -632,10 +632,6 @@ body.surface-ads .wm.is-on { opacity: .22; }
 .wg svg { display: block; overflow: visible; }
 .wg-text { display: flex; flex-direction: column; align-items: flex-end; }
 .wg-count { margin-bottom: 1px; font: 500 58px/.74 var(--font-hud); letter-spacing: .01em; }
-.wg-frags { display: flex; align-items: center; gap: 6px; margin-top: 15px; height: 23px; }
-.wg-frags .kc { margin-right: 6px; font-size: 13px; }
-.wg-frags svg { transition: opacity .3s ease; }
-.wg-frags .spent { opacity: .32; }
 .wg.is-low .wg-count { color: #ffb677; }
 .wg-magazine path { fill: #d6e6ea; fill-opacity: .26; transition: fill-opacity .12s ease; }
 .wg-magazine .u { fill: #00080c; fill-opacity: .16; }
@@ -643,30 +639,12 @@ body.surface-ads .wm.is-on { opacity: .22; }
 .wg-magazine .in .u, .wg-magazine .new .u { fill: #00080c; fill-opacity: .34; }
 .wg.is-low .wg-magazine .in path:not(.u) { fill: #ffb677; }
 
-/* Changing guns: all six from the side, for as long as it takes. */
-.wh-pick-fall {
-  position: absolute; inset: 0; opacity: 0; transition: opacity .35s ease;
-  background: radial-gradient(26vw 44vh at 100% 70%, rgba(0, 9, 14, .56), rgba(0, 9, 14, .32) 45%, rgba(0, 9, 14, .08) 78%, transparent);
-}
-.wh-pick-fall.is-on { opacity: 1; transition-duration: .12s; }
-.ws {
-  position: absolute; right: calc(62px * var(--hc-scale)); bottom: calc(238px * var(--hc-scale)); transform: scale(var(--hc-scale)); transform-origin: 100% 100%;
-  display: grid; justify-items: end; gap: 15px; opacity: 0; transition: opacity .35s ease;
-}
-.ws.is-on { opacity: 1; transition-duration: .1s; }
-.ws > div { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
-.ws img { opacity: .66; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .7)) drop-shadow(0 1px 5px rgba(0, 8, 12, .5)); }
-.ws b { width: 11px; text-align: center; font: 500 16px/1 var(--font-hud); opacity: .9; }
-.ws span:empty { display: none; }
-.ws .on { margin: 7px 0 9px; }
-.ws .on img, .ws .on b { opacity: 1; }
-.ws .on span { font: 500 19px/1 var(--font-latin); letter-spacing: .12em; }
 @media (prefers-reduced-motion: reduce) {
   #walk-hud :is(.wh-call, .wh-word, .wh-call img) { animation: none; transition: none; }
 }
 @media (max-width: 900px) {
   .wh-calls.wh-l { left: 20px; }
-  .wh-calls.wh-r, .wg, .ws { right: 20px; }
+  .wh-calls.wh-r, .wg { right: 20px; }
 }
 
 /* A dot to look with; the gun brings its own sights (src/surface/combat-hud.js). */

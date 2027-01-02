@@ -179,7 +179,7 @@ try {
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')).controls);
   console.log('padBindings', saved.padBindings, saved.padInteractReload);
   assert.deepEqual(saved.padBindings, {
-    'foot.jump': 'A', 'foot.interact': 'X', 'foot.swap': 'Y', 'foot.reload': 'RS',
+    'foot.jump': 'A', 'foot.interact': 'X', 'foot.reload': 'RS',
     'flight.pulse': 'A', 'flight.interact': 'Y', 'flight.fire': 'LB', 'flight.wheel': 'RB',
   }, 'the preset, then a swap of fire and the wheel');
   assert.equal(saved.padInteractReload, true, 'the A-jump preset lets interact reload');

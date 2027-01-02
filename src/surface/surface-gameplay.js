@@ -4,9 +4,8 @@
 //  - GPU impact/explosion/decal FX (`fx.js`) with floating-origin shifts
 //  - Frontier Survey & Habitation Outpost (industrial props, furnished pavilion,
 //    shootable destructible glass & explosive props, Colonist crew & K9 unit)
-//  - Outpost robot patrols & active Hound/Gull combat encounters (`robots.js`)
+//  - Outpost robot patrols, which let everybody be (`robots.js`)
 //  - Player skeleton, independent of observer placement
-//  - Throwable Frag Grenades (`KeyQ`) with terrain bounce & blast physics
 //  - Walk-mode tactical HUD (`CombatHud`) & surface footsteps/wind/sea audio
 
 import * as THREE from 'three';
@@ -66,22 +65,6 @@ function shipDeckFloorY(shipView, z) {
 // WebGPU: draw plain props with the WGSL MeshStandardMaterial port, as WebGL lights them.
 const portPlainStandard = (material) => (webgpuPort('standard-material')?.(material, true), material);
 
-function buildDefaultGrenadeMesh() {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.SphereGeometry(0.036, 14, 10),
-    portPlainStandard(new THREE.MeshStandardMaterial({ color: 0x3b4732, roughness: 0.62, metalness: 0.25 })),
-  );
-  body.scale.y = 1.18;
-  constspoon = new THREE.Mesh(
-    new THREE.BoxGeometry(0.012, 0.055, 0.018),
-    portPlainStandard(new THREE.MeshStandardMaterial({ color: 0x8a9298, roughness: 0.35, metalness: 0.85 })),
-  );
-  constspoon.position.set(0.018, 0.015, 0);
-  g.add(body, constspoon);
-  return g;
-}
-let constspoon;
 
 const _afloatQuat = new THREE.Quaternion(), _afloatAt = new THREE.Vector3();
 export class SurfaceGameplay {
@@ -91,7 +74,6 @@ export class SurfaceGameplay {
     materials = null,
     getAudio = () => null,
     getEnvironment = () => null,
-    grenadeFactory = null,
     onCampFootprint = null,
   }) {
     this.scene = scene;
@@ -100,7 +82,6 @@ export class SurfaceGameplay {
     this.getAudio = getAudio;
     this.getEnvironment = getEnvironment;
     this.onCampFootprint = onCampFootprint;
-    this.grenadeFactory = grenadeFactory || buildDefaultGrenadeMesh;
 
     this.fx = createSurfaceFx({ scene, maxParticles: 640, maxDecals: 140 });
     this.hud = new CombatHud();
@@ -110,7 +91,7 @@ export class SurfaceGameplay {
     this.fpBodyMode = 'hidden';
     this.scene.add(this.fpBody.root);
 
-    // Outpost / Combat encounter robot fleet (separate from ship's 2 friendly survey units)
+    // Outpost robot fleet (separate from ship's 2 friendly survey units)
     this.outpostRobots = new SurveyUnits({
       scene,
       materials,
@@ -153,12 +134,6 @@ export class SurfaceGameplay {
     this.rogueK9s = [];
     this.envMaterials = new Set();
 
-    // Live thrown grenades in planet-local coordinates so floating-origin never drifts them
-    this.grenades = [];
-    this.grenadeCount = 3;
-    this.maxGrenades = 3;
-    this.grenadeCooldown = 0;
-
     // Suit shield & state tracking
     this.suitShield = 100;
     this.maxSuitShield = 100;
@@ -169,10 +144,6 @@ export class SurfaceGameplay {
 
     this._propsLib = null;
     this._furnLib = null;
-  }
-
-  setGrenadeFactory(fn) {
-    if (typeof fn === 'function') this.grenadeFactory = fn;
   }
 
   _playSfx(name, opts = {}) {
@@ -261,7 +232,7 @@ export class SurfaceGameplay {
       onAudio: (event) => {
         if (event === 'glassCrack' || event === 'glass_crack') this._playSfx('glass_crack', { gain: 0.8 });
         else if (event === 'glassShatter' || event === 'glass_shatter') this._playSfx('glass_shatter', { gain: 0.9 });
-        else if (event === 'explode' || event === 'explosion') this._playSfx('grenade_explode', { gain: 0.95 });
+        else if (event === 'explode' || event === 'explosion') this._playSfx('blast', { gain: 0.95 });
         else this._playSfx('impact_metal', { gain: 0.55 });
       },
       onFx: (event, payload) => {
@@ -526,21 +497,6 @@ export class SurfaceGameplay {
     this.campRoot.visible = false;
   }
 
-  // Spawn an active robot combat encounter around the camp or ahead of the player
-  spawnCombatEncounter({ planet, playerLocal, hounds = 2, gulls = 2, passive = false } = {}) {
-    if (!planet || !playerLocal) return 0;
-    const anchor = this.campPlanet === planet
-      ? this.campOriginLocal
-      : playerLocal;
-    return this.outpostRobots.deployOutpost(planet, anchor, {
-      hounds,
-      gulls,
-      passive,
-      friendly: false,
-      patrolRadius: 20,
-    });
-  }
-
   // --------------------------------------------------- player collision with camp props
 
   resolveWalkCollision(walkCtl) {
@@ -687,7 +643,7 @@ export class SurfaceGameplay {
     let bestDist = maxRange;
     let bestHit = null;
 
-    // 1. Outpost / combat robots
+    // 1. Outpost robots
     if (this.outpostRobots.deployed) {
       const rHit = this.outpostRobots.raycastWorld(eyeWorld, dirWorld, bestDist);
       if (rHit && rHit.dist < bestDist) {
@@ -730,7 +686,7 @@ export class SurfaceGameplay {
       }
     }
 
-    // Alert nearby combat robots to gunfire
+    // Nearby robots hear it
     this.outpostRobots.notifyWeaponFireWorld(eyeWorld);
 
     if (!bestHit) return null;
@@ -804,99 +760,6 @@ export class SurfaceGameplay {
     if ((surface === 'metal' || surface === 'rock' || surface === 'concrete')
       && Math.abs(dirWorld.dot(normalWorld)) < 0.36 && Math.random() < 0.45) {
       this._playSfx('ricochet', { gain: 0.45 * att, delay: 0.03 });
-    }
-  }
-
-  // --------------------------------------------------- throwable frag grenades (KeyQ)
-
-  throwGrenade({ planet, navPos, eyeWorld, dirWorld, playerVelLocal = null }) {
-    if (!planet || planet.isGasGiant || this.grenadeCount <= 0 || this.grenadeCooldown > 0) return false;
-    this.grenadeCount--;
-    this.grenadeCooldown = 0.65;
-    this._playSfx('grenade_pin', { gain: 0.75 });
-
-    const built = this.grenadeFactory();
-    const mesh = built?.isObject3D ? built : built.root;
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
-
-    // Convert world throw origin & velocity into planet-local coordinates
-    const startUniv = _v1.copy(eyeWorld).addScaledVector(dirWorld, 0.45).add(navPos);
-    const posLocal = planet.worldPositionToLocal(startUniv, new THREE.Vector3());
-    const upLocal = posLocal.clone().normalize();
-    const dirLocal = planet.worldOffsetToLocal(dirWorld, new THREE.Vector3()).normalize();
-    const velLocal = dirLocal.multiplyScalar(19.5).addScaledVector(upLocal, 3.8);
-    if (playerVelLocal) velLocal.addScaledVector(playerVelLocal, 0.55);
-
-    this.grenades.push({
-      planet,
-      mesh,
-      posLocal,
-      velLocal,
-      spin: new THREE.Vector3(9, 13, 6),
-      fuse: 2.15,
-      bounces: 0,
-    });
-    return true;
-  }
-
-  _updateGrenades(dt, navPos) {
-    for (let i = this.grenades.length - 1; i >= 0; i--) {
-      const g = this.grenades[i];
-      const p = g.planet;
-      g.fuse -= dt;
-      const r = g.posLocal.length();
-      const up = _v1.copy(g.posLocal).multiplyScalar(1 / Math.max(1e-6, r));
-      g.velLocal.addScaledVector(up, -p.gravity * dt);
-      g.posLocal.addScaledVector(g.velLocal, dt);
-
-      const newR = g.posLocal.length();
-      const dir = _v2.copy(g.posLocal).multiplyScalar(1 / Math.max(1e-6, newR));
-      const surfR = p.R + p.height(dir, p.fullMaxFreq) + 0.04;
-      if (newR <= surfR) {
-        g.posLocal.copy(dir).multiplyScalar(surfR);
-        const vn = g.velLocal.dot(dir);
-        if (vn < -0.6) {
-          g.velLocal.addScaledVector(dir, -1.42 * vn);
-          g.velLocal.multiplyScalar(0.62);
-          if (g.bounces < 4) {
-            this._playSfx('grenade_bounce', { gain: Math.min(0.7, -vn * 0.08), pitch: 0.95 + g.bounces * 0.06 });
-          }
-          g.bounces++;
-        } else {
-          g.velLocal.multiplyScalar(Math.max(0, 1 - dt * 8));
-        }
-      }
-
-      p.localPositionToWorld(g.posLocal, g.mesh.position).sub(navPos);
-      g.mesh.rotation.x += g.spin.x * dt;
-      g.mesh.rotation.y += g.spin.y * dt;
-      g.mesh.rotation.z += g.spin.z * dt;
-
-      if (g.fuse <= 0) {
-        const blastWorld = g.mesh.position.clone();
-        const blastNorm = p.localOffsetToWorld(dir, new THREE.Vector3()).normalize();
-        this.fx.setLighting({ up: blastNorm });
-        this.fx.explosion(blastWorld, 5.2);
-        this._playSfx('grenade_explode', { gain: 1.0 });
-        this._playSfx('explosion', { gain: 0.75 });
-        this.outpostRobots.applyExplosionWorld(blastWorld, 8.5, 130);
-        if (p.hasLiquid && p.liquid !== 'lava' && g.posLocal.length() - p.seaRadius < 7.0) {
-          const splashLocal = _v1.copy(g.posLocal).normalize().multiplyScalar(p.seaRadius);
-          waterInteraction.setPlanet(p.seed);
-          waterInteraction.inject(splashLocal, { strength: 1.9, speed: 9.4, foam: 1.4, kind: 'impact' });
-        }
-        if (this.campPlanet === p && this.destructibles) {
-          const cLocal = this.worldToCampPoint(blastWorld, new THREE.Vector3());
-          this.destructibles.explode(cLocal, 8.5, 15);
-        }
-        const playerDist = blastWorld.length();
-        if (playerDist < 8.5) {
-          this.applyPlayerDamage(52 * (1 - playerDist / 8.5), blastWorld);
-        }
-        this.scene.remove(g.mesh);
-        this.grenades.splice(i, 1);
-      }
     }
   }
 
@@ -988,7 +851,6 @@ export class SurfaceGameplay {
     shipView = null,
     recallInFlight = false,
     surfaceWeapons = null,
-    weaponsList = null,
     rainWetness = 0,
     sunDirWorld = null,
     sunColor = null,
@@ -1013,8 +875,7 @@ export class SurfaceGameplay {
 
     const walking = state === 'walk' && !!planet && !!walkCtl;
     if (!walking && this.wasWalking) {
-      // Boarding ship replenishes grenades & suit shield
-      this.grenadeCount = this.maxGrenades;
+      // Boarding ship replenishes the suit shield
       this.suitShield = this.maxSuitShield;
     }
     this.wasWalking = walking;
@@ -1035,12 +896,11 @@ export class SurfaceGameplay {
       const siteNorm = new THREE.Vector3(...planet.civilizationSite.landingZone.normal).normalize();
       const siteLocal = siteNorm.multiplyScalar(planet.surfaceRadius(siteNorm));
       if (walkCtl.posLocal.distanceToSquared(siteLocal) < 550 * 550) {
-        const isRogue = planet.civilizationSite.type === 'mining-outpost';
         this.outpostRobots.deployOutpost(planet, siteLocal, {
           hounds: 2,
           gulls: 2,
-          passive: !isRogue,
-          friendly: false,
+          passive: true,
+          friendly: true,          // (nobody out here is at war with anybody)
           patrolRadius: 26,
         });
       }
@@ -1109,7 +969,7 @@ export class SurfaceGameplay {
       }
     }
 
-    // Update Outpost / Combat Robots
+    // Update outpost robots
     if (this.outpostRobots.deployed && navPos) {
       this.outpostRobots.update(dt, {
         navPos,
@@ -1131,15 +991,11 @@ export class SurfaceGameplay {
         ship,
         shipView,
         surfaceWeapons,
-        weaponsList,
       });
     }
 
-    // Grenades, FX, Shield & Environmental Audio
+    // FX, Shield & Environmental Audio
     if (!paused) {
-      this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
-      if (this.grenades.length && navPos) this._updateGrenades(dt, navPos);
-
       this.sinceDamaged += dt;
       if (this.sinceDamaged > 3.8 && this.suitShield < this.maxSuitShield) {
         this.suitShield = Math.min(this.maxSuitShield, this.suitShield + dt * 22);
@@ -1174,9 +1030,7 @@ export class SurfaceGameplay {
     }
 
     // Update Walk-Mode Tactical HUD
-    const activeIdx = surfaceWeapons ? surfaceWeapons.index : 0;
-    const activeDef = weaponsList ? weaponsList[activeIdx] : null;
-    const activeVm = surfaceWeapons?.models?.[activeIdx]?.viewmodel;
+    const activeVm = surfaceWeapons?.models[surfaceWeapons.index]?.viewmodel;
     this.hud.update(dt, {
       active: walking && !aboard,
       paused,
@@ -1184,7 +1038,6 @@ export class SurfaceGameplay {
       reloading: Boolean(activeVm && activeVm.isReloading()),
       ads: activeVm ? activeVm.ads : 0,
       spread: activeVm ? activeVm.spread : 0.015,
-      isShotgun: Boolean(activeDef?.isShotgun),
       shield: this.suitShield / this.maxSuitShield,
       jets: walking && !aboard ? walkCtl.jets.left : 1,
     });
@@ -1224,7 +1077,6 @@ export class SurfaceGameplay {
     ship = null,
     shipView = null,
     surfaceWeapons = null,
-    weaponsList = null,
     rudder = 0,
     daylight = 0,
     clouded = 0,
@@ -1302,8 +1154,6 @@ export class SurfaceGameplay {
       const slideDirWorld = walkCtl.sliding
         ? planet.localOffsetToWorld(walkCtl.slideDir, new THREE.Vector3()).normalize()
         : null;
-      const curWeaponDef = weaponsList && surfaceWeapons ? weaponsList[surfaceWeapons.index] : null;
-      const curVm = surfaceWeapons?.models?.[surfaceWeapons.index]?.viewmodel;
       const body = this.fpBody;
       const footRadius = walkCtl.posLocal.length() - walkCtl.eyeHeight;
       // On a rock, a trunk or the foot of the ramp the field is what lies below:
@@ -1335,8 +1185,7 @@ export class SurfaceGameplay {
         wrist,
         foregroundArms: finder,      // (whoever takes a picture has no arms in it, but for their shadow)
         loose: skydiveCtl?.holding > 0 ? { grips: skydiveCtl.rig.jumper.grips, w: skydiveCtl.holding, eye: walkCtl.eyeHeight } : null,
-        held: surfaceWeapons?.rig.visible ? curVm?.root : null,
-        release: this.grenadeCooldown / .65,
+        held: surfaceWeapons?.rig.visible ? surfaceWeapons.models[surfaceWeapons.index]?.viewmodel.root : null,
         reach: shipView?.reach && { age: shipView.t - shipView.reach.start },
         swim: walkCtl.swimBlend > 1e-3 ? {
           blend: walkCtl.swimBlend,
@@ -1365,8 +1214,6 @@ export class SurfaceGameplay {
         slide: walkCtl.sliding,
         slideDir: slideDirWorld,
         sprint: walkCtl.running,
-        ads: curVm?.ads || 0,
-        hasScope: !!curWeaponDef?.hasScope,
       });
       walkCtl.strideScale = this.fpBody.gait.shorten;
       this.fpBodyMode = this.fpBody.root.visible ? 'walk' : 'hidden';
@@ -1590,8 +1437,6 @@ export class SurfaceGameplay {
       fpBodyVisible: this.fpBody.root.visible,
       fpBodyMode: this.fpBodyMode,
       fpBodyLayer: this.fpBody._layer,
-      grenades: this.grenadeCount,
-      liveGrenades: this.grenades.length,
       suitShield: Math.round(this.suitShield),
       fx: this.fx.stats ? this.fx.stats() : null,
     };

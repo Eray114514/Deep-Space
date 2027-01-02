@@ -217,11 +217,11 @@ export class FirstPersonBody {
   }
 
   update(dt, {
-    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, mount = null, head = null, loose = null, armLayer = null,
+    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, held = null, dive = null, mount = null, head = null, loose = null, armLayer = null,
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
-    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, snow = 0, fov = 62, wrist = null, eyeAt = null,
+    inCockpit = false, skydiving = false, groundHeight = null, beat = null, stride = null, water = 0, snow = 0, fov = 62, wrist = null, eyeAt = null,
   } = {}) {
     const seat = seatPose?.pivot ? seatPose : null;
     const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
@@ -241,9 +241,8 @@ export class FirstPersonBody {
     this.light.land.value.lerp(this._land, soon);
 
     // Nothing of the body is in a magnified sight; whoever watches keeps it all.
-    const scoped = !external && (Number(ads) || 0) > .6 && !!hasScope;
     const shown = this.enabled && (state === 'walk' || state === 'shipwalk' || dive || (seat && sit > 1e-3))
-      && !(inCockpit && !seat) && !skydiving && !scoped;
+      && !(inCockpit && !seat) && !skydiving;
     if (!shown) {
       this.root.visible = false;
       this._live = false; this.over.way = null; this.over.left = 0;
@@ -257,7 +256,7 @@ export class FirstPersonBody {
     this._soak(dt || 0, water, swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0);
     this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
-    this.motion = { held, seat, pitch, lookYaw, dive, mount, loose, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
+    this.motion = { held, seat, pitch, lookYaw, dive, mount, loose, reach, swim: this.wSwim > 1e-3 ? swim : null };
     // the seat's back has the place of the pack
     // Seen from within, the head and the arms a tool is drawn with are shadow only.
     const armed = !external && (held || foregroundArms);
@@ -537,7 +536,7 @@ export class FirstPersonBody {
     // As people go at this pace, in steps so much longer than theirs were
     const longer = g.step / g.stride.step, more = clamp(Math.pow(longer, .6), .35, 1.2) * clamp(speed / Math.min(.85, g.stride.pace), .3, 1), S = g.stride.at(g.phase, more), M = S.mid;
 
-    const press = reaching(this.motion.reach, this._localPos, yaw), thrown = this.motion.release || 0;
+    const press = reaching(this.motion.reach, this._localPos, yaw);
 
     // Lean: into the pace, the slope, and against being pushed
     const fwd = this.vel.x * -Math.sin(yaw) + this.vel.z * -Math.cos(yaw);
@@ -551,7 +550,7 @@ export class FirstPersonBody {
     const climb = Math.max(0, g.slope), descend = Math.max(0, -g.slope);
     let lean = .015 * (1 - m) + clamp(push * .016, -.21, .17)
       + climb * .42 * m - descend * .22 * m + .74 * low + .24 * kneel + this.drop * 1.5;
-    lean += .06 * press.w + .10 * thrown;
+    lean += .06 * press.w;
     if (external) lean += Math.max(0, -pitch - .5) * .30 * (1 - k);
     this.lean += (lean - this.lean) * ease(9, dt);
     this.bank += (clamp(aside * .020 + g.turn * speed * .012, -.20, .20) - this.bank) * ease(7, dt);
@@ -562,7 +561,7 @@ export class FirstPersonBody {
     turned(pose.pelvisQ, L * share, g.hipYaw, this.bank * .5 + .070 * shift * rest).multiply(twisted(_q, M, 3, going));
     // The ribs answer the hips and keep to the way the eyes go
     // (and a shoulder goes after the hand that reaches or throws)
-    const ribs = g.hipYaw * .32 + (press.i ? .24 : -.24) * press.w - .34 * thrown;
+    const ribs = g.hipYaw * .32 + (press.i ? .24 : -.24) * press.w;
     turned(_chest, L - .008 * breath * (1 - m * .5), ribs, this.bank - .048 * shift * rest).multiply(twisted(_q, M, 6, going));
     _r.copy(pose.pelvisQ).slerp(_chest, lerp(.5, .66, k));
     pose.waistQ.copy(pose.pelvisQ).invert().multiply(_r);

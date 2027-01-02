@@ -8,12 +8,9 @@ import { HudCaptions } from './hud-captions.js';
 import { distanceFigure } from './hud-readings.js';
 import { t } from './i18n/index.js';
 
-// Taken from the game's own models by tools/hud-shapes.mjs. The guns share one
-// scale, 480 px a metre.
+// Taken from the game's own models by tools/hud-shapes.mjs.
 const SHAPES = 'assets/ui/shapes/';
-const SIZE = { ship: [361, 75], rover: [286, 131],
-  guns: [[424, 164], [383, 150], [443, 161], [338, 179], [488, 118], [118, 95]] };
-const GUN_SCALE = 148 / 480, CHOSEN = 1.32;
+const SIZE = { ship: [361, 75], rover: [286, 131], gun: [424, 164] };
 
 const f = (v, n = 2) => v.toFixed(n);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -143,11 +140,11 @@ const shape = (name, [w, h], width, cls = '') => `<img class="${cls}" src="${SHA
 const figure = d => { const { value, unit } = distanceFigure(d); return `${value}<i>${unit}</i>`; };
 
 // A magazine from the side, one leaf a round, the last one in at the top: what
-// is spent goes dark. Shells stand in a straight tube.
+// is spent goes dark.
 const WIDE = 23;
 function magazine(size) {
   const pitch = Math.min(150 / size, 8.6), tall = pitch * size, thick = Math.min(pitch * .62, 4.6);
-  const lean = size <= 10 ? 0 : 13 * tall / 150, h = thick / 2;
+  const lean = 13 * tall / 150, h = thick / 2;
   const body = k => `M${f(.4 - k)} 0C${f(2 - k)} ${f(-h * .8 - k)} 4.2 ${f(-h - k)} 6.4 ${f(-h - k)}H${f(WIDE + k)}V${f(h + k)}H6.4C4.2 ${f(h + k)} ${f(2 - k)} ${f(h * .8 + k)} ${f(.4 - k)} 0Z`;
   let rounds = '';
   for (let i = 0; i < size; i++) {
@@ -156,8 +153,6 @@ function magazine(size) {
   }
   return `<svg width="${WIDE}" height="${f(tall)}" viewBox="0 0 ${WIDE} ${f(tall)}">${rounds}</svg>`;
 }
-const FRAG = `<svg width="17" height="23" viewBox="0 0 17 23"><g fill="none" stroke="rgba(0,8,12,.42)" stroke-width="3.4" stroke-linejoin="round"><ellipse cx="7.4" cy="15" rx="5" ry="6.4"/><path d="M5.2 6.6h4.4M4.8 3.2h6.4c2.4.6 3.4 2.6 3.7 6.6"/></g>
-  <ellipse cx="7.4" cy="15" rx="5.2" ry="6.6" fill="currentColor"/><path d="M5.3 5.2h4.2v2.6H5.3z" fill="currentColor"/><path d="M4.6 3.1h6.3c2.5.5 3.7 2.8 4 7.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2.6 13h9.6M2.6 17h9.6" stroke="rgba(6,14,18,.55)"/></svg>`;
 
 // A silhouette, as its neighbours are: a band for the wrist, and the mark of a map on it.
 const WRIST = '<svg class="wh-wrist" width="28" height="34" viewBox="0 0 30 36"><g fill="currentColor"><path d="M9.4 1h11.2l1.3 5.8H8.1zM8.1 29.2h13.8L20.6 35H9.4z"/><path fill-rule="evenodd" d="M6.2 8.4h17.6l3.2 3.2v12.8l-3.2 3.2H6.2L3 24.4V11.6zM15 11a5 5 0 0 0-5 5c0 3.3 3 5.6 5 9 2-3.4 5-5.7 5-9a5 5 0 0 0-5-5z"/><circle cx="15" cy="16" r="1.9"/></g></svg>';
@@ -168,8 +163,7 @@ const LAMP = '<svg class="wh-wrist" width="34" height="25" viewBox="0 0 34 25"><
 const GOAL = '<svg class="wm-goal" width="15" height="15" viewBox="0 0 15 15"><path d="M7.5 1.4l6.1 6.1-6.1 6.1-6.1-6.1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1.7" fill="currentColor"/></svg>';
 // The two blades of a gate, and who goes through.
 const RACE = '<svg class="wh-wrist" width="36" height="32" viewBox="0 0 36 32"><g fill="currentColor"><path d="M10.600 1C4.600 6.200 1.600 12.600 1.800 19.400c.1 4 1.500 7.800 4 11.200h4.600C7.600 26.600 6.400 22.600 6.400 18.400 6.400 12.400 7.900 6.600 10.600 1zM25.400 1c6 5.200 9 11.600 8.800 18.400-.1 4-1.500 7.800-4 11.200h-4.600c2.800-4 4-8 4-12.200 0-6-1.500-11.800-4.200-17.400z"/><circle cx="19.200" cy="9.400" r="2.500"/><path d="M15.600 12.600l4.600.2 2.400 4.200 2.800 1.200-.7 1.500-3.700-1.200-1.200-1.800-1.100 3 2.700 3-.7 4.700h-1.900l.3-3.900-3.700-3.300 1.300-4.700-2.700 1.900-.9 2.900-1.600-.5.9-3.700z"/><path d="M10.600 27.200l14.600 2.600-.3 1.500-14.600-2.600z"/></g></svg>';
-const CALL = { race: RACE, wrist: WRIST, rover: shape('rover', SIZE.rover, 42), lift: LIFT, ship: shape('ship', SIZE.ship, 74), lamp: LAMP, gun: shape('gun-1', SIZE.guns[0], 66) };
-const PICK_TIME = 1.7;
+const CALL = { race: RACE, wrist: WRIST, rover: shape('rover', SIZE.rover, 42), lift: LIFT, ship: shape('ship', SIZE.ship, 74), lamp: LAMP, gun: shape('gun-1', SIZE.gun, 66) };
 const USED = 'deepspace.called.v1';
 
 function remembered() {
@@ -195,8 +189,8 @@ export class WalkHud {
     this.captions = new HudCaptions(host);
     this.up = false;
     this.marks = {};
-    this.gun = { index: -1, size: 0, picked: 0 };
-    host.insertAdjacentHTML('beforeend', '<div class="wh-fall wh-fall-l"></div><div class="wh-fall wh-fall-r"></div><div class="wh-pick-fall"></div><div class="wh-marks"></div><div class="wh-calls wh-l"></div><div class="wh-calls wh-r"></div>');
+    this.gun = { size: 0 };
+    host.insertAdjacentHTML('beforeend', '<div class="wh-fall wh-fall-l"></div><div class="wh-fall wh-fall-r"></div><div class="wh-marks"></div><div class="wh-calls wh-l"></div><div class="wh-calls wh-r"></div>');
     this.field = host.querySelector('.wh-marks');
     this.falls = { l: host.querySelector('.wh-fall-l'), r: host.querySelector('.wh-fall-r') };
     this.items = {};
@@ -212,10 +206,8 @@ export class WalkHud {
       this.field.append(pin, side);
       this.marks[id] = { pin, side, at: '', texts: [...pin.querySelectorAll('.wm-text span'), ...side.querySelectorAll('.wm-text span')], act: pin.querySelector('.wm-act') };
     }
-    this.weapon = html('<section class="wg"><div class="wg-text"><div class="wg-count"></div><div class="wg-frags"></div></div><div class="wg-magazine"></div></section>');
-    this.pick = html(`<section class="ws">${SIZE.guns.map((size, i) => `<div><span></span>${shape('gun-' + (i + 1), size, size[0] * GUN_SCALE)}<b>${i + 1}</b></div>`).join('')}</section>`);
-    host.append(this.weapon, this.pick);
-    this.pickFall = host.querySelector('.wh-pick-fall');
+    this.weapon = html('<section class="wg"><div class="wg-text"><div class="wg-count"></div></div><div class="wg-magazine"></div></section>');
+    host.append(this.weapon);
   }
 
   /** The key glyphs or the language changed. */
@@ -223,7 +215,6 @@ export class WalkHud {
     this.captions.redraw();
     for (const { key, word } of Object.values(this.items)) key.html = word.html = null;
     for (const { act } of Object.values(this.marks)) act.html = null;
-    this.weapon.frags = null;
   }
 
   /**
@@ -234,7 +225,7 @@ export class WalkHud {
    *   calls   { wrist, rover, lift, ship, lamp, gun }, see CallTeller
    *   marks   { ship, rover, goal }: null or { eye: camera space, distance, act }
    *   lens    the two scales of the projection
-   *   gun     null or { index, names, ammo, size, load, frags, maxFrags, key }
+   *   gun     null or { ammo, size, load }
    */
   update(dt, view) {
     if (!view) {
@@ -263,7 +254,7 @@ export class WalkHud {
       this.elapsed = 0;
     }
     this.drawMarks(view);
-    this.drawGun(dt, view.gun);
+    this.drawGun(view.gun);
   }
 
   drawCalls(calls) {
@@ -323,22 +314,11 @@ export class WalkHud {
     }
   }
 
-  drawGun(dt, gun) {
-    const { weapon, pick } = this, now = this.gun;
+  drawGun(gun) {
+    const { weapon } = this, now = this.gun;
     weapon.classList.toggle('is-on', !!gun);
     this.host.querySelector('.hc-fall-r').classList.toggle('is-on', !!gun);
     if (gun) {
-      if (gun.index !== now.index) {
-        if (now.index >= 0) now.picked = PICK_TIME;
-        now.index = gun.index;
-        [...pick.children].forEach((row, i) => {
-          const on = i === gun.index, k = on ? GUN_SCALE * CHOSEN : GUN_SCALE, [w, h] = SIZE.guns[i], image = row.querySelector('img');
-          row.classList.toggle('on', on);
-          row.firstElementChild.textContent = on ? gun.names[i] : '';
-          image.width = w * k;
-          image.height = h * k;
-        });
-      }
       if (gun.size !== now.size) {
         now.size = gun.size;
         now.lit = null;
@@ -352,13 +332,6 @@ export class WalkHud {
         weapon.querySelector('.wg-count').textContent = gun.ammo;
         weapon.querySelectorAll('.wg-magazine g').forEach((round, i) => { round.setAttribute('class', i < gun.ammo ? 'in' : i < full ? 'new' : ''); });
       }
-      if (put(weapon, 'frags', `${gun.frags}/${gun.maxFrags}/${gun.key}`)) {
-        weapon.querySelector('.wg-frags').innerHTML = (gun.key ? formatPrompt(`[${gun.key}]`) : '')
-          + Array.from({ length: gun.maxFrags }, (_, i) => FRAG.replace('<svg', `<svg class="${i < gun.frags ? '' : 'spent'}"`)).join('');
-      }
-    } else now.picked = 0;
-    now.picked = Math.max(0, now.picked - dt);
-    pick.classList.toggle('is-on', now.picked > 0);
-    this.pickFall.classList.toggle('is-on', now.picked > 0);
+    }
   }
 }

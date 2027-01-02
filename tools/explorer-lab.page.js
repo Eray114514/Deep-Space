@@ -241,7 +241,6 @@ const SCENES = {
       seatPose: { pivot: [0, y, z], yaw: 0, slide: 0, turn: 0, rudder: 0, stick: cockpit?.stick?.quaternion, throttle: cockpit?.throttle, floorY: y + .018, blend: 1 } };
   },
   switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
-  throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
 };
 let clock = 0, deck = null, ship = null, view = null, bed = null;
 const nav = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3() }, lens = new THREE.PerspectiveCamera(); lens.domElement = document.createElement('div');
@@ -259,7 +258,7 @@ function step(dt) {
   forward.copy(north).multiplyScalar(Math.cos(walker.yaw)).addScaledVector(east, Math.sin(walker.yaw));
   foot.copy(walker.posLocal).addScaledVector(up, -walker.eyeHeight); foot.y -= R;
   body.update(dt, {
-    state: 'walk', external: true, held: null, release: 0, reach: null,
+    state: 'walk', external: true, held: null, reach: null,
     swim: walker.swimBlend > 1e-3 ? { blend: walker.swimBlend, phase: walker.swimPhase, move: walker.swimMove, ahead: walker.swimAhead, sprint: walker.swimSprint, surface: walker.eyeHeight + (R + (sea ?? 0)) - walker.posLocal.length() } : null,
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,

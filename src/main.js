@@ -155,7 +155,6 @@ import { PortalView } from './portal/portal-view.js';
 import { SurfaceWeapons, SURFACE_WEAPONS } from './surface-weapons.js';
 import { SurveyUnits } from './surface/robots.js';
 import { SurfaceGameplay } from './surface/surface-gameplay.js';
-import { buildFragGrenade } from './weapons/weapons-engine.js';
 import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from './world-config.js';
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
@@ -963,10 +962,8 @@ async function prewarmOutdoor(background) {
   if (!weaponPipelinesWarmed && !weaponPipelinesWarmPending && surfaceWeapons?.rig) {
     weaponPipelinesWarmPending = true;
     const warmWeapons = async () => {
-      if (parallelOpening) await weaponModels;
       if (!isCurrent()) return;
       await prepare(() => {
-        if (!parallelOpening) surfaceWeapons.prewarmModels(0, QUALITY_LOW ? 1 : undefined);
         const rigVis = surfaceWeapons.rig.visible;
         const lightVis = surfaceWeapons.lighting?.root?.visible;
         const prevModelVis = surfaceWeapons.models.map((m) => m?.group?.visible ?? false);
@@ -2014,13 +2011,9 @@ const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   canUse: () => state === 'walk' && !paused && !starMap?.isOpen && !outings.aboard && !outings.picking && !fieldCamera?.active
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
   // gunshot, reload foley and dry click are procedural synthesized sounds
-  onEvent: (type, data, def) => audio.weaponEvent(type, data, def),
+  onEvent: (type, data) => audio.weaponEvent(type, data),
   renderer,
 });
-// Build the viewmodels while trees and roots are still in workers. Their
-// canvas readbacks would otherwise wait behind all the world uploads.
-const weaponModels = parallelOpening ? surfaceWeapons.prepareModels(yieldOpening) : null;
-weaponModels?.catch(() => {}); // warmWeapons reports failures after setup.
 // HALCYON survey units (quadruped dog and drone, patrol-only) share the
 // surface procedural material library; prewarmed in idle time (below).
 const surveyUnits = new SurveyUnits({
@@ -2042,7 +2035,6 @@ const surfaceGameplay = new SurfaceGameplay({
     texture: surfaceWeapons.lighting.environmentTexture || surfaceWeapons.lighting.skyProbe?.target?.texture,
     intensity: surfaceWeapons.lighting.reflectionScale ?? 1,
   }),
-  grenadeFactory: () => buildFragGrenade(),
 });
 surfaceWeapons.shotResolver = (eye, dir, def) => surfaceGameplay.resolveShot(eye, dir, {
   planet: walkCtl.planet || nearest,
@@ -2051,13 +2043,6 @@ surfaceWeapons.shotResolver = (eye, dir, def) => surfaceGameplay.resolveShot(eye
   damage: def?.damage ?? 28,
   impulse: def?.impulse ?? 6,
   maxRange: 180,
-});
-surfaceWeapons.onGrenade = () => surfaceGameplay.throwGrenade({
-  planet: walkCtl.planet || nearest,
-  navPos: nav.pos,
-  eyeWorld: camera.getWorldPosition(new THREE.Vector3()),
-  dirWorld: camera.getWorldDirection(new THREE.Vector3()),
-  playerVelLocal: walkCtl.hSpeed,
 });
 // Build the robots in idle time after startup on hardware GPUs so the first
 // landing does not stall.
@@ -7695,19 +7680,14 @@ function updateWalkHud(dt) {
 
   let gun = null;
   if (surfaceWeapons.armed && !aboard && !walkCtl.swimming) {
-    const index = surfaceWeapons.pendingIndex >= 0 ? surfaceWeapons.pendingIndex : surfaceWeapons.index;
-    const def = SURFACE_WEAPONS[index], model = surfaceWeapons.models[index], vm = model?.viewmodel;
-    gun = { index, names: GUN_NAMES, size: def.magSize, ammo: model?.ammo ?? def.magSize,
-      // shells go in one by one and are counted as they do
-      load: vm?.isReloading() && !def.isShotgun ? smoothstep(.3, .85, vm.reloadProgress()) : null,
-      frags: surfaceGameplay.grenadeCount, maxFrags: surfaceGameplay.maxGrenades, key: tutorialHintsEnabled() ? 'Q' : '' };
+    const def = SURFACE_WEAPONS[surfaceWeapons.index], { ammo, viewmodel: vm } = surfaceWeapons.models[surfaceWeapons.index];
+    gun = { size: def.magSize, ammo, load: vm.isReloading() ? smoothstep(.3, .85, vm.reloadProgress()) : null };
   }
   const { elements } = camera.projectionMatrix;
   walkHud.update(dt, { place: walkGround.place, light: envDay * envInAtmo, calls, marks, lens: [elements[0], elements[5]], gun,
     hold: cab || picking || wrist || surfaceWeapons.ads || surfaceGameplay.hud.hurt || document.getElementById('location-card')?.classList.contains('is-shown') });
   if (raceHud) { raceHud.race = racing(); raceHud.update(dt, camera, nav); }
 }
-const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
 
 /** What the mark in the picture points at on this world: the place one is bound for, or the start of a race one was asked to. */
 const startMark = { name: '', at: null, metres: 0 };
@@ -9866,7 +9846,6 @@ function renderWorldFrame() {
     }
     surfaceWeapons.prepareLighting();
     renderRiftPortal();
-    surfaceWeapons.renderScopeView(renderer);
     finishSurfaceBootstrap();
     if (pipelineResizePending && !pipelineResourcesBusy()) sizePost();
     // Behind the loading card the first picture waits for its programs. Once somebody is
@@ -10998,7 +10977,6 @@ function updateFrame(rafTs) {
     shipView,
     recallInFlight,
     surfaceWeapons,
-    weaponsList: SURFACE_WEAPONS,
     rainWetness: surfaceWeapons.wetness,
     sunDirWorld: lightingFrame.keyDirectionWorld,
     sunColor: lightingFrame.keyColor,
@@ -11396,7 +11374,6 @@ function updateFrame(rafTs) {
     ship,
     shipView,
     surfaceWeapons,
-    weaponsList: SURFACE_WEAPONS,
     rudder: clamp((spaceCtl.lookInput.yaw || 0) + spaceCtl.strafeCommand * 0.6, -1, 1),
     daylight: clamp(envDay * envInAtmo, 0, 1),
     sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
@@ -14199,21 +14176,9 @@ window.NMS = {
     return true;
   },
   surfaceReload: () => surfaceWeapons.reload(),
-  throwGrenade: () => surfaceGameplay.throwGrenade({
-    planet: walkCtl.planet || nearest,
-    navPos: nav.pos,
-    eyeWorld: camera.getWorldPosition(new THREE.Vector3()),
-    dirWorld: camera.getWorldDirection(new THREE.Vector3()),
-    playerVelLocal: walkCtl.hSpeed,
-  }),
-  spawnCombatEncounter: (opts = {}) => surfaceGameplay.spawnCombatEncounter({
-    planet: walkCtl.planet || nearest,
-    playerLocal: walkCtl.posLocal,
-    ...opts,
-  }),
   surfaceGameplayState: () => surfaceGameplay.stats(),
   surfaceWeaponState: () => {
-    const activeModel = surfaceWeapons.ensureModel(surfaceWeapons.index);
+    const activeModel = surfaceWeapons.models[surfaceWeapons.index];
     return {
       index: surfaceWeapons.index,
       weaponId: SURFACE_WEAPONS[surfaceWeapons.index].id,
@@ -14233,29 +14198,7 @@ window.NMS = {
       stance: walkCtl.stance,
       crouching: walkCtl.crouching,
       sliding: walkCtl.sliding,
-      grenades: surfaceGameplay.grenadeCount,
-      scopeEyeBox: activeModel.opticGlass?.material?.uniforms?.eyeBox?.value ?? null,
     };
-  },
-  async surfaceScopeSample() {
-    if (!SURFACE_WEAPONS[surfaceWeapons.index].hasScope) return null;
-    const size = 32;
-    const pixels = await renderer.readRenderTargetPixelsAsync(
-      surfaceWeapons.scopeTarget,
-      (surfaceWeapons.scopeTarget.width - size) / 2,
-      (surfaceWeapons.scopeTarget.height - size) / 2,
-      size,
-      size,
-    );
-    let luminance = 0;
-    let litPixels = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const [r, g, b] = [0, 1, 2].map((k) => 255 * THREE.DataUtils.fromHalfFloat(pixels[i + k]));
-      const value = r * 0.2126 + g * 0.7152 + b * 0.0722;
-      luminance += value;
-      if (value > 4) litPixels++;
-    }
-    return { luminance: luminance / (size * size), litPixels, totalPixels: size * size };
   },
   // seam accounting: unmorphed LOD level changes with their apparent size
   lod: () => ({ ...lodStats }),

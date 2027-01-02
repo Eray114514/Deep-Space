@@ -27,8 +27,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
   const events = [], context = {
     renderer: { info: { reset() { events.push('reset'); } } },
     camera: {},
-    surfaceWeapons: { prepareLighting() { events.push('lighting');if (fault === 'lighting') throw null; },
-      renderScopeView() { events.push('scope');if (fault === 'scope') throw null; } },
+    surfaceWeapons: { prepareLighting() { events.push('lighting');if (fault === 'lighting') throw null; } },
     renderRiftPortal() { events.push('portal');if (fault === 'portal') throw null; },
     finishSurfaceBootstrap() { events.push('bootstrap');if (bootstrapReady) context.surfacePipelinesReady = true; },
     pipelineResizePending: true, pipelineResourcesBusy: () => false, sizePost() { events.push('resize'); },
@@ -70,7 +69,7 @@ test(() => {
 test(() => {
   const f = worldFixture();assert.equal(f.run(), true);
   assert.deepEqual(f.context.view, ['space/chase', null]);
-  assert.deepEqual(f.events, ['admitted', 'reset', 'lighting', 'portal', 'scope', 'bootstrap', 'resize', 'graph', 'fence']);
+  assert.deepEqual(f.events, ['admitted', 'reset', 'lighting', 'portal', 'bootstrap', 'resize', 'graph', 'fence']);
   assert.equal(f.context.gradePass_.uniforms.uTime.value, 12);
   f.context.ship.foregroundOnly = false;assert.equal(f.run(), true);
   f.context.shipView.viewMode = 'cockpit';assert.equal(f.run(), true);
@@ -127,7 +126,7 @@ for (const options of [{ ready: false }, { shipPending: true }]) test(() => {
   const f = worldFixture(options);assert.equal(f.run(), false);
   assert.equal(f.events.includes('graph'), false);assert.equal(f.events.at(-1), 'fence');
 });
-for (const fault of ['lighting', 'portal', 'scope']) test(() => {
+for (const fault of ['lighting', 'portal']) test(() => {
   const f = worldFixture({ fault });assert.equal(captured(f.run), null);assert.equal(f.events.includes('graph'), false);
 });
 test(() => {
@@ -143,46 +142,6 @@ test(() => {
   assert.equal(sky.visible, true, 'An aborted giant draw must restore the sky for subsequent views');
 });
 
-function scopeFixture(fault, error, lensVisible = true) {
-  const scopeTarget = { texture: {} }, lens = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
-  lens.material.map = scopeTarget.texture;lens.visible = lensVisible;
-  const group = new THREE.Group();group.add(lens);
-  const caller = {}, initial = { target: caller, face: 4, mip: 2 };
-  let target = caller, face = 4, mip = 2, draws = 0;
-  const subject = { index: 0, models: [],
-    rig: new THREE.Group(), scopeTarget, scopeCamera: new THREE.PerspectiveCamera(),
-    camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene() };
-  subject.models[subject.index] = { group, opticGlass: lens, hasScope: true };
-  const renderer = {
-    getRenderTarget: () => target, getActiveCubeFace: () => face, getActiveMipmapLevel: () => mip,
-    setRenderTarget(value, nextFace = 0, nextMip = 0) {
-      target = value;face = nextFace;mip = nextMip;
-      if (fault === 'bind' && value === scopeTarget) throw error;
-      if (value === caller) {
-        if (fault === 'restore') throw error;
-        if (fault === 'draw-and-restore') throw new Error('secondary restore failure');
-      }
-    },
-    clear() { if (fault === 'clear') throw error; },
-    render(scene, camera) {
-      draws++;assert.equal(scene, subject.scene);assert.equal(camera, subject.scopeCamera);
-      assert.equal(subject.rig.visible, false);assert.equal(lens.visible, false);
-      if (fault === 'draw' || fault === 'draw-and-restore') throw error;
-    },
-  };
-  return { subject, renderer, run: () => SurfaceWeapons.prototype.renderScopeView.call(subject, renderer),
-    restored() { assert.deepEqual({ target, face, mip }, initial);assert.equal(subject.rig.visible, true);assert.equal(lens.visible, lensVisible); },
-    get draws() { return draws; }, dispose() { lens.geometry.dispose();lens.material.dispose(); } };
-}
-for (const fault of [null, 'bind', 'clear', 'draw', 'restore', 'draw-and-restore']) {
-  for (const error of [null, undefined, false, new Error('scope draw')]) test(() => {
-    const f = scopeFixture(fault, error, false);
-    try {
-      if (fault) assert.equal(captured(f.run), error);else { f.run();assert.equal(f.draws, 1); }
-      f.restored();
-    } finally { f.dispose(); }
-  });
-}
 test(() => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), lighting = new WeaponLighting(scene, camera);
   const material = new THREE.MeshStandardMaterial(), source = new THREE.Mesh(new THREE.BoxGeometry(), material);

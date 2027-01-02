@@ -107,7 +107,7 @@ export class Hands {
 
   /** Before the bones are laid: where each hand has to be. */
   hold(body, pose, origin, yaw) {
-    const { motion, external, wSeat } = body, { held, dive, mount, loose, seat, pitch, reach, release } = motion;
+    const { motion, external, wSeat } = body, { held, dive, mount, loose, seat, pitch, reach } = motion;
     const base = _base.setFromAxisAngle(Y, yaw), at = body._localPos;
     for (const g of this.grips) { g.w = 0; g.much = 0; }
     if (this.current) this.current.root.visible = false;
@@ -151,15 +151,6 @@ export class Hands {
       g.pole.set((i ? 1 : -1) * .5, -1, .3).applyQuaternion(base);
       g.w = press;
       g.shape = POSES.point; g.much = press;
-    }
-    if (release > 0) {
-      // Follow through from the instant the thing leaves the hand.
-      const w = smoothstep(release, 0, .7), g = this.grips[0];
-      _p.set(-.19, 1.485 + .18 * release, -.52).applyQuaternion(base).add(origin);
-      handTurn(_q, _a.set(.1, .1, -1).applyQuaternion(base), _b.set(-.4, 1, 0).applyQuaternion(base));
-      if (g.w > 0) { g.p.lerp(_p, w); g.q.slerp(_q, w); } else { g.p.copy(_p); g.q.copy(_q); g.w = w; g.pole.set(-.5, -1, .3).applyQuaternion(base); }
-      pose.curl[0] = lerp(.6, .03, w);
-      g.much *= 1 - w;
     }
     if (seat && wSeat > 0) {
       // See command_seat.py. The stick and the keypad ride the rotating chair:

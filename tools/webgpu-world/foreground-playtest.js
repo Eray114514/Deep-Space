@@ -70,29 +70,16 @@ try {
         } finally { target.dispose(); }
       });
       assert.ok(markingPixels > 20, 'PAC-9 receiver markings must pass depth testing: ' + markingPixels);
-      await page.evaluate(() => NMS.surfaceWeapon(2));
-      await page.waitForFunction(() => NMS.surfaceWeaponState().index === 2 && NMS.surfaceWeaponState().equip === 'ready');
       await page.mouse.move(640, 360);
       await page.mouse.down({ button: 'right' });
-      await page.waitForFunction(() => NMS.surfaceWeaponState().ads && NMS.surfaceWeaponState().scopeEyeBox > 0.8);
+      await page.waitForFunction(() => NMS.surfaceWeaponState().ads);
       await page.screenshot({ path: `${out}/ads-${backend}.png` });
       const stats = await page.evaluate(async () => {
-        const { renderer, nodePipeline, surfaceWeapons } = NMS._internals;
-        const target = surfaceWeapons.scopeTarget;
-        const data = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height,
-          renderer.isWebGPURenderer ? 0 : new Uint8Array(target.width * target.height * 4));
-        const colors = new Set();
-        let lit = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          colors.add(data[i] * 65536 + data[i + 1] * 256 + data[i + 2]);
-          if (Math.max(data[i], data[i + 1], data[i + 2]) > 4) lit++;
-        }
-        return { webgpu: !!renderer.isWebGPURenderer, lit, colors: colors.size,
-          samples: nodePipeline.foregroundPass.msaaTarget?.samples || 1 };
+        const { renderer, nodePipeline } = NMS._internals;
+        return { webgpu: !!renderer.isWebGPURenderer, samples: nodePipeline.foregroundPass.msaaTarget?.samples || 1 };
       });
       console.log(backend, { ...stats, markingPixels }, [...errors].slice(0, 8));
       assert.equal(stats.webgpu, backend === 'webgpu');
-      assert.ok(stats.lit > 16 && stats.colors > 4, 'scope must resolve scene detail');
       assert.equal(errors.size, 0);
     } finally { await browser.close(); }
   }
