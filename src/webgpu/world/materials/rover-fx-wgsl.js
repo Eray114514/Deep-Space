@@ -60,7 +60,9 @@ fn lampsOn(p: vec3f, up: vec3f) -> Lamplight {
   let key = mix(U.uKey.rgb, vec3f(dot(U.uKey.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.45 * white);
   let toLamp = in.lampWay / max(length(in.lampWay), 1e-5); let side = 0.5 + 0.5 * dot(lobe, toLamp);
   let lamps = in.lamp * (0.14 + 0.62 * side * side + 0.28 * white + 0.6 * pow(saturate(-toLamp.z), 6.0) * (1.0 - a));
-  let lit = lamps + U.uSky.rgb * (0.72 + 0.28 * ball.y + 0.5 * white) + key * (U.uKey.w * (0.16 + 0.74 * facing * facing) + 1.3 * through * (1.0 - a));
+  // Powder swallows none of it: light goes on through the whole cloud, so that even its far side is as bright as the slope, and brighter with the sun behind it
+  let glow = mix(through, pow(saturate(-dot(back, U.uSun.xyz)), 2.5) * U.uSun.w, white);
+  let lit = lamps + U.uSky.rgb * (0.72 + 0.28 * ball.y + 0.5 * white) + key * (U.uKey.w * (mix(0.16, 0.32, white) + 0.74 * facing * facing) + 1.3 * glow * (1.0 - a * (1.0 - 0.5 * white)));
   return vec4f(in.tint * lit / 3.14159265 * a, a);
 }
 `;
