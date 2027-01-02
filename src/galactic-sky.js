@@ -258,7 +258,7 @@ export class GalacticSky {
     const target = skyTransmission(camera, origin, system);
     if (this.gain == null) this.gain = target;
     const rate = target < this.gain ? 6 : 1.65;
-    this.gain += (target - this.gain) * -Math.expm1(-rate * Math.min(dt, .1));
+    this.gain += (target - this.gain) * -Math.expm1(-rate * Math.min(Math.max(dt, 0), .1));
     return this.gain;
   }
 

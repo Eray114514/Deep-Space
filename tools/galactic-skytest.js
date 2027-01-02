@@ -100,6 +100,13 @@ for (const star of [...catalog.records, blackHoleSystem]) {
 }
 assert.equal(seen.size, catalog.records.length + 1);
 
+// A clock set back by seconds leaves the eye as it was: it once threw the gain far below
+// nothing, and every star punched a black square into the rings behind it.
+{
+  const eye = Object.assign(Object.create(GalacticSky.prototype), { gain: .36 }), deep = { planets: [], starViews: [] };
+  for (const dt of [-7.4, 0, .016, 4]) { const gain = eye.adapt(camera, origin, deep, dt); assert.ok(gain >= .36 && gain <= 1, `the eye after ${dt} s: ${gain}`); }
+}
+
 // Simulate delayed loading, rerouting and return. Geometry and diffuse
 // light must switch together and retain atmospheric and transit masking.
 const scene = new THREE.Scene();

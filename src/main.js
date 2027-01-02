@@ -10286,7 +10286,7 @@ function updateFrame(rafTs) {
   }
   const frameCpuStart = performance.now();
   if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
-  const realDt = shot ? shot.dt : clock.getDelta();
+  const realDt = shot ? shot.dt : Math.max(0, clock.getDelta());     // (a clock set back, as a film's is, takes nothing back)
   // Frames requested by a menu still take the normal render path with
   // simulation time frozen when paused.
   // The controller's quick wheel slows the world while it is open.
