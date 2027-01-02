@@ -148,6 +148,16 @@ try {
     assert.equal(f.worker.queue[0],retry);assert.equal(f.worker.terminated,false);f.drain();assert.equal(f.stream.ready,true);
   });
 
+  test('a worker that never comes is asked for ever more seldom, and is at once again after one that answered',()=>{
+    const f=fixture(),now=performance.now;let at=1000;performance.now=()=>at;
+    try {
+      f.update(0);for(let k=0;k<600;k++){if(!f.worker.terminated)f.worker.fail('offline');at+=1000/60;f.update(0);}
+      assert.ok(f.instances.length>3&&f.instances.length<8,`${f.instances.length} in ten seconds`);
+      at+=30000;f.update(0);f.drain();assert.equal(f.stream.ready,true);const made=f.instances.length;
+      f.worker.fail('once more');f.update(0);assert.equal(f.instances.length,made+1);
+    } finally {performance.now=now;}
+  });
+
   test('a failed worker cannot replace cached frames or overwrite its terminal error before restart',()=>{
     const f=fixture();f.update(0);f.drain();const worker=f.worker,token=f.stream.token,previous=f.stream.frames.get(0);
     worker.fail('terminal failure');const versions=f.versions();

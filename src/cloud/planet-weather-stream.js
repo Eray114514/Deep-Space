@@ -14,7 +14,7 @@ function mixFrames(out,first,second,mix,held,blend,length=out.length) {
 export class PlanetWeatherStream {
   constructor(planet) {
     this.planet=planet; this.frames=new Map(); this.pending=new Set();
-    this.desired=[];this.inFlight=null;this.failedHours=new Set();this.workerFailed=false;
+    this.desired=[];this.inFlight=null;this.failedHours=new Set();this.workerFailed=false;this.losses=0;this.askAgainAt=0;
     this.forecastRequests=new Map();
     this.generations=new WeakMap();this.generation=0;
     this.publicationOwner={};
@@ -45,6 +45,7 @@ export class PlanetWeatherStream {
         // exists. Treat that protocol response as a failed worker, not a job.
         if(data.error&&data.token===undefined&&data.hours===undefined){this.failWorker(data.error);return;}
         if(data.token!==this.token)return;
+        if(!data.error)this.losses=0;
         const active=this.inFlight?.hours===data.hours&&this.inFlight.token===data.token;
         // Existing-hour replacement is a real revision transaction, but must
         // never release a different request's slot or accept an old token.
@@ -68,6 +69,9 @@ export class PlanetWeatherStream {
   }
   failWorker(error) {
     this.error=error;this.workerFailed=true;this.pending.clear();this.inFlight=null;
+    // The next one is asked for at once, and the ones after it ever more seldom: without a
+    // connection every frame would ask for the script again.
+    this.askAgainAt=this.losses++?performance.now()+Math.min(30000,250*2**this.losses):0;
     this.worker?.terminate();
   }
   dispatch() {
@@ -102,7 +106,7 @@ export class PlanetWeatherStream {
     // Only an external tick retries failed jobs/workers. Error completions
     // can drain the remaining desired hours without creating a retry spin.
     this.failedHours.clear();
-    if(this.workerFailed)this.startWorker();
+    if(this.workerFailed&&performance.now()>=this.askAgainAt)this.startWorker();
     return this.advance(hours,force);
   }
   advance(hours,force=false) {
