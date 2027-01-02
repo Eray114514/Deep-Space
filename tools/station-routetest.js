@@ -44,7 +44,7 @@ try {
   };
   const press = key => page.keyboard.press(key);
   const shot = name => page.screenshot({ path: `${out}/${name}.png` });
-  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=hangar&quality=performance&time=1.5`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=hangar&quality=performance&time=3.7`);
   await wait(() => NMS.state === 'hangar' && NMS._internals.ship.heroLoaded);
   assert.equal(await page.evaluate(() => NMS.port().bay.id), 'A01');
   assert.equal(downloads.size, 0, 'D04 must not download on startup');

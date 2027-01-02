@@ -82,7 +82,7 @@ async function run() {
       throw error;
     }
   };
-  const mode=hero?'':'&scene=hangar&nohero=1&nolock=1&time=1.5';
+  const mode=hero?'':'&scene=hangar&nohero=1&nolock=1&time=3.7';
   await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22&home=0${mode}${portQuery}`);
   if (hero) {
     await page.locator('#hero-splash').click();

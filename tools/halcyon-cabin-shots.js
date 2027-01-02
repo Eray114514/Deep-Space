@@ -41,7 +41,7 @@ try {
   page.on('pageerror', report);
   page.on('console', m => { if (m.type() === 'error') report(m.text() + ' ' + m.location().url); });
   const wait = predicate => page.waitForFunction(predicate, null, { timeout: 30000 });
-  const url = new URL('http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=1.5&buildms=22');
+  const url = new URL('http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=3.7&buildms=22');
   if (process.env.SHIP_ASSETS) url.searchParams.set('shipassets', '/' + process.env.SHIP_ASSETS + '/');
   await openTestGame(page, url.href);
   await wait(() => NMS.state === 'hangar' && NMS._internals.ship.heroLoaded);

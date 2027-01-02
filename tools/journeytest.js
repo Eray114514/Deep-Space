@@ -54,7 +54,7 @@ const steer = async (how, ...points) => {
 const KEYS = { go: () => page.keyboard.down('w'), halt: () => page.keyboard.up('w') }, STICK = { go: () => page.evaluate(() => __padAxes([0, -1])), halt: () => page.evaluate(() => __padAxes([0, 0])) };
 const prompt = (word) => until(`"${word}" is offered`, (w) => document.querySelector('#interact-prompt')?.textContent.includes(w), word);
 const stay = (what) => page.evaluate((s) => (0, eval)(`((s) => (${s}))(NMS._internals.departure.port.stay)`), what);
-const wake = async (first) => { if (first) { await page.goto(`http://127.0.0.1:${port}/assets/`).catch(() => {}); await page.evaluate(() => localStorage.clear()).catch(() => {}); } await open(`scene=home&fresh=${first ? 1 : 0}&time=1.5`); await until('in bed', () => NMS._internals.departure?.stay?.lying, null, 90000); };
+const wake = async (first) => { if (first) { await page.goto(`http://127.0.0.1:${port}/assets/`).catch(() => {}); await page.evaluate(() => localStorage.clear()).catch(() => {}); } await open(`scene=home&fresh=${first ? 1 : 0}&time=3.7`); await until('in bed', () => NMS._internals.departure?.stay?.lying, null, 90000); };
 // The first picture of the day, passed over with a key; the eyes, opened; and up, to sit on the edge of the bed until somebody writes
 const morning = async (name, skip, use) => {
   await until('the picture at the window', () => NMS._internals.opening.film && NMS._internals.opening.t > .6, null, 60000); await picture(`${name}1-window`); await skip(); await until('asleep', () => !NMS._internals.opening.film);
@@ -69,7 +69,7 @@ const down = async (how, use, name) => {
   await page.evaluate(() => { const d = NMS._internals.departure; d.yaw = Math.PI; d.pitch = -.12; }); await wait(300); await picture(`${name}-ride`); await wait(2200); await picture(`${name}-ride-open`); await page.evaluate(() => { const d = NMS._internals.departure; d.yaw = 0; d.pitch = 0; });
   await until('it is down', () => { const s = NMS._internals.departure.port.stay; return s.car === 'a01' && s.doors.landing === 1; }, null, 30000); await picture(`${name}-a01`); await how.go(); await until('out of it', () => !NMS._internals.departure.stay); await wait(500); await how.halt(); await wait(700); await picture(`${name}-stores`);
 };
-const inPort = async (query) => { await open(`scene=hangar&time=1.5&${query}`); await until('the storeroom', () => NMS.state === 'hangar' && !NMS._internals.arrival, null, 90000); await wait(600); };
+const inPort = async (query) => { await open(`scene=hangar&time=3.7&${query}`); await until('the storeroom', () => NMS.state === 'hangar' && !NMS._internals.arrival, null, 90000); await wait(600); };
 const land = async (i, dir, way) => {
   await page.evaluate(([i, dir, way]) => { NMS.landAt(i, dir, way); NMS.setSunAltitude(i, 34); NMS.shipVisible?.(false); }, [i, dir, way]);
   await until('on foot', () => NMS.state === 'walk' && (NMS.surfaceWarmupState?.().ready ?? true), null, 120000); await until('standing', () => NMS._internals.walkCtl.grounded, null, 60000);

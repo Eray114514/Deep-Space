@@ -30,7 +30,7 @@ try {
     d.eye.x = x; d.eye.z = z; d.velocity.setScalar(0);
     d.yaw = yaw; d.pitch = pitch;
   }, [x,z,yaw,pitch]);
-  await openTestGame(page, 'http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=1.5&buildms=22');
+  await openTestGame(page, 'http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=3.7&buildms=22');
   await wait(() => NMS.state === 'hangar' && NMS._internals.ship.heroLoaded);
   await page.mouse.click(960,540);
   await wait(() => document.pointerLockElement);

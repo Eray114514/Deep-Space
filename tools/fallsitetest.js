@@ -17,6 +17,7 @@ import { WristInGame } from '../src/atlas/in-game.js';
 import { LETTERS } from '../src/farshore/letters.js';
 import { findLandingSite } from '../src/ship-landing.js';
 import { WorldCourse } from '../src/world-course.js';
+import { TIANQUE } from '../src/station/sites.js';
 import { Rig } from './world-flight-rig.js';
 
 const galaxyId = ACTIVE_GALAXY_ID, { seed } = getGalaxyConfig(galaxyId), catalog = new GalaxyCatalog(seed), V = Vector3, v = ({ x, y, z }) => new V(x, y, z), finish = (walk) => { let step; while (!(step = walk.next()).done); return step.value; };
@@ -96,8 +97,11 @@ if (!isMainThread) {
 
   // ---- the ship's program brings her before it, turned to it, with nothing in between
   const sights = [first, ...[[.61529, .47618, .62823], [.58107, .41973, .69727], [-.15265, -.61891, .77048]].map(([x, y, z]) => trueFall(home, { x, y, z }).site)];
-  // (the first job is flown to from over the port, two thousand kilometres, at the few pictures a second of a slow machine, and at many)
-  const { rig: late } = fly(home, first, new V(1, 0, 0), 'the first job, from the port', { high: 390000, hz: 9 }); assert.ok(late.seconds < 240); fly(home, first, new V(1, 0, 0), 'the first job, from the port', { high: 390000, hz: 50 });
+  // (the first job is flown to from over the port, a thousand kilometres, at the few pictures a second of a slow machine, and at many)
+  const round = TIANQUE.longitude * Math.PI / 180, below = new V(Math.cos(round), 0, Math.sin(round)); assert.ok(below.angleTo(v(first.dir)) * R < 1.2e6, 'and not half a world away');
+  // (and what lies under the port is mostly land, with a sea in it: whoever leaves it looks down on that)
+  { let land = 0, all = 0; const from = below.clone().multiplyScalar(R + TIANQUE.altitude), horizon = Math.acos(R / (R + TIANQUE.altitude)), side = new V(0, 1, 0), east = new V().crossVectors(side, below); for (let i = 0; i < 400; i++) { const a = i * 2.39996, r = horizon * Math.sqrt((i + .5) / 400), d = below.clone().multiplyScalar(Math.cos(r)).addScaledVector(side, Math.sin(r) * Math.sin(a)).addScaledVector(east, Math.sin(r) * Math.cos(a)); const to = d.clone().multiplyScalar(R).sub(from), far = to.length(), w = -to.dot(d) / far ** 3; all += w; if (home.height(d, 512) > home.seaLevel) land += w; } assert.ok(land / all > .5 && land / all < .95, `land under the port: ${(100 * land / all).toFixed(0)}%`); }
+  const { rig: late } = fly(home, first, below, 'the first job, from the port', { high: 390000, hz: 9 }); assert.ok(late.seconds < 240); fly(home, first, below, 'the first job, from the port', { high: 390000, hz: 50 });
   for (const [i, site] of sights.entries()) for (const km of i ? [30] : [60, 1]) {
     const stand = v(site.stand).normalize(), start = stand.clone().applyAxisAngle(new V(.3, .5 + i, .4).cross(stand).normalize(), km * 1000 / R), of = `fall ${i} from ${km} km`, { rig, program } = fly(home, site, start, of), water = v(site.water);
     if (!i) assert.ok(findLandingSite(home, rig.nav.pos.clone(), rig.nav.quat.clone(), { horizonQuat }).landable, `${of}: and there is ground to set down on`);

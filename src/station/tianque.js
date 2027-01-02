@@ -62,6 +62,9 @@ export class HomePort extends OrbitalPort {
     this.site = site;
     this.bay = bay;
     this.planet = planet;
+    const round = new THREE.Quaternion().setFromAxisAngle(Y, -THREE.MathUtils.degToRad(site.longitude ?? 0));
+    this.over = X.clone().applyQuaternion(round);
+    this.stance = round.multiply(location);
     this.posUniv = new THREE.Vector3();
     this.group = new THREE.Group();
     this.group.name = site === TIANQUE ? 'Tianque / Rhea orbital' : 'Tianque / '+site.id;
@@ -76,8 +79,8 @@ export class HomePort extends OrbitalPort {
 
   update(hours) {
     const p = this.planet;
-    p.localPositionToWorld(tmp.copy(X).multiplyScalar(p.R + this.site.altitude),this.posUniv);
-    this.group.quaternion.copy(p.frameOrientation).multiply(location);
+    p.localPositionToWorld(tmp.copy(this.over).multiplyScalar(p.R + this.site.altitude),this.posUniv);
+    this.group.quaternion.copy(p.frameOrientation).multiply(this.stance);
     const now = realSecondsAt(hours);
     // Teleports and clock changes are not a physical sweep.
     this.elapsed = Math.abs(now-this.seconds)<.5 ? now-this.seconds : 0;
