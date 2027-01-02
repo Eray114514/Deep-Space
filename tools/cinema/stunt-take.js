@@ -1,18 +1,18 @@
 // What stunt-film.js does for one job. It is read anew for every job, so that it can be mended while the game runs.
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export default function takes({ page, dir, wait, errors }) {
 /** In the page: everything that is still on its way. */
-const PENDING = `() => { const n = {}, add = (k, v) => { v = +v; if (v > 0) n[k] = v; }, p = NMS._internals.universe.nearest?.planet ?? __shot?.planet; add('ground', !NMS.idle());
+const PENDING = `() => { const n = {}, add = (k, v) => { v = +v; if (v > 0) n[k] = v; }, p = NMS._internals.universe.nearest?.planet ?? window.__shot?.planet; add('ground', !NMS.idle());
   const f = NMS._ff, plants = NMS._plants, rocks = NMS._rocks; if (f) { add('trees', f.pending?.()); const v = f.voxels; if (v && !f.suspended) add('voxels', v.packs.filter((q) => !q.whole && (q.lead || q.species?.seen || q.species?.near)).length); }
   if (plants?.planet && plants.ready) add('plants', plants.pending.size + plants.queue.length + plants.incoming.length);
   if (rocks?.planet && rocks.ready) { add('rocks', rocks.decoded.length + rocks.pendingScans); add('cells', rocks.tiers.reduce((s, t) => s + t.pending.size + t.queue.length + t.local.length, 0)); } return n; }`;
-const settled = async (most, name) => { const t0 = Date.now(); let still = 0, left; while (Date.now() - t0 < most * 1000) { left = await page.evaluate(`(${PENDING})()`); still = Object.keys(left).length ? 0 : still + 1; if (still > 3) return; await wait(300); } console.log(name, 'still on its way', JSON.stringify(left)); };
+const settled = async (most, name, held) => { const t0 = Date.now(); let still = 0, left; while (Date.now() - t0 < most * 1000) { if (held) await page.evaluate(() => __shot.start()); left = await page.evaluate(`(${PENDING})()`); still = Object.keys(left).length ? 0 : still + 1; if (still > 3) return; await wait(300); } console.log(name, 'still on its way', JSON.stringify(left)); };
 
 /** Anything else that is to be seen: { name, eval: "js", settle: seconds, steps: [[seconds, "name of the picture", "js before it"], ...] } */
 async function look(job) {
-  const { name } = job; if (job.star !== undefined && (await page.evaluate(() => NMS.system().id)) !== (job.star || '0,0,0')) { await page.evaluate((id) => NMS.warpToStar(id), job.star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.idle(), job.star || '0,0,0', { timeout: 180000 }); }
+  const { name } = job; if (job.star !== undefined && (await page.evaluate(() => NMS.system().id)) !== (job.star || '0,0,0')) { await page.evaluate(async (id) => { for (let i = 0; i < 600 && NMS.state === 'warp'; i++) await new Promise((r) => setTimeout(r, 300)); NMS.teleport(0, 1.4, {}); await new Promise((r) => setTimeout(r, 1500)); return NMS.warpToStar(id); }, job.star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.state !== 'warp' && NMS.planets().length && NMS.idle(), job.star || '0,0,0', { timeout: 600000 }); }
   if (job.eval) { const said = await page.evaluate(job.eval); if (said !== undefined) console.log(name, JSON.stringify(said)?.slice(0, 1500)); } if (job.settle) await settled(job.settle, name);
   if (job.film) await page.evaluate(() => __film.start());
   for (const [secs, label, before] of job.steps ?? [[.5, 'at']]) {
@@ -23,29 +23,55 @@ async function look(job) {
 }
 
 async function take(job) {
-  const { name, star = '', fps = 60, every = 1 } = job;
-  if ((await page.evaluate(() => NMS.system().id)) !== (star || '0,0,0')) { await page.evaluate((id) => NMS.warpToStar(id), star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.idle(), star || '0,0,0', { timeout: 180000 }); }
+  const { name, star = '' } = job;
+  if ((await page.evaluate(() => NMS.system().id)) !== (star || '0,0,0')) { await page.evaluate(async (id) => { for (let i = 0; i < 600 && NMS.state === 'warp'; i++) await new Promise((r) => setTimeout(r, 300)); NMS.teleport(0, 1.4, {}); await new Promise((r) => setTimeout(r, 1500)); return NMS.warpToStar(id); }, star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.state !== 'warp' && NMS.planets().length && NMS.idle(), star || '0,0,0', { timeout: 600000 }); }
   const said = await page.evaluate(async (job) => {
-    NMS.setAdaptiveQualityLocked?.(true); const { Stunts, wayOf } = await import('/tools/cinema/stunts.js'), planets = NMS.planets(), i = planets.findIndex((p) => (p.bodyId ?? p.id) === job.body); if (i < 0) throw Error('no such world: ' + job.body);
-    const planet = NMS._internals.universe.system.planets[i], way = wayOf(job.path, planet.R), from = Math.max(0, Math.round((job.from ?? 0) / 4)), at = way[from], on = way[Math.min(way.length - 1, from + 3)].clone().sub(at).normalize();
+    NMS.setAdaptiveQualityLocked?.(true); const { Stunts, wayOf } = await import('/tools/cinema/stunts.js'), find = () => NMS.planets().findIndex((p) => (p.bodyId ?? p.id) === job.body); for (let k = 0; k < 2000 && find() < 0; k++) await new Promise((r) => setTimeout(r, 300));      // (the worlds of a system come one after the other)
+    const planets = NMS.planets(), i = find(); if (i < 0) throw Error('no such world: ' + job.body + ' in ' + NMS.system().id + ' ' + planets.map((p) => p.bodyId ?? p.id).join(' '));
+    const planet = NMS._internals.universe.system.planets[i], way = wayOf(job.path, planet.R), from = Math.max(0, Math.round((job.from ?? 0) / 4)), { begin } = job, v3 = (a) => way[0].clone().fromArray(a), at = way[begin ? Math.max(0, Math.min(from, Math.floor(begin.i))) : from], on = begin ? v3(begin.on) : way[Math.min(way.length - 1, from + 3)].clone().sub(at).normalize();
     for (const it of [NMS.bike, NMS.snowboard, NMS.skis].filter(Boolean)) { if (it.__rides) { it.ride.update = it.__rides; it.__rides = null; } it.stow(); }
     NMS.landAt(i, at.toArray(), on.toArray()); if (job.weather) NMS.setWeatherFixture(i, job.weather);
-    if (job.sun !== undefined) { const up = at, side = up.clone().cross(on).normalize(), z = (job.azimuth ?? 90) * Math.PI / 180; NMS.setLocalSunAltitude(i, job.sun, { azimuthHint: on.clone().multiplyScalar(Math.cos(z)).addScaledVector(side, Math.sin(z)).toArray() }); }
+    // the sun so high, so far round from where it goes, on such a day after the first: the clouds are another day's. Asked for twice it is the very same moment.
+    const { nav } = NMS._internals, hours = {}; let first = null;
+    window.__sun = (high, round, day = 0) => {
+      const key = `${high}_${round}_${day}`, to = hours[key] ?? (first !== null && day ? first + day * (planet.spec?.rotationPeriodHours || 24) : null), side = at.clone().cross(on).normalize(), z = round * Math.PI / 180;
+      if (to !== null) { const here = planet.worldPositionToLocal(nav.pos, at.clone()), turned = planet.frameOrientation.clone().invert().multiply(nav.quat); NMS.setTime(to); planet.localPositionToWorld(here, nav.pos); nav.quat.copy(planet.frameOrientation).multiply(turned); }
+      const set = NMS.setLocalSunAltitude(i, high, { azimuthHint: on.clone().multiplyScalar(Math.cos(z)).addScaledVector(side, Math.sin(z)).toArray() }); hours[key] ??= set.hours; first ??= set.hours; return +set.hours.toFixed(3);
+    };
+    if (job.sun !== undefined) __sun(job.sun, job.azimuth ?? 90, job.day);
     window.__shot = { planet, way, from, at, on, i, it: { board: NMS.snowboard, ski: NMS.skis, bike: NMS.bike }[job.sport], Stunts }; return { world: planets[i].name, high: Math.round(planet.surfaceRadius(at) - planet.R), wind: planet.weatherField?.fixture ?? null };
-  }, job); console.log(name, JSON.stringify(said));
+  }, job); console.log(name, JSON.stringify(said)); console.log(name, 'threads', JSON.stringify(await page.evaluate(() => Object.fromEntries(Object.entries(window.__threads ?? {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1])))));
   await settled(job.settle ?? 150, name);
   // onto it, by the game's own steps, and there is where the ride begins
   const up = await page.evaluate(async (job) => {
     const { it, planet, at, on, way, from } = __shot, real = (ms) => new Promise((r) => setTimeout(r, ms)); for (let i = 0; i < 900 && !(it.ready && it.pool.ready !== false); i++) { it.wanted = true; it.load(); it.pool.load(); await real(40); }
+    // (her own way of standing aside, done: out of the picture, and there when she is called)
+    if (!job.ship) Object.assign(NMS._internals.ship, { landingPose: null, orbitalStandby: true, hoverMode: null, parkedLocal: null, parkedLocalQuat: null, parkedPosUniv: null, parkAmt: 0 }), NMS.shipVisible(false), NMS._internals.ship.group.position.addScaledVector(at, 4e4);
     __film.start(); const go = async (until, most = 20) => { for (let i = 0; i < most * 30; i++) { if (until()) return true; await __film.step(1000 / 30); } return false; };
-    const { walk } = it, by = on.clone().cross(at).normalize(); if (!it.lays(planet, walk.posLocal.clone().addScaledVector(by, 1.1), on)) return 'not laid: ' + it.where + ' ' + it.stage; await go(() => false, .2); const tell = () => `${it.stage} ${it.where} ${it.distance().toFixed(2)} m, grounded ${walk.grounded}, moves ${!!it.moves}, held ${!!it.held}`; let up = false; const told = [];
-    for (let k = 0; k < 4 && !up; k++) { it.use(6); await go(() => it.stage === 'ride' || !it.stage, 14); up = it.stage === 'ride'; if (!up) { told.push(tell()); await go(() => walk.grounded, 2); } }
-    if (!up) return 'never on: ' + told.join(' / '); const R = planet.surfaceRadius(at); it.put(at.clone().multiplyScalar(R), on); return 'on';
+    const { walk } = it, by = on.clone().cross(at).normalize(); const lays = () => it.lays(planet, walk.posLocal.clone().addScaledVector(by, 1.1), on); if (!lays() && (it.stow(), !lays())) return 'not laid: ' + it.where + ' ' + it.stage; await go(() => false, .2); const tell = () => `${it.stage} ${it.where} ${it.distance().toFixed(2)} m, grounded ${walk.grounded}, moves ${!!it.moves}, held ${!!it.held}`; let up = false; const told = [];
+    for (let k = 0; k < 6 && !up; k++) { if (it.held || it.moves) { told.push(`${it.work?.kind} at ${it.work?.t?.toFixed(1)}`); await go(() => !it.held && !it.moves, 25); } if (it.where !== 'ground' && it.where !== 'snow') { it.due = null; if (!it.lays(planet, walk.posLocal.clone().addScaledVector(by, 1.1), on)) { told.push('not laid again: ' + it.where); await go(() => false, 1); continue; } await go(() => false, .2); } it.use(6); await go(() => it.stage === 'ride' || !it.stage, 14); up = it.stage === 'ride'; if (!up) { told.push(tell()); await go(() => walk.grounded, 2); } }
+    if (!up) return 'never on: ' + told.join(' / '); const R = planet.surfaceRadius(at); const { begin } = job;
+    // (begun in the middle of a ride: at the place, and with the speed, that it has there on paper)
+    __shot.start = !begin ? () => it.put(at.clone().multiplyScalar(R), on) : () => { const { ride } = it, p = at.clone().fromArray(begin.at); it.put(p.multiplyScalar(planet.surfaceRadius(p)), on); ride.vel.copy(ride.travel).multiplyScalar(begin.speed); ride.speed = begin.speed; if (ride.wheels) { ride.charge = begin.charge; for (const w of ride.wheels) w.rate = begin.speed / .37; } else ride.fuel = begin.charge; };
+    __shot.start(); return 'on';
   }, job); if (up !== 'on') throw Error(up);
-  await page.evaluate(() => __film.stop()); await settled(job.settle ?? 90, name); await page.evaluate(() => __film.start());
+  await ride(job);
+  // and again at once, as a film, under the sun that is asked for (<dir>/<name>.say.json: { sun, azimuth, skip, ... }); what is here need not be waited for twice
+  if (!job.then) return; const said2 = `${dir}/${name}.say.json`; console.log(name, 'asks'); for (let t = 0; t < (job.patience ?? 240) && !existsSync(said2); t++) await wait(1000);
+  if (!existsSync(said2)) { console.log(name, 'not answered'); return; } const more = JSON.parse(readFileSync(said2, 'utf8')); renameSync(said2, `${said2}.done`); if (more.skip) { console.log(name, 'left out'); return; } const next = { ...job, ...job.then, suns: [], ...more, name: `F-${name}` };
+  console.log(next.name, 'at', await page.evaluate((a) => __sun(...a), [next.sun, next.azimuth, next.day ?? 0])); await ride(next);
+}
+
+async function ride(job) {
+  const { name, fps = 60, every = 1 } = job;
+  const failed = errors(), whole = page.__full ??= page.viewportSize(), full = job.size ?? whole; await page.setViewportSize(full);
+  await page.evaluate(() => __film.stop()); await settled(job.settle ?? 90, name, true);
+  // (the lamp on the head comes on by itself only the first time it gets dark)
+  if (job.lamp) for (let k = 0; k < 4 && !(await page.evaluate(() => document.body.innerText.includes('关闭头灯'))); k++) { await page.keyboard.press('KeyL', { delay: 80 }); await wait(700); }
+  await page.evaluate(() => { __film.start(); __shot.start(); });      // (time goes on while the ground comes in: they would roll off down the hill)
   await page.evaluate((job) => {
-    const { it, way, from, Stunts } = __shot, { ride, ground } = it, rider = __shot.rider = new Stunts({ ...job, ride, ground, way, from, sport: job.sport, script: job.script ?? [] }); __shot.air = []; __shot.t = -job.lead;
-    it.__rides = ride.update.bind(ride); ride.update = (dt, input) => { if (it.stage === 'ride' && dt > 2e-3) { const was = ride.grounded; rider.drive(dt, input); it.__rides(dt, input); if (was && !ride.grounded) __shot.up = [__shot.t, (ride.pos ?? ride.mass).y]; else if (!was && ride.grounded && __shot.up) { const [t, y] = __shot.up; if (__shot.t - t > .8) __shot.air.push([+t.toFixed(1), +(__shot.t - t).toFixed(2), Math.round(y - (ride.pos ?? ride.mass).y)]); } } else it.__rides(dt, input); };
+    const { it, way, from, Stunts } = __shot, { ride, ground } = it, { begin } = job, rider = __shot.rider = new Stunts({ ...job, ride, ground, way, from: begin?.i ?? from, sport: job.sport, script: begin?.script ?? job.script ?? [] }); if (begin) rider.turn = begin.turn; __shot.air = []; __shot.pace = []; __shot.t = -job.lead;
+    it.__rides = ride.update.bind(ride); ride.update = (dt, input) => { if (it.stage === 'ride' && dt > 2e-3) { const was = ride.grounded; rider.drive(dt, input); it.__rides(dt, input); if (__shot.pace.length < 40 && __shot.t >= -job.lead + __shot.pace.length * .25) __shot.pace.push(`${ride.speed.toFixed(0)}${ride.grounded ? '' : '^'}${ride.down ? '!' : ''}`); if (was && !ride.grounded) __shot.up = [__shot.t, (ride.pos ?? ride.mass).y]; else if (!was && ride.grounded && __shot.up) { const [t, y] = __shot.up; if (__shot.t - t > .8) __shot.air.push([+t.toFixed(1), +(__shot.t - t).toFixed(2), Math.round(y - (ride.pos ?? ride.mass).y)]); } } else it.__rides(dt, input); };
     it.beganAt = it.time - 99; document.getElementById('dev-fps')?.remove();      // (somebody who knows the keys)
     if (job.zoom) it.eye.zoomTo = job.zoom;
   }, job);
@@ -53,17 +79,25 @@ async function take(job) {
     const { it } = __shot, { eye } = it; __shot.t = t; for (const [a, b, yaw, pitch = 0] of job.look ?? []) if (t >= a && t < b) { const k = Math.sin(Math.PI * (t - a) / (b - a)); eye.look(yaw * k * ms / 1000, pitch * k * ms / 1000); }
     const first = (job.first ?? []).some(([a, b]) => t >= a && t < b); if (it.stage === 'ride' && !!eye.first !== first) it.view(); await __film.step(ms); return it.stage;
   }, [ms, t, job]);
-  for (let t = -(job.lead ?? 3); t < 0; t += 1 / 60) await step(1000 / 60, t);
+  // (what nobody sees of the run up to it is drawn small; the last of it as large as the rest, for whatever remembers the frame before)
+  const large = (k) => page.setViewportSize(k ? full : { width: 640, height: 360 }); let small = (job.lead ?? 3) > 3; await large(!small);
+  for (let t = -(job.lead ?? 3); t < 0; t += 1 / 60) { if (small && t > -2) { small = false; await large(true); } await step(1000 / 60, t); }
+  console.log(name, 'begins', JSON.stringify(await page.evaluate(() => { const { it, rider, from } = __shot, { ride } = it; return { speed: +ride.speed.toFixed(1), gone: Math.round(rider.i * 4 - from * 4), wide: +rider.wide.toFixed(1), grounded: ride.grounded, down: !!ride.down, stones: it.ground.stones?.length, fuel: ride.fuel }; })));
   const video = job.video ? spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps / every), '-c:v', job.png === false ? 'mjpeg' : 'png', '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-crf', String(job.crf ?? 12), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', `${dir}/${name}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] }) : null, over = video && new Promise((ok) => video.on('close', ok));
-  const t0 = Date.now(), frames = Math.round(job.seconds * fps), type = video && job.png !== false ? 'png' : 'jpeg'; let drawn = 0;
+  const t0 = Date.now(), frames = Math.round(job.seconds * fps), type = video && job.png !== false ? 'png' : 'jpeg'; let drawn = 0, stepped = 0;
   for (let k = 0; k < frames; k++) {
-    const stage = await step(dt, k / fps); if (stage !== 'ride') { console.log(name, 'off it at', (k / fps).toFixed(2)); break; }
-    if (k % every) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: 92 } : {}), timeout: 60000 }); drawn++;
+    const s0 = Date.now(), stage = await step(dt, k / fps); stepped += Date.now() - s0; if (stage !== 'ride') { console.log(name, 'off it at', (k / fps).toFixed(2)); break; }
+    if (k % every) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: video ? 97 : 92 } : {}), timeout: 60000 }); drawn++; if (video && drawn % 200 === 0) console.log(name, `${drawn} of ${frames / every}, ${((Date.now() - t0) / drawn).toFixed(0)} ms each, ${(stepped / (k + 1)).toFixed(0)} a step`);
     if (video) { if (!video.stdin.write(picture)) await new Promise((ok) => video.stdin.once('drain', ok)); } else writeFileSync(`${dir}/shots/${name}-${(k / fps).toFixed(2).padStart(5, '0')}.jpg`, picture);
-    if (errors() > 12) throw Error('the page keeps failing');
+    if (errors() - failed > 12) throw Error('the page keeps failing');
   }
   if (video) { video.stdin.end(); await over; }
-  const end = await page.evaluate((job) => { const { it, rider, air } = __shot; it.ride.update = it.__rides; it.__rides = null; __film.stop(); return { air, did: rider.log.filter((l) => l.t > (job.lead ?? 3)).map((l) => [+(l.t - (job.lead ?? 3)).toFixed(1), JSON.stringify(l.trick)]), speed: Math.round(it.ride.speed), at: Math.round(rider.i * 4), wide: Math.round(rider.wide) }; }, job);
+  // the same run on, under other suns: [[how high, how far round from where it goes, days later], ...]
+  for (const [high, round, day = 0] of job.suns ?? []) {
+    await page.evaluate((a) => __sun(...a), [high, round, day]);
+    for (let k = 0; k < 24; k++) await step(1000 / 30, job.seconds); writeFileSync(`${dir}/shots/${name}-sun_${high}_${round}${day ? '_' + day : ''}.jpg`, await page.screenshot({ type: 'jpeg', quality: 92, timeout: 60000 }));
+  }
+  const end = await page.evaluate((job) => { const { it, rider, air } = __shot; it.ride.update = it.__rides; it.__rides = null; __film.stop(); return { air, pace: __shot.pace.join(' '), did: rider.log.filter((l) => l.t > (job.lead ?? 3)).map((l) => [+(l.t - (job.lead ?? 3)).toFixed(1), JSON.stringify(l.trick)]), speed: Math.round(it.ride.speed), at: Math.round(rider.i * 4), wide: Math.round(rider.wide) }; }, job);
   console.log(name, JSON.stringify(end), `${drawn} pictures, ${((Date.now() - t0) / Math.max(1, drawn)).toFixed(0)} ms each`);
 }
   return (job) => (job.path ? take({ lead: 3, ...job }) : look(job));

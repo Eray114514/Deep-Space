@@ -24,6 +24,10 @@ page.on('console', (m) => { if (m.type() === 'error' || /validation|parsing WGSL
 await page.route('**/tools/cinema/stunts.js*', (r) => r.fulfill({ contentType: 'text/javascript', body: readFileSync(fileURLToPath(new URL('./stunts.js', import.meta.url)), 'utf8') }));
 await page.addInitScript(({ saved, profile, key }) => {
   localStorage.setItem(key, JSON.stringify(saved)); if (profile) window.__NMS_CAPTURE__ = { profile, busy: 0 };
+  // (how many threads are about, by name: a world that is left should take its own along)
+  const live = window.__threads = {}, Made = window.Worker; window.Worker = new Proxy(Made, { construct(T, args) {
+    const it = new T(...args), name = String(args[0]).split('/').pop().split('?')[0]; live[name] = (live[name] ?? 0) + 1; const end = it.terminate.bind(it); let over = false; it.terminate = () => { if (!over) { over = true; live[name]--; } end(); }; return it;
+  } });
   const real = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window), later = window.setTimeout.bind(window), never = window.clearTimeout.bind(window), moved = new WeakMap(); let n = 1e9;
   // Inside a step the clock creeps on, never past the next. What the page does by itself (its styles, what it puts off till later) goes by the same clock.
   const film = window.__film = { on: false, now: 0, step0: 0, size: 16, queue: [], waits: new Map(), real,
@@ -51,7 +55,7 @@ try {
   console.log('live');
   for (let n = 1, since = Date.now(); Date.now() - since < Number(a.idle) * 1000 && !existsSync(`${dir}/quit`);) {
     if (!existsSync(`${dir}/${n}.json`)) { await wait(400); continue; } await wait(150); const jobs = [JSON.parse(readFileSync(`${dir}/${n}.json`, 'utf8'))].flat(), began = Date.now(); n++;
-    for (const job of jobs) { try { const file = new URL('./stunt-take.js', import.meta.url); file.searchParams.set('at', statSync(fileURLToPath(new URL('./stunt-take.js', import.meta.url))).mtimeMs); await (await import(file)).default({ page, dir, wait, errors: () => errors })(job); } catch (e) { console.log(job.name, 'FAILED', String(e.stack || e).slice(0, 500)); await page.evaluate(() => __film.stop()).catch(() => {}); } if (existsSync(`${dir}/quit`)) break; }
+    for (const job of jobs) { if (existsSync(`${dir}/quit`)) break; try { const file = new URL('./stunt-take.js', import.meta.url); file.searchParams.set('at', statSync(fileURLToPath(new URL('./stunt-take.js', import.meta.url))).mtimeMs); await (await import(file)).default({ page, dir, wait, errors: () => errors })(job); } catch (e) { console.log(job.name, 'FAILED', String(e.stack || e).slice(0, 500)); await page.evaluate(() => __film.stop()).catch(() => {}); } if (existsSync(`${dir}/quit`)) break; }
     console.log('done', n - 1, `${((Date.now() - began) / 1000).toFixed(0)} s`); since = Date.now();
   }
 } finally { await browser.close(); server.close(); server.closeAllConnections?.(); }
