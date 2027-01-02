@@ -4284,13 +4284,13 @@ function returned() {
 }
 let afterReturn = false;
 // One comes back to a pause, and a pause is a picture that stands still. But the ground is still coming in
-// then, and the eye still opening: the picture goes on until both are done, and then it stands.
+// then, and what draws it, and the eye still opening: the picture goes on until all are done, and then it stands.
 let roundSince = null, roundBusy = 0;
 function comingRound() {
   if (roundSince === null) return false;
   const now = performance.now();
-  if (pendingChunks() > 0) roundBusy = now;
-  if (!afterReturn || !paused || now - roundBusy > 4000 || now - roundSince > 40000) roundSince = null;
+  if (pendingChunks() > 0 || programsComing.count > 0) roundBusy = now;
+  if (!afterReturn || !paused || now - roundBusy > 4000 || now - roundSince > 120000) roundSince = null;
   return roundSince !== null;
 }
 
