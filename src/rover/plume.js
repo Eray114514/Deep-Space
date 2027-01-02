@@ -10,7 +10,7 @@ const { clamp, smoothstep, lerp } = THREE.MathUtils;
 
 export class Plumes {
   /** nozzles: the middle of each mouth, in the axes of the craft. scale: how large a mouth is beside the hoist's. quick: how fast they answer. */
-  constructor(scene, nozzles, { scale = 1, seed = 0, name = 'stork-plume', quick = 6 } = {}) { this.scene = scene; this.nozzles = nozzles; this.scale = scale; this.seed = seed; this.name = name; this.quick = quick; this.thrust = 0; this.time = 0; }
+  constructor(scene, nozzles, { scale = 1, seed = 0, name = 'stork-plume', quick = 6, long = 1, bright = 1 } = {}) { this.scene = scene; this.long = long; this.bright = bright; this.nozzles = nozzles; this.scale = scale; this.seed = seed; this.name = name; this.quick = quick; this.thrust = 0; this.time = 0; }
 
   #build() {
     if (this.mesh || !webgpuPort('rover-plume')) return !!this.mesh;
@@ -33,7 +33,7 @@ export class Plumes {
     return true;
   }
 
-  /** root: the craft, or null when it is away; thrust 0..1.75; air: density, 1 at home; ground: metres down to it; layer: to be drawn in. */
+  /** root: the craft, or null when it is away; thrust 0..1.75; air: density, 1 at home; ground: metres to it the way they blow; layer: to be drawn in. */
   update(dt, root, thrust, air, night, ground, layer = 0) {
     if (!this.#build()) return;
     this.time = (this.time + dt) % 512;
@@ -43,8 +43,8 @@ export class Plumes {
     this.mesh.layers.set(layer);
     this.mesh.position.copy(root.position); this.mesh.quaternion.copy(root.quaternion); this.mesh.updateMatrixWorld(true);
     const thick = smoothstep(air, 0, .35), far = root.position.length();
-    this.uniforms.uJet.value.set(this.thrust, lerp(9, 2.4, thick) + lerp(7, 5.2, thick) * this.thrust, this.time, thick);
+    this.uniforms.uJet.value.set(this.thrust, (lerp(9, 2.4, thick) + lerp(7, 5.2, thick) * this.thrust) * this.long, this.time, thick);
     // seen from far off it is never less than a point of light
-    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / (MOUTH * this.scale)), lerp(1, .17, clamp(night, 0, 1)), Math.max(.3, ground / this.scale), clamp(night, 0, 1));
+    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / (MOUTH * this.scale)), this.bright * lerp(1, .17, clamp(night, 0, 1)), Math.max(.3, ground / this.scale), clamp(night, 0, 1));
   }
 }

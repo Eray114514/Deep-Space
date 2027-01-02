@@ -14,6 +14,7 @@ import { Pose } from '../explorer/rig.js';
 import { BoardEye } from './eye.js';
 import { boardGear } from './gear.js';
 import { SnowGround } from './ground.js';
+import { SunOverLand } from '../sun-over-land.js';
 import { Haul, STRAPS, Swing, hangs, moments, workPose } from './lift.js';
 import { HOLDS, Sling, TAKES, ringOf } from './sling.js';
 import { BoardSound } from './sound.js';
@@ -639,21 +640,9 @@ export class BoardRun {
   #sprays(dt, ride, ctx) {
     const { worn, ground, edge } = this, { spray } = worn; if (!ground.planet) return; const on = ride && this.aboard && this.stage === 'ride' && ride.grounded && ground.kind === 'snow' && !(this.#ramp(ride.pos.x, ride.pos.z) > .02);
     this.puff = max(0, this.puff - dt * 5); if (ride) worn.edge(ride, edge, this.rider);
-    if (ride && ctx.light) this.#sunny(dt, ctx.light); for (const d of [spray.sheet, spray.powder, spray.grain]) d.open = this.sunlit ?? 1;
+    if (ride && ctx.light) this.sunlit = (this.overLand ||= new SunOverLand()).update(dt, this.ground.planet, this.ground.toLocal(_e.copy(ride.at), _f), ctx.light.sun, !this.aboard); for (const d of [spray.sheet, spray.powder, spray.grain]) d.open = this.sunlit ?? 1;
     spray.update(dt, { from: edge.from, to: edge.to, velocity: ride ? ride.vel : _still, out: edge.out, up: ride ? ride.normal : UP, press: on ? clamp(edge.press + this.puff, 0, 1) : 0, skid: edge.skid }, ground, ctx.light, this.g);
     for (const d of [spray.sheet, spray.powder, spray.grain]) if (d.mesh) { d.mesh.layers.set(ctx.front ? this.front : 0); this.#place(d.mesh, _still, _q.identity(), ctx.nav); }
-  }
-
-  /** Whether the sun gets to them over the land: one place on its way there a frame, all of them where nobody has looked yet. */
-  #sunny(dt, light) {
-    const { ground, ride } = this, { planet } = ground, all = this.sunlit === undefined || !this.aboard;
-    const way = _d.copy(light.sun).applyQuaternion(_q.copy(planet.frameOrientation).invert());
-    for (let k = all ? RAYS : 1; k > 0; k--) {
-      const step = this.ray = ((this.ray ?? -1) + 1) % RAYS, far = 2.5 * 1.6 ** step, at = ground.toLocal(_e.copy(ride.at), _f).addScaledVector(way, far), r = at.length();
-      this.least = min(step ? this.least : 9, (r + .7 - planet.R - planet.height(at.divideScalar(r), planet.fullMaxFreq)) / far);
-      if (step === RAYS - 1) this.clear = smoothstep(this.least, -.02, .03);
-    }
-    this.sunlit = all ? this.clear ?? 1 : damp(this.sunlit, this.clear ?? 1, 4, dt);
   }
 
   // ---- for the rest of the game -------------------------------------------------------------
@@ -715,7 +704,7 @@ export class BoardRun {
     return this.aboard ? '' : null;
   }
 }
-const RAYS = 16, NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), REACHED = .40, TIPS = .3, ASIDE = .30, _g = new V(), _h = new V(), _from = [0, 0], _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
+const NOTHING = Object.freeze({}), STILL = Object.freeze({ brake: 1 }), REACHED = .40, TIPS = .3, ASIDE = .30, _g = new V(), _h = new V(), _from = [0, 0], _still = new V(), _spot = new V(), _at = new V(), _turn = new Q(), _east = new V(), _north = new V(), UP_Y = new V(0, 1, 0);
 
 
 /** What was done in the air, in a line. */

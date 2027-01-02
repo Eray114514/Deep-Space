@@ -4,7 +4,7 @@ import { sharedVolume } from './landing-wash-wgsl.js';
 import { shadeBody } from '../../../rover/shade.js';
 
 export const dustWGSL = /* wgsl */`
-struct DustUniforms { uSun: vec4f, uKey: vec4f, uSky: vec4f }   // (w: air to hang in; how much of a low sun gets through to the near side)
+struct DustUniforms { uSun: vec4f, uKey: vec4f, uSky: vec4f, uRise: vec4f }   // (w: air to hang in; how much of a low sun gets through to the near side); how the ground climbs along its x and z
 @group(2) @binding(0) var<uniform> U: DustUniforms;
 @group(2) @binding(1) var uNoise: texture_3d<f32>;
 @group(2) @binding(2) var uWrap: sampler;
@@ -34,8 +34,9 @@ fn lampsOn(p: vec3f, up: vec3f) -> Lamplight {
   let world = (object.modelMatrix * vec4f(aAt.xyz, 1.0)).xyz + (right * position.x + above * position.y) * aAt.w;
   out.position = frame.projectionMatrix * frame.viewMatrix * vec4f(world, 1.0);
   out.uv = position.xy; out.look = aLook; out.tint = aTint.rgb;
-  // metres over the ground it was raised from
-  out.above = vec2f(aLook.w + dot(right * position.x + above * position.y, up) * aAt.w, aAt.w);
+  // metres over the ground it was raised from, as that lies: reckoned from a level one a hillside cut it off in a straight line
+  let lies = normalize(vec3f(-U.uRise.x, 1.0, -U.uRise.y)); let off_ = normalize((object.modelMatrix * vec4f(lies, 0.0)).xyz);
+  out.above = vec2f(aLook.w * lies.y + dot(right * position.x + above * position.y, off_) * aAt.w, aAt.w);
   let seen = (frame.viewMatrix * vec4f(world, 1.0)).xyz; out.near = -seen.z;
   if (aLook.x > 0.003) { let lamps = lampsOn(seen, (frame.viewMatrix * vec4f(up, 0.0)).xyz); out.lamp = lamps.light; out.lampWay = lamps.way; }
   return out;
@@ -65,7 +66,7 @@ fn lampsOn(p: vec3f, up: vec3f) -> Lamplight {
 `;
 export function portRoverDust(material) {
   material.userData.wgslWorld = {
-    code: dustWGSL, layout: [['uSun', 'vec4f'], ['uKey', 'vec4f'], ['uSky', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aLook'], ['aTint']],
+    code: dustWGSL, layout: [['uSun', 'vec4f'], ['uKey', 'vec4f'], ['uSky', 'vec4f'], ['uRise', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aLook'], ['aTint']],
     textures: [{ binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } }],
     phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied', decal: true }, castShadow: false,
     onCompile(mat, renderer) {
@@ -187,7 +188,9 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
     let blue = mix(mix(vec3f(0.44, 0.68, 1.12), vec3f(0.30, 0.60, 1.28), air), mix(vec3f(0.36, 0.42, 0.62), vec3f(0.44, 0.50, 0.66), air), smoothstep(0.02, 0.40, s));
     // Who hangs on the hoist's line looks out from between the four. What passes that near is clear hot air, not a beam.
     let near = mix(1.0, smoothstep(3.0, 10.0, off), in.craft);
-    light += near * (blue * shell * 1.55 + vec3f(3.6, 4.6, 5.6) * core + vec3f(8.5, 8.6, 8.4) * shock) * len;
+    // (where it strikes the ground it is spent: cut off there by the ground itself it was a strip with an end to it)
+    let strikes = 1.0 - smoothstep(0.50, 0.97, d / U.uLook.z);
+    light += near * strikes * (blue * shell * 1.55 + vec3f(3.6, 4.6, 5.6) * core + vec3f(8.5, 8.6, 8.4) * shock) * len;
   }
   // an eye used to the dark sees the colour of it, which by day drowns in its brightness
   light *= mix(vec3f(1.0), vec3f(0.34, 0.74, 1.30), U.uLook.w * (1.0 - 0.6 * smoothstep(3.0, 9.0, light.g)));

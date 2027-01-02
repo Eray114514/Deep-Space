@@ -31,7 +31,7 @@ export class WheelDust {
     g.setAttribute('aTint', this.tintBuffer = new THREE.InstancedBufferAttribute(this.tint, 4).setUsage(THREE.DynamicDrawUsage));
     g.instanceCount = this.count; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 200);
     const V4 = () => ({ value: new THREE.Vector4() });
-    this.uniforms = { uSun: V4(), uKey: V4(), uSky: V4(), uNoise: { value: liteCloudNoiseTexture() } };
+    this.uniforms = { uSun: V4(), uKey: V4(), uSky: V4(), uRise: V4(), uNoise: { value: liteCloudNoiseTexture() } };
     const material = new THREE.ShaderMaterial({ uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     material.name = 'rover-dust'; webgpuPort('rover-dust')(material);
     this.mesh = new THREE.Mesh(g, material);
@@ -100,7 +100,7 @@ export class WheelDust {
     const first = !this.mesh.visible; this.mesh.visible = this.live > 0;
     if (!this.mesh.visible) return;
     this.atBuffer.needsUpdate = this.lookBuffer.needsUpdate = this.tintBuffer.needsUpdate = true;
-    const u = this.uniforms;
+    const u = this.uniforms; u.uRise.value.set(this.rise?.x || 0, this.rise?.z || 0, 0, 0);
     u.uSun.value.set(light.sun.x, light.sun.y, light.sun.z, air ? 1 : 0);
     // the lower the sun stands, the longer is its way through all the dust before the side one sees
     const high = _p.set(0, 1, 0).applyQuaternion(this.mesh.quaternion).dot(light.sun);

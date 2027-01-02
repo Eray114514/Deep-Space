@@ -15,6 +15,7 @@ import { HOVER, hangs, moments, workPose } from '../board/lift.js';
 import { Chase } from './chase.js';
 import { IbexFx } from './fx.js';
 import { TrailGround } from './ground.js';
+import { SunOverLand } from '../sun-over-land.js';
 import { Ibex, loadIbex } from './model.js';
 import { IbexRide, SAG } from './ride.js';
 import { Rider } from './rider.js';
@@ -538,7 +539,7 @@ export class IbexRun {
     fx.night = night; fx.layer = ctx.front ? this.front : 0; const kind = surface.wet > .15 ? 'water' : surface.kind, colour = surface.wet > .15 ? SPRAY : soil; fx.raises(kind, colour); this.fromWorld.copy(ground.back).multiply(_q.copy(ground.planet.frameOrientation).invert());
     const rides = this.stage === 'ride', still = this.quietly ||= { wheels: [], normal: UP, rough: 0, speed: 0, go: 0, skid: 0, slide: 0, down: 0, gravity: 9.8, vel: _zero }; still.gravity = this.g; still.wheels = [];
     const vel = this.velocity = (this.velocity || new V()).copy(ride.see.vel).applyQuaternion(ground.turn).applyQuaternion(ground.planet.frameOrientation); this.past.addScaledVector(vel, dt);
-    if (ctx.light) { for (const d of [fx.puffs, fx.clods]) if (d.mesh) { d.mesh.layers.set(fx.layer); this.#place(d.mesh, _zero, _q.identity(), nav); } fx.update(dt, rides ? ride : still, bike, _zero, ctx.light, this.floor_, { rush: rides ? this.eye.rush * (1 - .7 * night) : 0, velocity: vel, air: ctx.air, past: this.past }); }
+    if (ctx.light) { for (const d of [fx.puffs, fx.clods]) if (d.mesh) { d.mesh.layers.set(fx.layer); this.#place(d.mesh, _zero, _q.identity(), nav); } fx.open = (this.overLand ||= new SunOverLand()).update(dt, ground.planet, ground.toLocal(ride.pos, _a), ctx.light.sun, !rides); fx.update(dt, rides ? ride : still, bike, _zero, ctx.light, this.floor_, { rush: rides ? this.eye.rush * (1 - .7 * night) : 0, velocity: vel, air: ctx.air, past: this.past }); }
   }
   /** Nothing of it is there any more, but what it stirred up. */
   #still(ctx) { const { fx, bike } = this; bike.blow(1, _zero, _zero, 0); for (const f of [...fx.rear, ...fx.nose]) f.update(0, null, 0, 0, 0, 9); fx.clear(); for (const d of [fx.puffs, fx.clods]) if (d.mesh) d.mesh.visible = false; fx.rush.mesh.visible = false; void ctx; }
