@@ -4252,7 +4252,7 @@ function standBack(note) {
     setState('walk');
   } else if (note.place === 'aboard') {
     shipView.enterShipwalk(ship.parkedPosUniv, ship.parkedQuat, note.deck);
-    if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else setState('shipwalk');
+    if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else { shipView.viewMode = 'cockpit'; setState('shipwalk'); }
   } else {
     ship.shipQuat?.copy(nav.quat); shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase();
     setState('space');
@@ -4270,7 +4270,7 @@ function settleBack() {
     if (note.room && stay) { departure.yaw = note.yaw; departure.pitch = note.pitch; stay.putBack(departure, note.room); }
     else if (note.seat || note.deck) {
       shipView.enterShipwalk(ship.parkedPosUniv, ship.parkedQuat, note.deck);
-      if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else setState('shipwalk');
+      if (note.seat) { shipView.releaseToCockpit(); if (!note.inCockpit) shipView.forceChase(); setState('landed'); } else { shipView.viewMode = 'cockpit'; setState('shipwalk'); }
     } else if (note.eye) { departure.eye.fromArray(note.eye); departure.yaw = note.yaw; departure.pitch = note.pitch; departure.walk(0, {}); }
   }
   if (note.world || departure) note.since ??= performance.now();
