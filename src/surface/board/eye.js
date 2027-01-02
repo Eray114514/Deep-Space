@@ -23,7 +23,7 @@ export class BoardEye {
     this.across = across;
     this.position = new V(); this.quaternion = new Q(); this.fov = 0;
     this.back = new V(0, 0, 1); this.base = new V(); this.flow = new V(); this.head = new V(); this.headQ = new Q();
-    this.yaw = this.pitch = 0; this.rest = 9; this.drop = this.roll = this.near = this.grade = this.lift = this.over = 0; this.share = 1; this.side = 1; this.chest = 0; this.held = false;      // held: it stays where it was turned
+    this.yaw = this.pitch = 0; this.rest = 9; this.drop = this.roll = this.near = this.grade = this.lift = this.over = 0; this.share = 1; this.side = 1; this.aside = 0; this.chest = 0; this.held = false;      // held: it stays where it was turned
     this.first = false; this.inside = this.goes = 0; this.ease = 3.6;     // from out of the helmet to behind, and back: how far, how fast it goes, how quick it is
     this.zoom = this.zoomTo = 1; this.fresh = true;
     this.half = 41 * Math.PI / 180;     // half the height of the picture out of the helmet, and a little
@@ -86,9 +86,11 @@ export class BoardEye {
       this.flow.addScaledVector(_c.subVectors(to, this.base), w * w * h).addScaledVector(_c.subVectors(ride.vel, this.flow), Math.min(1, 2 * w * h)); this.base.addScaledVector(this.flow, h);
     }
     // nearer, and round to the side of the hand, when the board is held
-    this.near = now ? 0 : damp(this.near, ride.grab ? 1 : 0, ride.grab ? 3.2 : 2.4, dt); if (ride.grab) this.side = ride.grab === 3 ? -1 : 1;
+    this.near = now ? 0 : damp(this.near, ride.grab ? 1 : 0, ride.grab ? 3.2 : 2.4, dt);
+    // (one side for the whole of a leap: another hold in the same air does not send it round to the other)
+    if (ride.grab && this.near < .15) this.side = ride.grab === 3 ? -1 : 1; this.aside = now ? 0 : damp(this.aside, ride.grab ? this.side : 0, ride.grab ? 3.2 : 2.4, dt);
     const hill = down ? smoothstep(-_b.copy(down).normalize().y, 0, .6) * .6 : 0, falls = clamp(lerp(-ride.travel.y, hill, down ? slow : 0), -.3, .7), grade = this.grade = now ? falls : damp(this.grade, falls, 5, dt);
-    const yaw = this.yaw + .34 * this.near * this.side, pitch = clamp(.30 - .20 * grade + this.pitch + .10 * this.drop, -.6, 1.4), far = REACH * this.zoom * (1 + .10 * fast + .16 * this.drop) * (1 - .30 * this.near);
+    const yaw = this.yaw + .34 * this.aside, pitch = clamp(.30 - .20 * grade + this.pitch + .10 * this.drop, -.6, 1.4), far = REACH * this.zoom * (1 + .10 * fast + .16 * this.drop) * (1 - .30 * this.near);
     _c.copy(this.back).applyAxisAngle(UP, yaw); const out = _a.copy(_c).multiplyScalar(cos(pitch) * far); out.y = sin(pitch) * far + .55 * grade * far * cos(pitch) * cos(yaw);
     _spot.copy(this.base).addScaledVector(UP, 1.02);
     // never through the hill: where that stands behind, as it does on a steep one, the eye goes up over it and looks

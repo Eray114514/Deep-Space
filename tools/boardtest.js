@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Ride, BOARD } from '../src/surface/board/ride.js';
 import { height, middle, KICKERS, COURSE } from './board/course.js';
+import { BoardEye } from '../src/surface/board/eye.js';
 
 const { min, max, abs, atan2, sign } = Math, clamp = (x, a, b) => min(b, max(a, x)), DT = 1 / 60;
 const asks = (o) => ({ steer: 0, brake: 0, tuck: 0, crouch: false, jet: false, flip: 0, grab: 0, ...o });
@@ -137,6 +138,17 @@ for (const k of KICKERS) {
   for (let t = 0; t < 2.2; t += DT) { ride.update(DT, asks({ steer: t < 1.4 ? -1 : 1 })); rider.update(DT, ride, pose); const c = shows(ride, rider, pose), g = goes(), un = (a) => atan2(Math.sin(a), Math.cos(a)); out.push({ t, eyes: un(way(c.turns[1]) - g), shoulders: un(way(c.turns[0]) - g), hips: c.places[2].dot(new THREE.Vector3(-ride.travel.z, 0, ride.travel.x)), edge: -ride.edge }); }
   for (const n of ['eyes', 'shoulders', 'hips', 'edge']) { const a = out.find((o) => o.t >= 1.4 - 1e-6)[n], b = out.at(-1)[n]; from[n] = a; half[n] = out.find((o) => o.t > 1.4 && (o[n] - a) / (b - a) > .5).t - 1.4; }
   assert(half.eyes < half.shoulders && half.shoulders < half.hips && half.hips <= half.edge + .02, `a turn goes through them as ${Object.entries(half).map(([n, t]) => `${n} ${t.toFixed(2)}`).join(', ')}`);
+}
+
+// One hold after another in the same leap, with the other hand: the eye behind goes round in one piece, and leaps in no frame
+{
+  const V = THREE.Vector3, eye = new BoardEye(), ride = { speed: 20, travel: new V(0, -.3, -.95).normalize(), vel: new V(), at: new V(), lean: new V(), grounded: true, down: 0, grab: 0, way: 1 }, was = new V(), now = new V(); ride.vel.copy(ride.travel).multiplyScalar(20);
+  let most = 0, when = 0;
+  for (let t = 0; t < 7; t += DT) {
+    ride.grounded = t < 1 || t > 6; ride.grab = ride.grounded ? 0 : t < 2.2 ? 1 : t < 2.4 ? 0 : t < 4 ? 3 : t < 5.4 ? 2 : 0;
+    ride.at.addScaledVector(ride.vel, DT); eye.update(DT, ride, null, { floor: () => -1e3 }); now.subVectors(eye.position, ride.at).normalize(); const turned = t > .1 ? now.angleTo(was) : 0; if (turned > most) { most = turned; when = t; } was.copy(now);
+  }
+  assert(most < .025, `the eye goes round by ${(most * 57.3).toFixed(1)} degrees in one frame, at ${when.toFixed(2)} s`);
 }
 
 console.log(`board: rides clear of the snow (${BOARD.half * 2} m of it), turns whole, comes down on its pack`);
