@@ -143,11 +143,11 @@ fn water(u0: f32, q: f32, age: f32, down: f32, sheet: f32, hit: f32, blur: vec2f
   let reach = max(0.22, 1.2 * blur.x); let aside = select(-1.0, 1.0, S.x > 0.0);
   let beside = water(u + aside * reach, q - 0.02, age, down, sheet, hit, blur, lie);
   let edge = smoothstep(0.0, 0.35, in.flow.w);
-  // clear at the lip, white once the air is in it
-  let air = saturate(smoothstep(-0.25, 0.85, age + 0.7 * (d - 0.6)) + hit);
+  // the river comes to the lip with air in it already (falls.js, RUSH), more in one thread than in the next; between them it goes over clear
+  let air = saturate(max(smoothstep(-0.30, 0.80, age + 0.7 * (d - 0.6)), 0.78 * smoothstep(0.30, 0.95, lie.share * lie.folds + 0.25 * (lie.surge - 1.0))) + hit);
   let body = 1.0 - exp(-mix(1.5, 2.9, air) * d);
   var a = body * edge * mix(0.62, 0.97, air);
-  a *= smoothstep(-3.4, -0.3, age * mix(1.5, 4.1, 0.5 * sheet));   // out of the river
+  a *= smoothstep(-5.5, -0.8, age * mix(1.5, 4.1, 0.5 * sheet));   // out of the river
   a *= 1.0 - smoothstep(0.93, 1.0, down) * 0.65;
   let sun = lit(down);
   let relief = clamp((d - beside * (1.0 - bare)) * 0.9, -0.6, 0.7);

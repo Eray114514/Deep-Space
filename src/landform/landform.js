@@ -8,7 +8,7 @@ import { NARROWEST, STEEPEST } from './build.js';
 import { outcrop, parting, Stripes } from './relief.js';
 import { bankHeight, CLIFF, course, descent, DRIFT, EDGE, EDGES, facing, floorOf, inside, LAKES, LOOP, MARSH, MERGE, nearest, pond, profile, RIM, STEPS, TORRENT, UNSWEPT, whitewater, windings } from './channel.js';
 import { swampGround } from './swamp.js';
-import { fallOf, gorge } from './falls.js';
+import { fallOf, gorge, RUSH } from './falls.js';
 
 const TAU = Math.PI * 2;
 // how far apart joints lie, in metres, and which way their three families face
@@ -736,7 +736,7 @@ export class Landform {
       r.edge = Math.abs(c.off) - half - edge; r.half = half; r.own = own; r.still = still; r.calm = calm; r.level = mix(bed - Math.min(bankHeight(own), Math.max(0.3, 0.5 * bed)), stands, still); r.rel = profile(c.off, c.side, half, clamp(5 * c.turn * half, -1, 1) * (1 - calm), pool, smooth(1.5, 5, room / half) * (1 - wild) * clamp(0.85 + 1.2 * _edge[0], 0.2, 1.6), edge, wild * clamp(0.7 + c.side * (0.9 * _edge[1] + 0.9 * _edge[2]), 0.1, 1.6));
       r.fall = slope * c.fast * (1 - calm); r.white = (1 - calm) * whitewater(C, c, wild, steps, slope, half, clamp(c.off / half, -1, 1), Math.min(14, 0.9 * half) * _edge[2] + Math.min(8, half) * _edge[3] + Math.min(3, 0.5 * half) * _edge[4]); r.x = c.tx * ux + c.ty * ax; r.y = c.tx * uy + c.ty * ay; r.z = c.tx * uz + c.ty * az;
       r.cut = r.bare = 0; if (F1.high && !lap) {
-        r.cut = _cut.cut; r.bare = _cut.bare; r.white = Math.max(r.white, _cut.white); const wall = -_cut.out;
+        r.cut = _cut.cut; r.bare = _cut.bare; r.white = Math.max(r.white, _cut.white); r.fall = Math.max(r.fall, RUSH.fall * _cut.rush); if (r.rel < 0) r.rel *= 1 - RUSH.thin * _cut.rush; const wall = -_cut.out;
         // on the wall there is no river, only the rock behind the fall; what is too coarse to show that has a white line instead
         if (wall > -6) { const fine = admit(R / 20, see), dry = wall > 0 ? 1 : 0; r.edge = Math.max(r.edge, mix(r.edge, wall, fine)); r.rel = Math.max(r.rel, mix(r.rel, _cut.lift, fine * dry)); r.fall = Math.max(r.fall, dry); r.white = Math.max(r.white, dry); }
       }

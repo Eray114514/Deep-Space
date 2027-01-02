@@ -1,6 +1,6 @@
 // falls.js on the GPU: the same falls, gorges and pools. Needs `hash3` of
 // landform-wgsl.js.
-import { FALL_SALT, FOAM, GORGE, LEDGES, POOL, RIM, RUBBLE, SHELF, STEP, WALLS, WORN } from './falls.js';
+import { FALL_SALT, FOAM, GORGE, LEDGES, POOL, RIM, RUBBLE, RUSH, SHELF, STEP, WALLS, WORN } from './falls.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 
@@ -15,11 +15,13 @@ fn fallFrom(id: u32, len: f32, end: f32, drop: f32, half_: f32, bed: f32, quiet:
 }
 fn gorgeOf(F: Fall, half_: f32) -> f32 { return min(${f(GORGE.wide[0])} + ${f(GORGE.wide[1])} * half_ + ${f(GORGE.wide[2])} * F.high, ${f(GORGE.most / GORGE.opens)}); }
 fn poolOf(F: Fall, half_: f32) -> f32 { return min(${f(POOL[0])} * F.high + ${f(POOL[1])} * half_, gorgeOf(F, half_) - 5.0); }
-struct Gorge { cut: f32, bare: f32, out_: f32, half_: f32, white: f32, lift: f32 }
+struct Gorge { cut: f32, bare: f32, out_: f32, half_: f32, white: f32, lift: f32, rush: f32 }
 fn gorge(F: Fall, down: f32, off: f32, left: f32, half_: f32, e: vec3f) -> Gorge {
   let far = abs(off); let W = gorgeOf(F, half_); let ahead = max(down, 0.0); let wide = W * mix(${f(GORGE.opens)}, 1.0, exp(-ahead / ${f(GORGE.after)})); let worn = smoothstep(${f(WORN[0])}, ${f(WORN[1])}, ahead);
   let from_ = down - F.high / ${f(WALLS[0])}; let basin = poolOf(F, half_); let long = ${f(POOL[2])} * basin; let t0 = saturate(from_ / long); var water = half_; if (from_ > -4.0 && from_ < long) { water = max(half_, basin * sqrt(1.0 - t0 * t0)); } let aside = smoothstep(0.8 * half_, half_ + 9.0, far);
-  var o = Gorge(0.0, 0.0, 99.0, half_, 0.0, 0.0); if (left <= 0.0) { return o; }
+  var o = Gorge(0.0, 0.0, 99.0, half_, 0.0, 0.0, 0.0); if (left <= 0.0) { return o; }
+  let v = clamp(off / half_, -1.0, 1.0); let before = ${f(RUSH.from[0])} + ${f(RUSH.from[1])} * half_;
+  if (down > -before - 20.0 && down < 8.0) { let near = down + 0.42 * half_ * (v * v - 0.6) + 6.0 * e.y + 3.0 * e.z; o.rush = smoothstep(-before, 0.0, near) * (1.0 - smoothstep(3.0, 8.0, down)); o.white = ${f(RUSH.white)} * smoothstep(-0.72 * before, 1.0, near) * (1.0 - smoothstep(3.0, 8.0, down)); }
   let head = down - (0.16 + 0.2 * F.a) * W * (off / W) * (off / W); let side = wide - far; let q = 0.4 * W; let k = saturate(0.5 + 0.5 * (side - head) / q);
   let d = mix(side, head, k) - q * k * (1.0 - k) + (7.0 * e.x + 5.0 * e.y + 2.2 * e.z) * (0.16 + 0.84 * aside); if (d <= -${f(RIM)}) { return o; }
   o.bare = smoothstep(-${f(RIM)}, -0.6, d) * (1.0 - 0.6 * worn); if (d <= 0.0) { return o; }
@@ -29,7 +31,7 @@ fn gorge(F: Fall, down: f32, off: f32, left: f32, half_: f32, e: vec3f) -> Gorge
   o.bare *= 1.0 - smoothstep(1.0, 1.25, d / run);
   let out = d - run + 1.2 - ${f(1.2 + SHELF)} * aside; o.lift = max(0.0, 0.3 * min(d - 0.4, -out)); o.out_ = select(out, 99.0, d < 0.4); o.half_ = max(half_, min(water, far + 2.4 * out));
   let r = length(vec2f((from_ - 0.12 * basin) / (0.55 * basin), off / (half_ + 0.35 * basin)));
-  o.white = max(1.0 - smoothstep(0.7, 1.5, r), 0.62 * (1.0 - smoothstep(0.0, ${f(FOAM)} * basin, from_)) * smoothstep(-2.0, 4.0, from_));
+  o.white = max(max(o.white, 1.0 - smoothstep(0.7, 1.5, r)), 0.80 * (1.0 - smoothstep(0.0, ${f(FOAM)} * basin, from_)) * smoothstep(-2.0, 4.0, from_));
   return o;
 }
 `;

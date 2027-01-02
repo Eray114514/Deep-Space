@@ -988,7 +988,7 @@ fn wakes(at: vec2f, way: vec2f, cell: f32) -> f32 {
   let p = at / cell; let home = floor(p - 0.5 * way - 0.5); var most = 0.0;
   for (var i = 0u; i < 4u; i++) {
     let c = home + vec2f(f32(i & 1u), f32(i >> 1u)); let h = terrainHash(vec3f(c, cell)); let k = fract(h * vec3f(17.31, 71.9, 213.7));
-    let d = (p - c - 0.1 - 0.8 * vec2f(h, k.x)) * cell; let along = dot(d, way) / (cell * (0.45 + 0.55 * k.y)); if (along < -0.06 || along > 1.0) { continue; }
+    let d = (p - c - 0.1 - 0.8 * vec2f(h, k.x)) * cell; let along = dot(d, way) / (cell * (0.32 + 0.45 * k.y)); if (along < -0.06 || along > 1.0) { continue; }
     let off = dot(d, vec2f(-way.y, way.x)) / (cell * 0.10 * (1.0 + k.z) * (0.55 + 0.9 * along));
     most = max(most, smoothstep(-0.06, 0.05, along) * (1.0 - along) * exp(-off * off));
   }
@@ -1001,23 +1001,30 @@ fn snowDrifts(q: vec4f) -> vec4f {
 }
 fn whiteWater(at: vec2f, trail: vec2f, run: vec2f, whole: f32, deep: f32, shaken: vec2f, mean: f32, grain: f32, time: f32) -> Froth {
   let k1 = 1.0 - smoothstep(0.050, 0.17, grain); let k2 = 1.0 - smoothstep(0.018, 0.06, grain); let k3 = 1.0 - smoothstep(0.012, 0.04, grain); let k4 = 1.0 - smoothstep(0.005, 0.018, grain);
-  // (there is most of it where the stones come near the top, hardly any over a pool)
-  let white = smoothstep(0.03, 0.75, whole) * mix(1.0, 0.45, smoothstep(0.35, 1.3, deep));
+  // (there is most of it where the stones come near the top, hardly any over a pool: what is white and deep has a fall coming down into it)
+  let beaten = smoothstep(0.28, 0.68, whole) * smoothstep(1.1, 2.3, deep); let white = smoothstep(0.03, 0.75, whole) * mix(1.0, mix(0.45, 1.0, beaten), smoothstep(0.35, 1.3, deep));
   // It hangs together in bands a stride wide and as long as the stream is broad,
   // those are made of finer ones, and there is most of it behind the stones.
   let broad = 1.0 - smoothstep(0.8, 2.4, mean); let slim = 1.0 - smoothstep(0.25, 0.75, mean);
   var lean = vec2f(0.0); var fibre = 0.0; var fleck = 0.0; var lace = 0.5; var heap = 0.0;
   if (!fromOrbit) { if (broad > 0.0) {
-    let s = drawnOut(at + 5.0, trail * 1.75, 0.50); let bent = at + 1.6 * s.xy;
+    let s = drawnOut(at + 5.0, trail * 1.1, 0.50); let bent = at + 1.6 * s.xy;
     heap = broad * (6.0 * s.z + 2.7 * white * (wakes(bent, trail, 5.0) - 0.083));
-    if (slim > 0.0) { let t = drawnOut(at + 23.0, trail * 0.62, 1.55); heap += slim * (5.2 * t.z + 1.9 * white * (wakes(bent + 31.0, trail, 3.0) - 0.086)); lean += t.xy * (0.5 * slim); }
+    if (slim > 0.0) {
+      let t = drawnOut(at + 23.0, trail * 0.34, 1.55); heap += slim * (4.4 * t.z + 1.9 * white * (wakes(bent + 31.0, trail, 3.0) - 0.086)); lean += t.xy * (0.5 * slim);
+      // (and across all that it stands in short waves, white on their crests)
+      var stand = vec3f(0.0); let over = vec2f(-trail.y, trail.x) * 0.42; for (var i = -1; i <= 1; i++) { stand += levelField((bent + 47.0 + over * f32(i)) * 1.15, 1.15); }
+      heap += slim * (1.15 * stand.z - 1.725); lean += stand.xy * (0.32 * slim);
+    }
+    // (with nothing finer in them to be seen, they are softer, or they look like tufts of wool)
+    heap *= mix(1.0, 0.55, smoothstep(0.06, 0.40, mean));
   } }
-  if (!fromOrbit) { if (k1 > 0.0) { for (var i = -2; i <= 2; i++) { let s = streamRipple(shaken + trail * (0.15 * f32(i)), run * 0.9, 7.5, vec2f(0.697, 0.717), time * 0.46 + 0.7); fibre += 0.2 * (s.z - 0.5); lean += s.xy * (0.10 * k1); } } }
+  if (!fromOrbit) { if (k1 > 0.0) { for (var i = -1; i <= 1; i++) { let s = streamRipple(shaken + trail * (0.13 * f32(i)), run * 0.9, 7.5, vec2f(0.697, 0.717), time * 0.46 + 0.7); fibre += 0.3333 * (s.z - 0.5); lean += s.xy * (0.17 * k1); } } }
   if (!fromOrbit) { if (k2 > 0.0) { for (var i = -1; i <= 1; i++) { let s = streamRipple(shaken + trail * (0.045 * f32(i)), run * 0.7, 21.0, vec2f(0.267, 0.964), time * 0.63 + 0.3); fleck += 0.3333 * (s.z - 0.5); lean += s.xy * (0.07 * k2); } } }
   if (!fromOrbit) { if (k3 > 0.0) { lace = mix(0.5, 0.6 * streamFroth(vec3f(shaken, 0.031), vec3f(run * 0.5, 0.0), 13.0, time * 0.62 + 0.4) + 0.4 * mix(0.5, streamFroth(vec3f(0.017, shaken), vec3f(0.0, run * 0.25), 37.0, time * 1.1 + 0.8), k4), k3); } }
-  // half of the water is white where it falls, at the most, and never all of it:
+  // half of the water is white where it runs down, three quarters under a fall, and never all of it:
   // so many deviations from the mean, and as much as that is
-  let cover = 0.44 * white * sqrt(white); let least = log((1.0 - cover) / max(cover, 1e-3)) * 0.588;
+  let cover = (0.44 + 0.32 * beaten) * white * sqrt(white); let least = log((1.0 - cover) / max(cover, 1e-3)) * 0.588;
   // (where it lies thickest it is still a web of threads, with the water between)
   let raw = 0.95 * heap - least; let body = raw / (1.0 + 0.62 * max(raw, 0.0)); let thread = 6.0 * k1 * fibre + 5.0 * k2 * fleck + 2.1 * (lace - 0.5);
   // (what is too fine to be drawn makes it no less: the water only shows through
@@ -1285,7 +1292,9 @@ fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3
   (*lit).directSpecular += glintHeld(glint.directSpecular * glintShare(alone, normal, toEye, material.roughness), alone);
 }
 fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
-  let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n); let rise = max(dot(q, up), 0.015);
+  let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n);
+  // (a ripple that would send the sight down into the water has another before it, which sends it up: as in reflection-wgsl.js)
+  let rise = max(abs(dot(q, up)), 0.015);
   let level = normalize(q - up * dot(q, up)); let ray = normalize(level * sqrt(max(1.0 - rise * rise, 1e-4)) + up * rise); let climb = rise / sqrt(max(1.0 - rise * rise, 1e-4));
   var sky = clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0); sky = mix(sky, dome, 0.35);
   // (under a sky shut by cloud there is no blue to mirror, whatever way one looks)

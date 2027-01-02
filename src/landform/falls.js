@@ -29,7 +29,11 @@ export const LEDGES = 10.5, RUBBLE = 0.2;
 // The pool below: from the height and from the half width, and how much longer than wide
 export const POOL = [0.17, 1.5, 1.9];
 // The foot of the fall is white, and the foam drifts so many pool widths down the river
-export const FOAM = 2.6;
+export const FOAM = 3.4;
+// Before it goes over the brink a river quickens: from so many metres and so many half widths above it, later in the
+// middle, where a smooth tongue reaches down into the white. It is so much shallower there, falls so many metres in
+// one and is as white as that.
+export const RUSH = { from: [14, 2.1], thin: 0.62, fall: 0.14, white: 0.80 };
 // Metres of bare rock before the brink, and of what has come down before the foot of the wall
 export const RIM = 2.5, SHELF = 3;
 export const FALL_SALT = 977;
@@ -59,11 +63,13 @@ export const footOf = (F) => F.high / WALLS[0];
 // wall in `o.bare`, how far out from the foot of the wall the place is in `o.out` (on
 // the wall below zero, and past the brink no more than that), how far over the river's own
 // level it counts as in `o.lift`, half the width of the
-// water with the pool in `o.half` and how white it is in `o.white`.
+// water with the pool in `o.half`, how white it is in `o.white` and how far it has quickened in `o.rush`.
 export function gorge(F, down, off, left, half, e2, e3, e4, o) {
   const far = Math.abs(off), W = gorgeOf(F, half), ahead = Math.max(down, 0), wide = W * mix(GORGE.opens, 1, Math.exp(-ahead / GORGE.after)), worn = smooth(WORN[0], WORN[1], ahead);
   const from = down - footOf(F), basin = poolOf(F, half), long = POOL[2] * basin, t0 = clamp(from / long), water = from > -4 && from < long ? Math.max(half, basin * Math.sqrt(1 - t0 * t0)) : half, aside = smooth(0.8 * half, half + 9, far);
-  o.cut = o.bare = o.lift = 0; o.out = 99; o.half = half; o.white = 0; if (left <= 0) return o;
+  o.cut = o.bare = o.lift = 0; o.out = 99; o.half = half; o.white = o.rush = 0; if (left <= 0) return o;
+  const v = clamp(off / half, -1, 1), before = RUSH.from[0] + RUSH.from[1] * half;
+  if (down > -before - 20 && down < 8) { const near = down + 0.42 * half * (v * v - 0.6) + 6 * e3 + 3 * e4; o.rush = smooth(-before, 0, near) * (1 - smooth(3, 8, down)); o.white = RUSH.white * smooth(-0.72 * before, 1, near) * (1 - smooth(3, 8, down)); }
   // the brink lies in a bow, furthest back where the water has worn it most
   const head = down - (0.16 + 0.2 * F.a) * W * (off / W) ** 2, side = wide - far, q = 0.4 * W, k = clamp(0.5 + 0.5 * (side - head) / q);
   const d = mix(side, head, k) - q * k * (1 - k) + (7 * e2 + 5 * e3 + 2.2 * e4) * (0.16 + 0.84 * aside); if (d <= -RIM) return o;
@@ -78,6 +84,6 @@ export function gorge(F, down, off, left, half, e2, e3, e4, o) {
   // SHELF metres off, and is told as steadily as the wall itself, or it would climb it in teeth
   const out = d - run + 1.2 - (1.2 + SHELF) * aside; o.lift = Math.max(0, 0.3 * Math.min(d - 0.4, -out)); o.out = d < 0.4 ? 99 : out; o.half = Math.max(half, Math.min(water, far + 2.4 * out));
   const x = (from - 0.12 * basin) / (0.55 * basin), y = off / (half + 0.35 * basin);
-  o.white = Math.max(1 - smooth(0.7, 1.5, Math.sqrt(x * x + y * y)), 0.62 * (1 - smooth(0, FOAM * basin, from)) * smooth(-2, 4, from));
+  o.white = Math.max(o.white, 1 - smooth(0.7, 1.5, Math.sqrt(x * x + y * y)), 0.80 * (1 - smooth(0, FOAM * basin, from)) * smooth(-2, 4, from));
   return o;
 }

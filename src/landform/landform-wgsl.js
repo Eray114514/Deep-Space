@@ -6,6 +6,7 @@ import { JITTER, seams, STEP_I, STEP_J } from './lattice.js';
 import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { FALLS_WGSL } from './falls-wgsl.js';
+import { RUSH } from './falls.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT, UNSWEPT } from './channel.js';
 import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, BANKS, CRAGS, DEFAULTS, DROWNS, DRY, FACE, FAR, FINER, GIVE, GONE, GORGED, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, PEAKS, RIBS, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, TOPS, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
@@ -424,7 +425,7 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
     found[count] = Water(abs(off) - half_ - edge, half_, mix(bed - min(bankHeight(own_), max(0.3, 0.5 * bed)), stands, still), profile(off, side, half_, clamp(5.0 * turn * half_, -1.0, 1.0) * (1.0 - calm), pool, bar, edge, wild * clamp(0.7 + side * (0.9 * edges[1] + 0.9 * edges[2]), 0.1, 1.6)), slope * down.y * (1.0 - calm),
       (1.0 - calm) * whitewater(W, e, wild, steps, slope, half_, clamp(off / half_, -1.0, 1.0), min(14.0, 0.9 * half_) * edges[2] + min(8.0, half_) * edges[3] + min(3.0, 0.5 * half_) * edges[4]), along * tangent_.x + left * tangent_.y, off, side, round(fract(c.w) / 0.4 * 1023.0), select(-1.0, round(fract(abs(code)) * 1024.0 - 0.5), met), sign(code), select(0.0, smoothstep(stop + ${f(PAST - 25)}, stop + ${f(PAST)}, e.s), met), told, smoothstep(0.5, 1.0, out_ / reach_), 0.0, own_, still, calm, 0.0, 0.0, vec3f(0.0), 0.0, 0.0);
     if (F.high > 0.0 && lap == 0) {
-      found[count].cut = fell.cut; found[count].bare = fell.bare; found[count].white = max(found[count].white, fell.white); let wall = -fell.out_;
+      found[count].cut = fell.cut; found[count].bare = fell.bare; found[count].white = max(found[count].white, fell.white); found[count].fall = max(found[count].fall, ${f(RUSH.fall)} * fell.rush); if (found[count].rel < 0.0) { found[count].rel *= 1.0 - ${f(RUSH.thin)} * fell.rush; } let wall = -fell.out_;
       if (wall > -6.0) { let fine = admit(R / 20.0, page.see); let dry = select(0.0, 1.0, wall > 0.0); found[count].edge = max(found[count].edge, mix(found[count].edge, wall, fine)); found[count].rel = max(found[count].rel, mix(found[count].rel, fell.lift, fine * dry)); found[count].fall = max(found[count].fall, dry); found[count].white = max(found[count].white, dry); }
     }
     // the other arm of a bend counts for the less the further off it is
