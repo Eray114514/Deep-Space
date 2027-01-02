@@ -36,11 +36,13 @@ async function take(job) {
     const { nav } = NMS._internals, hours = {}; let first = null;
     window.__sun = (high, round, day = 0) => {
       const key = `${high}_${round}_${day}`, to = hours[key] ?? (first !== null && day ? first + day * (planet.spec?.rotationPeriodHours || 24) : null), side = at.clone().cross(on).normalize(), z = round * Math.PI / 180;
-      if (to !== null) { const here = planet.worldPositionToLocal(nav.pos, at.clone()), turned = planet.frameOrientation.clone().invert().multiply(nav.quat); NMS.setTime(to); planet.localPositionToWorld(here, nav.pos); nav.quat.copy(planet.frameOrientation).multiply(turned); }
+      if (to !== null) { const here = planet.worldPositionToLocal(nav.pos, at.clone()), turned = planet.frameOrientation.clone().invert().multiply(nav.quat); NMS.setTime(to); planet.localPositionToWorld(here, nav.pos); nav.quat.copy(planet.frameOrientation).multiply(turned); if (to === hours[key]) return to; }
       const set = NMS.setLocalSunAltitude(i, high, { azimuthHint: on.clone().multiplyScalar(Math.cos(z)).addScaledVector(side, Math.sin(z)).toArray() }); hours[key] ??= set.hours; first ??= set.hours; return +set.hours.toFixed(3);
     };
+    if (job.hours !== undefined) hours[`${job.sun}_${job.azimuth ?? 90}_${job.day ?? 0}`] = first = job.hours;      // (a moment that is known already)
     if (job.sun !== undefined) __sun(job.sun, job.azimuth ?? 90, job.day);
-    window.__shot = { planet, way, from, at, on, i, it: { board: NMS.snowboard, ski: NMS.skis, bike: NMS.bike }[job.sport], Stunts }; return { world: planets[i].name, high: Math.round(planet.surfaceRadius(at) - planet.R), wind: planet.weatherField?.fixture ?? null };
+    const when = job.sun !== undefined ? hours[`${job.sun}_${job.azimuth ?? 90}_${job.day ?? 0}`] : undefined;
+    window.__shot = { planet, way, from, at, on, i, it: { board: NMS.snowboard, ski: NMS.skis, bike: NMS.bike }[job.sport], Stunts }; return { world: planets[i].name, when, high: Math.round(planet.surfaceRadius(at) - planet.R), wind: planet.weatherField?.fixture ?? null };
   }, job); console.log(name, JSON.stringify(said)); console.log(name, 'threads', JSON.stringify(await page.evaluate(() => Object.fromEntries(Object.entries(window.__threads ?? {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1])))));
   await settled(job.settle ?? 150, name);
   // onto it, by the game's own steps, and there is where the ride begins
@@ -67,6 +69,8 @@ async function ride(job) {
   const { name, fps = 60, every = 1 } = job;
   const failed = errors(), whole = page.__full ??= page.viewportSize(), full = job.size ?? whole; await page.setViewportSize(full);
   await page.evaluate(() => __film.stop()); await settled(job.settle ?? 90, name, true);
+  // (the clock went on while everything came in)
+  if (job.hours !== undefined) await page.evaluate((a) => __sun(...a), [job.sun, job.azimuth ?? 90, job.day ?? 0]);
   // (the lamp on the head comes on by itself only the first time it gets dark)
   if (job.lamp) for (let k = 0; k < 4 && !(await page.evaluate(() => document.body.innerText.includes('关闭头灯'))); k++) { await page.keyboard.press('KeyL', { delay: 80 }); await wait(700); }
   await page.evaluate(() => { __film.start(); __shot.start(); });      // (time goes on while the ground comes in: they would roll off down the hill)
