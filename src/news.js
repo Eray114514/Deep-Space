@@ -3,6 +3,14 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.128.0', date: '2027-01-02', items: [
+    { id: 'rockgun', pic: 'rockgun', title: ['飞船能打碎石头了', 'The ship can break rock'],
+      text: ['船肩上的两门碎石炮，是用来在星环里清路的。小石头一炮就碎，大的先冒火星、再裂开，一直打下去会炸成一团冰尘和几块还能接着打的碎石。', 'Two rock guns in the shoulders of the ship, made for clearing a way through a ring. A small rock goes at the first shot; a big one throws sparks, cracks, and at last bursts into ice dust and pieces that you can go on shooting.'],
+      how: ['飞进一颗行星的星环，对准石头，按住鼠标左键。', 'Fly into the ring of a planet, point the ship at a rock, and hold the left mouse button.'] },
+  ], also: [
+    ['旧步枪、霰弹枪、手枪和手雷都收走了，手里只留一把 PAC-9。', 'The old rifles, the shotgun, the pistol and the grenades are gone; the PAC-9 is the one thing left to draw.'],
+    ['前哨的机器狗和无人机不再攻击人。', 'The robot dogs and drones of the outposts no longer attack anybody.'],
+  ] },
   { version: '0.127.0', date: '2027-01-02', items: [
     { id: 'ski', pic: 'ski', title: ['双板滑雪', 'A pair of skis'],
       text: ['两块板，两根雪杖，还有背上的喷口。小回转点杖，大弯压低身子，平地上蹬冰往前走；空中能做大一字、前后劈叉和交叉抓板。也能比赛，成绩单独记。', 'Two skis, two poles and the jets on your back. Short turns off a planted pole, wide ones laid low, a skating stride on the flat; in the air a spread eagle, a daffy, a crossed grab. Races on them have a table of their own.'],
