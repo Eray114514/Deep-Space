@@ -7442,7 +7442,9 @@ function outOfSight(thing, planet, local) {
   const known = pickFree.get(thing.id), now = performance.now(); if (known && now - known.at < 4000) return known.hidden;
   if (pickTurn) return known?.hidden ?? true;
   pickTurn = 1; const way = planet.worldPositionToLocal(thing.at, pickUp).sub(local).normalize(), fine = Math.min(planet.fullMaxFreq, 16384);
-  const hidden = cloudBefore(walkCtl, way) > .9 || groundAlong(local, way, (dir) => planet.R + planet.height(dir, fine) - 1, planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3)) !== null; pickFree.set(thing.id, { hidden, at: now }); return hidden;
+  // (told coarsely the ground may come out some metres over whoever stands on it)
+  const under = Math.max(0, planet.R + planet.height(_v.copy(local).normalize(), fine) - local.length() + 1);
+  const hidden = cloudBefore(walkCtl, way) > .9 || groundAlong(local, way, (dir) => planet.R + planet.height(dir, fine) - 1 - under, planet.R + Math.max(2500, (planet.hAmp || 0) * 1.3)) !== null; pickFree.set(thing.id, { hidden, at: now }); return hidden;
 }
 const handsFree = () => !surfaceWeapons.armed && !outings.aboard && !outings.picking && !astride()?.stage && !fieldCamera?.active && !walkCtl.swimming && !isNearExteriorRamp();
 
