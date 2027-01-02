@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export default function takes({ page, dir, wait, errors }) {
 /** In the page: everything that is still on its way. */
-const PENDING = `() => { const n = {}, add = (k, v) => { v = +v; if (v > 0) n[k] = v; }, p = NMS._internals.universe.nearest?.planet ?? window.__shot?.planet; add('ground', !NMS.idle());
+const PENDING = `() => { const n = {}, add = (k, v) => { v = +v; if (v > 0) n[k] = v; }, p = NMS._internals.universe.nearest?.planet ?? window.__shot?.planet; add('ground', !NMS.idle()); add('programs', window.__owed?.count); add('hidden', window.__shot?.planet?.group.visible === false);
   const f = NMS._ff, plants = NMS._plants, rocks = NMS._rocks; if (f) { add('trees', f.pending?.()); const v = f.voxels; if (v && !f.suspended) add('voxels', v.packs.filter((q) => !q.whole && (q.lead || q.species?.seen || q.species?.near)).length); }
   if (plants?.planet && plants.ready) add('plants', plants.pending.size + plants.queue.length + plants.incoming.length);
   if (rocks?.planet && rocks.ready) { add('rocks', rocks.decoded.length + rocks.pendingScans); add('cells', rocks.tiers.reduce((s, t) => s + t.pending.size + t.queue.length + t.local.length, 0)); } return n; }`;
@@ -26,6 +26,7 @@ async function take(job) {
   const { name, star = '' } = job;
   await page.evaluate(() => { if (window.__made) return; const made = window.__made = {}, T0 = window.Worker; window.Worker = new Proxy(T0, { construct(T, args) { const n = String(args[0]).split('/').pop().split('?')[0]; made[n] = (made[n] ?? 0) + 1; if (made[n] === 300) console.error('made 300 times: ' + n + ' ' + new Error().stack); return new T(...args); } }); });
   if ((await page.evaluate(() => NMS.system().id)) !== (star || '0,0,0')) { await page.evaluate(async (id) => { for (let i = 0; i < 600 && NMS.state === 'warp'; i++) await new Promise((r) => setTimeout(r, 300)); NMS.teleport(0, 1.4, {}); await new Promise((r) => setTimeout(r, 1500)); return NMS.warpToStar(id); }, star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.state !== 'warp' && NMS.planets().length && NMS.idle(), star || '0,0,0', { timeout: 600000 }); }
+  await page.evaluate(async () => { window.__owed = (await import('/src/webgpu/shader-lease.js')).programsComing; });      // (ground whose program is not made yet is not drawn at all)
   const said = await page.evaluate(async (job) => {
     NMS.setAdaptiveQualityLocked?.(true); const { Stunts, wayOf } = await import('/tools/cinema/stunts.js'), find = () => NMS.planets().findIndex((p) => (p.bodyId ?? p.id) === job.body); for (let k = 0; k < 2000 && find() < 0; k++) await new Promise((r) => setTimeout(r, 300));      // (the worlds of a system come one after the other)
     const planets = NMS.planets(), i = find(); if (i < 0) throw Error('no such world: ' + job.body + ' in ' + NMS.system().id + ' ' + planets.map((p) => p.bodyId ?? p.id).join(' '));
@@ -107,6 +108,7 @@ async function ride(job) {
     const s0 = Date.now(), stage = await step(dt, k / fps); stepped += Date.now() - s0; if (stage === 'down' && fell === null) { fell = k / fps; console.log(name, 'falls at', fell.toFixed(2)); if (job.tries > 1) break; } else if (stage !== 'ride' && stage !== 'down') { console.log(name, 'off it at', (k / fps).toFixed(2)); break; }
     if (k % every || (job.when && (k / fps < job.when[0] || k / fps > job.when[1]))) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: video ? 97 : 92 } : {}), timeout: 60000 }); drawn++; if (video && drawn % 200 === 0) console.log(name, `${drawn} of ${frames / every}, ${((Date.now() - t0) / drawn).toFixed(0)} ms each, ${(stepped / (k + 1)).toFixed(0)} a step`);
     if (video) { if (!video.stdin.write(picture)) await new Promise((ok) => video.stdin.once('drain', ok)); } else writeFileSync(`${dir}/shots/${name}-${(k / fps).toFixed(2).padStart(5, '0')}.jpg`, picture);
+    if (job.probe && k % job.probe === 0) console.log(name, 'at', (k / fps).toFixed(1), JSON.stringify(await page.evaluate(() => { const { planet } = __shot, s = NMS.stats(), m = planet.terrainMaterial?.userData.wgslWorld; let on = 0, all = 0; planet.group.traverseVisible((o) => { if (o.material === planet.terrainMaterial) on++; }); planet.group.traverse((o) => { if (o.material === planet.terrainMaterial) all++; }); return { calls: s.calls, tris: s.tris, ground: [on, all], shown: [planet.group.visible, planet.lod.focused], owed: __owed?.count, asked: __owed?.requested, refused: __owed?.refused?.length, version: m?.version, near: NMS._internals.universe.nearest?.planet === planet }; })));
     if (errors() - failed > 1e6) throw Error('the page keeps failing');
   }
   if (video) { video.stdin.end(); await over; }
