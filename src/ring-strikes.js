@@ -91,7 +91,7 @@ export class RingStrikes {
    * frame, `velocity` how fast it goes, `axes` how it lies (its x, y and z axis, nine numbers).
    * Leaves what happened in `events`, and in `push` and `shift` what that does to the ship.
    */
-  sweep({ r, y, turn, moved, velocity, axes, dt, time }) {
+  sweep({ r, y, turn, moved, velocity, axes, dt, time, loose = null }) {
     const { rocks, events, push, shift, found } = this;
     events.length = 0; push.fill(0); shift.fill(0);
     if (!(dt > 0)) return events;
@@ -102,6 +102,7 @@ export class RingStrikes {
     if (way > LONGEST) { moved = moved.map(v => v * LONGEST / way); way = LONGEST; }
     const velocityNow = velocity.slice(), middle = moved.map(v => -.5 * v);
     rocks.near(r, y + middle[1], turn, .5 * way + SHIP_REACH, found, middle[0], middle[2], LEAST);
+    if (loose) found.push(...loose);      // (pieces that the gun has left about, ring-shots.js)
     const meets = [], ship = [0, 0, 0];
     for (const rock of found) {
       if (rock.radius < LEAST) continue;
@@ -147,16 +148,16 @@ export class RingStrikes {
   #strike(rock, out, velocity, ship, y) {
     const closing = -dot(velocity, out);
     if (closing < .02) return null;
-    const { rocks } = this, id = rock.level + ':' + rocks.key(rock.i, rock.j), worn = this.worn.get(id) ?? 0;
-    const said = verdict(rock.radius, closing, worn), whole = rocks.at(rock.level, rock.i, rock.j);
+    const { rocks } = this, { loose } = rock, id = loose ? null : rock.level + ':' + rocks.key(rock.i, rock.j), worn = loose ? loose.worn : this.worn.get(id) ?? 0;
+    const said = verdict(rock.radius, closing, worn), whole = loose ? rock : rocks.at(rock.level, rock.i, rock.j);
     const seed = whole.words[0] ^ whole.words[2], rand = lots(seed + Math.round(worn * 997)), gone = said.kind === 'shatter' || said.kind === 'split';
-    if (gone) { rocks.break(rock); this.worn.delete(id); } else if (said.harm > .002) this.worn.set(id, worn + said.harm);
+    if (loose) { if (gone) loose.gone = true; } else if (gone) { rocks.break(rock); this.worn.delete(id); } else if (said.harm > .002) this.worn.set(id, worn + said.harm);
     // where they touch: on the side of the rock that looks at the ship
     const at = out.spot ?? [0, 1, 2].map(i => [rock.x, rock.y, rock.z][i] + out[i] * rock.radius * .9);
     const event = {
       kind: said.kind, radius: rock.radius, mass: said.mass, harm: said.harm, closing, energy: said.energy, seed, level: rock.level, i: rock.i, j: rock.j,
       at: [at[0], at[1] - y, at[2]], centre: [rock.x, rock.y - y, rock.z], out: out.slice(0, 3), velocity: velocity.slice(),
-      push: out.map(v => v * said.slow).slice(0, 3), words: whole.words.slice(), form: rockForm(whole, this.time), lane: rocks.lane.slice(), pieces: [],
+      push: out.map(v => v * said.slow).slice(0, 3), words: whole.words.slice(), form: rockForm(whole, this.time), lane: rocks.lane.slice(), pieces: [], loose: loose ?? null,
     };
     this.#pieces(event, rand);
     return event;

@@ -5,6 +5,8 @@
 //     burst    right button from rest, held, then let go          cockpit  the same from the seat
 //     main     W from rest                                        turn     a hard turn at speed
 //     fast     a second burn from 500 m/s up to the top speed     air      a burn low over the home planet
+//     gun      the rock gun at a rock in a ring, from behind; gunseat from the seat; gungreat at a great rock;
+//              gunair over the ground (a ring wants --system, such as MW-0002)
 //     cruise   the G drive                                        voyage   on the way to another planet
 //   One jpg per scene, its frames side by side and labelled; --full keeps every frame as a png too.
 //   --eval <js> runs in the page before the first scene.
@@ -18,7 +20,7 @@ import { openTestGame } from './test-renderer.js';
 const { values: a } = parseArgs({ options: {
   out: { type: 'string', default: 'test-results/boost' }, only: { type: 'string', default: 'burst,cockpit,main,turn' },
   size: { type: 'string', default: '1280x720' }, fps: { type: 'string', default: '60' }, full: { type: 'boolean' },
-  eval: { type: 'string' }, tile: { type: 'string', default: '640' }, sun: { type: 'string', default: '1.1' },
+  eval: { type: 'string' }, tile: { type: 'string', default: '640' }, sun: { type: 'string', default: '1.1' }, system: { type: 'string' },
 } });
 const [width, height] = a.size.split('x').map(Number), STEP = 1 / Number(a.fps);
 
@@ -32,6 +34,10 @@ const SCENES = {
   ring: { ring: true, speed: 120, keys: [[1, 'ShiftLeft']], at: [.5, 1.3, 2, 4] },
   air: { air: true, speed: 250, keys: [[.5, 'ShiftLeft'], [5, '']], at: [.4, .7, .9, 1.4, 3, 4.9, 5.3, 6] },
   cruise: { speed: 300, keys: [], tap: 'KeyG', at: [0, 1, 2.5, 2.9, 3.5, 5, 7, 9, 11] },
+  gun: { ring: true, rock: [4, 8, 150], speed: 25, fire: [[.3, 1], [3.2, 0]], keys: [], at: [.32, .35, .4, .5, .6, .75, .95, 1.2, 1.5, 1.9, 2.4, 3, 3.6, 4.5, 6] },
+  gunseat: { ring: true, view: 'cockpit', rock: [4, 8, 150], speed: 25, fire: [[.3, 1], [3.2, 0]], keys: [], at: [.32, .35, .4, .5, .6, .75, .95, 1.2, 1.5, 1.9, 2.4, 3, 3.6, 4.5, 6] },
+  gungreat: { ring: true, rock: [14, 30, 260], speed: 20, fire: [[.3, 1], [9, 0]], keys: [], at: [.35, .6, .9, 1.5, 2.5, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16] },
+  gunair: { air: true, dive: -.7, speed: 120, fire: [[.3, 1], [2.5, 0]], keys: [], at: [.32, .5, .8, 1.4, 1.8, 2.2, 2.6, 3, 4] },
   voyage: { voyage: true, keys: [], at: [1, 3, 4, 4.5, 5, 6, 7.5, 9] },
 };
 
@@ -78,12 +84,19 @@ try {
     .catch(() => {});
   console.log('ready after', spent(), JSON.stringify(await page.evaluate(() => NMS.startupGates())));
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+  if (a.system) {
+    await page.evaluate(id => {
+      const { universe, nav } = NMS._internals, star = universe.nearStarsList.find(s => s.id === id);
+      nav.pos.copy(star.pos).add(new NMS._THREE.Vector3(0, 0, 3e11));
+      universe.setSystem(star, false, { fadeInPlanets: false });
+    }, a.system);
+  }
   if (a.eval) console.log(await page.evaluate(a.eval));
   for (const name of a.only.split(',')) {
     const s = SCENES[name], tiles = [];
     if (!s) throw new Error('No scene ' + name);
     // Out over the lit side of the home planet, its limb low in the frame, or low over the ground.
-    const placed = await page.evaluate(([view, speed, air, ring, sunward]) => {
+    const placed = await page.evaluate(([view, speed, air, ring, sunward, dive]) => {
       const { nav, spaceCtl, universe } = NMS._internals, T = NMS._THREE;
       const planets = universe.system.planets;
       let p = planets[0];
@@ -106,20 +119,50 @@ try {
         nav.quat.setFromRotationMatrix(new T.Matrix4().lookAt(new T.Vector3(), along.clone().addScaledVector(n, -.08), n));
         nav.vel.copy(along).multiplyScalar(speed || 0);
       } else {
-        nav.pos.copy(p.posUniv).addScaledVector(up, p.R + (air ? 2600 + p.R * .002 : p.R * .075));
-        const nose = ahead.clone().addScaledVector(up, air ? .02 : -.02);
+        nav.pos.copy(p.posUniv).addScaledVector(up, dive != null ? p.surfaceRadius(up.clone().applyQuaternion(p._invFrame).normalize()) + 380 : p.R + (air ? 2600 + p.R * .002 : p.R * .075));
+        const nose = ahead.clone().addScaledVector(up, dive ?? (air ? .02 : -.02));
         nav.quat.setFromRotationMatrix(new T.Matrix4().lookAt(new T.Vector3(), nose, up));
         nav.vel.copy(nose.normalize()).multiplyScalar(speed || 0);
       }
       spaceCtl.clearTransientInput(true);
       return { planet: p.name, R: p.R, ring: !!(ring && p.ringSpec?.present), state: NMS.state };
-    }, [s.view || 'chase', s.speed || 0, !!s.air, !!s.ring, Number(a.sun)]);
+    }, [s.view || 'chase', s.speed || 0, !!s.air, !!s.ring, Number(a.sun), s.dive ?? null]);
     await page.waitForTimeout(s.air ? 9000 : 2500);
     await page.evaluate(([speed]) => { __film.start(); const { nav } = NMS._internals, T = NMS._THREE; nav.vel.set(0, 0, -speed).applyQuaternion(nav.quat); }, [s.speed || 0]);
     for (let i = 0; i < 30; i++) await page.evaluate(ms => __film.step(ms), STEP * 1000);
+    if (s.rock) console.log('aimed at', JSON.stringify(await page.evaluate(async ([least, most, far]) => {
+      // in front of a rock of that size, sunlit, and looking at it
+      const { nav, ringEncounter } = NMS._internals, T = NMS._THREE, h = ringEncounter.here;
+      if (!h) return null;
+      const turn = (h.place.angle / (2 * Math.PI) + 1) % 1, near = h.strikes.rocks.near(h.r, h.place.y, turn, 4000, [], 0, 0, least).filter(r => r.radius > least && r.radius < most);
+      if (!near.length) return { rocks: 0, y: h.place.y };
+      const rock = near.find(r => Math.abs(r.y) < 200) ?? near[0];
+      const world = (x, y, z) => h.body.localOffsetToWorld(new T.Vector3(x * h.cos - z * h.sin, y, x * h.sin + z * h.cos).applyQuaternion(h.field.axis), new T.Vector3());
+      const at = world(rock.x, rock.y - h.place.y, rock.z).add(nav.pos).add(NMS._internals.ship.group.position), sun = h.body.sunDirWorld.clone().normalize(), pole = world(0, 1, 0);
+      const side = sun.clone().cross(pole).normalize(), from = sun.multiplyScalar(.5).addScaledVector(side, .8).addScaledVector(pole, .25).normalize();
+      // (both are kept in the planet's own frame: it goes on turning, and takes the ship along)
+      const spot = h.body.worldPositionToLocal(at, new T.Vector3()), off = h.body.worldOffsetToLocal(from, new T.Vector3()), up = h.body.worldOffsetToLocal(pole, new T.Vector3()), d = new T.Vector3();
+      const stand = () => {
+        h.body.localOffsetToWorld(off, d).normalize();
+        h.body.localPositionToWorld(spot, nav.pos).addScaledVector(d, far);
+        nav.quat.setFromRotationMatrix(new T.Matrix4().lookAt(d, new T.Vector3(), h.body.localOffsetToWorld(up, new T.Vector3()))); nav.vel.set(0, 0, -20).applyQuaternion(nav.quat);
+      };
+      const miss = [];
+      for (let k = 0; k < 3; k++) {
+        stand(); for (let i = 0; i < 17; i++) await __film.step(16.7);
+        // the same rock from close by: where it stands exactly
+        const n = ringEncounter.here, t = (n.place.angle / (2 * Math.PI) + 1) % 1, it = n.strikes.rocks.near(n.r, n.place.y, t, 700, [], 0, 0, least).find(r => Math.abs(r.radius - rock.radius) < 1e-9);
+        if (!it) { miss.push(null); continue; }
+        const x = it.x, y = it.y - n.place.y, z = it.z, now = n.body.localOffsetToWorld(new T.Vector3(x * n.cos - z * n.sin, y, x * n.sin + z * n.cos).applyQuaternion(n.field.axis), new T.Vector3()).add(nav.pos).add(NMS._internals.ship.group.position);
+        const was = spot.clone(); n.body.worldPositionToLocal(now, spot); miss.push(+was.distanceTo(spot).toFixed(2));
+      }
+      stand(); await __film.step(16.7);
+      h.body.localPositionToWorld(spot, d).sub(nav.pos);
+      return { radius: rock.radius, range: d.length(), rocks: near.length, miss };
+    }, s.rock)));
     if (s.tap) await page.keyboard.press(s.tap);
     if (s.voyage) console.log('voyage', await page.evaluate(() => NMS.flyTo(1, null)));
-    let held = '', keys = [...s.keys], steer = [...(s.steer || [])], hand = [0, 0], shot = 0;
+    let held = '', keys = [...s.keys], fire = [...(s.fire || [])], steer = [...(s.steer || [])], hand = [0, 0], shot = 0;
     for (let i = 0; shot < s.at.length; i++) {
       const t = i * STEP;
       while (keys.length && t >= keys[0][0] - 1e-6) {
@@ -127,13 +170,14 @@ try {
         held = keys.shift()[1];
         if (held) await page.keyboard.down(held);
       }
+      while (fire.length && t >= fire[0][0] - 1e-6) { const on = fire.shift()[1]; await page.evaluate(on => { NMS._internals.spaceCtl.firing = !!on; }, on); }
       while (steer.length && t >= steer[0][0] - 1e-6) hand = steer.shift().slice(1);
       const info = await page.evaluate(async ([ms, hand]) => {
         const { spaceCtl, camera, nav, ship } = NMS._internals;
         if (hand[0] || hand[1]) { spaceCtl.steerInput.x = hand[0]; spaceCtl.steerInput.y = hand[1]; }
         await __film.step(ms);
         const d = ship.group.position.distanceTo(camera.position);
-        return { v: nav.vel.length() + (spaceCtl.fieldSpeed || 0), fov: camera.fov, d, push: spaceCtl.push };
+        return { v: nav.vel.length() + (spaceCtl.fieldSpeed || 0), fov: camera.fov, d, push: spaceCtl.push, slugs: NMS._internals.cannon.flying };
       }, [STEP * 1000, hand]);
       if (errors > 5) throw new Error('The page keeps failing');
       if (t >= s.at[shot] - 1e-6) {

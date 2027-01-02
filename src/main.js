@@ -15,6 +15,7 @@ import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/d
 import { berthCourse } from './voyage-berth.js';
 import { restBerth, wakeBerth } from './station/berth-buffers.js';
 import { portPulseRange } from './station/contact.js';
+import { GUN, ShipCannon } from './ship-cannon.js';
 import { FILM, homeStay } from './station/home.js';
 import { HomeSounds } from './station/home-sounds.js';
 import { Opening, Waking } from './station/opening.js';
@@ -53,7 +54,7 @@ import { FrameWorkBudget } from './frame-work-budget.js';
 import { PresentedFrameStats } from './presented-frame-stats.js';
 import { AdaptiveQualityGovernor, FrameGpuTimer } from './adaptive-quality.js';
 import { landingDescentProgress, SHIP_LANDING_PROFILE,
-  SkyDome, Ship, ShipWeapons, SHIP_FOREGROUND_LAYER,
+  SkyDome, Ship, SHIP_FOREGROUND_LAYER,
   SHIP_INTERIOR_LAYER } from './effects.js';
 import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
@@ -1553,9 +1554,8 @@ scene.add(transitHullLight);
 const transitHullAmbient = new THREE.HemisphereLight(0x5f86ff, 0x1a2a66, 0);
 transitHullAmbient.layers.set(SHIP_FOREGROUND_LAYER);
 scene.add(transitHullAmbient);
-let weaponCooldown = 0;
 let weaponVisual = 0;
-let activeBolts = 0;
+let weaponTrigger = false;
 let starMap = null;
 let pendingRoute = null;
 let farCrossing = null; // a course to another star, half way there
@@ -1984,7 +1984,6 @@ portalView = new PortalView({
   },
 });
 portalView.setSize(window.innerWidth, window.innerHeight, renderDpr);
-const weapons = new ShipWeapons(scene);
 const audio = new FlightAudio();
 const homeSounds = new HomeSounds(audio), waking = new Waking();
 nodePipeline.setWaking?.(waking);
@@ -6968,7 +6967,7 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
       hide(body.group, riftRoute?.arrived || body === focusBody);
     }
     for (const group of standaloneSiteGroups(far)) hide(group, true);
-    for (const object of [ship.group, weapons.glowMesh, weapons.coreMesh, sunShadow, headlamp, headbeam,
+    for (const object of [ship.group, cannon.fx.mesh, sunShadow, headlamp, headbeam,
       skyDome.mesh, hemi, ambient]) hide(object);
     for (const mesh of Object.values(scatter?.meshes || {})) hide(mesh);
     hide(riftPortalAmbient, true);
@@ -8706,6 +8705,7 @@ function stageApproachResources(ports, world, planet, alt) {
     if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
   if (inFlight() && ringEncounter.glow.mesh) prepareExterior(ringEncounter.glow.mesh);
+  if (inFlight()) prepareExterior(cannon.prepare());
   const ringed = inFlight() && universe.system?.planets.find(body => body.ring?.debris.mesh.visible);
   if (ringed && ringed.ring.debris.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
@@ -9640,6 +9640,21 @@ function updateSurfaceInteraction(dt) {
 const hullLocal = new THREE.Vector3(), hullTurnLocal = new THREE.Quaternion(), eyeLocal = new THREE.Vector3();
 const treeDebris = new TreeDebris(scene), treesFelt = new TreesFelt(audio);
 const ringEncounter = new RingEncounter(scene, audio, treesFelt, SHIP_FOREGROUND_LAYER);
+const cannon = new ShipCannon(scene, audio, treesFelt), gunLine = new THREE.Vector3();
+// A port in the line of fire holds the gun.
+function gunBlocked() {
+  const port = nearestPort(universe.system?.ports, nav.pos);
+  if (!port || nav.pos.distanceTo(port.posUniv) > portReach(port) + GUN.reach) return false;
+  if (portPulseRange(port, flightPose(), gunLine, GUN.reach, true, 'forecast') >= GUN.reach) return false;
+  ui.setHint(() => t('hud.gunHeld'), false);
+  return true;
+}
+// The light that the dust of this ground throws back to the eye.
+function gunSoil(out, body) {
+  const sun = Math.max(0, _v.copy(nav.pos).sub(body.posUniv).normalize().dot(lightingFrame.keyDirectionWorld)), key = .30 * sun;
+  planetMeanAlbedo(body, _albedoTmp);
+  out.set(..._albedoTmp.toArray().map((a, i) => Math.max(a, .06) * (key * lightingFrame.keyColor.toArray()[i] + .5 * hemi.intensity * hemi.color.toArray()[i])), 1);
+}
 function strikeTrees(dt) {
   const { trees } = vegetationDisturbance, p = nearest;
   const flying = p && !p.isGasGiant && p.type !== 'artificialHabitat' && ship.group.visible;
@@ -9676,6 +9691,9 @@ function strikeTrees(dt) {
     right: _v2.setFromMatrixColumn(camera.matrixWorld, 0) });
   if (ringEncounter.events.length && shipView.helm) shipView.syncAnchor(nav);
   if (!flying && !inside && ringEncounter.last) treesFelt.knock(ship.group);
+  cannon.update(paused ? 0 : dt, { trigger: weaponTrigger && free, blocked: gunBlocked, body: referenceBody ?? nearest, among: ringEncounter.here,
+    ship: ship.group, nav, dir: gunLine.set(0, 0, -1).applyQuaternion(flightPose().quat), inside,
+    right: _v2.setFromMatrixColumn(camera.matrixWorld, 0), gain: 1 / Math.max(renderer.toneMappingExposure, 1e-3), soil: gunSoil });
 }
 
 // ---- main loop --------------------------------------------------------------------
@@ -10566,15 +10584,7 @@ function updateFrame(rafTs) {
     }
   }
 
-  const weaponTrigger = state === 'space' && (spaceCtl.firing || spaceCtl.firePressed);
-  weaponCooldown -= dt;
-  if (weaponTrigger && weaponCooldown <= 0) {
-    weapons.fire(nav, spaceCtl.speedScale, ship);
-    audio.cue('fire');
-    weaponCooldown = 0.13;
-  } else if (!weaponTrigger) {
-    weaponCooldown = Math.min(weaponCooldown, 0);
-  }
+  weaponTrigger = state === 'space' && (spaceCtl.firing || spaceCtl.firePressed);
   spaceCtl.firePressed = false;
 
   const exitBoost = state === 'takeoff' && departure ? departure.boost : 0;
@@ -10940,9 +10950,6 @@ function updateFrame(rafTs) {
     shipView.applyCockpitLook(camera,
       clamp(boostVisual + nav.vel.length() / 7e5, 0, 1), envInAtmo);
   }
-  // Weapons stay cold while paused; surface weapons keep their pose but get no
-  // trigger input because dt=0 and the fire state is disconnected upstream.
-  activeBolts = paused ? activeBolts : weapons.update(dt, nav, nearest);
   const surfaceShotDistance = state === 'walk' ? surfaceBeamDistance(120) : 120;
   // Survey units patrol the parked ship while you are on its planet (on foot
   // or aboard, when actually landed on the ground); taking off or hovering recalls them.
@@ -12566,7 +12573,7 @@ window.NMS = {
       pulse: pulseActive, pulseVisual, pulseFuel: Math.round(pulseFuel * 10) / 10, pulseInfinite: DEV_INFINITE_PULSE,
       transit: warpTransit ? { t: warpTransit.t, total: warpTransit.plan.total } : null,
       transitChannels: { ...transitChannels },
-      firing: spaceCtl.firing, bolts: activeBolts,
+      firing: spaceCtl.firing, bolts: cannon.flying, shots: cannon.count,
       cosmicHours: celestialClock.hours, timeScale: celestialClock.scale,
       dayLight: envDay, eclipse: envEclipse, environment: { ...environmentState },
       gpu: gpuName, dpr: renderDpr,
@@ -14184,8 +14191,7 @@ window.NMS = {
   },
   fireWeapon() {
     if (state !== 'space') return false;
-    weapons.fire(nav, spaceCtl.speedScale, ship);
-    audio.cue('fire');
+    spaceCtl.firePressed = true;
     return true;
   },
   surfaceWeapon(index) {
@@ -14321,7 +14327,7 @@ window.NMS = {
   // The live port object for a site id or alias, or the current one.
   port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
   get _internals() {
-    return { shipLights, spacewalk, photoMode, photoBody: photoEntry?.body ?? null,
+    return { cannon, ringEncounter, shipLights, spacewalk, photoMode, photoBody: photoEntry?.body ?? null,
       worldPlaces,
       worldSights,
       farshore,

@@ -32,6 +32,8 @@ registerWebGPUPort('atmosphere-shell', portAtmosphereShell);
 import { portPlanetaryRing, portRingDebris, portRingDust } from './planetary-ring-wgsl.js';
 registerWebGPUPort('planetary-ring', portPlanetaryRing);
 registerWebGPUPort('ring-debris', portRingDebris);
+import { portShipCannon } from './cannon-wgsl.js';
+registerWebGPUPort('ship-cannon', portShipCannon);
 import { portEclipse } from './eclipse-wgsl.js';
 registerWebGPUPort('eclipse', portEclipse);
 registerWebGPUPort('ring-dust', portRingDust);

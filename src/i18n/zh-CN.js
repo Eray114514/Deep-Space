@@ -17,7 +17,8 @@ export default {
     'common.custom': '自定义',
 
     'hud.stageLabel': 'HALCYON VII 飞船抬头显示器',
-    'hud.gun': '脉冲炮',
+    'hud.gun': '碎石炮',
+    'hud.gunHeld': '空间站在射界内，碎石炮已锁定',
     'hud.boost': '助推',
     'hud.fast': '快航',
     'hud.full': '全速',

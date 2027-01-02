@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { rumble } from './gamepad.js';
 import { rockShape, HULLS } from './ring-chip-hull.js';
+import { LooseRocks, RingShots } from './ring-shots.js';
 import { RingStrikes, Shield } from './ring-strikes.js';
 import { RingWreck, ShieldGlow } from './ring-wreck.js';
 
@@ -18,6 +19,7 @@ export class RingEncounter {
     this.shield = new Shield(); this.glow = new ShieldGlow(scene);
     this.strikes = new WeakMap(); this.ring = null; this.last = null; this.was = new THREE.Vector3();
     this.since = {}; this.time = 0; this.owed = 0; this.events = []; this.warm = false; this.met = 0;
+    this.here = null;                // the ring and the ship's place in it, for the gun (ship-cannon.js)
     this.among = false;               // is there a rock that could stand between the eye and the ship
   }
 
@@ -32,7 +34,7 @@ export class RingEncounter {
   // Once a frame, when everything stands where it will be drawn. `free` is whether the ship flies by
   // itself, so that a blow can turn it from its way.
   update(dt, bodies, { ship, nav, hull, free, inside, right }) {
-    this.events = []; this.among = false;
+    this.events = []; this.among = false; this.here = null;
     for (const body of bodies) body.ring?.debris.wreck.update(dt);
     const level = this.shield.update(dt);
     this.time += dt;
@@ -55,18 +57,20 @@ export class RingEncounter {
     if (!s) {
       const shapes = Array.from({ length: HULLS }, (_, n) => field.hulls[n]?.shape ?? rockShape(field.spec.seed + ':' + n));
       this.strikes.set(field, s = new RingStrikes(field.rocks, n => shapes[n]));
+      s.shots = new RingShots(field.rocks, n => shapes[n], s.worn); s.loose = new LooseRocks();
     }
-    const r = len(at.x, at.z), cos = at.x / r, sin = at.z / r, angle = Math.atan2(at.z, at.x);
+    const r = len(at.x, at.z), cos = at.x / r, sin = at.z / r, angle = Math.atan2(at.z, at.x), place = { x: at.x, y: at.y, z: at.z, angle };
+    s.loose.update(dt);
     // from the ship's axes into (outward, pole, along)
     _q.copy(field.inverse).multiply(body._invFrame).multiply(ship.quaternion); _m.makeRotationFromQuaternion(_q);
     const e = _m.elements, axes = [];
     for (let k = 0; k < 3; k++) { const x = e[k * 4], y = e[k * 4 + 1], z = e[k * 4 + 2]; axes.push(x * cos + z * sin, y, z * cos - x * sin); }
     const way = [moved.x * cos + moved.z * sin, moved.y, moved.z * cos - moved.x * sin];
-    const events = this.events = s.sweep({ r, y: at.y, turn: (angle / (2 * Math.PI) + 1) % 1, moved: way, velocity: way.map(c => c / dt), axes, dt, time: material.uniforms.uSlab.value.z }).slice();
+    const events = this.events = s.sweep({ r, y: at.y, turn: (angle / (2 * Math.PI) + 1) % 1, moved: way, velocity: way.map(c => c / dt), axes, dt, time: material.uniforms.uSlab.value.z, loose: s.loose.list.length ? s.loose.from(place) : null }).slice();
     if (events.length) {
-      const place = { x: at.x, y: at.y, z: at.z, angle };
       for (const blow of events) {
         field.wreck.follow(blow, place);
+        if (blow.loose?.gone) blow.loose.held?.drop();
         this.shield.take(blow.energy);
         const local = [0, 1, 2].map(k => axes[k * 3] * blow.at[0] + axes[k * 3 + 1] * blow.at[1] + axes[k * 3 + 2] * blow.at[2]);
         const speed = [0, 1, 2].map(k => axes[k * 3] * blow.out[0] + axes[k * 3 + 1] * blow.out[1] + axes[k * 3 + 2] * blow.out[2]);
@@ -85,6 +89,7 @@ export class RingEncounter {
         this.was.add(_v.set(shift[0] * cos - shift[2] * sin, shift[1], shift[0] * sin + shift[2] * cos));
       }
     }
+    this.here = { body, field, place, r, cos, sin, strikes: s, time: material.uniforms.uSlab.value.z };
     this.grains(s.grit, dt, inside);
     this.glow.update(dt, ship, level, inside);
   }

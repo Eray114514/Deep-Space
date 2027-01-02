@@ -17,7 +17,8 @@ export default {
     'common.custom': 'Custom',
 
     'hud.stageLabel': 'HALCYON VII head-up display',
-    'hud.gun': 'Pulse gun',
+    'hud.gun': 'Rock gun',
+    'hud.gunHeld': 'Gun locked: the station is in the line of fire',
     'hud.boost': 'Boost',
     'hud.fast': 'Fast',
     'hud.full': 'Full speed',

@@ -6,14 +6,14 @@ import { webgpuPort } from './webgpu/registry.js';
 
 const UP = new THREE.Vector3(0, 1, 0), CLEAN = [.80, .85, .89];
 // how many of each may be about, the shape they are cut from and its step of detail
-const POOLS = { crumb: [900, 2, 1], chunk: [84, 4, 2], slab: [20, 1, 3], plume: [1100] };
+const POOLS = { crumb: [900, 2, 1], chunk: [140, 4, 2], slab: [44, 1, 3], plume: [1100] };
 const FARTHEST = 30000;               // metres from the anchor at which it is laid anew
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const mix = (a, b, t) => a + (b - a) * t;
 
 class Pool {
   constructor(count, geometry, material, name) {
-    this.count = count; this.next = 0; this.until = 0;
+    this.count = count; this.next = 0; this.until = 0; this.turns = new Uint32Array(count);
     this.streams = name === 'plume' ? ['aFrom', 'aPush', 'aFate', 'aFling'] : ['aFrom', 'aPush', 'aSpin', 'aLook'];
     this.data = this.streams.map(n => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -26,8 +26,11 @@ class Pool {
     this.mesh.renderOrder = name === 'plume' ? 5 : 0;
   }
   throw(...rows) {
-    const o = 4 * this.next; this.next = (this.next + 1) % this.count;
+    const slot = this.next, o = 4 * slot; this.next = (this.next + 1) % this.count;
     rows.forEach((row, k) => { this.data[k].array.set(row, o); this.data[k].needsUpdate = true; });
+    // what was thrown, for whoever wants to take it away again: until its place is needed for another
+    const turn = ++this.turns[slot], still = () => this.turns[slot] === turn;
+    return { still, drop: () => { if (still()) { this.turns[slot]++; this.data[1].array[o + 3] = 0; this.data[1].needsUpdate = true; } } };
   }
 }
 
@@ -100,7 +103,7 @@ export class RingWreck {
     const a = this.anchor, idle = this.time >= this.until;
     if (idle || Math.hypot(ship.x - a.x, ship.y - a.y, ship.z - a.z) > FARTHEST) {
       if (idle) this.time = 0;
-      for (const pool of Object.values(this.pools)) { pool.until = 0; pool.data[1].array.fill(0); pool.data[1].needsUpdate = true; }
+      for (const pool of Object.values(this.pools)) { pool.until = 0; pool.turns.forEach((n, i, all) => { all[i] = n + 1; }); pool.data[1].array.fill(0); pool.data[1].needsUpdate = true; }
       Object.assign(a, { x: ship.x, y: ship.y, z: ship.z, angle: ship.angle }); this.until = 0;
     }
     // out of the ship's place in the ring into the anchor's
@@ -114,7 +117,8 @@ export class RingWreck {
     const look = (fresh) => { const shade = .72 + .4 * rnd(); return [0, 1, 2].map(i => shade * mix(mix(ice[i], grey, .3), CLEAN[i], fresh)); };
     for (const p of e.pieces) {
       const pool = p.large ? p.radius > 1.5 ? 'slab' : 'chunk' : 'crumb', d = any(), life = clamp(9 + 16 * p.radius, 9, 70);
-      this.#add(pool, life, spot(p.at), [...turn(p.velocity), p.radius], [...d.map(c => c * Math.abs(p.spin)), life], [...look(.18 + .4 * p.lot), .1 + .4 * p.lot]);
+      p.life = life;
+      p.held = this.#add(pool, life, spot(p.at), [...turn(p.velocity), p.radius], [...d.map(c => c * Math.abs(p.spin)), life], [...look(.18 + .4 * p.lot), .1 + .4 * p.lot]);
     }
     const { kind, radius: r, closing, out, velocity: v } = e, broke = kind === 'shatter' || kind === 'split';
     const share = 140 / (140 + e.mass), burst = clamp((broke ? .16 : .09) * closing * Math.sqrt(broke ? share : 1), 1.5, 70);
@@ -128,7 +132,7 @@ export class RingWreck {
       this.#add('crumb', 7, spot(from), [...turn(push), radius], [...any().map(c => c * (1 + 9 * rnd())), 5 + 2 * rnd()], [...look(.55), .3]);
     }
     // The dust, in puffs: a few go far and fast and are drawn out by it, most hang about the place.
-    const puffs = Math.round(broke ? clamp(13 + 15 * r, 14, 66) : clamp(7 + 12 * size, 8, 40)), wide = broke ? r : size;
+    const wide = broke ? e.haze ?? r : size, puffs = Math.round(broke ? clamp(13 + 15 * wide, 14, 66) : clamp(7 + 12 * size, 8, 40));
     for (let i = 0; i < puffs; i++) {
       const d = any(), lean = d[0] * out[0] + d[1] * out[1] + d[2] * out[2], q = rnd() ** 2, fast = burst * (.10 + 1.25 * q) + .8, k = broke ? .30 + .55 * rnd() : .05;
       // (off a face that holds, it all goes outward and aside; a rock that breaks sends it all round)
@@ -141,8 +145,9 @@ export class RingWreck {
   }
 
   #add(name, life, ...rows) {
-    const pool = this.pools[name]; pool.throw(...rows);
+    const pool = this.pools[name], held = pool.throw(...rows);
     pool.until = Math.max(pool.until, this.time + life); this.until = Math.max(this.until, pool.until);
+    return held;
   }
 
   dispose() {

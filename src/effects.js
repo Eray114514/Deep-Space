@@ -307,7 +307,6 @@ export class Ship {
     });
 
     this.buildShipLights(scene);
-    this.buildHardpoints();
 
     // The cabin's fitted props (chair, workstation display) are separate files.
     // The ship counts as loaded once they are in, so the pipeline warm-up
@@ -450,19 +449,6 @@ export class Ship {
     this.fill.layers.set(SHIP_FOREGROUND_LAYER);
     this.fill.target.layers.set(SHIP_FOREGROUND_LAYER);
     scene.add(this.fill, this.fill.target);
-  }
-
-  /** Weapon hardpoints: the muzzles of the two underwing cannon. */
-  buildHardpoints() {
-    this.hardpoints = [];
-    for (const sx of [-1, 1]) {
-      const hp = new THREE.Object3D();
-      hp.position.set(sx * 5.2, 0.10, 0.78);
-      hp.name = sx > 0 ? 'hardpoint-stbd' : 'hardpoint-port';
-      hp.layers.set(SHIP_FOREGROUND_LAYER);
-      this.group.add(hp);
-      this.hardpoints.push(hp);
-    }
   }
 
   /**
@@ -721,7 +707,6 @@ export class Ship {
     this.ext?.group.traverse((object) => object.layers.set(layer));
     // (drawn apart from the world in flight, she still lights the ground with them)
     for (const { pool } of this.ext?.approachLamps || []) pool.layers.enable(0);
-    for (const hardpoint of this.hardpoints || []) hardpoint.layers.set(layer);
     this.int?.group.traverse((object) => object.layers.set(
       this.separateInterior ? SHIP_INTERIOR_LAYER : layer));
     this.canopyCoatLayer = null;
@@ -1312,144 +1297,3 @@ const _gz = new THREE.Vector3(0, 0, 1);
 const _sv2 = new THREE.Vector2();
 const _probeEuler = new THREE.Euler();
 const _sp = new THREE.Vector3();
-
-// ============================================================================
-// Twin energy cannons. Bolts live in universe coordinates and are packed into
-// one instanced draw each frame, so holding LMB does not allocate meshes or
-// create a draw call per projectile.
-// ============================================================================
-
-const _weaponForward = new THREE.Vector3();
-const _weaponRight = new THREE.Vector3();
-const _weaponUp = new THREE.Vector3();
-const _weaponPos = new THREE.Vector3();
-const _weaponDir = new THREE.Vector3();
-const _weaponQuat = new THREE.Quaternion();
-const _weaponScale = new THREE.Vector3();
-const _weaponMatrix = new THREE.Matrix4();
-const WEAPON_AXIS = new THREE.Vector3(0, 0, 1);
-
-export class ShipWeapons {
-  constructor(scene, maxBolts = 40) {
-    this.maxBolts = maxBolts;
-    this.cursor = 0;
-    this.shotsFired = 0;
-    this.bolts = Array.from({ length: maxBolts }, () => ({
-      pos: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-      life: 0,
-      maxLife: 1,
-      length: 1,
-    }));
-
-    // A short, needle-like tracer reads as a projectile. The previous tapered
-    // cylinder could stretch to almost 100 m and looked like an energy cone.
-    const glowGeometry = new THREE.BoxGeometry(0.12, 0.12, 3.4);
-    const glowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x32dfff,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    this.glowMesh = new THREE.InstancedMesh(glowGeometry, glowMaterial, maxBolts);
-    this.glowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.glowMesh.frustumCulled = false;
-    this.glowMesh.renderOrder = 4;
-    this.glowMesh.count = 0;
-    scene.add(this.glowMesh);
-
-    const coreGeometry = new THREE.BoxGeometry(0.035, 0.035, 2.8);
-    const coreMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf4feff,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    this.coreMesh = new THREE.InstancedMesh(coreGeometry, coreMaterial, maxBolts);
-    this.coreMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.coreMesh.frustumCulled = false;
-    this.coreMesh.renderOrder = 5;
-    this.coreMesh.count = 0;
-    scene.add(this.coreMesh);
-  }
-
-  fire(nav, speedScale, ship, weaponPower = 1) {
-    // Bind the hardpoints to the rendered ship, including its smoothing, bank
-    // and acceleration lunge. Universe position = camera + relative ship pose.
-    const shipQuat = ship?.group?.quaternion || nav.quat;
-    _weaponForward.set(0, 0, -1).applyQuaternion(shipQuat).normalize();
-    _weaponRight.set(1, 0, 0).applyQuaternion(shipQuat).normalize();
-    _weaponUp.set(0, 1, 0).applyQuaternion(shipQuat).normalize();
-    _weaponPos.copy(nav.pos);
-    if (ship?.group) _weaponPos.add(ship.group.position);
-    const muzzleSpeed = Math.max(780, speedScale * 10.5) * weaponPower;
-
-    // The HALCYON's named wing hardpoints win when present; the legacy
-    // formation-relative offsets stay as the fallback.
-    const hardpoints = ship?.hardpoints;
-    if (Array.isArray(hardpoints) && hardpoints.length === 2) {
-      for (let i = 0; i < 2; i++) {
-        const bolt = this.bolts[this.cursor];
-        this.cursor = (this.cursor + 1) % this.maxBolts;
-        hardpoints[i].updateWorldMatrix(true, false);
-        bolt.pos.copy(_weaponPos)
-          .add(_weaponDir.setFromMatrixPosition(hardpoints[i].matrixWorld));
-        bolt.vel.copy(nav.vel).addScaledVector(_weaponForward, muzzleSpeed);
-        bolt.life = bolt.maxLife = 1.65 * Math.max(.65, weaponPower);
-        bolt.length = THREE.MathUtils.clamp(muzzleSpeed * 0.0018, 1.0, 2.4);
-      }
-      this.shotsFired++;
-      return;
-    }
-    // The rebuilt hull's paired emitters sit just inboard of the wingtips.
-    _weaponPos.addScaledVector(_weaponForward, 1.35).addScaledVector(_weaponUp, -0.15);
-
-    for (const side of [-1, 1]) {
-      const bolt = this.bolts[this.cursor];
-      this.cursor = (this.cursor + 1) % this.maxBolts;
-      bolt.pos.copy(_weaponPos).addScaledVector(_weaponRight, side * 2.5);
-      bolt.vel.copy(nav.vel).addScaledVector(_weaponForward, muzzleSpeed);
-      bolt.life = bolt.maxLife = 1.65 * Math.max(.65, weaponPower);
-      bolt.length = THREE.MathUtils.clamp(muzzleSpeed * 0.0018, 1.0, 2.4);
-    }
-    this.shotsFired++;
-  }
-
-  update(dt, nav, planet = null) {
-    let active = 0;
-    for (const bolt of this.bolts) {
-      if (bolt.life <= 0) continue;
-      bolt.life -= dt;
-      if (bolt.life <= 0) continue;
-      bolt.pos.addScaledVector(bolt.vel, dt);
-      if (planet) {
-        _weaponPos.copy(bolt.pos).sub(planet.posUniv);
-        // Cheap ocean/core interception only. Sampling procedural terrain for
-        // every projectile at 60 fps would cost more than the weapon itself.
-        if (_weaponPos.length() <= planet.R + Math.max(0, planet.seaLevel || 0)) {
-          bolt.life = 0;
-          continue;
-        }
-      }
-      _weaponPos.copy(bolt.pos).sub(nav.pos);
-      _weaponDir.copy(bolt.vel).normalize();
-      _weaponQuat.setFromUnitVectors(WEAPON_AXIS, _weaponDir);
-      const fade = THREE.MathUtils.clamp(bolt.life / 0.16, 0, 1);
-      _weaponScale.set(fade, fade, bolt.length);
-      _weaponMatrix.compose(_weaponPos, _weaponQuat, _weaponScale);
-      this.glowMesh.setMatrixAt(active, _weaponMatrix);
-      this.coreMesh.setMatrixAt(active++, _weaponMatrix);
-    }
-    this.glowMesh.count = active;
-    this.coreMesh.count = active;
-    if (active) {
-      this.glowMesh.instanceMatrix.needsUpdate = true;
-      this.coreMesh.instanceMatrix.needsUpdate = true;
-    }
-    return active;
-  }
-}
