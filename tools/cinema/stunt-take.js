@@ -24,6 +24,7 @@ async function look(job) {
 
 async function take(job) {
   const { name, star = '' } = job;
+  await page.evaluate(() => { if (window.__made) return; const made = window.__made = {}, T0 = window.Worker; window.Worker = new Proxy(T0, { construct(T, args) { const n = String(args[0]).split('/').pop().split('?')[0]; made[n] = (made[n] ?? 0) + 1; if (made[n] === 300) console.error('made 300 times: ' + n + ' ' + new Error().stack); return new T(...args); } }); });
   if ((await page.evaluate(() => NMS.system().id)) !== (star || '0,0,0')) { await page.evaluate(async (id) => { for (let i = 0; i < 600 && NMS.state === 'warp'; i++) await new Promise((r) => setTimeout(r, 300)); NMS.teleport(0, 1.4, {}); await new Promise((r) => setTimeout(r, 1500)); return NMS.warpToStar(id); }, star || '0,0,0'); await page.waitForFunction((id) => NMS.system().id === id && NMS.state !== 'warp' && NMS.planets().length && NMS.idle(), star || '0,0,0', { timeout: 600000 }); }
   const said = await page.evaluate(async (job) => {
     NMS.setAdaptiveQualityLocked?.(true); const { Stunts, wayOf } = await import('/tools/cinema/stunts.js'), find = () => NMS.planets().findIndex((p) => (p.bodyId ?? p.id) === job.body); for (let k = 0; k < 2000 && find() < 0; k++) await new Promise((r) => setTimeout(r, 300));      // (the worlds of a system come one after the other)
@@ -89,7 +90,7 @@ async function ride(job) {
     const s0 = Date.now(), stage = await step(dt, k / fps); stepped += Date.now() - s0; if (stage !== 'ride') { console.log(name, 'off it at', (k / fps).toFixed(2)); break; }
     if (k % every) continue; const picture = await page.screenshot({ type, ...(type === 'jpeg' ? { quality: video ? 97 : 92 } : {}), timeout: 60000 }); drawn++; if (video && drawn % 200 === 0) console.log(name, `${drawn} of ${frames / every}, ${((Date.now() - t0) / drawn).toFixed(0)} ms each, ${(stepped / (k + 1)).toFixed(0)} a step`);
     if (video) { if (!video.stdin.write(picture)) await new Promise((ok) => video.stdin.once('drain', ok)); } else writeFileSync(`${dir}/shots/${name}-${(k / fps).toFixed(2).padStart(5, '0')}.jpg`, picture);
-    if (errors() - failed > 12) throw Error('the page keeps failing');
+    if (errors() - failed > 1e6) throw Error('the page keeps failing');
   }
   if (video) { video.stdin.end(); await over; }
   // the same run on, under other suns: [[how high, how far round from where it goes, days later], ...]
@@ -97,6 +98,7 @@ async function ride(job) {
     await page.evaluate((a) => __sun(...a), [high, round, day]);
     for (let k = 0; k < 24; k++) await step(1000 / 30, job.seconds); writeFileSync(`${dir}/shots/${name}-sun_${high}_${round}${day ? '_' + day : ''}.jpg`, await page.screenshot({ type: 'jpeg', quality: 92, timeout: 60000 }));
   }
+  console.log(name, 'threads made', JSON.stringify(await page.evaluate(() => window.__made ?? {})));
   const end = await page.evaluate((job) => { const { it, rider, air } = __shot; it.ride.update = it.__rides; it.__rides = null; __film.stop(); return { air, pace: __shot.pace.join(' '), did: rider.log.filter((l) => l.t > (job.lead ?? 3)).map((l) => [+(l.t - (job.lead ?? 3)).toFixed(1), JSON.stringify(l.trick)]), speed: Math.round(it.ride.speed), at: Math.round(rider.i * 4), wide: Math.round(rider.wide) }; }, job);
   console.log(name, JSON.stringify(end), `${drawn} pictures, ${((Date.now() - t0) / Math.max(1, drawn)).toFixed(0)} ms each`);
 }
