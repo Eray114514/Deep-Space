@@ -119,20 +119,22 @@ fn noise(p: vec2f) -> f32 {
   let turn = atan2(length(q), dot(way, n));
   let o = q / max(length(q), 0.000001);
   let b = max(turn / U.uSun.x, 1.0);
-  // Streamers: long and few over the sun's middle, short plumes at its poles.
+  // A pearly glow, drawn out in a few broad petals, longest over the sun's middle and hardly there at its poles.
+  // (narrower ones, or any that stand out more from what lies between them, are the rays of a child's sun)
   let l = log(b);
   let s = U.uSun.z;
   let slow = U.uSun.w * 0.004;
-  let few = noise(o * 2.6 + vec2f(s, l * 0.55 - slow));
-  let many = noise(o * 9.0 + vec2f(-s, l * 1.1 - 2.0 * slow));
-  let fine = noise(o * 26.0 + vec2f(2.0 * s, l * 1.7));
-  let flat = 1.0 - 0.62 * o.y * o.y;
-  let ray = flat * (0.16 + 2.6 * pow(few * 0.68 + many * 0.32, 2.6)) * (0.88 + 0.24 * fine);
-  let near = 9.0 * pow(b, -4.6) + 24.0 * pow(b, -2.15) * ray;
+  let few = noise(o * 1.7 + vec2f(s, l * 0.55 - slow));
+  let many = noise(o * 5.0 + vec2f(-s, l * 1.1 - 2.0 * slow));
+  let fine = noise(o * 21.0 + vec2f(2.0 * s, l * 1.7));
+  let flat = 1.0 - 0.50 * o.y * o.y;
+  let petal = smoothstep(0.18, 0.90, few * 0.74 + many * 0.26);
+  let ray = flat * (0.34 + 0.95 * petal) * (0.95 + 0.10 * fine);
+  let near = 9.0 * pow(b, -4.6) + 16.0 * pow(b, -2.4) * ray;
   // Dust between the worlds sends light on too: a glow that lies along their plane.
   let lens = length(vec2f(q.x, q.y * 1.9));
   let dust = 0.0005 * pow(max(lens, 0.012), -1.25);
-  let edge = 1.0 - smoothstep(0.16, 0.50, turn);
+  let edge = 1.0 - smoothstep(0.08, 0.42, turn);
   let light = U.uLight.rgb * (near * vec3f(1.0, 0.985, 0.97) + dust * vec3f(1.0, 0.93, 0.84)) * (U.uSun.y * edge * edge);
   return vec4f(light, 1.0);
 }

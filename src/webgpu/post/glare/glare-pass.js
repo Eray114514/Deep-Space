@@ -33,14 +33,17 @@ const TAIL_WEIGHTS = [4, 5, 6, 7].map((k) => PSF_PEAK * PSF_RATIO ** k);
 // way of a star's. In space, next to black, a tenth of that shows as much.
 const VEIL = 0.09, VEIL_IN_SPACE = 0.4;
 // Per level, green and blue fall behind red by this much (times 1 and 2.2).
-const SKIRT_WARMTH = 0.05;
+const SKIRT_WARMTH = 0.012;
 const ONE = [1, 1, 1, 0];
 const LEVELS = CORE_WEIGHTS.length + TAIL_WEIGHTS.length;
 const METER_LEVEL = 4; // 1/32 resolution, read back for the eye adaptation
 const READBACK_SLOTS = 3;
 
-const RAY_LEVEL = 3; // 1/16: a sun in its planets' sky fits in a texel or two of it
-const RAYS = 0.03;
+const SUN_LEVEL = 3; // 1/16: a sun in its planets' sky fits in a texel or two of it
+// The glow of a sun (glare-wgsl.js): how wide its ball of white is (tangent), how bright, and of that the line across it
+// and the breath of it over the picture. In air both of these are lost: the sky about the sun is brighter.
+const GLOW = { size: 0.017, bright: 0.22, line: 0.0011, far: 0.0012 };
+const GLOW_AREA = 1e-4;   // (so that the brightness above is a handy number)
 
 // Scene-referred radiance above which a pixel counts as stellar (handed over
 // from half of it). Lit scenes, lamps and engine glow stay below; the
@@ -74,7 +77,8 @@ export class GlarePassWebGPU {
     this.renderer = renderer;
     this.device = renderer.backend.device;
     this.strength = 1;
-    this.suns = [];            // their places, as the camera has them
+    this.glow = { ...GLOW };
+    this.suns = [];            // what the universe shows of them: where (group.position), and how large it is drawn (seen)
     this.tailScale = 1;
     this.down = Array.from({ length: LEVELS }, (_, i) => target('down' + i));
     this.up = Array.from({ length: LEVELS - 1 }, (_, i) => target('up' + i));
@@ -108,10 +112,10 @@ export class GlarePassWebGPU {
     this.composite = new WgslPass(renderer, {
       label: 'glare.composite',
       code: glareCompositeWGSL,
-      layout: [['suns', 'array<vec4f, 2>'], ['texel', 'vec2f'], ['view', 'vec2f'], ['strength', 'f32'], ['lost', 'f32'], ['rays', 'f32']],
-      uniforms: { suns: { value: new Float32Array(8) }, texel: { value: new Vector2() }, view: { value: new Vector2(1, 1) }, strength: { value: 1 }, lost: { value: 0 }, rays: { value: RAYS },
+      layout: [['suns', 'array<vec4f, 2>'], ['glow', 'vec4f'], ['texel', 'vec2f'], ['view', 'vec2f'], ['strength', 'f32'], ['lost', 'f32']],
+      uniforms: { suns: { value: new Float32Array(8) }, texel: { value: new Vector2() }, view: { value: new Vector2(1, 1) }, strength: { value: 1 }, lost: { value: 0 }, glow: { value: [GLOW.size, 0, 0, 0] }, picture: { value: null },
         source: { value: this.up[0].texture } },
-      textures: { ...sourceBinding, 3: { texture: this.down[RAY_LEVEL].texture } },
+      textures: { ...sourceBinding, 3: { texture: this.down[SUN_LEVEL].texture } },
       loadOp: 'load',
       targets: [{ blend: { color: { operation: 'add', srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { operation: 'add', srcFactor: 'zero', dstFactor: 'one' } } }],
     });
@@ -158,16 +162,22 @@ export class GlarePassWebGPU {
     });
   }
 
-  /** Where the suns stand in the picture, for the rays of them. */
+  /** Where the suns stand in the picture, for the glow of them. */
   aim(camera, suns = this.suns) {
     const { suns: out, view } = this.composite.uniforms, up = Math.tan(camera.fov * Math.PI / 360) * 2;
     view.value.set(up * camera.aspect, up); out.value.fill(0); let k = 0;
-    for (const at of suns) {
-      const way = _aim.copy(at).sub(camera.position).applyQuaternion(_turn.copy(camera.quaternion).invert()); if (k > 1 || way.z >= 0) continue;
+    // (it takes of their light what a texel of that level holds, and as much as that covers of the view)
+    const texel = this.down[SUN_LEVEL], covers = view.value.x * view.value.y / (texel.width * texel.height), { glow } = this, open = 1 - this.air;
+    const width = this.composite.uniforms.glow.value = [glow.size, glow.bright * covers / GLOW_AREA * (1 - .55 * this.air), glow.line * open, glow.far * open];
+    for (const { group, seen = 0 } of suns) {
+      const at = group.position, wide = seen / at.distanceTo(camera.position), way = _aim.copy(at).sub(camera.position).applyQuaternion(_turn.copy(camera.quaternion).invert()); if (k > 1 || way.z >= 0) continue;
       const x = .5 + way.x / -way.z / view.value.x, y = .5 - way.y / -way.z / view.value.y, out_ = Math.max(Math.abs(x - .5), Math.abs(y - .5));
       // (half out of the picture it is half gone, and with it what is read of it at the edge)
-      const some = 1 - Math.min(1, Math.max(0, (out_ - .485) / .03)); if (some > 0) out.value.set([x, y, some, 0], 4 * k++);
+      const some = (1 - Math.min(1, Math.max(0, (out_ - .485) / .03))) * (1 - Math.min(1, Math.max(0, (wide - .02) / .05))); if (some > 0) out.value.set([x, y, some, 0], 4 * k++);
     }
+    // (two of them close together have less room each, or one sees a figure of eight and not two suns)
+    const apart = k > 1 ? Math.hypot((out.value[4] - out.value[0]) * view.value.x, (out.value[5] - out.value[1]) * view.value.y) : 9;
+    width[0] = Math.max(.55 * glow.size, Math.min(glow.size, .22 * apart));
   }
 
   /** Builds the glare from the clean HDR frame (before the scene bloom adds to it). */

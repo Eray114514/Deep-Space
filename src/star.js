@@ -309,6 +309,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
     glowBase: profile.coronaColor.clone(),
     glowExt: 1,
     eclipseVis: 1,
+    seen: R,                   // how large it is drawn
     positionUniv: positionUniv.clone(),
 
     setExtinction(x) {
@@ -329,7 +330,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       // (a disc drawn in shines the harder: the glare around it stays. One thinner than a few pixels
       // would twinkle as it goes from one to the next)
       const seen = Math.max(seenStarRadius(spec, dist), Math.min(R, 1.3 * pixel * dist)), drawn = seen / R;
-      mesh.scale.setScalar(drawn);
+      this.seen = seen; mesh.scale.setScalar(drawn);
       prominences.scale.setScalar(drawn);
       for (const { uniforms } of [photosphereMat, promMat, coronaMat]) {
         uniforms.uRadius.value = seen;

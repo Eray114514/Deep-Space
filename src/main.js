@@ -9359,7 +9359,7 @@ function ambience(dt = 1 / 60) {
   const deep = outside === 'planet' ? nearest?.bare?.deep ?? 0 : 0;
   const film = nodePipeline.windowExposure?.(dt, within ? { reference, deep, cabin: sceneRadiance.exposure, door, daylight: openAir,
     day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
-  nodePipeline.setSuns?.(universe.system.starViews.map(({ group }) => group.position));
+  nodePipeline.setSuns?.(universe.system.starViews);
   renderer.toneMappingExposure = film
     * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight, deep }) ?? 1);
   roverScene.exposure = renderer.toneMappingExposure;   // before what the player or a photograph adds to it

@@ -1380,7 +1380,9 @@ fn shaftAhead(cloudUv: vec2f, reach: f32, slant: f32) -> vec4f {
   if (r0 < U.uShellBase && coverage > 0.0) {
     let haze = hazeAt(in.pos.xy, sceneDepth); if (haze.light.a > 0.0 && haze.ahead < deck) { coverage *= 1.0 - haze.light.a; }
   }
-  let color = base.rgb * shade * mix(1.0, cloud.a, coverage) + cloud.rgb * coverage;
+  // A sun stands as a disc behind thin cloud alone: what comes through a thick one is spread over all of it.
+  let clear = mix(1.0, smoothstep(0.25, 0.85, cloud.a), smoothstep(5.0, 16.0, max(base.r, max(base.g, base.b))));
+  let color = base.rgb * shade * mix(1.0, cloud.a * clear, coverage) + cloud.rgb * coverage;
   if (shaftMask <= 0.0) { return vec4f(max(color, vec3f(0.0)), base.a); }
   // Shafts use the current march grid, not the reprojected cloud grid.
   let slant = 1.0 / max(-directionView.z, 0.0005);

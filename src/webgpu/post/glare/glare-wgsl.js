@@ -36,7 +36,12 @@ fn stellar(p: vec2i, size: vec2i) -> vec4f {
   // Carry scene luminance independently of the stellar threshold in the
   // unused alpha channel. Bound it before filtering so a specular glint
   // cannot dominate the metering area around it.
-  return vec4f(c * max(u.veil, smoothstep(0.5 * u.threshold, u.threshold, l)), clamp(l, 0.00390625, 2.0));
+  let high = smoothstep(0.5 * u.threshold, u.threshold, l);
+  // What is that much too bright has next to no colour left on a film or in an eye: the glow of a white sun is white,
+  // or its faint end would be brown. That of a red one, and of any at its setting, keeps what it has.
+  let plain = min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 1e-4);
+  let glow = mix(c, vec3f(l), 0.8 * high * smoothstep(0.45, 0.75, plain));
+  return vec4f(glow * max(u.veil, high), clamp(l, 0.00390625, 2.0));
 }
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
@@ -97,7 +102,7 @@ fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
 // (alpha, the factor of the target in the blend). A tent
 // upsample from half resolution keeps the core free of blocky steps.
 export const glareCompositeWGSL = fullscreen + /* wgsl */`
-struct Params { suns: array<vec4f, 2>, texel: vec2f, view: vec2f, strength: f32, lost: f32, rays: f32 }
+struct Params { suns: array<vec4f, 2>, glow: vec4f, texel: vec2f, view: vec2f, strength: f32, lost: f32 }
 @group(0) @binding(0) var<uniform> u: Params;
 @group(0) @binding(3) var spread: texture_2d<f32>;
 
@@ -105,35 +110,25 @@ fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
   return textureSampleLevel(source, linearSampler, uv + u.texel * vec2f(x, y), 0.0).rgb;
 }
 
-// The fine rays the lashes and the lens draw out of a point of light. They are made of what is seen of
-// it, read where it stands from a level of the pyramid that holds all of it in a texel or two: a leaf
-// before it, a cloud or the limb of a world takes of them what it takes of the light. Every line goes
-// through the middle and is a pair of rays; none is as long as the next.
-const RAYS = array<vec4f, 7>(   // the way it lies, and how much there is of it
-  vec4f(0.9744, 0.2250, 1.00, 0.0), vec4f(0.8253, 0.5646, 0.34, 0.0), vec4f(0.4540, 0.8910, 0.72, 0.0), vec4f(0.0523, 0.9986, 0.28, 0.0),
-  vec4f(-0.3746, 0.9272, 0.86, 0.0), vec4f(-0.7071, 0.7071, 0.30, 0.0), vec4f(-0.9563, 0.2924, 0.52, 0.0));
-
-fn rays(uv: vec2f, sun: vec4f) -> vec3f {
+// A sun as a camera has it that is set for what the sun shines on: not the small disc that it is, but a ball of white
+// with no edge to it, a glow about that, and a breath of it over a good part of the picture. All of it is light of the
+// sun's own that went astray in the lens, so a leaf before it, a cloud or the limb of a world takes of it what it takes
+// of the sun: that is read where it stands, from a level of the pyramid that holds all of it in a texel or two.
+fn glow(uv: vec2f, sun: vec4f) -> vec3f {
   if (sun.z <= 0.0) { return vec3f(0.0); }
   let d = (uv - sun.xy) * u.view;
-  let r = length(d);
-  if (r > 0.16) { return vec3f(0.0); }
-  let fine = u.texel.y * u.view.y * 0.5;
-  var lit = 0.0;
-  for (var i = 0; i < 7; i++) {
-    let ray = RAYS[i];
-    let aside = d.x * ray.y - d.y * ray.x;
-    let wide = fine * 0.9 + 0.010 * r;
-    lit += ray.z * exp(-aside * aside / (wide * wide)) * exp(-r / (0.034 * (0.35 + 0.65 * ray.z))) * fine * 0.9 / wide;
-  }
-  let edge = 1.0 - smoothstep(0.10, 0.16, r);
-  return textureSampleLevel(spread, linearSampler, sun.xy, 0.0).rgb * (lit * edge * sun.z);
+  let r = length(d) / u.glow.x;
+  let light = textureSampleLevel(spread, linearSampler, sun.xy, 0.0).rgb * (u.glow.y * sun.z);
+  let about = pow(1.0 + r * r, -1.8) + u.glow.w / (1.0 + 0.008 * r * r);
+  // (and the breath of blue across that a wide lens has of it)
+  let across = exp(-abs(d.x) / 0.14) * exp(-d.y * d.y / 0.00016) * u.glow.z;
+  return light * about + dot(light, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.22, 0.46, 1.0) * across;
 }
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
   let uv = in.uv;
   let tent = (tap(uv, -0.5, -0.5) + tap(uv, 0.5, -0.5) + tap(uv, -0.5, 0.5) + tap(uv, 0.5, 0.5)) * 0.25;
-  let drawn = (rays(uv, u.suns[0]) + rays(uv, u.suns[1])) * u.rays;
+  let drawn = glow(uv, u.suns[0]) + glow(uv, u.suns[1]);
   return vec4f(max(tent * u.strength + drawn, vec3f(0.0)), 1.0 - u.lost);
 }
 `;
