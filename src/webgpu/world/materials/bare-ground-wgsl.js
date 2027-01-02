@@ -744,7 +744,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       let a = length(px); let b = length(py); let trod = snowTrod(chart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), pow(min(a, b), 0.35) * pow(max(a, b), 0.65), viewDist);
       loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= mix(vec3f(1.0), snowDeepTone(trod.deep), k); trodden = base * vec3f(0.80, 0.92, 1.0) * (trod.glow * k);
     } else {
-    let trod = trackSeen(chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), 0.7 * footprint, viewDist);
+    gTrackDx = (px * U.uScanFrame).xy; gTrackDy = (py * U.uScanFrame).xy; let trod = trackSeen(chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), 0.7 * footprint, viewDist);
     loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= 1.0 - 0.10 * k * (1.0 - trod.left);
     }
   }

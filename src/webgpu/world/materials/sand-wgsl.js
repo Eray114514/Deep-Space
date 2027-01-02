@@ -151,7 +151,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   if (rippled) { ripples = sandRipples(spot.at, tile, select(0.0, 1.0 - flow, flow < 0.98), select(0.0, flow, flow > 0.02)); }
   let spread = length(vec2f(dot(ripples.run, spot.dx), dot(ripples.run, spot.dy))); let shown = select(0.0, 1.0 - smoothstep(0.75, 1.5, spread), rippled);
   let full = rippleHigh * mix(0.85, ripples.whole, shown); var lie = SandLie(ripples.turns, ripples.run, full * shown, flow, spot.chart, trackList(spot.chart), 0.0); let trodden = lie.who.x != 0u && foot < 0.12;
-  if (!trodden) { lie.who = vec2u(0u); }
+  if (!trodden) { lie.who = vec2u(0u); } gTrackDx = spot.dx; gTrackDy = spot.dy;
   // (what grows here has sand heaped about its foot: looked for a hand's breadth along the look too)
   var rooted = false;
   if (gTuftOn > 0.0) { let on = spot.eye.xy / max(length(spot.eye.xy), 0.05); rooted = max(max(tuftHeap(vec2f(0.0), SAND_LEE), tuftTap(on * 0.05)), tuftTap(on * 0.12)) > 0.02; if (rooted) { lie.heap = TUFT_HIGH * gTuftOn; } }

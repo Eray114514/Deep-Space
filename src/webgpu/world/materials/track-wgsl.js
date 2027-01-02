@@ -23,6 +23,9 @@ export const TRACK_LAYOUT = [
 export const TRACK_WGSL = /* wgsl */`
 const TRACK_RIM = 0.014;    // metres over the ground that a print has thrown up at most,
 const TRACK_PIT = 0.046;    // and how deep it goes, but for deep snow
+// Metres along the chart from this pixel to the next, for whoever asks: what is narrower than that it sees
+// only as much of as it covers. Left at nothing a tyre's mark far off is a row of black dots.
+var<private> gTrackDx: vec2f; var<private> gTrackDy: vec2f;
 fn trackList(p: vec2f) -> vec2u {
   if (U.uTrackCount < 0.5) { return vec2u(0u); }
   let c = vec2i(floor(p / ${TRACK_CELL})) & vec2i(${TRACK_SIDE - 1}); let i = u32(c.y * ${TRACK_SIDE} + c.x); let two = U.uTrackCells[i >> 1u];
@@ -59,15 +62,16 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
   for (var i = 0u; i < ${TRACK_SLOTS}u; i++) {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
     let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy;
-    var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0; var whole = 1.0;
+    var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0; var whole = 1.0; var wide = min(length(gTrackDx), length(gTrackDy));
     if (kind > 3.9) {
       let rut = trackRut(at, kind, d, 0.0); let u = rut.x; let v = rut.y; deep = rut.z; whole = rut.w; if (deep <= 0.0) { continue; }
-      crisp = fract(kind) / 0.9; edge = abs(v) - trackHalf(kind, at, d); let own = 3.0 * v;
+      let half_ = trackHalf(kind, at, d); crisp = fract(kind) / 0.9; edge = abs(v) - half_; let own = 3.0 * v;
+      let on = normalize(at.zw); wide = length(vec2f(dot(vec2f(-on.y, on.x), gTrackDx), dot(vec2f(-on.y, on.x), gTrackDy))); deep *= min(1.0, 2.0 * half_ / max(wide, 1e-5));
       edge += (1.0 - crisp) * 0.006 * (sin(23.0 * u + own) + 0.6 * sin(51.0 * u - 1.7 * own));
       // the lugs: two rows of slanting blocks and a broken line down the middle
       let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
       floor_ = 0.74 + 0.42 * smoothstep(0.13, 0.13 + mix(0.22, 0.07, crisp), row) * smoothstep(0.004, 0.004 + mix(0.03, 0.010, crisp), gap);
-      if (trackSmooth(kind)) { floor_ = 1.0; }
+      floor_ = mix(floor_, 0.92, smoothstep(0.03, 0.09, max(wide, length(vec2f(dot(on, gTrackDx), dot(on, gTrackDy)))))); if (trackSmooth(kind)) { floor_ = 1.0; }
       // in deep snow the lugs are no deeper, and lumps have come down off the walls
       let sunk = smoothstep(0.045, 0.09, deep); floor_ = mix(floor_, 1.0 + (floor_ - 1.0) * 0.032 / max(deep, 0.032), sunk);
       edge += sunk * (0.012 * sin(9.0 * u + own) * sin(17.0 * v + 2.0 * own) + 0.006 * sin(41.0 * u - 23.0 * v + own));
@@ -95,8 +99,8 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
       }
     }
     if (edge > 0.085) { continue; }
-    let steep = smoothstep(0.050, 0.095, deep) * step(crisp, 0.99); let wall = mix(mix(0.046, 0.0065, crisp), 0.030, steep); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
-    let off_ = (edge - mix(mix(0.021, 0.009, crisp), 0.030, steep)) / mix(mix(0.019, 0.0085, crisp), 0.024, steep); let rim = exp(-off_ * off_) * mix(mix(0.34, 0.16, crisp), 0.10, steep) * (0.75 + 0.6 * behind);
+    let steep = smoothstep(0.050, 0.095, deep) * step(crisp, 0.99); let wall = max(mix(mix(0.046, 0.0065, crisp), 0.030, steep), 0.6 * wide); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
+    let off_ = (edge - max(mix(mix(0.021, 0.009, crisp), 0.030, steep), 0.5 * wide)) / max(mix(mix(0.019, 0.0085, crisp), 0.024, steep), 0.5 * wide); let rim = exp(-off_ * off_) * mix(mix(0.34, 0.16, crisp), 0.10, steep) * (0.75 + 0.6 * behind);
     let own_ = saturate(deep / 0.004) * whole; high += left * deep * (rim * (1.0 - pressed) - floor_ * pressed); left *= 1.0 - own_ * (1.0 - smoothstep(0.006, 0.048, edge));
   }
   return vec2f(high, left);
