@@ -4275,7 +4275,8 @@ function settleBack() {
   }
   if (note.world || departure) note.since ??= performance.now();
 }
-const backAgain = () => !comingBack || comingBack.since < performance.now() - 1500;
+// (the lowest quality opens before its ground is all there: somebody who was standing on it gets a little longer)
+const backAgain = () => !comingBack || comingBack.since < performance.now() - (QUALITY_LOW && !departure && pendingChunks() > 0 ? 7000 : 1500);
 function returned() {
   const note = comingBack; comingBack = null; if (!note) return;
   if (note.place === 'flight') { const { pos, quat, vel } = recall(note, note.world); nav.pos.copy(pos); nav.quat.copy(quat); nav.vel.copy(vel); ship.shipQuat?.copy(quat); universe.updateRelative(nav.pos); prevNavPos.copy(nav.pos); }
