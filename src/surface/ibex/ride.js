@@ -25,7 +25,10 @@ const DRAG = { roll: .034, air: .0034, tucked: .0025 };
 const HOLD = { most: 38, meets: 5.2 };                              // how hard the jets brake a fall, and what they leave of it for legs and springs
 // Where little pulls it is light, and rides as something light does: the tyres hold by the weight that is on them and by nothing
 // else, so it turns wide, slides early and flies far. Only `least` is always there. What more there is the jets give, and are seen to.
-const LIGHT_ = { least: 2.1, press: 2.6, helps: .55, brakes: 2.4 };
+const LIGHT_ = { least: 2.1, press: 2.6, helps: .55, brakes: 2.4, rolls: 1.9 };     // (rolls: while it goes over or comes up, or it would leave the ground by that alone)
+// Into a bend: how hard a tyre on dirt is leaned on, at a walk and at speed (of what presses it down); and how fast the bicycle goes
+// over, and comes up again, under somebody who weighs four times as much: nobody throws it down like a switch
+const BEND = { holds: [1.02, 1.22], goes: [7.6, 9.8], over: 1.04, eye: .52 };
 const LIFT = { best: 2.3, fills: 2.4 };                             // seconds a charge bears one up; and till it is full again
 
 /** A weight on a spring: it comes to rest where it is sent, and never starts or stops at once. */
@@ -58,7 +61,7 @@ export class IbexRide {
     this.at = new V(); this.turn = new Q();                                 // where it is seen, and how it lies
     this.thrust = new V(); this.trim = new V();                             // what the jets give: in the frame's axes, m/s2; and how they turn it
     this.lift = new V(); this.see = {}; this.was = {}; this.now = {}; for (const k of [this.see, this.was, this.now]) { k.at = new V(); k.mass = new V(); k.turn = new Q(); k.vel = new V(); }
-    this.shifts = new Spring(1.9, .85); this.sides = new Spring(2.0, .95); this.events = [];
+    this.shifts = new Spring(1.9, .85); this.sides = new Spring(2.0, .95); this.wrists = new Spring(2.3, 1); this.events = [];
     // What it stands on, told by whoever knows: how much of a dry trail's hold the tyres have (ice leaves them a sixth), and how deep they go in, 0 .. 1
     this.hold = 1; this.sunk = 0;
     this.power = 1; this.fills = LIFT.fills;                                // how hard the jets push, and in how many seconds a charge fills: a race has its own
@@ -73,7 +76,7 @@ export class IbexRide {
     q.setFromRotationMatrix(_m.makeBasis(_c.crossVectors(fore, up).normalize(), up, _d.copy(fore).negate()));
     this.vel.set(0, 0, 0); this.turning.set(0, 0, 0); this.baseTurn.set(0, 0, 0); this.travel.copy(fore); this.thrust.set(0, 0, 0); this.trim.set(0, 0, 0); this.lift.set(0, 0, 0); this.meets.copy(n); this.upright.copy(up);
     this.hung = 0; this.thrown = 0; (this.fallWay ||= new V(0, 0, -1)).set(0, 0, -1); this.legs = 0; this.legRate = 0; this.shifts.set(0); this.sides.set(0); this.load = 0; this.wound = 0; this.held = false; this.push = 0; this.pop = 0;
-    this.steer = 0; this.go = 0; this.brake = 0; this.jet = 0; this.bars = this.arms = this.armsRate = 0; this.lean = 0; this.leanRate = 0; this.slide = 0; this.oneUp = 0; this.speed = 0; this.slip = 0; this.pull = this.gravity;
+    this.wrists.set(0); this.steer = this.leans = 0; this.go = 0; this.brake = 0; this.jet = 0; this.bars = this.arms = this.armsRate = 0; this.lean = 0; this.leanRate = 0; this.slide = 0; this.oneUp = 0; this.speed = 0; this.slip = 0; this.pull = this.gravity;
     this.crank = 0; this.crankRate = 0; this.pedals = 0; this.charge = 1; this.spent = false; this.bear = 1; this.off = 0; this.air = 0; this.left = 9; this.asks = 0; this.grounded = true; this.still = 0;
     this.act = null; this.next = null; this.count = 0; this.lastAct = null; this.done = []; this.tipped = this.flip = this.flipJerk = this.round = this.spin = this.spinJerk = 0; this.goals = [null, null]; this.ends = [0, 0]; this.over = this.around = 0;
     this.whip = this.spun = 0; this.down = 0; this.fell = 0; this.fallSide = 1; this.hit = 0; this.wobble = 0; this.catch = 0; this.help = 0; this.rough = 0; this.skid = 0; this.deep = 0; this.events.length = 0; this.owed = 0; this.trickHeld = false;
@@ -94,7 +97,7 @@ export class IbexRide {
   /** Held by something else for now, as it hangs in its straps: where, how turned, and how that goes. */
   hang(dt, at, turn, vel) {
     this.owed = 0; this.q.copy(turn); this.origin.copy(at); this.vel.copy(vel); this.speed = vel.length(); this.turning.set(0, 0, 0); this.baseTurn.set(0, 0, 0); this.normal.set(0, 1, 0);
-    for (const k of ['legs', 'steer', 'go', 'brake', 'jet', 'bars', 'arms', 'armsRate', 'lean', 'slide', 'oneUp', 'skid', 'pedals']) this[k] = damp(this[k], 0, 6, dt); for (const w of this.wheels) { w.s = damp(w.s, 0, 7, dt); w.on = false; w.load = 0; w.rate = damp(w.rate, 0, 2, dt); w.turn += w.rate * dt; }
+    this.wrists.set(0); for (const k of ['legs', 'steer', 'leans', 'go', 'brake', 'jet', 'bars', 'arms', 'armsRate', 'lean', 'slide', 'oneUp', 'skid', 'pedals']) this[k] = damp(this[k], 0, 6, dt); for (const w of this.wheels) { w.s = damp(w.s, 0, 7, dt); w.on = false; w.load = 0; w.rate = damp(w.rate, 0, 2, dt); w.turn += w.rate * dt; }
     this.sides.to(0, dt); this.shifts.to(0, dt); this.thrust.set(0, 0, 0); this.trim.set(0, 0, 0); this.lift.set(0, 0, 0); this.grounded = true; this.down = 0; this.left = 9; this.hit = 0; this.act = this.next = null; this.off = 0; this.hung = 1; this.#pedal(dt, NONE);
     this.mass.copy(this.#com(_a)).applyQuaternion(turn).add(at); if (this.speed > .4) this.travel.copy(vel).divideScalar(this.speed); this.#keep(this.now); this.#keep(this.was); this.#show(1);
   }
@@ -140,7 +143,7 @@ export class IbexRide {
   // One step ------------------------------------------------------------------------------------
   #step(dt, input) {
     const { vel } = this, free = this.down > 0 ? 0 : 1;
-    this.steer = damp(this.steer, free * clamp(input.steer || 0, -1, 1), 16, dt); this.go = damp(this.go, free * clamp(input.go || 0, 0, 1), 16, dt);
+    this.steer = clamp(this.wrists.to(free * clamp(input.steer || 0, -1, 1), dt), -1, 1); this.go = damp(this.go, free * clamp(input.go || 0, 0, 1), 16, dt);
     this.brake = damp(this.brake, free * clamp(input.brake || 0, 0, 1), 14, dt); this.asks = input.jet && free ? 1 : 0;
     this.hit *= exp(-dt * 5); this.wobble = max(0, this.wobble - dt / .9); this.speed = vel.length();
     if (this.down > 0) this.#tumble(dt); else if (this.grounded) this.#ride(dt, input); else this.#fly(dt, input);
@@ -212,7 +215,7 @@ export class IbexRide {
 
   // On the ground -------------------------------------------------------------------------------
   #ride(dt, input) {
-    const { vel, mass, normal: n, turning } = this, G = this.gravity, light = this.light, [front, rear] = this.wheels; this.#axes(); this.#place();
+    const { vel, mass, normal: n, turning, q } = this, G = this.gravity, light = this.light, [front, rear] = this.wheels; this.#axes(); this.#place();
     const { R, U, F } = this;
     // The ground under both wheels together; and what a line drawn from the one to the other says of it
     const had = (this.had ||= new V()).copy(n); if (front.on || rear.on) { _n.set(0, 0, 0); if (front.on) _n.addScaledVector(front.n, .35 + front.load); if (rear.on) _n.addScaledVector(rear.n, .35 + rear.load); n.lerp(_n.normalize(), 1 - exp(-26 * dt)).normalize(); }
@@ -224,7 +227,7 @@ export class IbexRide {
 
     // Up a wall of rock or down it the jets press it on, and where the ground falls away from a steep face they keep it there. Over a
     // crest it is let fly. On a small world they bear down on it as long as they are asked to push
-    const sticks = smoothstep(n.y, .62, .48), least = lerp(LIGHT_.least, 6.4, sticks); let press = max(0, least - G * n.y) + LIGHT_.press * light * jet * (1 - sticks);
+    const sticks = smoothstep(n.y, .62, .48), least = lerp(LIGHT_.least, 6.4, sticks); let press = max(0, least - G * n.y) + LIGHT_.press * light * jet * (1 - sticks) + LIGHT_.rolls * light * min(1, abs(turning.dot(ahead)) / 1.6);
     // (what bends away ahead into a steep face is ridden round; what breaks off is an edge)
     const o = this.origin, look = (s) => this.ahead(o.x + ahead.x * s, o.z + ahead.z * s), far = 1 + max(v, 0) * .36 * n.y, bends = steep > .5 ? 0 : smoothstep(look(far) - look(far + .5), .16, .46) * smoothstep(look(far + 5) - look(far + 5.5), .5, .9), clings = max(sticks, bends);
     if (clings > .01 && !input.crouch) { const t = .10; _p.copy(o).addScaledVector(vel, t); _p.y -= G * t * t / 2; const gap = this.#off(_p, _n); if (gap > 0 && gap < 1.2) press += clings * min(46, 2.4 * gap / (t * t)); } this.clings = input.crouch ? 0 : clings;
@@ -250,21 +253,25 @@ export class IbexRide {
 
     // Round a bend: it falls into it, and the bars and the lean bring it round together
     const load = max(this.pull, .6 * N), pace = max(abs(v), .1), bank = clamp(asin(clamp(aside.y, -1, 1)) * -sign(this.steer || 1), 0, .9);
-    const most = lerp(.42, 1, this.hold) * load * tan(min(atan(1.36 + .10 * light) + bank, 1.24)), sharp = min(pace / 1.9, most / pace, 2.7) * smoothstep(pace, .15, 1.6), turns = this.steer * sharp * (v < -.2 ? -1 : 1) * (1 - .25 * this.brake);
+    const most = lerp(.42, 1, this.hold) * load * tan(min(atan(lerp(...BEND.holds, smoothstep(pace, 5, 14)) + .10 * light) + bank, 1.20)), sharp = min(pace / 1.9, most / pace, 2.7) * smoothstep(pace, .15, 1.6), turns = this.steer * sharp * (v < -.2 ? -1 : 1) * (1 - .25 * this.brake);
     const side = this.brake > .55 && abs(this.steer) > .3 && speed > 4.5 ? this.steer * 1.15 * smoothstep(this.brake, .55, .9) : 0; this.slide = damp(this.slide, side, side ? 5.5 : 4.5, dt);
     _p.copy(vel).addScaledVector(n, -vel.dot(n)); const drift = _p.length() > 1 ? atan2(_p.dot(aside), _p.dot(ahead)) : 0;     // the way it goes from the way it points, to the right
     this.slip = damp(this.slip, drift, 20, dt);
     // upright is the way the weight wants to hang, which on a wall of rock is square to it
     const up = this.upright.copy(Y).multiplyScalar(G).addScaledVector(n, 1.5 + press); up.addScaledVector(ahead, -up.dot(ahead)); if (up.lengthSq() < 1) up.copy(n); up.normalize(); const across = _b.crossVectors(ahead, up).normalize();
-    const lies = atan2(U.dot(across), U.dot(up)), wantLean = clamp(atan(v * turns / load), -1.02, 1.02); this.lean = lies / 1.16;
-    const rate = turning.dot(n), slides = min(1, abs(this.slide) * 1.6), comes = (1 - .85 * slides) * (1 + .38 * light * smoothstep(pace, 4, 9)) * lerp(turns, load * tan(clamp(this.lean, -1.05, 1.05)) / max(pace, 3), .55 * smoothstep(pace, 3, 8)) + slides * clamp(7 * (drift + this.slide), -5, 5) + lerp(1.8, .8, light) * clamp(drift, -.5, .5) * (1 - min(1, abs(this.slide) * 4)) * smoothstep(speed, 2, 6);
+    const lies = atan2(U.dot(across), U.dot(up)), wantLean = clamp(atan(v * turns / load), -.94, .94); this.lean = lies / BEND.over;
+    const rate = turning.dot(n), slides = min(1, abs(this.slide) * 1.6), comes = (1 - .85 * slides) * (1 + .38 * light * smoothstep(pace, 4, 9)) * lerp(turns, load * tan(clamp(this.lean, -1.05, 1.05)) / max(pace, 3), BEND.eye * smoothstep(pace, 3, 8)) + slides * clamp(7 * (drift + this.slide), -5, 5) + lerp(1.8, .8, light) * clamp(drift, -.5, .5) * (1 - min(1, abs(this.slide) * 4)) * smoothstep(speed, 2, 6);
     // (to the right is against the axis that stands on the ground)
     const quick = 17 * (front.on || rear.on ? 1 : .15); turning.addScaledVector(n, (-comes - rate) * (1 - exp(-quick * dt)));
     // the bars show it: turned in at a walk, almost straight at speed, and against a slide
-    const angle = clamp(atan(1.255 * comes / max(pace, 1.6)) * (v < 0 ? -1 : 1) - .55 * this.slide, -.95, .95) ; this.#steers(lerp(angle, this.steer * .75, 1 - smoothstep(pace, .3, 2)), 14, lerp(8.5, 17, smoothstep(pace, 1, 9)), dt);
-    const roller = turning.dot(ahead), body = 12.5, stands = this.stands = damp(this.stands || 0, speed < .7 && this.go < .15 && !this.asks ? 1 : 0, 6, dt), tilt = wantLean * 1.16 - this.slide * .12 - .13 * stands;     // (stood, it leans on the left foot)
+    const angle = clamp(atan(1.255 * comes / max(pace, 1.6)) * (v < 0 ? -1 : 1) - .55 * this.slide - .15 * clamp(wantLean * BEND.over - lies, -.5, .5) * smoothstep(pace, 4, 9), -.95, .95); this.#steers(lerp(angle, this.steer * .75, 1 - smoothstep(pace, .3, 2)), 14, lerp(8.5, 17, smoothstep(pace, 1, 9)), dt);
+    const roller = turning.dot(ahead), body = lerp(...BEND.goes, smoothstep(speed, 4, 13)) * (1 - .20 * light), stands = this.stands = damp(this.stands || 0, speed < .7 && this.go < .15 && !this.asks ? 1 : 0, 6, dt), tilt = this.leans = wantLean * BEND.over - this.slide * .12 - .13 * stands;     // (stood, it leans on the left foot)
     turning.addScaledVector(ahead, ((body * body * (tilt - lies) - 2 * body * roller) * dt));
-    this.sides.to(-tan(clamp(lies - this.lean, -.2, .2)) * .93 * (1 - .75 * light * smoothstep(this.legs, .06, .20)), dt);     // (deep in the knees there is no room beside the saddle)
+    // It goes over about where its tyres stand: what it weighs comes down with it and up again, carried by legs and jets. (Left to
+    // fall by itself, the weight would stay up there, the wheels would come off the ground, and from one bend into the next it would
+    // hop.) To the side it is the wheels that go out from under it, as fast as it rides; at a walk they stay where they are
+    { const c = this.#com(_p).applyQuaternion(q), go = _t.crossVectors(ahead, c).multiplyScalar(turning.dot(ahead) * dt), rise = go.dot(n); mass.addScaledVector(n, rise).addScaledVector(go.addScaledVector(n, -rise), 1 - .8 * smoothstep(speed, 2, 9)); }
+    this.sides.to(-.145 * clamp(tilt * .5 + lies * .5, -.95, .95) * (1 - .75 * light * smoothstep(this.legs, .06, .20)), dt);     // (deep in the knees there is no room beside the saddle)
     // the tyres let it go sideways only so fast
     const lateral = vel.dot(aside), holds = lerp(lerp(1.7, 1.04, light), lerp(.72, .60, light), min(1, abs(this.slide) * 1.6)) * max(N, front.on || rear.on ? .4 * load : 0) * (1 - .35 * this.rough) * this.hold; vel.addScaledVector(aside, clamp(-lateral * (1 - exp(-30 * dt)), -holds * dt, holds * dt));
     this.skid = damp(this.skid, clamp(abs(lateral) / lerp(3, 2, light) + this.brake * smoothstep(speed, 1, 5) * .5 + max(light, 1 - this.hold) * smoothstep(pull - bite, 1.5, 5) * .4 * smoothstep(speed, .3, 1.5), 0, 1) * (rear.on ? 1 : 0), 14, dt);

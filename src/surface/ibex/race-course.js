@@ -182,11 +182,15 @@ function rampsOn(course, way, end, gates, stones) {
 const liesOn = (field, chart) => { const dir = new Vector3(), known = new Map(); return (x, z) => { const i = round(x / 9), j = round(z / 9), key = i * 65536 + j; let had = known.get(key); if (!had) { chart.toDir(i * 9, j * 9, dir); const kind = kindAt(field, dir, field.height(dir, field.fullMaxFreq)), [hold, sunk] = LIES[kind] ?? LIES.rock; known.set(key, had = { kind, hold, sunk }); } return had; }; };
 
 /** The race that goes down a way (trailFrom), or null where there is none in it. It goes between threads as planned() and comes back by revive(). */
-export function planCourse(field, run, { rocks = null, trees = [] } = {}) {
-  if (!run || !worth(run)) return null; const { dir } = run, id = `b${courseId(dir)}`, hard = hardness(run), rng = makeRng(`bike:${field.intSeed ?? field.seed ?? 0}:${id}`), g = field.gravity || 9.81;
+export function planCourse(field, run, about) {
+  if (!run || !worth(run)) return null; for (const bent of [1, .78, 1.28]) { const course = ridable(field, run, bent, about); if (course) return course; } return null;
+}
+/** bent: how sharply it bends. What nobody can ride one way, all of them may another way down the same hill. */
+function ridable(field, run, bent, { rocks = null, trees = [] } = {}) {
+  const { dir } = run, id = `b${courseId(dir)}`, hard = hardness(run), rng = makeRng(`bike:${field.intSeed ?? field.seed ?? 0}:${id}${bent === 1 ? '' : bent}`), g = field.gravity || 9.81;
   const at = new Vector3(dir.x, dir.y, dir.z), k = min(run.path.length - 1, 1), fall = new Vector3(run.path[k].x, run.path[k].y, run.path[k].z).sub(at), chart = new Chart(field, at, fall), slide = new Line(slideOf(chart, run)), lies = liesOn(field, chart);
   // how sharply it may bend: by what holds a tyre there, at the pace such a way is ridden
-  let hold = 0; for (let s = 0; s < slide.long; s += 60) { const p = slide.at(s); hold += lies(p.x, p.z).hold; } hold /= ceil(slide.long / 60); const sharp = clamp(.62 * gripAt(g, hold) / [11, 13, 15][hard] ** 2, .006, .036);
+  let hold = 0; for (let s = 0; s < slide.long; s += 60) { const p = slide.at(s); hold += lies(p.x, p.z).hold; } hold /= ceil(slide.long / 60); const sharp = clamp(.62 * bent * gripAt(g, hold) / [11, 13, 15][hard] ** 2, .006, .036);
   let stones = [...stonesBy(field, rocks, chart, slide, 40), ...treesBy(trees, chart, slide, 40)], way = bends(field, chart, slide, stones, sharp, rng), line = new Line(way); if (line.long < 380) return null;
   const course = { id, sport: 'bike', kind: kindOf(run), chart, line, lies, stones, gates: [], g, hard, start: { ...line.at(4), s: 4 } }, lay = (list) => { way = list; course.line = line = new Line(way); course.start = { ...line.at(4), s: 4 }; };
   for (let n = 0; n < 2; n++) lay(straightened(line, flights(goes(course, calm(.75, `${id}:scout`)).way, .7), sharp));

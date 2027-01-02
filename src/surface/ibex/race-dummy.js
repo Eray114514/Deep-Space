@@ -14,7 +14,7 @@ export const MISSED = 3;                             // seconds that a gate gone
 const STEP = 1 / 60, LOOKS = .2;
 const _o = {};
 /** How hard it can be turned, m/s2, where so much pulls and the ground has so much hold: measured on the law itself. */
-export const gripAt = (g, hold = 1) => 1.2 * g * (.34 + .66 * hold);
+export const gripAt = (g, hold = 1) => 1.05 * g * (.37 + .63 * hold);
 
 export class BikeDummy {
   /** course: as race-course.js makes it; the rest as for the board's. */

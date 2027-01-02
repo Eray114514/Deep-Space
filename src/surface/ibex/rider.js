@@ -143,8 +143,8 @@ export class Rider {
 
     // The trunk: lower the faster and the more it is pressed; it stays more upright in a bend than what is under it
     const legs = see.legs, wantFold = .74 + .80 * clamp(legs, -.13, .36) + .12 * fast + .05 * ride.go * fast + .12 * smooth(steep, .1, .9) + .10 * smooth(-steep, .3, 1.2) - .10 * stand + .10 * ride.jet * fast + air * (1 - soon) * (.11 - .16 * smooth(-ride.vel.y, 0, 12) + .03 * sin(ride.air * 2.6 + 1)) - .26 * max(0, ride.oneUp) + .18 * max(0, -ride.oneUp) - .10 * sit - .34 * hung + .30 * squat - .46 * leap + jars - floats * (.17 + .07 * play[1]) - .06 * lands;
-    const fold = this.fold.to(wantFold - over(wantFold - 1.12, .2) * .8, dt) + d.fold, twist = this.yaw.to(-.42 * lean - .30 * ride.steer * (1 - air) * smooth(speed, 1, 5) + .35 * slide - (air ? .42 * clamp(ride.spin / 5, -1.15, 1.15) - .05 * sin(ride.air * 1.9) * (1 - soon) : 0), dt) + d.yaw + .085 * step_ + .15 * floats * play[2], side = asin(clamp(-up.x, -1, 1)) * (1 - air);
-    const bend = this.roll.to(air ? -.10 * clamp(ride.spin / 6, -1, 1) : .46 * side, dt) + d.roll + shake * .16 - .30 * (sway - tips) + .075 * step_ + this.side * .62 * fell + .07 * floats * play[0], about = this.side;
+    const fold = this.fold.to(wantFold - over(wantFold - 1.12, .2) * .8, dt) + d.fold, twist = this.yaw.to(-.42 * lean - .30 * ride.steer * (1 - air) * smooth(speed, 1, 5) + .35 * slide - (air ? .42 * clamp(ride.spin / 5, -1.15, 1.15) - .05 * sin(ride.air * 1.9) * (1 - soon) : 0), dt) + d.yaw + .085 * step_ + .15 * floats * play[2], side = asin(clamp(-up.x, -1, 1)) * (1 - air), soon_ = (ride.leans || 0) * (1 - air);
+    const bend = this.roll.to(air ? -.10 * clamp(ride.spin / 6, -1, 1) : .50 * lerp(side, soon_, .5), dt) + d.roll + shake * .16 - .30 * (sway - tips) + .075 * step_ + this.side * .62 * fell + .07 * floats * play[0], about = this.side;
     // what goes over is held close: arms long and head back to begin a backflip, then drawn in; and let out to come down
     const goal = ride.goals?.[0], turned0 = abs(ride.tipped), all = abs(goal ?? 0), back = this.back = goal ? sign(goal) : this.back || 1, over_ = this.#lets('over_', goal ? ease(.9, 2.3, turned0) * (1 - ease(all - 2.4, all - .7, turned0)) : 0, goal, dt), pull = this.#lets('pull_', goal && back > 0 ? (1 - ease(.7, 2.0, turned0)) * ease(0, .35, turned0) : 0, goal, dt);
     this.tuck = over_; const throwIn = this.#lets('throw_', goal && back < 0 ? (1 - ease(1.2, 2.6, turned0)) * ease(0, .4, turned0) : 0, goal, dt), round = air ? smooth(abs(ride.spin), 1.5, 5) : 0;
@@ -246,7 +246,7 @@ export class Rider {
       }
       this.grip[i] = hold; pose.curl[i] = curl; pose.wrist[i].copy(wrist).sub(chest).applyQuaternion(inv).sub(_a.set(s * REST.shoulder.x - 0, REST.shoulder.y - REST.chest.y, REST.shoulder.z - REST.chest.z)); pose.palm[i].copy(inv).multiply(q);
       // the elbows go out and a little up, as an arm has them that is held out ahead; and wherever it swings from there they go with it
-      _a.subVectors(wrist, shoulder0[i]).applyQuaternion(inv).normalize(); pose.elbow[i].set(s, -.12 + .26 * this.eases, .15).applyQuaternion(_r.setFromUnitVectors(_e.set(s * .15, 0, -1).normalize(), _a));
+      _a.subVectors(wrist, shoulder0[i]).applyQuaternion(inv).normalize(); pose.elbow[i].set(s, -.12 + .26 * this.eases - 1.8 * max(0, -s * clamp(this.roll.x, -.5, .5)), .15).applyQuaternion(_r.setFromUnitVectors(_e.set(s * .15, 0, -1).normalize(), _a));
     }
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1, hold = this.step[i], f = d.feet[i], flat = this.pedals[i], ankling = -.20 * ride.pedals * sin(ride.see.crank + i * PI) * 1; flat.copy(frame.turn).multiply(_s.setFromAxisAngle(X, (pitch + ankling) * 1));
