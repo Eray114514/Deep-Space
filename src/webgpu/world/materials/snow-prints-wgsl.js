@@ -24,7 +24,7 @@ struct SnowMark {
 }
 // where the chart begins, so that a place on it is the same from wherever one looks
 struct SnowChart { at: vec2f, tile: vec2f, foot: f32 }
-struct SnowTread { high: f32, left: f32, near: f32, floor_: f32, lug: f32 }
+struct SnowTread { high: f32, left: f32, near: f32, floor_: f32, lug: f32, packed: f32 }     // (packed: how hard and smooth what ran flat over it has left the bottom)
 fn snowWob(c: SnowChart, p: vec2f, m: vec2i, k: u32, salt: u32) -> f32 { return sandWaves(sandCell(c.at + p / SAND_TILE, c.tile, m, k), salt).z; }
 // lugs round the edge of a sole, and bars across the middle of it: 0 where they pressed, 1 between them
 fn snowSole(u: f32, v: f32, inside: f32, soft: f32) -> f32 {
@@ -34,16 +34,16 @@ fn snowSole(u: f32, v: f32, inside: f32, soft: f32) -> f32 {
 }
 // fine: with the lugs and lumps, for how it is lit; without them it is enough to find where the look comes to it
 fn snowTread(c: SnowChart, p: vec2f, fine: bool) -> SnowTread {
-  var down = 0.0; var left = 1.0; var near = 0.0; var flat_ = 0.0; var stands = 0.0; var beside = 9.0; let who = trackList(p); if (who.x == 0u) { return SnowTread(0.0, 1.0, 0.0, 0.0, 0.0); } let a = snowWob(c, p, vec2i(5, 3), 2u, 701u); let b = snowWob(c, p, vec2i(4, -7), 3u, 702u); let wide = snowWob(c, p, vec2i(3, 1), 1u, 703u);
+  var down = 0.0; var left = 1.0; var near = 0.0; var flat_ = 0.0; var stands = 0.0; var packed = 0.0; var beside = 9.0; let who = trackList(p); if (who.x == 0u) { return SnowTread(0.0, 1.0, 0.0, 0.0, 0.0, 0.0); } let a = snowWob(c, p, vec2i(5, 3), 2u, 701u); let b = snowWob(c, p, vec2i(4, -7), 3u, 702u); let wide = snowWob(c, p, vec2i(3, 1), 1u, 703u);
   for (var i = 0u; i < 8u; i++) {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
-    let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy; var edge = 9.0; var deep = at.z; var floor_ = 1.0; var thrown = 0.4; var lug = 0.0; var tall = 0.0; var laid = 1.0; var loose = 1.0;
+    let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy; var edge = 9.0; var deep = at.z; var floor_ = 1.0; var thrown = 0.4; var lug = 0.0; var tall = 0.0; var laid = 1.0; var loose = 1.0; var hard = 0.0;
     if (kind > 3.9) {
       let rut = trackRut(at, kind, d, 0.05 + 0.07 * a + 0.03 * b); let v = rut.y; deep = rut.z; if (deep <= 0.0) { continue; }
       let sunk = smoothstep(0.045, 0.09, deep); let half = trackHalf(kind, at, d); edge = abs(v) - half - sunk * (0.030 * a + 0.016 * b); thrown = 0.45;
       // (what slid over it, and did not roll, combed it along its way and left no ruled edge)
       // and crumbs along both sides of where it slid
-      if (trackSmooth(kind)) { let slid = smoothstep(0.09, 0.30, half); laid = rut.w; loose = 1.0 + 2.2 * slid; thrown = 0.45 + 2.6 * slid; edge -= min(half, 0.34) * (0.13 * wide + 0.07 * a + 0.07 * b); floor_ = 1.0 - smoothstep(0.05, 0.25, half) * (0.16 + 0.20 * sin(37.0 * v + 2.4 * a) * sin(83.0 * v + 3.0 * b)); }
+      if (trackSmooth(kind)) { let slid = smoothstep(0.09, 0.30, half); hard = 1.0 - 0.75 * slid; laid = rut.w; loose = 1.0 + 2.2 * slid; thrown = 0.45 + 2.6 * slid; edge -= min(half, 0.34) * (0.13 * wide + 0.07 * a + 0.07 * b); floor_ = 1.0 - smoothstep(0.05, 0.25, half) * (0.16 + 0.20 * sin(37.0 * v + 2.4 * a) * sin(83.0 * v + 3.0 * b)); }
       // (slanting blocks in two rows and a rib between them. What came down off the walls has filled some of it)
       if (fine && !trackSmooth(kind)) {
         let row = abs(fract((rut.x - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let soft = max(0.05, c.foot / 0.08);
@@ -76,9 +76,9 @@ fn snowTread(c: SnowChart, p: vec2f, fine: bool) -> SnowTread {
     let level = smoothstep(0.80, 1.0, come) * mix(1.0, smoothstep(0.018, 0.045, -own_), sunk); lug *= level; let own = max(deep * floor_ - lug * tall, 0.0) * come + bowed * (1.0 - come); let k_ = min(0.075, 2.4 * min(own, down)); let m = max(k_ - abs(own - down), 0.0) / max(k_, 1e-5);
     // (a later step has the say about what the bottom looks like)
     down = mix(max(own, down) + 0.25 * m * m * k_, max(down, own - 0.012), (1.0 - left) * (1.0 - left));
-    near = max(near, thrown * mix(0.30, 1.0, sunk) * exp(-max(edge, 0.0) / 0.045) * (1.0 - smoothstep(0.08, 0.112, own_)) * saturate(deep / 0.07)); flat_ = max(flat_, level); stands = max(stands, lug * left); left *= 1.0 - saturate(deep / 0.004) * part_ * laid * smoothstep(1.35, -0.10, edge / max(0.45 * wall, 0.004));
+    near = max(near, thrown * mix(0.30, 1.0, sunk) * exp(-max(edge, 0.0) / 0.045) * (1.0 - smoothstep(0.08, 0.112, own_)) * saturate(deep / 0.07)); flat_ = max(flat_, level); stands = max(stands, lug * left); packed = max(packed, hard * level * left * laid); left *= 1.0 - saturate(deep / 0.004) * part_ * laid * smoothstep(1.35, -0.10, edge / max(0.45 * wall, 0.004));
   }
-  return SnowTread(-down, left, near * smoothstep(-0.05, 0.30, wide + 0.7 * a), flat_, stands);
+  return SnowTread(-down, left, near * smoothstep(-0.05, 0.30, wide + 0.7 * a), flat_, stands, packed);
 }
 // Lumps of it, each within a cell of its own: how high they stand there
 fn snowLumps(c: SnowChart, p: vec2f, much: f32) -> f32 {
@@ -92,7 +92,7 @@ fn snowLumps(c: SnowChart, p: vec2f, much: f32) -> f32 {
   }
   return high;
 }
-fn snowFine(c: SnowChart, p: vec2f) -> SnowTread { var t = snowTread(c, p, true); let much = max(t.near, 0.34 * t.floor_ * smoothstep(0.05, 0.11, -t.high)); if (much > 0.02) { t.high += snowLumps(c, p, much); } return t; }
+fn snowFine(c: SnowChart, p: vec2f) -> SnowTread { var t = snowTread(c, p, true); let much = max(t.near, 0.34 * t.floor_ * smoothstep(0.05, 0.11, -t.high)) * (1.0 - 0.85 * t.packed); if (much > 0.02) { t.high += snowLumps(c, p, much); } return t; }
 // at, tile: the place on the chart, as the snow has it; p: the same in metres from under the eye
 fn snowTrod(at: vec2f, tile: vec2f, p: vec2f, eye: vec3f, sun: vec3f, foot: f32, away: f32) -> SnowMark {
   var out = SnowMark(vec2f(0.0), 1.0, 1.0, 1.0, vec2f(0.0), 0.0, 0.0); let who = trackList(p); if (who.x == 0u || foot > 0.14) { return out; }
@@ -118,7 +118,7 @@ fn snowTrod(at: vec2f, tile: vec2f, p: vec2f, eye: vec3f, sun: vec3f, foot: f32,
   let eps = max(0.6 * foot, 0.0013); let x = vec2f(eps, 0.0); let yy = vec2f(0.0, eps); var g = (vec2f(snowFine(c, q + x).high, snowFine(c, q + yy).high) - here.high) / eps;
   g *= min(1.0, 3.2 / max(length(g), 1e-4)); let depth = max(-here.high, 0.0); let walls = smoothstep(0.35, 1.3, length(g)) * smoothstep(0.012, 0.05, depth);
   // what broke is grainy, on its walls as on its floor: the grain runs down a wall and not along it
-  var n = normalize(vec3f(-g, 1.0)); let broken = max(1.0 - here.left, 0.8 * here.near) * mix(0.35, 1.0, smoothstep(0.03, 0.10, depth + 0.1 * here.near));
+  var n = normalize(vec3f(-g, 1.0)); let broken = max(1.0 - here.left, 0.8 * here.near) * mix(0.35, 1.0, smoothstep(0.03, 0.10, depth + 0.1 * here.near)) * (1.0 - 0.86 * here.packed);
   if (broken > 0.02 && foot < 0.02) {
     // (unrolled the way the wall leans: of two ways the nearer, or it would be drawn out into threads)
     let lean = select(vec2f(0.83, -0.56), vec2f(0.56, 0.83), length(g) > 0.35 && abs(dot(g, vec2f(0.56, 0.83))) > abs(dot(g, vec2f(0.83, -0.56)))); let s = c.at + (q + lean * here.high) / SAND_TILE; let r0 = sandWaves(sandCell(s, c.tile, vec2i(7, 4), 3u), 721u); let r1 = sandWaves(sandCell(s, c.tile, vec2i(5, 8), 4u), 722u); let r2 = sandWaves(sandCell(s, c.tile, vec2i(9, 4), 5u), 723u);
