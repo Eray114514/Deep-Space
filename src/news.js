@@ -3,6 +3,22 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.127.0', date: '2027-01-02', items: [
+    { id: 'ski', pic: 'ski', title: ['双板滑雪', 'A pair of skis'],
+      text: ['两块板，两根雪杖，还有背上的喷口。小回转点杖，大弯压低身子，平地上蹬冰往前走；空中能做大一字、前后劈叉和交叉抓板。也能比赛，成绩单独记。', 'Two skis, two poles and the jets on your back. Short turns off a planted pole, wide ones laid low, a skating stride on the flat; in the air a spread eagle, a daffy, a crossed grab. Races on them have a table of their own.'],
+      how: ['站在雪地上，手环 [TAB] → 装备 → 双板。', 'Standing on snow: wristband [TAB] → Gear → Skis.'] },
+    { id: 'volcano', pic: 'volcano', title: ['瑞亚有了一座大火山', 'Rhea has a great volcano'],
+      text: ['它独自立在海边的平原上，高 3820 米，山顶积雪，山腰是黑色的火山灰，山脚围着一圈森林。从火山口的边上踩着雪板下来，能一直滑到林线。', 'It stands alone on a plain by the sea, 3,820 metres high: snow on the top, black ash below it, a forest around the foot. Start from the rim of the crater and you can ride the snow all the way down to the trees.'],
+      how: ['飞船里打开星图，选中瑞亚，在“高峰”里找 3820 米的那一座。', 'Open the star map aboard, choose Rhea, and look among the peaks for the one of 3,820 metres.'] },
+    { id: 'skypick', pic: 'skypick', title: ['看着哪颗星，就去哪颗', 'Look at a star, and go there'],
+      text: ['夜里抬头，或者在飞船里看着窗外，画面中间的星星、行星和空间站都会报出名字和距离。看中哪个就把它定成目的地，不用打开星图。', 'Look up at night, or out of the ship, and the star, the planet or the station in the middle of the view tells you its name and how far it is. Settle on one and it is where you are going, with no map in between.'],
+      how: ['飞船里按住 [G]，看向它，松开就定下；手柄按住左摇杆。夜里步行时站定了看，再按 [F]。', 'Aboard, hold [G], look at it, and let go; on a gamepad hold the left stick down. On foot at night, stand still and look, then press [F].'] },
+  ], also: [
+    ['卫星到行星的距离是原来的三倍，太阳是一个小而刺眼的亮点。', 'Moons keep three times as far from their planets, and the sun is a small, hard light.'],
+    ['单板的动作重新做过：先转头和肩，板跟着过来。', 'The board is ridden differently: the head and shoulders turn first, and the board comes after.'],
+    ['在设置里改画质，重新加载后还在原来的地方。', 'Change the graphics in the settings, and after the reload you are where you were.'],
+    ['恒星之间的距离用光年来说了。', 'How far the stars are is told in light years.'],
+  ] },
   { version: '0.126.0', date: '2027-01-02', items: [
     { id: 'burn', pic: 'burn', title: ['这一脚油门，感觉得到', 'You can feel the burn now'],
       text: ['按下加速，发动机先点着，再把船猛地推出去，镜头要过一会儿才追得上。长长的喷流没有了，火烧在喷口里，光照在船尾上。太空里也不再空无一物：停在原地的冰尘从船边掠过，快慢一眼就看得出来。', 'Press boost and the engines catch, then throw the ship forward, and the camera needs a moment to catch up. The long exhaust trails are gone: the fire is in the nozzles, and its light falls on the stern. Space is no longer empty either. Grains of ice hang where they are and slip past the hull, so you can see how fast you are going.'],
