@@ -1,5 +1,6 @@
 // Other graphics are chosen in the middle of a game, the page begins anew, and everybody is where they were: on foot, flying,
 // in the seat of a ship that stands, about in her, in the port and in bed, and at another star.
+// (how far the stones reach is what is changed: the page begins anew for it, and no programs have to be made for it)
 //   node tools/comebackplaytest.js [dir for the pictures] [--only foot,flight,seat,cabin,deck,bed,star]
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -26,7 +27,7 @@ const facts = () => page.evaluate(() => {
 });
 const far = (p, q) => (p && q ? Math.hypot(...p.map((x, k) => x - q[k])) : p || q ? Infinity : 0);
 const again = async (name, { off = 1.5, turn = .03 } = {}) => {
-  await pic(`${name}-1`); const was = await facts(); await page.evaluate(() => { const now = JSON.parse(localStorage.getItem('deep-space.graphics.v1') || '{}'); window.__old = true; NMS.applyGraphics({ quality: now.quality === 'balanced' ? 'performance' : 'balanced' }); });
+  await pic(`${name}-1`); const was = await facts(); await page.evaluate(() => { const now = JSON.parse(localStorage.getItem('deep-space.graphics.v1') || '{}'); window.__old = true; NMS.applyGraphics({ quality: 'performance', overrides: { rocks: now.overrides?.rocks === 'balanced' ? 'high' : 'balanced' } }); });
   await page.waitForFunction(() => !window.__old && window.NMS?.booted, null, { timeout: 60000 * patience }); const t0 = Date.now(); await ready(); const took = (Date.now() - t0) / 1000; await pic(`${name}-2`); await wait(600); const now = await facts(); await settled(); await wait(1200); await pic(`${name}-3`);
   const moved = far(was.at ?? was.eye, now.at ?? now.eye), turned = far(was.look, now.look), walked = far(was.deck, now.deck); console.log(name, `${took.toFixed(0)} s`, JSON.stringify({ was: [was.state, was.view, was.body ?? was.port, was.bed], now: [now.state, now.view, now.body ?? now.port, now.bed], moved: +moved.toFixed(2), turned: +turned.toFixed(3), walked: +walked.toFixed(2) }));
   assert.equal(now.star, was.star, `${name}: another star`); assert.equal(now.state, was.state, `${name}: ${was.state} became ${now.state}`); assert.equal(now.body, was.body); assert.equal(now.inside, was.inside); assert.equal(now.bed, was.bed); assert.ok(moved < off, `${name}: ${moved.toFixed(1)} m off`); assert.ok(turned < turn, `${name}: looks elsewhere (${turned.toFixed(2)})`); assert.ok(walked < .6, `${name}: elsewhere aboard`);
