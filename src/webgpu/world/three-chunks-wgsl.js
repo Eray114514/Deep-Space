@@ -282,6 +282,11 @@ fn cascadeIndex(distanceM: f32) -> u32 {
 // saw there from frame to frame.
 var<private> gShadeDrift: vec3f = vec3f(0.0);
 
+// Which way is up where a thing stands that the map has no room for, a stone of half a metre on
+// texels of three; and how tall it is. To such a map its own little faces say nothing of the ground
+// about it, and what was allowed for their slant was so much that they stood in the sun behind a mountain.
+var<private> gShadeFoot: vec4f = vec4f(0.0);
+
 // The sun is half a degree across. What stands a hand's breadth off has a sharp
 // shadow, and a crown twenty metres up throws rounds of light on the ground, not
 // the outlines of its leaves. So see how far up the light the casters stand, and
@@ -421,8 +426,12 @@ fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadow
     var layer = cascadeIndex(dist);
     if (any(gShadeDrift != vec3f(0.0)) && layer < last && lights.cascadeParams[layer].y < 0.02) { layer++; }
     let radius = lights.cascadeParams[layer].x;
-    let px = dpdx(shadowCoordIn.xyz - gShadeDrift);
-    let py = dpdy(shadowCoordIn.xyz - gShadeDrift);
+    var px = dpdx(shadowCoordIn.xyz - gShadeDrift);
+    var py = dpdy(shadowCoordIn.xyz - gShadeDrift);
+    if (gShadeFoot.w > 0.0 && gShadeFoot.w < 4.0 * lights.cascadeParams[layer].y) {
+      px = cross(gShadeFoot.xyz, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(gShadeFoot.x) > 0.7));
+      py = cross(gShadeFoot.xyz, px);
+    }
     let face = cross(px, py);
     let worldLight = lights.directionalLights[0].direction * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
     let cosine = abs(dot(face, worldLight)) / max(1e-12, length(face));

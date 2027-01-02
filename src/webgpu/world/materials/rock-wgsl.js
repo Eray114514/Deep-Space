@@ -525,6 +525,7 @@ fn rockLot(metres: vec3f, across: f32) -> f32 {
     light = getDirectionalLightInfo(lights.directionalLights[i]);
     if (i < lights.numDirectionalShadows && object.receiveShadow > 0.5) {
       let map0 = lights.directionalLightShadows[0];
+      if (U.uCliff < 0.5) { gShadeFoot = vec4f(transformDirectionByInverseViewMatrix(normalize(in.vAxisY), frame.viewMatrix), tall); }
       light.color *= getShadow(map0.shadowMapSize, map0.shadowIntensity, map0.shadowBias, map0.shadowRadius,
         in.vDirectionalShadowCoord0, fragCoordGL(in.position));
       // (snow that lies behind the stone is in its shade, closer to it than the map can tell: as the ground a hand further out is)
@@ -543,10 +544,21 @@ fn rockLot(metres: vec3f, across: f32) -> f32 {
   // what lies there: this soil, or for a wall the rest of the wall.
   let nearby = select(in.vSoil.rgb, U.uMean * in.vColor.rgb, U.uCliff > 0.5);
   let bright = dot(nearby, vec3f(0.2126, 0.7152, 0.0722));
+  // Whether the ground beside the stone has the sun on it.
+  var lit = 1.0;
+  if (U.uCliff < 0.5 && lights.numDirectionalLights > 0u && lights.numDirectionalShadows > 0u && object.receiveShadow > 0.5
+    && dot(lights.directionalLights[0].direction, up) > 0.0) {
+    let map0 = lights.directionalLightShadows[0];
+    lit = getShadow(map0.shadowMapSize, map0.shadowIntensity, map0.shadowBias, map0.shadowRadius, in.vBeside, fragCoordGL(in.position));
+  }
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
     var sky = lights.hemisphereLights[i];
     if (bright > 0.0) { sky.groundColor = mix(sky.groundColor, nearby * (dot(sky.groundColor, vec3f(0.2126, 0.7152, 0.0722)) / bright), 0.7 * (1.0 - 0.8 * snow)); }
+    // Ground that is in the shade gives back what it has of the sky, and where there
+    // is no air that is next to nothing.
+    let given = dot(sky.skyColor, vec3f(0.2126, 0.7152, 0.0722)); let all = given + dot(sky.groundColor, vec3f(0.2126, 0.7152, 0.0722));
+    sky.groundColor *= mix(clamp(2.0 * given / max(all, 1e-6), 0.1, 1.0), 1.0, lit);
     irradiance += getHemisphereLightIrradiance(sky, normal);
   }
   irradiance *= open;
@@ -556,11 +568,6 @@ fn rockLot(metres: vec3f, across: f32) -> f32 {
     let sun = lights.directionalLights[0];
     let height_ = dot(sun.direction, up);
     if (height_ > 0.0) {
-      var lit = 1.0;
-      if (lights.numDirectionalShadows > 0u && object.receiveShadow > 0.5) {
-        let map0 = lights.directionalLightShadows[0];
-        lit = getShadow(map0.shadowMapSize, map0.shadowIntensity, map0.shadowBias, map0.shadowRadius, in.vBeside, fragCoordGL(in.position));
-      }
       irradiance += (in.vSoil.rgb * 1.4 + 0.02) * sun.color * (height_ * lit * (0.5 - 0.5 * dot(normal, up)) * mix(open, 1.0, 0.5));
     }
   }
