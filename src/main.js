@@ -10391,8 +10391,10 @@ function updateFrame(rafTs) {
     const highSpeed = state === 'space' ? smoothstep(360, 2400, nav.vel.length()) : 0;
     const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 1.9 : 2.8)
       + highSpeed * (cockpitView ? 3 : 4.2);
-    const boostFov = boostVisual * (cockpitView ? 1.25 : 2.6)
-      + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? .8 : 1.9) : 0);
+    // Under power she pulls the lens open and it swings to rest; a voyage has a lens of its own.
+    const pulled = state === 'space' && !spaceCtl.voyage ? ship.weight?.lens : null;
+    const boostFov = boostVisual * (cockpitView ? .6 : 1) + (pulled ? pulled.x * (cockpitView ? .5 : 1) : 0);
+    if (pulled) fovResponse = Math.max(fovResponse, Math.min(24, 3 * Math.abs(pulled.v)));
     const rawTargetFov = state === 'hangar' ? (opening.film ? FILM.fov : BASE_FOV)
       : BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
     const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) * wristMap.map.lens() : rawTargetFov;
@@ -10978,10 +10980,16 @@ function updateFrame(rafTs) {
       lens: voyageLens(),
       field: spaceCtl.fieldLoad,
       ice: spaceCtl.world ? .55 : 1,       // (over a world the country below is the thing to look at)
+      travel: state === 'space' ? spaceCtl.travelVelocity : null,
+      altitude: nearestAlt,
+      dust: giantRingFrame(universe.planets(), nav.pos) ? 1
+        : nearest ? .45 + .35 * Math.exp(-Math.max(0, nearestAlt) / (1.5 * nearest.R)) : .45,
       heat: spaceCtl.heat,
       vapour: spaceCtl.vapour,
       throttle: spaceCtl.throttleInput,
       push: state === 'space' && !shipView.helm ? spaceCtl.push : 0,
+      kick: state === 'space' && !spaceCtl.voyage ? spaceCtl.boostKick : 0,
+      work: state === 'space' && !spaceCtl.voyage ? spaceCtl.working : 1,
       strafe: spaceCtl.strafeInput,
       lift: spaceCtl.liftInput,
       strafeCommand: spaceCtl.strafeCommand,
@@ -11105,6 +11113,16 @@ function updateFrame(rafTs) {
       ));
       camera.quaternion.multiply(_q).normalize();
     }
+  }
+  // The drives are bolted to all of it: a blow as they catch, and a hum for as long as they pull.
+  const tremor = state === 'space' && gamePrefs.get().game.cameraShake && !spaceCtl.voyage ? ship.weight?.tremor ?? 0 : 0;
+  if (tremor > .004) {
+    const t = clock.elapsedTime, amp = tremor * tremor * .0042 + tremor * .0011;
+    const lookScale = shipView.chaseLookActive() ? .4 : 1;
+    camera.quaternion.multiply(_q.setFromEuler(_rampEuler.set(
+      amp * lookScale * (Math.sin(t * 71) + .6 * Math.sin(t * 113 + 1)),
+      amp * lookScale * .7 * (Math.sin(t * 83 + 2) + .5 * Math.sin(t * 127)),
+      amp * lookScale * .8 * Math.sin(t * 59 + .6), 'YXZ'))).normalize();
   }
   // Transit kick: one low-frequency push back into the seat (cockpit) or away
   // from the hull (chase), applied after the hull is placed so it reads as
@@ -11342,7 +11360,9 @@ function updateFrame(rafTs) {
     canopy: skydiveCtl.active ? skydiveCtl.deployT : 0,
     cloud: skydiveCtl.cloud,
     brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0), wind: skydiveCtl.wind,
-    boosting: boostVisual > 0.12 && !spaceCtl.voyage,
+    boosting: (state === 'space' ? spaceCtl.boostLevel > .1 : boostVisual > .12) && !spaceCtl.voyage,
+    work: state === 'space' ? spaceCtl.working : 1, kick: state === 'space' ? spaceCtl.boostKick : 0,
+    strain: state === 'space' && !spaceCtl.voyage ? ship.weight?.tremor ?? 0 : 0,
     voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat, gust: ship.plasma?.gust,
     warp: warpIntensity, cockpit: shipView.ownsCamera(),

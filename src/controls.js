@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './noise.js';
-import { DRIVE, brakeStep, stoppingDistance, stoppingTime, emergencyRate } from './flight-drive.js';
+import { BURN, DRIVE, TURN, brakeStep, burnKick, burnShare, nearLimit, stoppingDistance, stoppingTime, emergencyRate } from './flight-drive.js';
 import { FlightCourse, nextFieldSpeed, surfaceApproachLimit } from './flight-guidance.js';
 import { movementIntent, stepDistance, PACE, SWIM, crawlSurge } from './locomotion.js';
 import {
@@ -138,12 +138,10 @@ export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
 export const FLIGHT_FEEL_CONFIG = {
   steerLinearBlend: .46,
   stickReturn: 4.1,
-  pitchMaxRate: 1.04, yawMaxRate: .89, rollMaxRate: 1.16,
-  pitchAccel: 2.35, yawAccel: 2.05, rollAccel: 2.6,
+  pitchMaxRate: TURN.pitch, yawMaxRate: TURN.yaw, rollMaxRate: TURN.roll,
+  pitchAccel: 1.9, yawAccel: 1.65, rollAccel: 2.1,
   bank: .25,                         // rad she is laid over in a full turn in air, see levelled()
   atmoAeroAlign: 2.8,
-  boostKickDuration: .42,
-  boostKickCooldown: .75,
 };
 
 // Rate servo with finite torque. Give the counter-burn slightly more
@@ -211,7 +209,6 @@ export class SpaceControls {
     this.boosting = false;
     this.boostKick = 0;
     this._wasBoosting = false;
-    this._boostKickCooldown = 0;
     this.firing = false;
     this.firePressed = false;
     this.wheelImpulse = 0;
@@ -392,7 +389,10 @@ export class SpaceControls {
     this.braking = false;
     this.cruise = false;
     this.charge = 0;
-    this.burnTime = 0;
+    this.burnTime = 0;                // seconds the drives have burned, and how rested they were when they lit
+    this.burnRest = BURN.rest;
+    this.burnFresh = 1;
+    this.working = 0;                // 0..1 of their rating that the drives give
     this.fieldSpeed = 0;
     this.fieldTime = 0;
     this.exitBrake = DRIVE.fieldBrake;
@@ -725,7 +725,6 @@ export class SpaceControls {
     this.steerInput.y = 0;
     this.angularVelocity.set(0, 0, 0);
     this.boostKick = 0;
-    this._boostKickCooldown = 0;
     this._wasBoosting = false;
   }
 
@@ -769,20 +768,18 @@ export class SpaceControls {
     this.strafeCommand = right;
     this.liftCommand = up;
     const boosting = !this.braking && ((Boolean(input & 64) && throttle >= 0) || this.charge >= 1);
-    this._boostKickCooldown = Math.max(0, this._boostKickCooldown - dt);
-    if (boosting && !this._wasBoosting && this._boostKickCooldown <= 0) {
-      this.boostKick = 1;
-      this._boostKickCooldown = FLIGHT_FEEL_CONFIG.boostKickCooldown;
-    } else if (!boosting) {
-      this.boostKick *= Math.exp(-dt * 8.5);
-    } else {
-      this.boostKick = Math.max(0, this.boostKick - dt / FLIGHT_FEEL_CONFIG.boostKickDuration);
+    const powered = boosting || throttle > 0;
+    // Each burn starts anew, and the boost is a burn of its own.
+    if (powered && (!this.burnTime || boosting && !this._wasBoosting)) {
+      this.burnTime = 0;
+      this.burnFresh = Math.min(1, .2 + .8 * this.burnRest / BURN.rest);
     }
+    const age = this.burnTime + dt * .5;
+    this.burnTime = powered ? Math.min(9, this.burnTime + dt) : 0;
+    this.burnRest = boosting ? 0 : Math.min(BURN.rest, this.burnRest + dt);
+    this.boostKick = boosting ? burnKick(this.burnTime, this.burnFresh) : this.boostKick * Math.exp(-dt * 8.5);
     if (this.boostKick < 1e-4) this.boostKick = 0;
     this._wasBoosting = boosting;
-
-    const powered = boosting || throttle > 0;
-    this.burnTime = powered ? Math.min(1, this.burnTime + dt) : 0;
     // A partly deflected stick holds a partial speed. Easing off never
     // takes speed away in vacuum: the cap only stops further gain.
     const padShare = !boosting && !(input & 1) && padThrottle > 0
@@ -802,6 +799,9 @@ export class SpaceControls {
       if (!this.braking) nav.vel.multiplyScalar(Math.exp(-dt * air * air * .125));
     }
     const before = _v.copy(nav.vel);
+    _f.set(0, 0, -1).applyQuaternion(nav.quat);
+    const room = powered ? nearLimit(Math.max(0, nav.vel.dot(_f)), limit) : 1;
+    const dragged = air && !this.braking ? (speed - before.length()) / dt : 0;
     let elapsed = dt;
     const braking = this.braking;
     if (this.braking) {
@@ -814,8 +814,10 @@ export class SpaceControls {
         (stoppingDistance(v) - stoppingDistance(next)) / v);
     } else {
       const jet = boosting ? DRIVE.boost : DRIVE.main;
-      const ramp = .42 + .58 * smoothstep(0, .85, this.burnTime);
-      const forward = boosting ? jet * ramp : throttle * (throttle < 0 ? DRIVE.reverse : jet * ramp);
+      const share = burnShare(age, this.burnFresh, boosting ? BURN.boost : BURN.main) * room;
+      // (in the blink before the boost catches the drives still give what they gave)
+      const forward = boosting ? Math.max(jet * share, DRIVE.main * .7 * room)
+        : throttle * (throttle < 0 ? DRIVE.reverse : jet * share);
       applyFlightThrusters(nav.vel, nav.quat, forward, right, up, dt,
         this.gravityPower, this.navigationPower, throttle < 0 ? 65 : powered ? limit : Infinity,
         this.trimAxes, boosting);
@@ -830,7 +832,8 @@ export class SpaceControls {
     // A held burn remains under load at top speed and on approach.
     localDrive.subVectors(nav.vel, before).applyQuaternion(_q.copy(nav.quat).invert())
       .multiplyScalar(1 / Math.max(elapsed, 1e-6));
-    this.push = -localDrive.z;
+    // What whoever sits in her feels: the thrust less what the air takes.
+    this.push = -localDrive.z - dragged;
     this.throttleInput = clamp(-localDrive.z / (localDrive.z > 0 ? DRIVE.reverse : DRIVE.main), -1, 1);
     // Course corrections at speed have much more authority than trim.
     // Scale their jets to that authority, never to the low-speed A/D rating.
@@ -839,6 +842,8 @@ export class SpaceControls {
     this.liftInput = clamp(localDrive.y / (up || !vector ? DRIVE.lift : vector), -1, 1);
     const load = .8 + .2 * clamp((1 - speed / Math.max(1, limit)) * 8, 0, 1);
     this.boostLevel = boosting ? load : 0;
+    // (carried by the field the drives work on, whatever the hull's own speed)
+    this.working = powered ? Math.max(room, smoothstep(0, 1500, this.fieldSpeed) * .6) : 0;
     if (powered) this.throttleInput = boosting ? load : throttle * load;
     else if (throttle < 0) this.throttleInput = throttle;
 

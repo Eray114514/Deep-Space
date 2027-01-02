@@ -52,21 +52,23 @@ const smooth = (a, b, x) => {
  *   thrust  0 idle .. ~0.32 cruise .. 1 full boost
  *   boost   0..1 boost / warp
  *   air     0 vacuum .. 1 dense atmosphere
+ *   kick    0..1 the blow as a boost catches
  * Writes into `out` and returns it; allocates nothing.
  */
-export function exhaustLook(thrust, boost, air, out) {
-  const t = clamp01(thrust), b = clamp01(boost), a = clamp01(air);
+export function exhaustLook(thrust, boost, air, out, kick = 0) {
+  const t = clamp01(thrust), b = clamp01(boost), a = clamp01(air), k = clamp01(kick);
   // full throttle is a third of what boost and the long jumps ask for, and
   // already a serious burn: r is how it looks
   const r = t ** .55;
   // an idling drive keeps a flame no longer than an arm
   const wake = smooth(0, .4, r);
-  // Atmosphere: ambient pressure pinches it into a blade with standing shocks.
-  // Vacuum: only the drive's own field holds it, for a ship's length: a clean, drawn
-  // out needle with slow shocks, and nothing to tear at it.
-  out.length = mix(mix(5.5, 6 + 13 * r + b * 7, wake), mix(4.6, 6 + 14 * r + b * 8, wake), a);
-  out.bodyLength = out.length * mix(mix(.17, .27, wake), mix(.13, .22 + .08 * b, wake), a);
-  out.jetLength = mix(.30 + 1.15 * r + .35 * b, .58 + 1.85 * r + .5 * b, a);   // the three jets, while they are hot
+  // This is an engine at work and not a beam: what burns is in the throat, and what shows past
+  // the lips is a tongue of a metre, of three or four under boost, and for a third of a second
+  // twice that as she catches. The power is seen in the light on her stern and in the hot metal.
+  // Atmosphere pinches it into a blade with standing shocks; in vacuum nothing tears at it.
+  out.length = mix(mix(2.0, 2.3 + 2.1 * r + 1.1 * b, wake), mix(2.0, 2.2 + 2.3 * r + 1.3 * b, wake), a) + k * mix(3.4, 4.2, a);
+  out.bodyLength = out.length * mix(mix(.17, .24, wake), mix(.16, .24 + .05 * b, wake), a);
+  out.jetLength = mix(.16 + .42 * r + .12 * b, .24 + .66 * r + .18 * b, a) + .55 * k;   // the three jets, while they are hot
   out.fan = mix(.10, .015, a);                  // the jets past their lips
   out.spreadBody = mix(0.012, 0.026 - 0.008 * r, a);
   out.spreadSide = mix(0.004, 0.014, a);
@@ -80,7 +82,7 @@ export function exhaustLook(thrust, boost, air, out) {
   out.drift = 12 + 30 * r;                      // m/s, of what the eye follows in the gas
   out.veil = mix(1.0, 0.95, a);
   out.faceGain = mix(2.0 - r, .15, a);    // most at low thrust, where there is least light
-  out.light = 2.2 + 12 * r + 4 * b;
+  out.light = 4 + 28 * r + 16 * b + 40 * k;
   return out;
 }
 

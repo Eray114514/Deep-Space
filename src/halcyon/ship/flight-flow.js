@@ -1,6 +1,7 @@
 // What the air draws out behind her, in HALCYON body coordinates, metres: vapour
-// off the wing tips, ice and dust going by, and the sparks that come off her
-// leading edges when they burn. The burning air itself is src/entry-plasma.js.
+// off the wing tips, and the sparks that come off her leading edges when they
+// burn. The burning air itself is src/entry-plasma.js, the dust she flies
+// through src/space-motes.js.
 // Both renderers use the same deformation and radiance functions.
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
@@ -50,28 +51,17 @@ fn flowPoint(p: vec3f, seed: vec3f, eye: vec3f) -> vec3f {
     let side: vec3f = normalize(cross(vec3f(0.0, .13, 1.0), eye - at));
     return at + side*((p.x - .5)*max(.05 + .05*one, .0016*distance(eye, at)));
   }
-  if (p.z < 3.0) {
-    // Pivot and outboard chord from the authored moving panel.
-    let side: f32 = p.z * 2.0 - 3.0;
-    let c: f32 = cos(U.uState.x);
-    let s: f32 = sin(U.uState.x);
-    let span: f32 = 10.02*c - 7.0*s;
-    let start: f32 = 3.1 + 10.02*s + 7.0*c;
-    let angle: f32 = a + t * 5.0;
-    let width: f32 = .13 + t * 1.4;
-    let flutter: f32 = t * sin(t*26.0 - time*9.0 + side);
-    return vec3f(side * (8.15 + span + t*2.7 + cos(angle)*width),
-      .77 + sin(angle)*width*.59 + flutter*.36, start + t*32.0);
-  }
-  // Nearby entrained ice and dust only. Distant stars stay point-like.
-  let phase: f32 = fract(hashFlow(p.z) + time * (.52 + hashFlow(p.z+71.0)*.62));
-  let theta: f32 = p.z * 2.399963;
-  let radius: f32 = 18.0 + 51.0 * hashFlow(p.z+33.0);
-  let lengthZ: f32 = 2.0 + 6.0 * hashFlow(p.z+45.0);
-  // A thread of light and not a slat, however near the eye it goes by
-  let at: vec3f = vec3f(radius*cos(theta), radius*sin(theta), -168.0 + phase*225.0 + t*lengthZ);
-  let side: vec3f = normalize(cross(vec3f(0.0, 0.0, 1.0), eye - at) + vec3f(1e-4, 0.0, 0.0));
-  return at + side*((p.x - .5)*clamp(.0030*distance(eye, at), .02, .16));
+  // Pivot and outboard chord from the authored moving panel.
+  let side: f32 = p.z * 2.0 - 3.0;
+  let c: f32 = cos(U.uState.x);
+  let s: f32 = sin(U.uState.x);
+  let span: f32 = 10.02*c - 7.0*s;
+  let start: f32 = 3.1 + 10.02*s + 7.0*c;
+  let angle: f32 = a + t * 5.0;
+  let width: f32 = .13 + t * 1.4;
+  let flutter: f32 = t * sin(t*26.0 - time*9.0 + side);
+  return vec3f(side * (8.15 + span + t*2.7 + cos(angle)*width),
+    .77 + sin(angle)*width*.59 + flutter*.36, start + t*32.0);
 }
 fn flowLight(p: vec3f, view: vec3f) -> vec4f {
   let time: f32 = U.uFlow.x;
@@ -86,12 +76,6 @@ fn flowLight(p: vec3f, view: vec3f) -> vec4f {
     let line: f32 = edge*sin(clamp(t*1.25, 0.0, 1.0)*2.2)*(1.0 - cool)*smoothstep(0.0, .06, cool);
     let tint: vec3f = mix(vec3f(1.0, .66, .38), vec3f(1.0, .17, .035), smoothstep(.0, .75, cool));
     return vec4f(tint*(2.0 + 5.0*hashFlow(p.z + 77.0)), on*line*smoothstep(.02, .35, heat)*smoothstep(16.0, 40.0, length(view)));
-  }
-  if (p.z > 2.5) {
-    let phase: f32 = fract(hashFlow(p.z) + time * (.52 + hashFlow(p.z+71.0)*.62));
-    let line: f32 = sin(t*3.14159) * smoothstep(.0,.13,phase) * (1.0-smoothstep(.72,.96,phase));
-    let edge: f32 = max(0.0, 1.0 - abs(2.0*p.x - 1.0));
-    return vec4f(.54,.77,1.0, .95 * edge * line * smoothstep(7.0, 24.0, length(view)) * U.uFlow.w);
   }
   if (p.z > .5) {
     let azimuth: f32 = a + t * 5.0;
@@ -121,7 +105,6 @@ export function createFlightFlow(seeds = []) {
     }
   }
   for (let i = 1; i <= 2; i++) surface(i, 14, 36);
-  for (let i = 3; i < 111; i++) surface(i, 1, 1);
   for (let i = 0; i < Math.min(SPARKS, seeds.length / 3); i++) surface(SPARK + i, 2, 3, seeds.slice(i * 3, i * 3 + 3));
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -141,9 +124,9 @@ export function createFlightFlow(seeds = []) {
   return {
     mesh,
     update(dt, input, sweep) {
-      const { heat = 0, vapour = 0, field = 0, ice = 1 } = input || {};
-      mesh.visible = Math.max(heat, vapour, field) > .005;
-      flow.set(flow.x + dt, heat, vapour, field * ice * Math.max(0, 1 - heat * 2.5));
+      const { heat = 0, vapour = 0 } = input || {};
+      mesh.visible = Math.max(heat, vapour) > .005;
+      flow.set(flow.x + dt, heat, vapour, 0);
       state.x = THREE.MathUtils.degToRad(sweep);
     },
   };

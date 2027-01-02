@@ -10,6 +10,7 @@ import { shipAmbient } from '/src/halcyon/ship/surfaces.js';
 import { HALCYON } from '/src/halcyon/ship/ships/halcyon.js';
 import { Ship } from '/src/effects.js';
 import { LandingWash } from '/src/landing-wash.js';
+import { createSpaceMotes } from '/src/space-motes.js';
 
 const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false, trackTimestamp: false });
 await renderer.init();
@@ -21,6 +22,8 @@ scene.userData.shadowLayers = new THREE.Layers(); scene.userData.shadowLayers.se
 
 const VIEWS = {
   game: { eye: [0, 6.6, 47], aim: [0, 3.2, 0], fov: 50 },
+  chase: { eye: [0, 7.9, 41.6], aim: [0, 7.9, 0], fov: 55 },       // as she is flown
+  seat: { eye: [0, 3.4, -9], aim: [0, 3.4, -60], fov: 66 },
   near: { eye: [0, 5.6, 33], aim: [0, 2.6, 0], fov: 50 },         // the wheel all the way in
   over: { eye: [14, 7, 29], aim: [4.5, 1.2, 19] },
   side: { eye: [46, 4, 30], aim: [4, 1, 30], fov: 40 },
@@ -93,6 +96,7 @@ scene.add(built.ext.group, built.int.group);
 const rooms = { ext: built.ext, int: built.int, probes, zoneMaterials: new Set(), exteriorMaterials: new Set(), cabinMaterials: new Set(), cockpitMaterials: new Set(), rampMaterials: new Set() };
 Ship.prototype.configureMaterialZones.call(rooms, { enabled: true, spaceEnvironment: null });
 probeFrame.uWorldToShip.value.identity();
+const motes = createSpaceMotes(); scene.add(motes.mesh);
 const lift = new LandingWash(scene, 0), exterior = new Set();
 built.ext.group.traverse((o) => { if (o.isMesh) o.frustumCulled = false; for (const m of [o.material].flat()) if (m && 'envMapIntensity' in m) exterior.add(m); });
 const sun = new THREE.DirectionalLight(0xffffff, 1); scene.add(sun, sun.target);
@@ -152,7 +156,15 @@ function place({ view, state, t, env, w, h }) {
   const E = ENVS[env], V = VIEWS[view], envMap = sky(env), ship = fresh();
   if (!target || target.width !== w || target.height !== h) { target?.dispose(); target = new RenderTarget(w, h, { type: FloatType, depthTexture: new DepthTexture(w, h, FloatType) }); }
   built.int.group.visible = !!V.cabin;
-  const steps = state.split('>').map((k) => STATES[k]);
+  // `boost@600` flies her at 600 m/s through the dust, `boost@600,40,1` with 40 m/s to the side and the drive's glow on it
+  const [posed, flown] = state.split('@');
+  motes.mesh.visible = false;
+  if (flown) {
+    const [v, side = 0, glow = 0] = flown.split(',').map(Number), told = { velocity: new THREE.Vector3(side, 0, -v), amount: 1, dense: .7, glow,
+      sun: new THREE.Vector3(...E.sunAt).normalize(), light: new THREE.Color(E.sun + .07, E.sun * .97 + .09, E.sun * .92 + .13) };
+    for (let i = 0; i < 90; i++) motes.update(1 / 30, told);
+  }
+  const steps = posed.split('>').map((k) => STATES[k]);
   for (const door of built.int.doors) Ship.prototype.poseDoor.call(ship, door, steps.at(-1).door ?? 0);
   built.ext.exhaust.reset?.();
   if (steps.length > 1) for (let i = 0; i < 360; i++) drive(ship, steps[0], 1 / 60, E.air);
@@ -162,7 +174,7 @@ function place({ view, state, t, env, w, h }) {
   const A = shipAmbient;
   A.uShipHemiSky.value.setRGB(...E.sky); A.uShipHemiGround.value.setRGB(...E.ground).multiplyScalar(.5);
   A.uShipSunDirWorld.value.copy(sun.position).normalize(); A.uShipSunColor.value.setScalar(E.sun); A.uShipPlanetFill.value.setRGB(...E.ground).multiplyScalar(.4); A.uHullAir.value = E.air ? .4 : 0;
-  const up = STATES[state.split('>').pop()].lift ?? 0, craft = { group: built.ext.group, liftOpen: 1, approachLight: E.sun > 1 ? 0 : 1 };
+  const up = STATES[posed.split('>').pop()].lift ?? 0, craft = { group: built.ext.group, liftOpen: 1, approachLight: E.sun > 1 ? 0 : 1 };
   const high = V.ground ?? 9;
   Ship.prototype.poseLifts.call(ship, up ? 1 : 0);
   lift.thrust = lift.metal = 0; lift.clock = 3; for (let i = 0; i < Math.max(90, t * 60); i++) lift.drive(1 / 60, craft, up, high, E.air ? 1 : 0, 0);
@@ -199,8 +211,8 @@ window.shoot = async (job) => {
 window.cost = async (list) => {
   const lines = [];
   for (const job of list) {
-    place({ ...job, w: 2560, h: 1440 });
-    const burn = lift.jets.visible ? [lift.jets] : built.ext.exhaust.meshes, time = async (on) => { for (const m of burn) m.visible = on; const runs = []; for (let i = 0; i < 14; i++) { const t0 = performance.now(); for (let k = 0; k < 6; k++) draw(); await device.queue.onSubmittedWorkDone(); runs.push((performance.now() - t0) / 6); } return runs.sort((a, b) => a - b)[3]; };
+    place({ ...job, view: job.view === 'grains' ? 'chase' : job.view, w: 2560, h: 1440 });    // (`grains`: what the motes cost, seen from the chase view)
+    const burn = job.view === 'grains' ? [motes.mesh] : lift.jets.visible ? [lift.jets] : built.ext.exhaust.meshes, time = async (on) => { for (const m of burn) m.visible = on; const runs = []; for (let i = 0; i < 14; i++) { const t0 = performance.now(); for (let k = 0; k < 6; k++) draw(); await device.queue.onSubmittedWorkDone(); runs.push((performance.now() - t0) / 6); } return runs.sort((a, b) => a - b)[3]; };
     const off = await time(false), on = await time(true);
     lines.push(`${job.view} ${job.state} ${job.env}: ${(on - off).toFixed(2)} ms (${on.toFixed(2)} with, ${off.toFixed(2)} without)`);
   }

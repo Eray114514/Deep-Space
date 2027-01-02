@@ -48,7 +48,7 @@ for (const thrust of [0, 0.25, 0.6, 1]) {
   const vacuum = look(thrust, 0, 0), air = look(thrust, 0, 1);
   assert.ok(vacuum.spreadBody < air.spreadBody && vacuum.spreadSide < air.spreadSide, 'held by its own field, it does not spread in vacuum');
   assert.ok(vacuum.fan > air.fan, 'though each jet opens past its lips');
-  assert.ok(vacuum.length < 27, 'and is a ship long, not a pair of beams');
+  assert.ok(vacuum.length < 6, 'and is a tongue at the lips, not a pair of beams');
   assert.ok(vacuum.shock <= air.shock && vacuum.lattice < air.lattice && vacuum.cellLength > air.cellLength, 'its shocks are fainter and further apart');
   assert.ok(air.turbulence > vacuum.turbulence, 'air roughens the flow');
 }

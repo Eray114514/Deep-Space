@@ -201,6 +201,20 @@ export class FlightAudio {
     this.warpNoise.connect(this.warpFilter).connect(this.warpGain).connect(this.master);
     this.warpNoise.start();
 
+    // What the hull itself says under load: deep, slow, heard through the seat.
+    this.strainNoise = ctx.createBufferSource();
+    this.strainNoise.buffer = this.noiseBuffer;
+    this.strainNoise.loop = true;
+    this.strainNoise.playbackRate.value = .41;      // (not the same hiss as the others, in step with them)
+    this.strainFilter = ctx.createBiquadFilter();
+    this.strainFilter.type = 'bandpass';
+    this.strainFilter.frequency.value = 54;
+    this.strainFilter.Q.value = 2.6;
+    this.strainGain = ctx.createGain();
+    this.strainGain.gain.value = 0;
+    this.strainNoise.connect(this.strainFilter).connect(this.strainGain).connect(this.master);
+    this.strainNoise.start();
+
     this.warpTone = ctx.createOscillator();
     this.warpTone.type = 'sine';
     this.warpTone.frequency.value = 58;
@@ -267,7 +281,7 @@ export class FlightAudio {
     this.riftNoise.connect(this.riftNoiseFilter).connect(this.riftNoiseGain).connect(this.riftFilter);
     this.riftNoise.start();
     // These move all the time, but not from one sample to the next.
-    for (const filter of [this.engineFilter, this.airFilter, this.waterFilter, this.warpFilter,
+    for (const filter of [this.engineFilter, this.airFilter, this.waterFilter, this.warpFilter, this.strainFilter,
       this.chargeFilter, this.riftFilter, this.riftNoiseFilter]) filter.frequency.automationRate = 'k-rate';
   }
 
@@ -359,11 +373,22 @@ export class FlightAudio {
       this.tone({ from: 92, to: 146, duration: 0.55, gain: 0.13, lowpass: 1100 });
       this.tone({ from: 184, to: 292, duration: 0.72, gain: 0.075, delay: 0.1, lowpass: 1700 });
     } else if (kind === 'boost') {
-      // A short intake, then the weight of the drive engaging. The held
-      // sound comes from the continuous bed and can decay on a quick tap.
+      // The chambers catch, and the whole weight of her is thrown forward: a crack, a blow
+      // that is felt more than heard, and what was loose in her answering it. The held sound
+      // is the continuous bed. One lit again at once has less to throw.
+      const gain = flightGain(options.atmosphere) * (.45 + .55 * clamp01(options.kick ?? 1));
+      this.noiseBurst({ duration: .09, gain: .15 * gain, from: 2600, to: 620, q: .6 });
+      this.tone({ from: 66, to: 27, duration: .78, gain: .46 * gain, type: 'sine', lowpass: 240, delay: .035 });
+      this.tone({ from: 121, to: 52, duration: .30, gain: .13 * gain, type: 'triangle', lowpass: 420, delay: .035 });
+      this.noiseBurst({ duration: .62, gain: .17 * gain, from: 980, to: 170, q: .5, delay: .03 });
+      this.noiseBurst({ duration: .34, gain: .035 * gain, from: 1900, to: 1250, q: 5, delay: .11 });
+    } else if (kind === 'boost-cut') {
+      // The thrust goes, and for a moment she is heard without it: the chambers sigh out, the hull eases.
       const gain = flightGain(options.atmosphere);
-      this.noiseBurst({ duration: 0.30, gain: 0.076 * gain, from: 430, to: 940, q: 0.55 });
-      this.tone({ from: 74, to: 42, duration: 0.48, gain: 0.078 * gain, type: 'sine', delay: 0.055 });
+      this.noiseBurst({ duration: .55, gain: .10 * gain, from: 760, to: 130, q: .6 });
+      this.tone({ from: 58, to: 31, duration: .5, gain: .16 * gain, type: 'sine', lowpass: 200 });
+      this.noiseBurst({ duration: .22, gain: .022 * gain, from: 1500, to: 2100, q: 6, delay: .16 });
+      this.noiseBurst({ duration: .16, gain: .016 * gain, from: 2300, to: 1700, q: 7, delay: .41 });
     } else if (kind === 'pulse') {
       const charge = clamp01(options.charge ?? ((options.power || 1) - 1) / .55);
       const delay = options.delay ?? PULSE_TIMING.jumpStart;
@@ -647,7 +672,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    cockpit = false, canopy = 0, cloud = 0, brake = 0, wind = 1, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
+    cockpit = false, canopy = 0, cloud = 0, brake = 0, wind = 1, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, work = 1, kick = 0, strain = 0, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     this.wake();
@@ -683,7 +708,11 @@ export class FlightAudio {
     const power = clamp01(speed / 540);
     const drive = flying ? driveGain * (cockpit ? .65 : 1) * (1 - .75 * heat) : 0;
     const sampledDrive = this.samples.bed('drive', drive * (.08 + .48 * power) * (1 - .75 * boostK), .25, .78 + .3 * power);
-    this.samples.bed('boost', drive * boostK * .39, boostK ? .13 : .34, .87 + .16 * power);
+    // (as loud as the drives work: full of it as they catch, and easing off near her top speed)
+    const effort = clamp01(work);
+    this.samples.bed('boost', drive * boostK * (.27 + .25 * effort + .16 * kick), boostK ? .07 : .16, .80 + .10 * effort + .12 * power + .10 * kick);
+    set(this.strainGain.gain, flying ? strain * (cockpit ? 1.05 : .7) : 0, strain > this.strained ? .03 : .16);
+    this.strained = strain;
     const entry = this.samples.bed('entry', active * heat * (.58 + .28 * gust), .18, .75 + .28 * heat);
     // Coming down or lifting off the engines are heard for the weight they carry,
     // nearer the ground also for what they blow along it; they wind down slowly.
@@ -717,7 +746,11 @@ export class FlightAudio {
     }
     this.carried = !!jets;
     if (atmosphere > 0.18 && this.lastAtmosphere <= 0.18 && speed > 180) this.cue('atmosphere');
-    if (boostK && !this.wasBoosting) this.cue('boost', { atmosphere });
+    if (boostK && !this.wasBoosting) this.cue('boost', { atmosphere, kick: clamp01((now - (this.boostEnded ?? -9)) / .9) });
+    if (!boostK && this.wasBoosting) {
+      this.boostEnded = now;
+      if (flying) this.cue('boost-cut', { atmosphere });
+    }
     // Pulse and warp transients are cued explicitly by the transit timeline
     // ('pulse', 'warp-spool', 'warp-enter', 'warp-exit'); the bed above only
     // follows its intensity.

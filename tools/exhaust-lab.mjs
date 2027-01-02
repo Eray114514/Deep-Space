@@ -13,7 +13,7 @@ import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const [out, cols, tile, ...list] = process.argv.slice(2);
 const { server, port } = await startServer(0), browser = await launchWebGPUHardwareBrowser();
-setTimeout(() => { console.error('too long'); process.exit(3); }, 150000).unref();
+setTimeout(() => { console.error('too long'); process.exit(3); }, 75000).unref();
 try {
   const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
   page.on('pageerror', (e) => console.log('ERROR', String(e.stack || e).slice(0, 1500)));
@@ -34,5 +34,5 @@ try {
     writeFileSync(out, await sheet.composite(tiles).jpeg({ quality: 92 }).toBuffer());
     console.log('drew', out);
   }
-} catch (e) { console.log(String(e.message).slice(0, 600)); } finally { await browser.close(); server.close(); }
+} catch (e) { console.log(String(e.message).slice(0, 600)); } finally { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 4000))]); server.close(); }   // (a closing browser may hang)
 process.exit(0);

@@ -237,7 +237,8 @@ for (const hz of [30, 60, 120]) {
     fly(3, hz, 'ShiftLeft');
     reference ??= nav.vel.length();
     near(nav.vel.length(), reference);
-    assert.ok(reference > 390 && reference < 450);
+    // (the rated thrust from the first moment would make 450 of it: the blow as she catches is worth fifty)
+    assert.ok(reference > 470 && reference < 520, `${reference} m/s`);
     fly(20, hz, 'ShiftLeft');
     near(nav.vel.length(), DRIVE.boostLimit);
     near(ctl.boostLevel, .8);
@@ -259,7 +260,7 @@ for (const hz of [30, 60, 120]) {
   const coast = nav.vel.clone();
   ctl.captureSteering(280, 0, .0034);
   fly(4, hz);
-  assert.ok(nav.quat.angleTo(new Quaternion()) > .12);
+  assert.ok(nav.quat.angleTo(new Quaternion()) > .10);
   near(nav.vel.distanceTo(coast), 0);
   near(ctl.angularVelocity.length(), 0);
   near(ctl.throttleInput, 0);

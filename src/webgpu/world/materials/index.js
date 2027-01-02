@@ -48,6 +48,8 @@ import { portShipBarrier } from './ship-fx-wgsl.js';
 registerWebGPUPort('ship-barrier', portShipBarrier);
 import { portFlightFlow } from './flight-flow-wgsl.js';
 registerWebGPUPort('flight-flow', portFlightFlow);
+import { portSpaceMotes } from './space-motes-wgsl.js';
+registerWebGPUPort('space-motes', portSpaceMotes);
 import { portVoyageClouds, portVoyageLines, portVoyageStars, portVoyageVeil, portVoyageWake } from './voyage-wgsl.js';
 registerWebGPUPort('voyage-wake', portVoyageWake);
 registerWebGPUPort('voyage-lines', portVoyageLines);

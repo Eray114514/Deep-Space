@@ -9,6 +9,7 @@ import { SHIP_INTERIOR_LAYER, SKY_BACKDROP_LAYER } from './render-layers.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 import { createFlightFlow } from './halcyon/ship/flight-flow.js';
+import { createSpaceMotes } from './space-motes.js';
 import { createVoyageWake } from './voyage-wake.js';
 import { hullSampler } from './voyage-shell.js';
 import { createEntryPlasma, prepareEntryField, entrySparks } from './entry-plasma.js';
@@ -245,6 +246,8 @@ export class Ship {
     } else this.plasma = createEntryPlasma(field, hull);
     this.flow = createFlightFlow(entrySparks(hull, 260));
     this.ext.group.add(this.flow.mesh);
+    this.motes = createSpaceMotes();
+    this.ext.group.add(this.motes.mesh);
     this.group.add(this.ext.group);
     this.group.add(this.int.group);
     /* night watch lighting: dim red fill that takes over when the cabin
@@ -780,6 +783,13 @@ export class Ship {
       const input = this.exhaustInput ??= {};
       input.power = power + .38 * (this.lastInput?.field || 0);
       input.boost = this.engineBoostSmoothed;
+      // What burns is what pushes: at her top speed there is little left to do.
+      const { kick = 0, work = 1 } = this.lastInput || {}, share = this.engineWork = THREE.MathUtils.lerp(this.engineWork ?? 1, Math.max(work, kick), 1 - Math.exp(-Math.max(0, dt) * 7));
+      if (burn > .01 || boost > .1) {
+        input.power = .1 + (input.power - .1) * (.22 + .78 * share);
+        input.boost *= .3 + .7 * share;
+      }
+      input.kick = Math.max(kick, .55 * this.engineSurge * (boost > .1 ? 1 : .5));
       // The gas packed round her in an entry pinches the plumes long before the air is thick.
       input.air = Math.max(this.airDensity ?? 0, this.lastInput?.heat || 0);
       // The voyage drive carries the ship itself; the engines only glow, and kick once.
@@ -1124,6 +1134,30 @@ export class Ship {
     cabin.visible = distance < (cabin.visible ? Math.max(165,.44*focal) : Math.max(145,.36*focal));
   }
 
+  /** The dust she flies through: what there is of it here, and what light falls on it. */
+  updateMotes(dt, input) {
+    if (!this.motes) return;
+    const told = this.moteInput ??= { sun: new THREE.Vector3(), light: new THREE.Color() };
+    const { smoothstep } = THREE.MathUtils, voyage = input?.voyage, rush = voyage?.rush ?? 0;
+    told.velocity = input?.travel ?? null;
+    if (input) {
+      // Air has none of it, nor has the last of the way down to bare ground.
+      const open = (1 - smoothstep(this.airDensity ?? 0, .01, .09)) * smoothstep(input.altitude ?? Infinity, 500, 6000);
+      const field = (input.field || 0) * (input.ice ?? 1);
+      told.amount = Math.max(open * (.55 + .45 * smoothstep(input.travel?.length() ?? 0, 20, 320)), field * .6)
+        * Math.max(0, 1 - (input.heat || 0) * 2.5) * (1 - (voyage?.deep ?? 0));
+      told.dense = (input.dust ?? .5) * (.42 + .58 * smoothstep(input.travel?.length() ?? 0, 10, 520));
+      told.glow = Math.max(field * .5, rush);
+      told.cockpit = !!input.lens?.cockpit;
+      told.sun.copy(shipAmbient.uShipSunDirWorld.value);
+      // (in the shadow of a world there is still the sky to see them by)
+      const key = shipAmbient.uShipSunColor.value, most = Math.max(key.r, key.g, key.b);
+      told.light.copy(key).multiplyScalar(2.1 * Math.min(1, most * 2) / Math.max(1e-4, most));
+      told.light.r += .07; told.light.g += .09; told.light.b += .13;
+    } else told.amount = 0;
+    this.motes.update(dt, told);
+  }
+
   update(dt, nav, state, speed, warp, boost = 0, flightInput = null, camera = null) {
     this.frameNo = (this.frameNo ?? 0) + 1;
     if (this.orbitalStandby && !this.landingPose) {
@@ -1165,7 +1199,7 @@ export class Ship {
     const response = 1 - Math.exp(-dt * 5.4);
     const weight = this.weight ??= new ShipWeight();
     const flown = !scriptedHull && (state === 'space' || state === 'warp') && flightInput;
-    weight.update(dt, flown ? { yaw, pitch, push: flown.push || 0, speed, air: smoothAir(air),
+    weight.update(dt, flown ? { yaw, pitch, push: flown.push || 0, kick: flown.kick || 0, work: flown.work || 0, speed, air: smoothAir(air),
       strafe: flown.strafeCommand || 0, lift: flown.liftCommand || 0 } : undefined);
     this.lookYaw += (-yaw * .018 - this.lookYaw) * response;
     this.lookPitch += (-pitch * .014 - throttleInput * .005 - this.lookPitch) * response;
@@ -1237,6 +1271,7 @@ export class Ship {
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     this.flow?.update(dt, state === 'space' ? flightInput : null, this.sweepAngle);
+    this.updateMotes(dt, state === 'space' ? flightInput : null);
     this.plasma?.update(dt, state === 'space' ? flightInput : null);
     this.wake?.update(dt, state === 'space' ? flightInput?.voyage : null, flightInput?.lens, this.sweepAngle);
     // the cabin probes are baked in ship space: turn them with the hull,

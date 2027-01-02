@@ -1,5 +1,5 @@
 // The light a voyage drive sheds, drawn the way iron filings show a magnet: hundreds
-// of hair-fine sparks that leave the point at the bow, spread, close round the real
+// of sparks, each a grain with a glow of its own and a tail that crumbles away, that leave the point at the bow, spread, close round the real
 // hull and run aft along it. The paths are traced once through the hull's distance
 // field, as water would take past her. What moves along them, how long the sparks are
 // and how many burn is a matter of the moment (see `update` in voyage-wake.js).
@@ -13,6 +13,7 @@ export const BOW = [0, -.35, -22.4];
 const PATHS = 460, STATIONS = 132;
 // A source in a stream: half the width and the height the paths open to.
 const WIDE = 19, HIGH = 8.5;
+const WIDER = 4.2;
 
 /** field(x, y, z): signed metres to the hull. */
 export function tracePaths(field, count = PATHS) {
@@ -118,7 +119,8 @@ fn sparkPoint(p: vec3f, ahead: vec3f, run: vec4f, eye: vec3f) -> vec3f {
   let side: vec3f = cross(ahead, eye - here);
   // Never thinner than the picture can hold, never more than a few millimetres.
   let w: f32 = max(.006, (1.45 + U.uLens.z)*U.uLens.x*far);
-  return here + side*(run.y*w/max(1e-5, length(side)));
+  // (the strip is wider than the grain, for the light round it)
+  return here + side*(run.y*w*${WIDER.toFixed(1)}/max(1e-5, length(side)));
 }
 // x: light, y: how much of the width is used, z: metres in one length of the pattern
 fn sparkTint(p: vec3f, run: vec4f, eye: vec3f) -> vec4f {
@@ -148,11 +150,22 @@ fn sparkLight(run: vec4f, tint: vec4f, dx: f32) -> vec4f {
   let head: f32 = 1.0 - smoothstep(span - blur, span + blur, at);
   let tail: f32 = smoothstep(0.0, span, at);
   let burn: f32 = step(1.0 - U.uClock.w, one)*(.10 + .90*two*two*two);
-  let body: f32 = head*tail*tail;
-  let across: f32 = .86*exp(-run.y*run.y*3.0);
+  // What trails behind is not a line but what has come off it: crumbs, fewer and smaller further back.
+  let piece: f32 = at/(span*.085) + two*9.0;
+  let crumb: f32 = sparkHash(floor(piece) + cell*3.1 + floor(run.w*256.0 + .5)*.37);
+  let lie: f32 = fract(piece) - .5;
+  let dusty: f32 = crumb*crumb*2.4*exp(-lie*lie*15.0);
+  let told: f32 = 1.0 - smoothstep(.35, 1.1, dx/(span*.085));
+  let broken: f32 = mix(mix(.62, dusty, told), 1.0, smoothstep(.80, .97, tail));
+  let y: f32 = run.y*${WIDER.toFixed(1)}/mix(.55, 1.25, tail*tail);
+  let body: f32 = head*tail*tail*broken;
+  // a round light about the grain itself
+  let ahead: f32 = (at - span*.96)/max(span*.055, 1.2*dx);
+  let glow: f32 = .16*exp(-abs(run.y)*5.0 - ahead*ahead*.16)*(1.0 - smoothstep(.75, 1.0, abs(run.y)));
+  let across: f32 = .95*exp(-y*y*3.0);
   let hot: f32 = body*burn;
   let tone: vec3f = mix(vec3f(.10, .28, .95), vec3f(.74, .90, 1.0), clamp(hot*1.7*tail + .35*exp(-run.x*.10), 0.0, 1.0));
-  return vec4f(tone*hot*across*tint.x, 1.0);
+  return vec4f((tone*hot*across + vec3f(.36, .62, 1.0)*glow*burn)*tint.x, 1.0);
 }
 `;
 

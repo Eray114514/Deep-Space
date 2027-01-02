@@ -98,14 +98,14 @@ export function applyOpticalZoomFov(baseFovDeg, zoom = 1) {
 }
 /** elastic third-person chase camera lag & acceleration surge */
 export const CHASE_CAMERA_CONFIG = {
-  yawLagGain: .093, yawLagMax: .085,
-  pitchLagGain: .072, pitchLagMax: .07,
-  rollLagGain: .079, rollLagMax: .09,
-  rotLagResponse: 7.4,
+  yawLagGain: .135, yawLagMax: .11,
+  pitchLagGain: .10, pitchLagMax: .09,
+  rollLagGain: .095, rollLagMax: .10,
+  rotLagResponse: 5.2,
   followOrbit: .68,           // rotate most of the arm with the lens
-  boostPullBack: .85,
+  boostPullBack: .5,
   entryPullBack: 6.5,         // room round her for the fire of an entry
-  boostKickPullBack: .95,
+  boostKickPullBack: .6,
   throttlePullBack: .3,
   brakePushIn: .3,
   strafeOffset: .73,

@@ -146,7 +146,7 @@ export function createExhaust(engines, parent) {
       rig.drift.fill(0);
     },
     /**
-     * input: { power 0.1..1.7, boost 0..1, air 0..1, parked,
+     * input: { power 0.1..1.7, boost 0..1, air 0..1, kick 0..1, parked,
      *          deflectX, deflectY -0.6..0.6 }
      */
     update(dt, input) {
@@ -174,7 +174,7 @@ export function createExhaust(engines, parent) {
         for (const light of lights) light.intensity = 0;
         return;
       }
-      exhaustLook(thrust, input.boost, rig.air, look);
+      exhaustLook(thrust, input.boost, rig.air, look, input.kick);
       rig.clock = (rig.clock + step) % 64;
       const drift = rig.drift;
       drift[0] = (drift[0] + step * look.drift * 0.115 * 0.6) % 1;

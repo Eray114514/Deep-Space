@@ -3,6 +3,15 @@
 // Newest first. Every piece of text is [Chinese, English]; pic is a file of assets/news. Keys are written as
 // in every other prompt. tools/newstest.js holds a release that brings a new middle number without a word here.
 export const NEWS = [
+  { version: '0.126.0', date: '2027-01-02', items: [
+    { id: 'burn', pic: 'burn', title: ['这一脚油门，感觉得到', 'You can feel the burn now'],
+      text: ['按下加速，发动机先点着，再把船猛地推出去，镜头要过一会儿才追得上。长长的喷流没有了，火烧在喷口里，光照在船尾上。太空里也不再空无一物：停在原地的冰尘从船边掠过，快慢一眼就看得出来。', 'Press boost and the engines catch, then throw the ship forward, and the camera needs a moment to catch up. The long exhaust trails are gone: the fire is in the nozzles, and its light falls on the stern. Space is no longer empty either. Grains of ice hang where they are and slip past the hull, so you can see how fast you are going.'],
+      how: ['飞行时按住鼠标右键或 [Shift]。', 'In flight, hold the right mouse button or [Shift].'] },
+  ], also: [
+    ['高速航行时的线条换成了一粒一粒的冰尘和火星。', 'The streaks of high-speed travel are now grains of ice and sparks.'],
+    ['大幅转向时船身压得更低，起转和停转都更有分量。', 'The ship leans further into hard turns, and takes its weight into and out of them.'],
+    ['点火、船体受力和松开加速都有了自己的声音，手柄也会跟着震动。', 'Ignition, the strain on the hull and letting go each have a sound, and the controller rumbles with them.'],
+  ] },
   { version: '0.125.0', date: '2027-01-01', items: [
     { id: 'rooms', pic: 'rooms', title: ['你住的那一层', 'The deck you live on'],
       text: ['房间、走廊和电梯厅都重新建过：被子掀在床边，外套挂在门口，桌上的电脑里是你今天的安排。走廊尽头是一扇厚重的气密门。', 'The cabin, the corridor and the lift lobby have been built again. The quilt is pushed aside, a jacket hangs by the door, and your day is on the desk computer. A heavy pressure door closes the end of the corridor.'],

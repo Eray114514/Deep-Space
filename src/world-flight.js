@@ -4,7 +4,7 @@
 // slides by faster than a country can be looked at. The ship's program (WorldPilot) keeps to
 // the same law with the same stick; it knows nothing a hand could not do.
 import { Vector3 } from 'three';
-import { DRIVE } from './flight-drive.js';
+import { DRIVE, TURN } from './flight-drive.js';
 
 const { min, max, abs, sqrt, log, exp, sin, cos, tan, atan2, acos, asin, sign } = Math;
 const clamp = (x, a, b) => max(a, min(b, x));
@@ -197,8 +197,8 @@ export class WorldPilot {
     const pitch = clamp(this.lean - nose, -.5, .5);
     // The servo turns her at about .55 of a full rate for half a stick, see steerResponseCurve
     const held = (error, rate, full, limit) => { const x = clamp(1.15 * error / full, -limit, limit); return sign(x) * (sqrt(1 + 1.35 * abs(x)) - 1) / .62 * rate; };
-    stick.x += (held(yaw, 1, .89, turnMost / .89) - stick.x) * (1 - exp(-3.2 * dt));
-    stick.y += (-held(pitch, 1, 1.04, .3) - stick.y) * (1 - exp(-4 * dt));
+    stick.x += (held(yaw, 1, TURN.yaw, turnMost / TURN.yaw) - stick.x) * (1 - exp(-3.2 * dt));
+    stick.y += (-held(pitch, 1, TURN.pitch, .3 * 1.04 / TURN.pitch) - stick.y) * (1 - exp(-4 * dt));
     this.ceiling = want;
     this.gear = !/turn|near|there|sink|face/.test(this.phase) && want > DRIVE.boostLimit * 1.02 && !(this.phase === 'down' && high < 13000);
     // Over 500 m/s takes the boosters, under it the main engines do

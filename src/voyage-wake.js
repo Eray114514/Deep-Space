@@ -53,7 +53,7 @@ fn needleAt(id: f32, t: f32) -> vec3f {
   let phase: f32 = fract(wakeHash(id) + U.uDust.x*(.75 + .5*wakeHash(id + 41.0))/1700.0);
   let a: f32 = id*2.399963 + .7*wakeHash(id + 5.0);
   let r: f32 = 34.0 + 230.0*far;
-  let len: f32 = U.uDust.y*(50.0 + 240.0*pow(wakeHash(id + 29.0), 2.5));
+  let len: f32 = U.uDust.y*(16.0 + 62.0*pow(wakeHash(id + 29.0), 2.5));
   return vec3f(cos(a)*r, sin(a)*r*.86 + 2.0, -1500.0 + phase*1700.0 - t*len);
 }
 // At the jump they leave one ring far ahead and are past within the second.
@@ -62,7 +62,7 @@ fn lineAt(id: f32, t: f32) -> vec3f {
   let r: f32 = 46.0 + 330.0*wakeHash(id + 3.0)*wakeHash(id + 3.0);
   let run: f32 = max(0.0, U.uTrail.y - .30*wakeHash(id + 11.0));
   let head: f32 = -2300.0 + 5200.0*run*(.55 + run);
-  return vec3f(cos(a)*r, sin(a)*r + 2.0, head - t*(40.0 + 620.0*min(1.0, run*1.7)));
+  return vec3f(cos(a)*r, sin(a)*r + 2.0, head - t*(24.0 + 190.0*min(1.0, run*1.7)*(.35 + wakeHash(id + 23.0))));
 }
 // eye: the camera in the same frame. p: across, along 0..1, strip.
 fn wakePoint(p: vec3f, eye: vec3f) -> vec3f {
@@ -87,8 +87,7 @@ fn wakePoint(p: vec3f, eye: vec3f) -> vec3f {
     if (p.z < ${LINE}.0 - .5) { here = needleAt(p.z, p.y); } else { here = lineAt(p.z, p.y); }
     next = here + vec3f(0.0, 0.0, 1.0);
     // By depth, which runs evenly along a line, so it keeps its width going by.
-    w = 1.35*pixel*dot(here - eye, U.uAhead.xyz);
-    if (p.z < ${LINE}.0 - .5) { w = w*mix(1.0, 9.0, step(.86, wakeHash(p.z + 57.0))); }
+    w = 1.35*pixel*dot(here - eye, U.uAhead.xyz)*mix(5.0, 9.0, step(.86, wakeHash(p.z + 57.0)));
   }
   let side: vec3f = cross(next - here, eye - here);
   return here + side*(p.x*w/max(1e-5, length(side)));
@@ -149,24 +148,34 @@ fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
     let fine: vec4f = noiseAt(vec2f(lane + .5, tint.x*.034 - time*2.3), vec2f(0.0, 0.0), vec2f(0.0, .008));
     let pulse: f32 = .05 + 1.7*smoothstep(.46, .82, run.w)*(.10 + 1.25*fine.w*fine.w);
     let across: f32 = exp(-uv.x*uv.x*3.2);
+    // and the current is made of grains, as far as they can be told apart
+    let piece: f32 = (tint.x - time*92.0)*1.25 + kind*3.7;
+    let blur: f32 = 2.5*uv.y*U.uTrail.x*(abs(gx.y) + abs(gy.y));
+    let lie: f32 = fract(piece) - .5;
+    let one: f32 = wakeHash(floor(piece - 1024.0*floor(piece/1024.0)) + kind*1.7);
+    let grain: f32 = mix(one*one*one*5.0*exp(-lie*lie*22.0), .52, smoothstep(.5, 1.6, blur));
     let hot: f32 = exp(-tint.x*.55);
     let fade: f32 = exp(-tint.x*.036)*(1.0 - smoothstep(.55, 1.0, uv.y));
     let tone: vec3f = mix(vec3f(.15, .27, .78), vec3f(.78, .91, 1.0), clamp(.70*hot + .75*tint.z*tint.z*pulse, 0.0, 1.0));
-    return vec4f(tone*tint.y*across*fade*(pulse + .9*hot)*(1.5*U.uTip.w + 1.3*surge), 1.0);
+    return vec4f(tone*tint.y*across*fade*(pulse*grain + .9*hot)*(1.5*U.uTip.w + 1.3*surge), 1.0);
   }
-  // A needle: a clean head that thins away for most of its length.
-  let along: f32 = smoothstep(.0, .05, uv.y)*(1.0 - uv.y)*(1.0 - uv.y);
+  // A grain: a round head, and behind it a tail that thins and breaks into crumbs.
+  let wide: f32 = mix(5.0, 9.0, step(.86, wakeHash(floor(kind + .5) + 57.0)));
+  let piece: f32 = uv.y*11.0 + kind*.37;
+  let lie: f32 = fract(piece) - .5;
+  let crumb: f32 = wakeHash(floor(piece) + kind*1.7);
+  let whole: f32 = 1.0 - smoothstep(.06, .22, uv.y);
+  let thin: f32 = uv.x*wide*mix(1.25, .75, whole);
+  let along: f32 = smoothstep(.0, .05, uv.y)*(1.0 - uv.y)*(1.0 - uv.y)*mix(2.1*crumb*crumb*exp(-lie*lie*14.0), 1.0, whole);
+  let ends: f32 = (uv.y - .07)*9.0;
+  let halo: f32 = exp(-abs(uv.x)*4.5 - ends*ends)*(1.0 - smoothstep(.7, 1.0, abs(uv.x)))*smoothstep(0.0, .05, uv.y);
   if (kind > ${LINE}.0 - .5) {
-    return vec4f(mix(vec3f(.36, .60, 1.0), vec3f(.92, .97, 1.0), tint.x)*tint.x*along*exp(-uv.x*uv.x*3.2)*2.4, 1.0);
+    return vec4f((mix(vec3f(.36, .60, 1.0), vec3f(.92, .97, 1.0), tint.x)*along*exp(-thin*thin*3.2)*2.6 + vec3f(.24, .46, .95)*halo*.20)*tint.x, 1.0);
   }
-  let wide: f32 = mix(1.0, 9.0, tint.z);
-  let thin: f32 = uv.x*wide;
-  let ends: f32 = (uv.y - .10)*3.4;
-  let halo: f32 = tint.z*.055*exp(-uv.x*uv.x*7.0 - ends*ends)*(1.0 - smoothstep(.8, 1.0, abs(uv.x)));
   // Barely tinted: green, rose or plain white.
   var tone: vec3f = mix(vec3f(.80, 1.0, .92), vec3f(1.0, .88, .90), step(.4, tint.y));
   tone = mix(tone, vec3f(.84, .93, 1.0), step(.6, tint.y));
-  return vec4f((tone*along*exp(-thin*thin*3.2) + vec3f(.20, .46, 1.0)*halo)*tint.x*U.uTrail.z*2.3, 1.0);
+  return vec4f((tone*along*exp(-thin*thin*3.2) + vec3f(.20, .46, 1.0)*halo*(.06 + .10*tint.z))*tint.x*U.uTrail.z*2.6, 1.0);
 }
 `;
 
@@ -275,7 +284,7 @@ export function createVoyageWake(hull) {
       const recoil = voyage?.plan?.dash && flareAge < .5 ? 1 - flareAge / .5 : 0;
       ran = (ran + dt * (24 + 150 * wait + 900 * jump + 210 * rush - 900 * recoil)) % 1e5;
       came = Math.min(240, came + dt * (6 + 110 * wait + 900 * Math.max(jump, rush)));
-      uClock.value.set(time.x, ran, 1.7 + 4.5 * wait + 46 * jump + 9 * rush * (1 - jump) + 14 * recoil, Math.min(1, .10 + .62 * wait * wait + .85 * jump + .035 * rush + .6 * recoil * recoil));
+      uClock.value.set(time.x, ran, 1.3 + 3 * wait + 14 * jump + 4.6 * rush * (1 - jump) + 9 * recoil, Math.min(1, .10 + .62 * wait * wait + .80 * jump + .050 * rush + .6 * recoil * recoil));
       uReach.value.set(came, 5 + 20 * wait + 60 * rush, 1.5 * Math.sqrt(wait) + 2.6 * jump + .55 * rush * (1 - jump) + 2.4 * recoil * recoil, 1 - .75 * jump);
       uLens.value.set(pixel, cockpit ? 0 : 1, .5 * jump, 0);
       dust.set(travel % 1e7, .25 + .75 * rush * (.4 + .6 * pace) + .5 * surge, flare, pixel);

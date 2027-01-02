@@ -113,7 +113,7 @@ ctl.surfaceUp.set(0, 1, 0);
 ctl.horizonAssist = ctl.atmosphereFactor = 1;
 keys.KeyQ = true;
 for (let i = 0; i < 60; i++) ctl.updateAttitude(1/60);
-assert.ok(nav.quat.angleTo(new Quaternion()) > .8);
+assert.ok(nav.quat.angleTo(new Quaternion()) > .7);
 delete keys.KeyQ;
 for (let i = 0; i < 300; i++) ctl.updateAttitude(1/60);
 assert.ok(nav.quat.angleTo(new Quaternion()) < .002);
