@@ -111,6 +111,13 @@ try {
     assert.equal(f.stream.frames.size,0);f.drain();assert.equal(f.stream.ready,true);
   });
 
+  test('a clock that jumps every frame keeps its worker, and ends with the newest hours',()=>{
+    const f=fixture();f.update(0);let at=0;
+    for(let k=1;k<=300;k++){at=k*8.1*f.F;f.update(at);f.bounded();if(k%40===0&&f.worker.queue.length)f.worker.reply();}
+    assert.ok(f.instances.length<=2,`${f.instances.length} workers for 300 jumps`);f.drain();f.update(at);
+    assert.equal(f.stream.ready,true);assert.equal(f.stream.desired[0],Math.floor(at/f.F)*f.F);
+  });
+
   test('a distant jump with no active job reuses the initialized worker and drops obsolete frames',()=>{
     const f=fixture();f.update(0);f.drain();const worker=f.worker;f.update(8*f.F);
     assert.equal(f.instances.length,1);assert.equal(f.worker,worker);assert.equal(f.stream.frames.size,0);

@@ -18,7 +18,7 @@ export class PlanetWeatherStream {
     this.forecastRequests=new Map();
     this.generations=new WeakMap();this.generation=0;
     this.publicationOwner={};
-    this.token=0; this.disposed=false; this.error=null; this.lastUpdate=-Infinity;
+    this.token=0; this.disposed=false; this.error=null; this.lastUpdate=this.jumpedAt=-Infinity;
     this.target=null;this.published=false;this.held=null;this.blended=0;this.blendAt=-Infinity;
     const angularSpeed=Math.abs(planet.weatherField.windRadiansPerHour);
     this.frameHours=.5/2**Math.max(0,Math.ceil(Math.log2(angularSpeed*.5/.05)));
@@ -118,13 +118,17 @@ export class PlanetWeatherStream {
     const aimed=ta!==null && Math.abs(ta-a)>FRAME_HOURS;
     if(this.anchor!==a) {
       const distant=!aimed && this.anchor!==undefined && Math.abs(a-this.anchor)>FRAME_HOURS*3;
-      if(distant && this.pending.size) {
+      // One jump retires the worker with its job. A clock that jumps every frame,
+      // as in a skip over a world of fast winds, would start hundreds of them and
+      // finish no forecast: there the job runs out, and the next is the newest hour.
+      const now=performance.now(),runs=distant&&now-this.jumpedAt<2000;if(distant)this.jumpedAt=now;
+      if(distant && !runs && this.pending.size) {
         this.dispose();
         const next=this.planet.weatherStream=new PlanetWeatherStream(this.planet);
         // Cloud atlases live on the planet, but the committed wind buffer
         // belongs to the stream. Carry it across before snapshotting.
         next.windData=this.windData;
-        next.published=this.published;next.target=this.target;
+        next.published=this.published;next.target=this.target;next.jumpedAt=now;
         next.update(hours,true); return;
       }
       this.anchor=a;
