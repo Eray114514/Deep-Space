@@ -28,7 +28,8 @@
 import { gamePrefs } from './game-prefs.js';
 import { escIsOurs } from './game-shell.js';
 import { giveMouse, installSoftPointer, keepMouse, mouseIsKept, mouseReadAs } from './soft-pointer.js';
-import { currentLookContext, injectButton, injectKey, injectLook } from './input-remap.js';
+import { currentLookContext, goOnLooking, injectButton, injectKey, injectLook } from './input-remap.js';
+import { installMouseEdge } from './mouse-edge.js';
 import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
 import { ANALOG_ACTIONS, BUTTON_INDEX as I, SWAP, WHEEL, familyOf, padLayout, padTable } from './pad-bindings.js';
 import { pad } from './pad-state.js';
@@ -175,7 +176,8 @@ function installVirtualLock() {
   if (!nativeGet || !nativeRequest) return;
   // Raw movement comes straight from the mouse. Otherwise the browser works it
   // out from a cursor that it keeps putting back, and now and then takes that for a move.
-  const wantsRaw = () => gamePrefs.get().controls.rawMouse;
+  let plainOnly = false, asking = false, dropped = false;      // asking the browser to take over the virtual lock; the page let go of it meanwhile
+  const wantsRaw = () => gamePrefs.get().controls.rawMouse && !plainOnly;
   const lock = (element, options) => {
     mouseReadAs(!!(options ? options.unadjustedMovement : wantsRaw()));
     if (options || !wantsRaw()) return nativeRequest.call(element, options);
@@ -196,7 +198,7 @@ function installVirtualLock() {
   });
   document.exitPointerLock = function exitPointerLock() {
     if (virtualLock) {
-      virtualLock = null;
+      virtualLock = null; dropped = asking;
       document.body.classList.remove('pad-locked');
       announce();
       return;
@@ -206,27 +208,50 @@ function installVirtualLock() {
     if (kept) return;
     return nativeExit.call(document);
   };
+  // A browser that never yet gave the lock, and refused it time after time to a player who had pressed something, will not:
+  // it is then played with the cursor as it is, and mouse-edge.js sees to what lies beyond the window.
+  let given = false, refused = 0, refusedAt = 0, refusedLast = 0;
+  document.addEventListener('pointerlockchange', (e) => {
+    const element = e.isTrusted && nativeGet.call(document); if (!element) return; given = true;
+    if (virtualLock === element) { virtualLock = null; document.body.classList.remove('pad-locked'); }
+  }, true);
+  // (one refusal is told twice, by the event and by the promise)
+  const refuse = () => {
+    const now = performance.now(); if (given || navigator.userActivation && !navigator.userActivation.isActive || refused && now - refusedLast < 80) return;
+    refusedAt ||= now; refusedLast = now; refused++;
+  };
+  document.addEventListener('pointerlockerror', (e) => { if (e.isTrusted) refuse(); }, true);
+  const never = () => !given && refused >= 3 && performance.now() - refusedAt > 2000;
+  installMouseEdge({
+    loose: () => !!virtualLock && inputDevice() !== 'pad' && !nativeGet.call(document), held: () => !!nativeGet.call(document) && !mouseIsKept(), turn: goOnLooking,
+    readPlain() {
+      const element = nativeGet.call(document); if (!element || !wantsRaw()) return false;
+      plainOnly = true; mouseReadAs(false); nativeRequest.call(element, { unadjustedMovement: false })?.catch?.(() => {}); return true;
+    },
+  });
   Element.prototype.requestPointerLock = function requestPointerLock(options) {
-    const given = giveMouse(this);
-    if (given) return given;
-    if (inputDevice() === 'pad' && !navigator.userActivation?.isActive) {
+    const kept = giveMouse(this);
+    if (kept) return kept;
+    if (never() || inputDevice() === 'pad' && !navigator.userActivation?.isActive) {
       virtualLock = this;
       document.body.classList.add('pad-locked');
       announce();
       return Promise.resolve();
     }
-    return lock(this, options);
+    const answer = lock(this, options); answer?.catch?.(refuse); return answer;
   };
-  // A real click while the lock is virtual hands it over to a native lock.
-  window.addEventListener('pointerdown', (e) => {
-    if (!e.isTrusted) return;
-    setInputDevice('kbm');
-    if (!virtualLock || e.pointerType === 'touch') return;
-    const target = virtualLock;
-    virtualLock = null;
-    document.body.classList.remove('pad-locked');
-    try { lock(target)?.catch?.(() => {}); } catch { /* lock refused */ }
-  }, true);
+  // A real click while the lock is virtual hands it over to a native lock, and so does a key one walks or flies with:
+  // whoever takes up the mouse need not click with it first. Until the browser has given it the virtual one stays.
+  const takeOver = () => {
+    if (!virtualLock || asking) return; const target = virtualLock; asking = true; dropped = false;
+    const done = () => {
+      asking = false; if (nativeGet.call(document) !== target) return;
+      if (dropped) { dropped = false; nativeExit.call(document); } else { virtualLock = null; document.body.classList.remove('pad-locked'); }
+    };
+    try { Promise.resolve(lock(target)).then(done, done); } catch { asking = false; }
+  };
+  window.addEventListener('pointerdown', (e) => { if (!e.isTrusted) return; setInputDevice('kbm'); if (e.pointerType !== 'touch') takeOver(); }, true);
+  window.addEventListener('keydown', (e) => { if (e.isTrusted && !e.repeat && /^(Key[WASD]|Space|Arrow\w+)$/.test(e.code)) takeOver(); }, true);
 }
 
 // ---- output helpers ---------------------------------------------------------

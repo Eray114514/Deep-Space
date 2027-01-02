@@ -14,6 +14,7 @@ import { t } from '../i18n/index.js';
 const { min, max, PI, exp, hypot, atan2, asin, abs } = Math;
 const clamp = (v, a, b) => max(a, min(b, v)), ease = (from, to, rate, dt) => from + (to - from) * (1 - exp(-rate * dt));
 const REACH = { x: 0.318, up: 0.165, down: 0.166 }, SPEED = 0.00050, NEAREST = 500, FOV = 0.84, REST = 1.5, LISTED = 9;
+const PUSH = 70;      // pixels the hand goes on beyond the edge of the picture before whoever wears it turns with it
 const NEAR = 0.80, LEFT = -0.11;   // the finger is on the line of sight to a point, so far along it; and it stays out of the list on the left
 const _at = new Vector3(), AS_IT_IS = new Matrix4(), AHEAD = new Matrix4().makeTranslation(0, 0, -1);
 
@@ -39,7 +40,7 @@ export const goalName = (kind, name = null) => name ?? (kind ? t('place.' + kind
 export class WristMap {
   constructor({ game, camera, charts, places }) {
     this.game = game; this.camera = camera; this.charts = charts; this.places = places;
-    this.wanted = false; this.open = 0; this.press = 0; this.held = null; this.pointer = { x: 0, y: 0.02 }; this.still = 0; this.mode = null; this.chosen = 'self'; this.warned = 0;
+    this.wanted = false; this.open = 0; this.press = 0; this.held = null; this.pointer = { x: 0, y: 0.02 }; this.past = 0; this.still = 0; this.mode = null; this.chosen = 'self'; this.warned = 0;
     this.touch = new Vector3();
   }
 
@@ -79,10 +80,17 @@ export class WristMap {
 
   // ---- what the hands do ---------------------------------------------------------
 
-  /** The reader's hand moved by so many pixels of the mouse. */
+  /** The reader's hand moved by so many pixels of the mouse. Pushed on beyond the edge at the side, it turns the reader. */
   move(dx, dy) {
     if (!this.wanted) return false;
-    this.idle = 0; this.pointer.x = clamp(this.pointer.x + dx * SPEED, -REACH.x, REACH.x); this.pointer.y = clamp(this.pointer.y - dy * SPEED, -REACH.down, REACH.up); this.#dragged(); return true;
+    const to = this.pointer.x + dx * SPEED;
+    this.idle = 0; this.pointer.x = clamp(to, -REACH.x, REACH.x); this.#pushed((to - this.pointer.x) / SPEED); this.pointer.y = clamp(this.pointer.y - dy * SPEED, -REACH.down, REACH.up); this.#dragged(); return true;
+  }
+
+  #pushed(past) {
+    if (!past || this.held || this.open < 0.6) { this.past = 0; return; }
+    const was = Math.max(0, abs(this.past) - PUSH); this.past = this.past * past < 0 ? past : this.past + past;
+    const now = Math.max(0, abs(this.past) - PUSH); if (now > was) this.game.look(Math.sign(past) * (now - was), 0);
   }
 
   /** The stick of a pad turns the globe itself, by so much of the picture. */

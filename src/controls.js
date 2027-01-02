@@ -962,10 +962,7 @@ export class WalkControls {
         mx = e.clientX - this._drag.x; my = e.clientY - this._drag.y;
         this._drag.x = e.clientX; this._drag.y = e.clientY;
       } else return;
-      const scale = this.lookScale();
-      this.yaw += mx * 0.0024 * scale;
-      this.pitch = clamp(this.pitch - my * 0.0024 * scale, -1.45, 1.45);
-      this.onLook?.(mx, my);
+      this.look(mx, my);
     };
     this._onDown = (e) => {
       if (this.active && !document.pointerLockElement && !this._drag) {
@@ -978,6 +975,14 @@ export class WalkControls {
     dom.addEventListener('pointerdown', this._onDown);
     dom.addEventListener('pointerup', this._onUp);
     dom.addEventListener('pointercancel', this._onUp);
+  }
+
+  /** The head turned by so many pixels of the mouse. */
+  look(mx, my) {
+    const scale = this.lookScale();
+    this.yaw += mx * 0.0024 * scale;
+    this.pitch = clamp(this.pitch - my * 0.0024 * scale, -1.45, 1.45);
+    this.onLook?.(mx, my);
   }
 
   // frame vectors for the point we are standing on

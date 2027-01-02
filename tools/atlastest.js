@@ -1,7 +1,7 @@
 // The marks on the maps, and what the map on the wrist says about them. No browser.
 import assert from 'node:assert/strict';
 import { Places, angleTo } from '../src/atlas/places.js';
-import { hourAt, wayTo, whereabouts } from '../src/atlas/wrist.js';
+import { WristMap, hourAt, wayTo, whereabouts } from '../src/atlas/wrist.js';
 import { HoloScene } from '../src/atlas/holo-scene.js';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { reached } from '../src/atlas/in-game.js';
@@ -54,9 +54,9 @@ const store = () => { const kept = new Map(); return { getItem: (k) => kept.get(
 }
 
 // ---- what is pointed at on the table is what is drawn there, hills and all
+const camera = new PerspectiveCamera(52, 16 / 9, 0.03, 1e4); camera.updateMatrixWorld();
+const frame = new Matrix4().makeRotationZ(0.14).setPosition(-0.07, -0.127, -0.315), picture = frame.clone().invert().multiply(new Matrix4().makeTranslation(0, 0.004, -0.47));
 {
-  const camera = new PerspectiveCamera(52, 16 / 9, 0.03, 1e4); camera.updateMatrixWorld();
-  const frame = new Matrix4().makeRotationZ(0.14).setPosition(-0.07, -0.127, -0.315), picture = frame.clone().invert().multiply(new Matrix4().makeTranslation(0, 0.004, -0.47));
   const scene = new HoloScene(), tall = (d) => 2400 + 900 * Math.sin(d.x * 18 * scene.zoom) * Math.cos(d.y * 14 * scene.zoom), seen = new Vector3(), at = new Vector3();
   for (const zoom of [6, 60, 400]) {
     Object.assign(scene, { here: unit(0.33, -0.34, -0.88), zoom, radius: 2.5e6, summit: 3300, floor: 1500 }); scene.begin(camera, frame, picture);
@@ -66,6 +66,28 @@ const store = () => { const kept = new Map(); return { getItem: (k) => kept.get(
       assert.ok(place.clone().normalize().distanceTo(line) < 0.012, `a hillside pointed at is a hillside picked (${zoom}, ${x}, ${y})`);
     }
   }
+}
+
+// ---- turned by hand: all the way round, and no farther than the poles
+{
+  const scene = new HoloScene(), grab = (x0, y0, x1, y1, each = () => {}) => { scene.begin(camera, frame, picture); const held = scene.groundAt(x0, y0); for (let i = 1; i <= 40; i++) { scene.begin(camera, frame, picture); scene.carry(held, x0 + (x1 - x0) * i / 40, y0 + (y1 - y0) * i / 40); each({ ...scene.here }); } };
+  const about = ({ x, z }) => Math.atan2(z, x), turned = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a)); let all = 0, was = about(scene.here);
+  for (let i = 0; i < 5; i++) grab(-0.085, 0, 0.085, 0, (here) => { all += turned(was, about(here)); was = about(here); }); assert.ok(Math.abs(all) > 2 * Math.PI, `round and round: ${all.toFixed(1)}`);
+  for (const way of [1, -1]) {
+    scene.here = unit(1, 0, 0.3); const from = about(scene.here); let most = 0;
+    for (let i = 0; i < 3; i++) grab(0, -0.08 * way, 0, 0.08 * way, (here) => { assert.ok(Math.abs(turned(from, about(here))) < 0.1, 'it does not swing about at a pole'); most = Math.max(most, Math.abs(here.y)); }); assert.ok(most > 0.98 && most < 0.9851, `${most}`);
+    grab(0, 0.05 * way, 0, -0.05 * way); assert.ok(Math.abs(scene.here.y) < 0.9, 'and comes away from it again');
+  }
+}
+
+// ---- pushed on at the edge of the picture, the hand turns whoever wears it
+{
+  const turns = [], map = new WristMap({ game: { look: (dx) => turns.push(dx) }, camera, charts: null, places: null }), total = () => turns.reduce((a, b) => a + b, 0);
+  Object.assign(map, { wanted: true, open: 1, scene: new HoloScene() }); map.pointer = { x: 0, y: 0 };
+  map.move(600, 0); assert.equal(total(), 0, 'as far as the edge it only points'); map.move(50, 0); assert.equal(total(), 0, 'nor by a slip of the hand');
+  for (let i = 0; i < 20; i++) map.move(100, 0); assert.ok(total() > 1900 && total() < 2100, `${total()}`);
+  turns.length = 0; map.move(-60, 0); assert.equal(total(), 0, 'back in the picture it points again'); for (let i = 0; i < 20; i++) map.move(-100, 0); assert.ok(total() < -500, 'and the other way');
+  turns.length = 0; map.held = { x: 0, y: 0, far: 0 }; map.move(-500, 0); assert.equal(turns.length, 0, 'not with the globe in hand');
 }
 
 // ---- what it says of a place

@@ -180,6 +180,9 @@ export function injectKey(code, down, { repeat = false, shift = false } = {}) {
   return event;
 }
 
+/** Movement of the mouse that the mouse did not make: as sensitive, and the same way up, as its own. */
+export function goOnLooking(dx, dy) { const [kx, ky] = lookScale(); injectLook(dx * kx, dy * ky); }
+
 export function injectLook(dx, dy) {
   const target = document.pointerLockElement || document;
   if (!dx && !dy) return;

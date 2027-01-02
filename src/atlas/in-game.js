@@ -13,7 +13,7 @@ import { tutorialHintsEnabled } from '../game-prefs.js';
 import { t } from '../i18n/index.js';
 
 const COUNTRY = 6000, MOVED = 9000;      // m up, below which the country about one is looked over, and how far one goes before it is another
-const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_HIGH = 25, QUIET = 24;
+const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_HIGH = 25, QUIET = 24, PRESSED = 10;
 // How near is there: a place that was only pointed at on a globe is not looked for to the metre,
 // and from the air it is reached when it lies before one. [with a name, without], in metres.
 const RUNS_EVERY = 500;       // metres from one look for a run down the snow to the next
@@ -42,7 +42,7 @@ export class WristInGame {
     return { ...g.wrist,
       // what the hands do here: for the mouse only while hints are on, for a pad always
       hints: () => {
-        if (inputDevice() !== 'pad') return tutorialHintsEnabled() ? t('wrist.hint') : null;
+        if (inputDevice() !== 'pad') return tutorialHintsEnabled() ? t(g.wrist.place() === 'seat' ? 'wrist.hintSeat' : 'wrist.hint') : null;
         const key = (name) => buttonLabel(name, pad.family);
         return t('wrist.hintPad', { turn: key('L'), out: key('LT'), in: key('RT'), pick: key('A'), course: key('X') });
       },
@@ -65,11 +65,14 @@ export class WristInGame {
   #listen(canvas) {
     const { map } = this, on = (name, fn) => window.addEventListener(name, (e) => { if (map.wanted && !this.g.wrist.stopped() && fn(e) !== false) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
     const free = (e) => { const r = canvas.getBoundingClientRect(); map.aim((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
-    on('pointermove', (e) => { if (document.pointerLockElement) map.move(e.movementX, e.movementY); else free(e); });
+    // Held down, the right button is for looking round; only pressed, it puts the map away. (In the seat one does not turn round.)
+    let turning = null;
+    on('pointermove', (e) => { if (turning) { turning.far += Math.abs(e.movementX) + Math.abs(e.movementY); this.g.wrist.look(e.movementX, e.movementY); } else if (document.pointerLockElement) map.move(e.movementX, e.movementY); else free(e); });
     on('mousemove', () => {});
-    on('mousedown', (e) => { if (e.button === 2) map.close(); else if (e.button === 0) map.down(); });
+    on('mousedown', (e) => { if (e.button === 2) { if (this.g.wrist.place() === 'seat') map.close(); else turning = { far: 0 }; } else if (e.button === 0) map.down(); });
     on('wheel', (e) => map.nearer(-e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) / 100));
-    window.addEventListener('mouseup', () => map.up(), true);
+    window.addEventListener('mouseup', (e) => { if (e.button === 2) { if (turning && turning.far < PRESSED) map.close(); turning = null; } else map.up(); }, true);
+    window.addEventListener('blur', () => { turning = null; });
     on('keydown', (e) => {
       if (e === this.raisedBy) return false;      // the press that raised it is not also the one that puts it away
       if (e.code === 'Tab' || e.code === 'Escape') { if (!e.repeat) { this.esc = e.code === 'Escape'; map.close(); } return true; }

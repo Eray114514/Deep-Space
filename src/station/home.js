@@ -203,7 +203,8 @@ export class HomeStay {
       this.#lie(crew, dt, { up: k, breath: Math.sin(bed.t * 1.45) * (1 - .5 * k) }, _q.copy(bed.from).slerp(_q2, smootherstep(k, 0, .46)));
       if (k >= 1) { bed.stage = 'seated'; bed.k = 0; crew.yaw = Math.PI - .22; crew.pitch = -.34; if (this.first) this.g.seated?.(); } return;
     }
-    crew.yaw = clamp(crew.yaw, Math.PI - 1.75, Math.PI + 1.75); crew.pitch = clamp(crew.pitch, -1.15, .85);
+    // (who sits turns the head, and no more; who tries to go on is told how)
+    const round = crew.yaw; crew.yaw = clamp(round, Math.PI - 1.75, Math.PI + 1.75); bed.strained = round === crew.yaw ? Math.max(0, (bed.strained ?? 0) - dt) : 4; crew.pitch = clamp(crew.pitch, -1.15, .85);
     if (bed.stage === 'seated') {
       // (only the first morning has something to sit there for)
       if (!this.first || dt > 0 && bed.k > .6 && !this.g.busy?.() && (keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD)) this.stand();
@@ -236,7 +237,7 @@ export class HomeStay {
 
   /** What one can do where one is, and what it is called. */
   offer() {
-    if (this.seated) return this.first && this.bed.k > 1 ? { id: 'stand', do: () => this.stand() } : null;
+    if (this.seated) return this.first && this.bed.k > 1 ? { id: this.bed.strained > 0 ? 'standRound' : 'stand', do: () => this.stand() } : null;
     if (this.bed) return this.bed.stage === 'lying' && this.bed.t > this.bed.night + 1.2 ? { id: 'rise', do: (crew) => this.rise(crew) } : null;
     if (this.ride || this.call) return null;
     if (this.inCar) return { id: this.place === 'ring' ? 'down' : 'up', do: () => this.go() };

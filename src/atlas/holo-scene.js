@@ -7,9 +7,10 @@ import { compass } from './chart-tiles.js';
 export const KIND = { ink: 0, ring: 1, line: 2, spot: 3, beam: 4, lozenge: 5, ticks: 6, arrow: 7, sight: 8 };
 export const GLOBE = 0.096, TABLE = 0.118;     // radius of the globe, and of the table of land it opens into
 const STRIDE = 20, MOST = 340, NONE = [0, 0, 0, 0], WHITE = [1, 1, 1, 1];
-const { min, max, sin, cos, tan, sqrt, hypot } = Math;
+const POLE = 0.985;      // how near a pole may come to the middle
+const { abs, min, max, sin, cos, tan, sqrt, hypot } = Math;
 const smooth = (a, b, v) => { const t = min(1, max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-const _v = new Vector3(), _w = new Vector3(), _o = new Vector3(), _d = new Vector3(), _q = new Quaternion(), _m = new Matrix4();
+const _v = new Vector3(), _w = new Vector3(), _o = new Vector3(), _d = new Vector3(), _q = new Quaternion(), _part = new Quaternion(), _m = new Matrix4();
 
 export class HoloScene {
   constructor() {
@@ -189,8 +190,14 @@ export class HoloScene {
     _v.set(to.x, to.y, to.z); _w.set(from.x, from.y, from.z);
     _q.setFromUnitVectors(_v.normalize(), _w.normalize());
     _d.set(this.here.x, this.here.y, this.here.z).applyQuaternion(_q);
-    const most = 0.985; if (Math.abs(_d.y) > most) { const k = sqrt((1 - most * most) / (_d.x * _d.x + _d.z * _d.z || 1)); _d.set(_d.x * k, Math.sign(_d.y) * most, _d.z * k); }
+    const over = this.#overPole(_q); if (over) { const { x, z } = this.here, k = sqrt(1 - POLE * POLE) / hypot(x, z); _d.set(x * k, over * POLE, z * k); }
     this.here = { x: _d.x, y: _d.y, z: _d.z };
+  }
+
+  /** Would the globe, turned so, show a pole nearer than it may, or go over it? North stays up: it stops there. 1, -1, or 0. */
+  #overPole(turn) {
+    for (let i = 1; i <= 8; i++) { _v.set(this.here.x, this.here.y, this.here.z).applyQuaternion(_part.identity().slerp(turn, i / 8)); if (abs(_v.y) > POLE) return Math.sign(_v.y); }
+    return 0;
   }
 
   /** The numbers of the pass, laid out as in holo-wgsl.js; and what of the picture the globe may touch. */

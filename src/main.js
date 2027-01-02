@@ -7798,6 +7798,8 @@ const wristMap = new WristInGame({
     },
     shore: { first: () => !!farshore?.first(wristPlace()), card: () => farshore.card(), tile: () => farshore?.tile() ?? '', turn: () => !!farshore?.turn() },
     empty: emptyHands,
+    // whoever wears it turns round, by so many pixels of the mouse
+    look(dx, dy) { if (state === 'walk') walkCtl.look(dx, dy); else if (state === 'hangar') departure.look(dx, dy); else if (state === 'shipwalk') shipView.lookOnDeck(dx, dy); },
     raised: () => { handsBusy(); departure?.stay?.light(); },
     arm: () => surfaceGameplay.fpBody?.wrist ?? null,
     gain: () => 1 / Math.max(renderer.toneMappingExposure, 1e-3),
@@ -11452,7 +11454,7 @@ function updateFrame(rafTs) {
   updateWrist(paused ? 0 : dt);
   updateWalkHud(dt);
   const interactText = paused ? ''
-    : state === 'hangar' ? homeNight ? '' : [departure.stay?.seated && farshore.rung && !wristMap.map.awake ? t('home.wrist') : '', departure.prompt()].filter(Boolean).join('     ')
+    : state === 'hangar' ? homeNight ? '' : [departure.stay?.seated && farshore.rung && !wristMap.map.awake ? t('home.wrist') : '', departure.prompt()].filter(Boolean).join('\u2003\u2003')
     : departure && state==='takeoff' ? departure.flightPrompt()
     : berthAction ? '[L] '+framePort.bay.id+'  ·  '+berthAction
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
