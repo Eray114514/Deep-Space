@@ -19,6 +19,7 @@ const { abs, asin, atan2, cos, exp, hypot, max, min, sign, sin, sqrt, tanh, PI }
 const X = new V(1, 0, 0), Y = new V(0, 1, 0), Z = new V(0, 0, 1);
 
 export const SOLE = .036, HEEL = .035;              // how high over the base a boot stands, and how far behind the middle of the ski its ankle is
+const LIES = .012, ALONG = [-.74, -.34, 0, .36, .76];  // how high over the snow, as it is known, its base lies; and where under it that is asked
 export const APART = .125, LAID = .24;              // half of what lies between the two: as they are ridden, and as they lie ready
 /** A pole: from its point to the middle of the grip, and where that lies in a shut hand; where it is clipped along the outside of a ski. */
 export const POLE = { long: 1.0, hold: new V(0, -.030, -.092), clip: { out: .082, high: .034, grip: -.30 } };
@@ -198,16 +199,19 @@ export class Skier {
       const x = s * max(.02, go[0].to(out, dt)), z = go[1].to(back, dt), y = go[2].to(up, dt); ski.yaw = go[3].to(yaw, dt) * -s; const pitch = go[4].to(tip, dt); ski.roll = go[5].to(roll, dt);
       // what lies under it, from the snow they all stand on
       this.#under(dt, ride, ski, x, z, air); ski.on = !air && y < .035;
-      const edge = abs(sin(ski.roll)); ski.at.set(x, max(0, y) + ski.high + SKI.wide * edge - .006 - .012 * smoothstep(edge, .15, .7) * (1 - free), z);
+      const edge = abs(sin(ski.roll)); ski.at.set(x, max(0, y) + ski.high + SKI.wide * edge + (LIES - .022 * smoothstep(edge, .15, .7)) * (1 - free), z);
       ski.turn.setFromEuler(_euler.set(pitch + ski.tips, ski.yaw, -ski.roll));
     }
   }
 
-  /** How high the snow is where a ski is, over the plane they all stand in, and how it lies along it. */
+  /**
+   * How high the snow is where a ski is, over the plane they all stand in, and how it lies along it. It rests on the
+   * highest of what is under it from end to end: with its middle alone to go by, half of it lay under the snow.
+   */
   #under(dt, ride, ski, x, z, air) {
     let high = 0, tips = 0; if (!air) {
-      const at = (dz) => { _a.set(x + sin(ski.yaw) * dz, 0, z + dz * cos(ski.yaw)).applyQuaternion(ride.turn).add(ride.pos); return (ride.height(_a.x, _a.z) - _a.y) * ride.normal.y; }, a = at(-.52), b = at(.52), m = at(0);
-      high = clamp(max(m, (a + b) / 2), -.24, .30); tips = clamp(atan2(a - b, 1.04), -.30, .30);
+      const at = (dz) => { _a.set(x + sin(ski.yaw) * dz, 0, z + dz * cos(ski.yaw)).applyQuaternion(ride.turn).add(ride.pos); return (ride.height(_a.x, _a.z) - _a.y) * ride.normal.y; }, a = at(-.52), b = at(.52), lean = clamp((a - b) / 1.04, -.31, .31); let most = (a + b) / 2;
+      for (const dz of ALONG) most = max(most, at(dz) + dz * lean); high = clamp(min(most, (a + b) / 2 + .07), -.24, .30); tips = atan2(lean, 1);
     }
     ski.high = damp(ski.high, high, air ? 6 : 26, dt); ski.tips = damp(ski.tips, tips, air ? 6 : 20, dt);
   }
@@ -216,7 +220,7 @@ export class Skier {
   lies(dt, ride, slung) {
     for (let i = 0; i < 2; i++) {
       const x = (i ? 1 : -1) * LAID, ski = this.skis[i], pole = this.poles[i]; ski.yaw = ski.roll = 0; this.#under(dt, ride, ski, x, 0, slung);
-      ski.at.set(x, ski.high - (slung ? 0 : .006), 0); ski.turn.setFromAxisAngle(X, ski.tips); clipped(ski, i, pole.at, pole.turn);
+      ski.at.set(x, ski.high + (slung ? 0 : LIES), 0); ski.turn.setFromAxisAngle(X, ski.tips); clipped(ski, i, pole.at, pole.turn);
     }
   }
 
