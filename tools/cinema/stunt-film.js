@@ -4,7 +4,7 @@
 //     takes 1.json, 2.json ... as they are dropped into <dir>, and closes after `idle` seconds without one (or at once, with a file called quit):
 //     { "name", "star", "body", "sport": "board"|"ski"|"bike", "path": [[x,y,z], ...], "from": metres down it, "lead": seconds ridden before the first picture, "seconds",
 //       "sun": degrees, "azimuth": degrees from the way down to the sun, "weather", "script", "carve", "top", "boost",
-//       "look": [[from, to, yaw rate, pitch rate], ...], "first": [[from, to], ...], "zoom", "fps": 60, "every": n (one picture in n: to look it over), "video": true }
+//       "look": [[from, to, yaw rate, pitch rate], ...], "first": [[from, to], ...], "zoom", "cam": [[second, how far off, degrees round, degrees down], ...], "fps": 60, "every": n (one picture in n: to look it over), "video": true }
 //   The rider is stunts.js: the same stick and keys as the player has. The camera is the game's own.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
